@@ -22,21 +22,27 @@ carry it.
 
 ### Account isolation
 
-Every Copilot process these runners start is isolated, `--version` included.
-They build the environment with `isolation.mjs`, through `copilotAccountEnv`,
-the builder the playback lane and the drift driver use. So nothing inherited
-reaches the process: no home, application data or XDG directory, no
-`COPILOT_*` setting, and no credential. Each case gets a scratch account home
-in its own folder. That holds `HOME`, `USERPROFILE`, and on Windows `APPDATA`
-and `LOCALAPPDATA`. `COPILOT_HOME` is private too. Before a runner starts
-Copilot, it checks that every home and state location lies in the case's
-folder, and it refuses to start otherwise. A probe that drives a real provider
+Every Copilot process these runners start is isolated, `--version` and their
+helpers (`git`, a loopback server) included. Each run makes a folder of its own
+and starts everything in a Copilot launch of it (`isolation.mjs`:
+`copilotLaunch` and `copilotEnvironment`, on `scripts/isolated-launch.mjs`'s
+shared launch, as the drift driver's Copilot drives). So nothing inherited
+reaches the process: no home, application data, temp or XDG directory, no
+`COPILOT_*` or `GH_*` setting, no `GITHUB_SERVER_URL` or `GITHUB_API_URL`, and
+no credential. The launch's own home (`HOME`, `USERPROFILE`, `APPDATA`,
+`LOCALAPPDATA`), temp, git configuration and XDG folders lie in `<run>/tmp`,
+beside the git project, never in it. `COPILOT_HOME` is private too, and stays
+where each probe has always had it: `project/.copilot-home` for the probes
+that read their session logs there, `<run>/copilot-home` for the surface and
+session-start probes. Each start's environment is built and checked as it
+starts: its working folder and every home, state and record location must lie
+in the run's folder, or it does not start. A probe that drives a real provider
 (`probe.mjs`, `transport-probe.mjs`, `project-transport-probe.mjs`,
 `interactive-skill-probe.mjs`, `interactive-compact-probe.mjs`,
 `installed-plugin-probe.mjs`, `interactive-approval-probe.mjs` without
 `--loopback`) gets only the variables named with `--pass NAME`, for example
 `--pass COPILOT_GITHUB_TOKEN` or the `COPILOT_PROVIDER_*` set of a BYOK
-endpoint. The scratch account holds no login, so a run without `--pass` has
+endpoint. The run's home holds no login, so a run without `--pass` has
 no provider.
 
 **Known limit: a stored GitHub login on Windows.** The scratch homes do not
@@ -82,6 +88,35 @@ environment and the account's state. `probe.mjs`'s `AMBIENT_COPY` and
 `transport-probe.mjs`'s `X-Probe-Ambient` expand `${USERPROFILE}`. In the
 recorded runs that was the account's profile, and in a run now it is the
 case's scratch home. The finding, that ambient variables expand, is the same.
+
+**Run folders and the shared launch (2026-12-13).** The runners now start
+Copilot in a Copilot launch of a run folder each run makes for itself
+(`isolation.mjs`, above), not under `copilotAccountEnv`. What changed for a
+run from then on:
+
+- `probe.mjs`, `transport-probe.mjs`, `project-transport-probe.mjs`,
+  `interactive-skill-probe.mjs`, `interactive-compact-probe.mjs`,
+  `interactive-approval-probe.mjs` and `installed-plugin-probe.mjs` used a
+  fixed folder in the temporary folder, cleared at the start of each run. Each
+  now makes a new `hkn-copilot-*` folder and runs in its `project/`, so its
+  path in a payload differs. `probe.mjs --keep` is gone, since nothing is
+  cleared. The `*-mcp-stdio-fallback` probes' `HOOKNOSTIC_PROBE_DIR` follows
+  the project.
+- The account home was `.copilot-account` in the project (`account-home`
+  beside `copilot-home` for the surface and session-start probes). It is now
+  the launch's `<run>/tmp/home`, so `${USERPROFILE}` expands to that.
+- `TEMP`, `TMP` and `TMPDIR` were inherited, the account's own temporary
+  folder. They are now the launch's `<run>/tmp/tmp`, outside the project.
+- On Linux and macOS, `APPDATA` and `LOCALAPPDATA` are now set, in the run's
+  folder, as the shared launch sets them everywhere.
+- Claude Code's `CLAUDE_CODE_GIT_BASH_PATH` no longer reaches Copilot: the
+  launch removes every `CLAUDE*` name.
+- `npm root -g`, to find the installed binary, now runs as the shared lookup
+  (`npmGlobalModules`) with the account's home and npm settings, not in a
+  scratch home, which named a scratch prefix.
+
+No observation committed here was re-run under this layout; each records the
+setup its own section describes.
 
 **Session markers (2026-12-11).** Copilot's builder (`copilotAccountEnv`,
 under `isolation.mjs`) and the helper builders now remove an enclosing agent
@@ -1148,8 +1183,8 @@ Safeguards:
   `--prefix`, never the global install (`assertScratchInstall`). That is
   checked before `surface-probe.mjs` runs `--version`.
 - **Fresh folders.** The run gets a fresh folder under `--scratch`
-  (`freshRunFolder`), and each session its own scratch account home and
-  `COPILOT_HOME` (`copilotEnv`, through `copilotCaptureEnv`).
+  (`freshRunFolder`), and each session its own Copilot launch and
+  `COPILOT_HOME` (`copilotEnv`, through `copilotEnvironment`).
 - **Halt after each session.** Copilot must have exited 0, and its
   `COPILOT_HOME` must hold a process log showing no sign-in and no account or
   policy fetch (`scripts/copilot-account-check.mjs`), or the probe stops before

@@ -46,13 +46,14 @@
 // after that entry has verified the job).
 import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { createRequire, register } from "node:module";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
 import { answerNo, clearProbeRoot, DIALOG, endSession, finishRun, keyWhenCursor, reasonPromptResult, retrySubmit } from "./approval-dialog.mjs";
-import { copilotCaptureEnv, takePass } from "./isolation.mjs";
+import { copilotEnvironment, copilotLaunch, takePass } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 /** One probe run, `argv` being its arguments after the script; resolves to its exit code. */
@@ -71,7 +72,9 @@ if (!["allow", "deny", "no", "esc"].includes(mode)) {
   return 2;
 }
 
-const ROOT = join(process.env.TEMP ?? ".", `hooknostic-copilot-approval-${mode}`);
+// A run folder of its own, made for this run: the project, and beside it the
+// Copilot launch's own folders (isolation.mjs).
+const ROOT = mkdtempSync(join(tmpdir(), `hkn-copilot-approval-${mode}-`));
 const SCRATCH = join(ROOT, "project");
 const OUT = join(REPO, ".capture/copilot/captured", `interactive-approval-${mode}${loopback ? "-loopback" : ""}`);
 
@@ -95,7 +98,7 @@ const playback = loopback
 const loopbackEnv = loopback
   ? await (async () => {
       const { copilotEnv } = await import(pathToFileURL(join(import.meta.dirname, "surface-probe.mjs")).href);
-      return (home, extra) => copilotEnv(playback.baseUrl, home, { modelId: "claude-sonnet-4.5", extra });
+      return (paths, extra) => copilotEnv(playback.baseUrl, paths, { modelId: "claude-sonnet-4.5", extra });
     })()
   : undefined;
 
@@ -165,9 +168,10 @@ function permissionEvidence(home, toolCallId) {
 }
 
 // Retried while Windows still holds a folder; a clear failure otherwise.
-clearProbeRoot(ROOT);
 clearProbeRoot(OUT);
-mkdirSync(join(SCRATCH, ".copilot-home"), { recursive: true });
+// COPILOT_HOME where the probe has always had it, in the project.
+const LAUNCH = copilotLaunch(ROOT, { home: join(SCRATCH, ".copilot-home") });
+console.log(`run folder: ${ROOT}`);
 mkdirSync(join(SCRATCH, ".github", "hooks"), { recursive: true });
 mkdirSync(OUT, { recursive: true });
 writeFileSync(
@@ -249,8 +253,8 @@ const child = startPtyHost(BIN, ["--disable-client-telemetry", "--no-auto-update
   env: (() => {
     const own = { COPILOT_ALLOW_ALL: "true", COPILOT_AUTO_UPDATE: "false", TERM: "xterm-256color" };
     return loopbackEnv !== undefined
-      ? loopbackEnv(home, own)
-      : copilotCaptureEnv({ scratch: SCRATCH, home, accountHome: join(SCRATCH, ".copilot-account"), pass: PASS, extra: own });
+      ? loopbackEnv({ launch: LAUNCH, project: SCRATCH }, own)
+      : copilotEnvironment(LAUNCH, SCRATCH, { pass: PASS, extra: own });
   })(),
 });
 const terminal = screenReader();

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { cleanEnv } from "../.capture/claude-hook-surface/environment.mjs";
-import { copilotAccountEnv } from "../packages/cli/test/harness-playback.ts";
+import { copilotEnvironment, copilotLaunch } from "../.capture/copilot/isolation.mjs";
 
 /** An enclosing Claude session's markers, a mixed-case spelling among them. */
 const SESSION = {
@@ -61,15 +61,16 @@ function rawStarts(source, helpers = []) {
 const DRIVES = [
   {
     file: ".capture/reply-surrogates/drive.mjs",
-    // Claude's read in a Claude launch of its own (claudeQuery), Copilot's
-    // under copilotCaptureEnv (isolation.mjs), which drops an enclosing
-    // session's markers itself (below, and scripts/session-markers.test.mjs).
-    helpers: ["runHelper", "copilotVersion", "claudeQuery"],
+    // Claude's read in a Claude launch of its own (claudeQuery), Copilot's in
+    // a Copilot launch of its own (isolation.mjs copilotVersion), which drops
+    // an enclosing session's markers as every launch does (below). Git setup
+    // runs in the case's launch (runInLaunch).
+    helpers: ["runInLaunch", "copilotVersion", "claudeQuery"],
     // Claude's and Copilot's version reads, and the session.
     harness: 3,
     env: /^claudeQuery\(BIN, \["--version"\], \{ parent: SCRATCH,|^copilotVersion\(BIN, SCRATCH\)$|env: environment\(root, home, project, playback\.baseUrl\)/,
     builds: [
-      "? copilotSurrogateEnvironment({ root, home, baseUrl })",
+      "? copilotSurrogateEnvironment({ root, home, project, baseUrl })",
       "claudeLaunch(root, home, { drop: [...SURROGATE_DROP] }),",
       "surrogateSettings({ harness: HARNESS, root, home, baseUrl }),",
     ],
@@ -82,7 +83,9 @@ describe.each(DRIVES)("$file's starts", ({ file, helpers, harness, env, builds }
   const harnesses = starts.filter((call) => /\bBIN\b|invoke\(/.test(call));
 
   it("starts nothing but its harness and git init", () => {
-    expect(starts.filter((call) => !harnesses.includes(call) && !/^\w+\("git", \["init"/.test(call))).toEqual([]);
+    expect(
+      starts.filter((call) => !harnesses.includes(call) && !/^\w+\((?:launch, )?"git", \["init"/.test(call)),
+    ).toEqual([]);
     expect(harnesses.length).toBe(harness);
   });
 
@@ -93,18 +96,22 @@ describe.each(DRIVES)("$file's starts", ({ file, helpers, harness, env, builds }
 });
 
 describe("reply-surrogates' Copilot session environment", () => {
-  it("builds on surrogateEnvironment", () => {
+  // Its launch drops the driver's own families (SURROGATE_DROP) as its Claude
+  // cases do (scripts/copilot-runner-launches.test.mjs checks the result).
+  it("is a Copilot launch with the driver's own drop", () => {
     const source = readFileSync(
       fileURLToPath(new URL("../.capture/reply-surrogates/copilot-env.mjs", import.meta.url)),
       "utf8",
     );
-    expect(source).toContain("base: surrogateEnvironment(withoutCredentials(), where),");
+    expect(source).toContain(
+      'return copilotLaunch(root, { home, caseRoot: join(root, "tmp"), drop: [...SURROGATE_DROP] });',
+    );
   });
 });
 
 describe("reply-surrogates' version reads", () => {
-  // The builder isolation.mjs runs Copilot's under: copilotAccountEnv
-  // (copilotVersion, through copilotCaptureEnv), from this process's
+  // What isolation.mjs runs Copilot's under: a Copilot launch of its own
+  // (copilotVersion, through copilotEnvironment), from this process's
   // environment. Claude's read runs in a launch (claudeQuery).
   const MARKERS = { TRACEPARENT: "00-placeholder-01", AI_AGENT: "placeholder" };
   const LOCATOR_NAME = "CLAUDE_CODE_GIT_BASH_PATH";
@@ -123,23 +130,14 @@ describe("reply-surrogates' version reads", () => {
     rmSync(scratch, { recursive: true, force: true });
   });
 
-  const reads = [
-    [
-      "Copilot's",
-      () =>
-        copilotAccountEnv({
-          scratch,
-          home: join(scratch, "copilot-home"),
-          accountHome: join(scratch, "account-home"),
-          extra: { COPILOT_AUTO_UPDATE: "false" },
-        }),
-    ],
-  ];
-
-  it.each(reads)("%s runs without the session's markers, and keeps the locator", (_, build) => {
-    const env = build();
+  it("Copilot's runs without the session's markers, or Claude Code's locator, which no Copilot reads", () => {
+    const env = copilotEnvironment(copilotLaunch(scratch), join(scratch, "work"), {
+      extra: { COPILOT_AUTO_UPDATE: "false" },
+    });
     for (const name of Object.keys(MARKERS)) expect(env[name], name).toBeUndefined();
-    expect(env[LOCATOR_NAME]).toBe("/placeholder/bash");
+    // Every CLAUDE* name is another harness's setting to a Copilot launch
+    // (scripts/isolated-launch.mjs, HARNESS_FAMILIES); the old builder kept it.
+    expect(env[LOCATOR_NAME]).toBeUndefined();
   });
 });
 

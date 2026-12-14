@@ -1,7 +1,7 @@
-// Two Copilot capture runners build their environment over a base of their
-// own: the interrupt probe (.capture/interrupt/copilot-env.mjs) and the
-// reply-surrogates drive (.capture/reply-surrogates/copilot-env.mjs).
-// copilotAccountEnv removes every credential-shaped name from a base
+// Two Copilot capture runners build their environment with further filters
+// of their own: the interrupt probe (.capture/interrupt/copilot-env.mjs) and
+// the reply-surrogates drive (.capture/reply-surrogates/copilot-env.mjs). A
+// Copilot launch removes every inherited credential-shaped name
 // (scripts/isolated-launch.mjs, CREDENTIALS), so a runner's own loopback
 // settings, a provider key and its token limits among them, go in after that
 // filter: each must reach the harness, and an inherited npm auth value must
@@ -12,7 +12,7 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-import { copilotInterruptEnvironment } from "../.capture/interrupt/copilot-env.mjs";
+import { copilotInterruptEnvironment, interruptLaunch } from "../.capture/interrupt/copilot-env.mjs";
 import { copilotSurrogateEnvironment } from "../.capture/reply-surrogates/copilot-env.mjs";
 
 const made = [];
@@ -33,9 +33,14 @@ describe("a Copilot capture runner's own settings over its base", () => {
       "hooknostic-playback",
       () => {
         const root = scratch("hkn-interrupt-env-");
-        const where = { root, home: join(root, "copilot-home"), captureDir: join(root, "captured") };
-        mkdirSync(where.home, { recursive: true });
-        return copilotInterruptEnvironment(where, "http://127.0.0.1:9");
+        const where = {
+          root,
+          home: join(root, "copilot-home"),
+          captureDir: join(root, "captured"),
+          project: join(root, "project"),
+        };
+        mkdirSync(where.project, { recursive: true });
+        return copilotInterruptEnvironment({ ...where, launch: interruptLaunch(where) }, "http://127.0.0.1:9");
       },
     ],
     [
@@ -43,7 +48,13 @@ describe("a Copilot capture runner's own settings over its base", () => {
       "hkn-surrogate",
       () => {
         const root = scratch("hkn-surrogate-env-");
-        return copilotSurrogateEnvironment({ root, home: join(root, "copilot-home"), baseUrl: "http://127.0.0.1:9" });
+        mkdirSync(join(root, "project"));
+        return copilotSurrogateEnvironment({
+          root,
+          home: join(root, "copilot-home"),
+          project: join(root, "project"),
+          baseUrl: "http://127.0.0.1:9",
+        });
       },
     ],
   ])("%s keeps its provider key and token limits, and drops an inherited npm auth value", (_, key, build) => {

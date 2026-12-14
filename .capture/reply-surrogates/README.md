@@ -37,6 +37,17 @@ would have reached each harness had the shell set it; the records do not say
 whether it was set. The results below come from those runs, unchanged;
 nothing was recaptured.
 
+**Launches (2026-12-13).** The helper builders named above (`runHelper`,
+`harnessProbeEnv`, `copilotCaptureEnv`) are gone. Every case's `git init`
+runs in the case's own launch. A Copilot case's session, and the Copilot
+`--version` read, run in a Copilot launch of the case's folder
+(`copilot-env.mjs` `copilotSurrogateLaunch`, over
+`.capture/copilot/isolation.mjs`): the launch's own home, application data,
+temp, git configuration and XDG folders in `<case>/tmp`, and none of the
+driver's own families (`SURROGATE_DROP`: `GH_*`, `GITHUB_*`, `CODEX_*`,
+`COPILOT_*`). A Claude case's session and version read already ran in a
+Claude launch (`.capture/claude-launch.mjs`). Nothing was re-run.
+
 ## Method
 
 `drive.mjs` registers one PreToolUse probe (Claude Code: project

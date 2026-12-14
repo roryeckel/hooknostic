@@ -630,31 +630,31 @@ const INVENTORY = {
     [
       'const child = spawn("copilot", args, {',
       1,
-      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+      "checked: a route's Copilot, env: copilotEnvironment for the start's own cwd, the route's Copilot launch (routeLaunch: its own COPILOT_HOME and launch folders in the run folder) (scripts/copilot-runner-launches.test.mjs)",
     ],
   ],
   ".capture/copilot/interactive-skill-probe.mjs": [
     [
       "const result = spawnSync(copilotBinary(), args, {",
       1,
-      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+      "checked: the headless control, env: copilotEnvironment(launch, scratch), its own Copilot launch of the mode's run folder (COPILOT_HOME project/.copilot-home-headless, launch folders in tmp-headless) (scripts/copilot-runner-launches.test.mjs)",
     ],
   ],
   ".capture/copilot/isolation.mjs": [
     [
-      "return execFileSync(command, args, { ...options, env });",
+      "return execFileSync(command, args, { ...options, cwd, env: copilotEnvironment(launch, cwd, { extra, workRoot }) });",
       1,
-      "excepted: a Copilot capture helper (git, npm, a server, a --version) under helperEnv or harnessProbeEnv (.capture/copilot/isolation.mjs) in a scratch folder; not yet on isolated-launch.mjs",
+      "checked: runInLaunch, a helper (git) in a Copilot or Claude launch, env: copilotEnvironment, launchedEnvironment for the helper's own cwd at the start (scripts/copilot-runner-launches.test.mjs)",
     ],
     [
-      "return spawn(command, args, { ...options, env: helperEnv(scratch, extra) });",
+      "return spawn(command, args, { ...options, cwd, env: copilotEnvironment(launch, cwd, { extra, workRoot }) });",
       1,
-      "excepted: a Copilot capture helper (git, npm, a server, a --version) under helperEnv or harnessProbeEnv (.capture/copilot/isolation.mjs) in a scratch folder; not yet on isolated-launch.mjs",
+      "checked: spawnInLaunch, a helper (a loopback server, git http-backend) in a Copilot launch, env: copilotEnvironment for its own cwd at the start (scripts/copilot-runner-launches.test.mjs)",
     ],
     [
-      'return execFileSync(bin, ["--version"], { cwd: scratch, env,',
+      'return String(exec(bin, ["--version"], { cwd: work, env: copilotEnvironment(launch, work, settings), encoding: "utf8" }))',
       1,
-      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+      "checked: copilotVersion, Copilot's --version in a fresh run folder's Copilot launch, its work folder made, env: copilotEnvironment for that folder at the start (scripts/copilot-runner-launches.test.mjs)",
     ],
   ],
   ".capture/copilot/probe.mjs": [
@@ -662,35 +662,35 @@ const INVENTORY = {
     [
       /^const result = spawnSync\($/,
       1,
-      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+      "checked: the probe's Copilot, env: copilotEnvironment(launch, scratch), the run folder's Copilot launch (COPILOT_HOME project/.copilot-home, launch folders in tmp/) (scripts/copilot-runner-launches.test.mjs)",
     ],
   ],
   ".capture/copilot/project-transport-probe.mjs": [
     [
       /^const result = spawnSync\($/,
       1,
-      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+      "checked: the probe's Copilot, env: copilotEnvironment(launch, scratch), the run folder's Copilot launch (COPILOT_HOME project/.copilot-home, launch folders in tmp/) (scripts/copilot-runner-launches.test.mjs)",
     ],
   ],
   ".capture/copilot/session-start-notify.mjs": [
     [
       /^result = await runProcess\($/,
       1,
-      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+      "checked: a variant's Copilot, env: copilotEnv(baseUrl, paths), copilotEnvironment for paths.project in the case's Copilot launch (scripts/copilot-runner-launches.test.mjs)",
     ],
   ],
   ".capture/copilot/surface-probe.mjs": [
     [
       /^result = await runProcess\($/,
       2,
-      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+      "checked: a case's Copilot, env: copilotEnv(baseUrl, paths), copilotEnvironment for paths.project in the case's Copilot launch (scripts/copilot-runner-launches.test.mjs)",
     ],
   ],
   ".capture/copilot/transport-probe.mjs": [
     [
       /^const result = spawnSync\($/,
       1,
-      "excepted: a Copilot capture runner's own start, in copilotCaptureEnv (.capture/copilot/isolation.mjs), whose homes and state assertScratchEnv checks before Copilot starts; not yet on isolated-launch.mjs",
+      "checked: the probe's Copilot, env: copilotEnvironment(launch, scratch), the run folder's Copilot launch (COPILOT_HOME project/.copilot-home, launch folders in tmp/) (scripts/copilot-runner-launches.test.mjs)",
     ],
   ],
   ".capture/harness-playback/codex-account-skills.mjs": [
@@ -709,7 +709,7 @@ const INVENTORY = {
     [
       /^const [ab] = await runProcess\("[AB]", /,
       2,
-      "excepted: the runner's own runProcess(label, args, cases), which starts each case's PTY in copilotCaptureEnv",
+      "excepted: the runner's own runProcess(label, args, cases), which starts each case's PTY in its Copilot launch (interruptLaunch), env: copilotInterruptEnvironment for the case's project (scripts/copilot-runner-launches.test.mjs)",
     ],
   ],
   // scripts/session-markers.test.mjs requires each harness start in these six
@@ -915,7 +915,7 @@ const INVENTORY = {
     [
       "result = await runProcess(BIN, args, { cwd: project, env: environment(root, home, project, playback.baseUrl),",
       1,
-      "checked: a Claude case's environment() is its Claude launch (claudeLaunch) for the project (scripts/claude-runner-launches.test.mjs); a Copilot case's is copilotCaptureEnv's (isolation.mjs), not yet on isolated-launch.mjs",
+      "checked: a Claude case's environment() is its Claude launch (claudeLaunch) for the project (scripts/claude-runner-launches.test.mjs); a Copilot case's is its Copilot launch (copilotSurrogateLaunch), copilotEnvironment for the project (scripts/copilot-runner-launches.test.mjs)",
     ],
   ],
   "scripts/stand-in-run.mjs": [
