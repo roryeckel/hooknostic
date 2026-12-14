@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
 import type { CapabilityProfile, ValidationRecord } from "@hooknostic/core";
@@ -7,8 +10,63 @@ import {
   CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
   CODEX_TOOL_CWD_RANGE,
   codexCapabilityProfiles,
+  coversVersion,
   placeRollingRecord,
 } from "./profile.js";
+
+describe("loading the profile as the playback recorder does", () => {
+  // scripts/record-playback-validation.mjs imports this module under Node's
+  // type stripping, in a checkout where the harness-watch job has built only
+  // @hooknostic/agent-plugin. A run-time import of another workspace package
+  // would load its unbuilt dist and fail there.
+  it("loads with every run-time @hooknostic import refused", () => {
+    const refuse = `export async function resolve(specifier, context, next) {
+      if (specifier.startsWith("@hooknostic/")) throw new Error("run-time import of " + specifier);
+      return next(specifier, context);
+    }`;
+    const hook = pathToFileURL(fileURLToPath(new URL("../../../scripts/ts-resolve-hook.mjs", import.meta.url))).href;
+    const profile = new URL("./profile.ts", import.meta.url).href;
+    const code = [
+      `import { register } from "node:module";`,
+      `register("data:text/javascript," + encodeURIComponent(${JSON.stringify(refuse)}));`,
+      `register(${JSON.stringify(hook)});`,
+      `const module = await import(${JSON.stringify(profile)});`,
+      `console.log(JSON.stringify(module.codexCapabilityProfiles.map((p) => p.range)));`,
+    ].join("\n");
+    const run = spawnSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", code], {
+      encoding: "utf8",
+    });
+    expect(run.stderr.includes("run-time import of"), run.stderr).toBe(false);
+    expect(run.status, run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout.trim().split("\n").at(-1)!)).toEqual(codexCapabilityProfiles.map((p) => p.range));
+  });
+
+  it("decides coverage as core's rangeCoversVersion does, on every Codex profile range", () => {
+    const versions = [
+      "0.139.9",
+      "0.140.0-alpha.1",
+      "0.140.0",
+      "0.148.0",
+      "0.170.9",
+      "0.171.0-alpha.3",
+      "0.171.0",
+      "0.174.0",
+      "0.175.0-alpha.28",
+      "0.175.0-alpha.28.1",
+      "0.175.0",
+      "0.175.1-beta.1",
+      "0.175.1",
+      "0.177.4",
+      "0.999.0",
+      "1.0.0-0",
+      "1.0.0-alpha",
+      "1.0.0",
+    ];
+    for (const { range } of codexCapabilityProfiles)
+      for (const version of versions)
+        expect(coversVersion(range, version), `${version} in ${range}`).toBe(rangeCoversVersion(range, version));
+  });
+});
 
 const rolling = (version: string): ValidationRecord => ({
   version,

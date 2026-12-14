@@ -1,5 +1,60 @@
+// Types only: scripts/record-playback-validation.mjs loads this module from a
+// checkout where only @hooknostic/agent-plugin is built, so it must not load
+// another workspace package at run time.
 import type { CapabilityProfile, ValidationRecord } from "@hooknostic/core";
-import { rangeCoversVersion } from "@hooknostic/core";
+
+type Version = { core: [number, number, number]; pre: string[] };
+
+function parseVersion(text: string): Version | undefined {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(text);
+  if (match === null) return undefined;
+  return { core: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4]?.split(".") ?? [] };
+}
+
+/** semver precedence: the version core, then a prerelease below its release, then identifier by identifier. */
+function compareVersions(a: Version, b: Version): number {
+  for (let i = 0; i < 3; i += 1) if (a.core[i] !== b.core[i]) return a.core[i]! - b.core[i]!;
+  if (a.pre.length === 0 || b.pre.length === 0) return b.pre.length - a.pre.length;
+  for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i += 1) {
+    const [x, y] = [a.pre[i], b.pre[i]];
+    if (x === undefined || y === undefined) return x === undefined ? -1 : 1;
+    if (x === y) continue;
+    const [nx, ny] = [/^\d+$/.test(x), /^\d+$/.test(y)];
+    if (nx && ny) return Number(x) - Number(y);
+    if (nx !== ny) return nx ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+/**
+ * Whether `version` satisfies `range`, prereleases included, as core's
+ * rangeCoversVersion decides it, for the comparator forms this file's ranges
+ * use: `||` sets of `>=`, `>`, `<=` and `<` bounds, where a partial `>=` or `<`
+ * bound (`<0.171`, `<1`) is its `.0-0`, as node-semver reads it with
+ * prereleases included. profile.test.ts holds it equal to
+ * rangeCoversVersion on every Codex profile range.
+ */
+export function coversVersion(range: string, version: string): boolean {
+  const subject = parseVersion(version);
+  if (subject === undefined) return false;
+  return range.split("||").some((set) =>
+    set
+      .trim()
+      .split(/\s+/)
+      .every((comparator) => {
+        const match = /^(>=|<=|>|<)(\d+)(?:\.(\d+)(?:\.(\d+(?:-[0-9A-Za-z.-]+)?))?)?$/.exec(comparator);
+        if (match === null || (match[4] === undefined && (match[1] === ">" || match[1] === "<="))) {
+          // A partial bound after > or <= means the next minor or major; no range here uses one.
+          throw new Error(`unsupported comparator ${comparator} in ${range}`);
+        }
+        const [, op, major, minor = "0", rest] = match;
+        const bound = parseVersion(rest === undefined ? `${major}.${minor}.0-0` : `${major}.${minor}.${rest}`)!;
+        const order = compareVersions(subject, bound);
+        return op === ">=" ? order >= 0 : op === ">" ? order > 0 : op === "<=" ? order <= 0 : order < 0;
+      }),
+  );
+}
 
 /** Whether a record is the scheduled-playback region's rolling record (ADR-0009): it has no id. */
 function isRollingRecord(record: ValidationRecord): boolean {
@@ -19,7 +74,7 @@ export function placeRollingRecord(profiles: readonly CapabilityProfile[]): Capa
   const home = new Map<ValidationRecord, CapabilityProfile>();
   for (const holder of profiles) {
     for (const record of holder.source.validatedOn.filter(isRollingRecord)) {
-      home.set(record, profiles.find((candidate) => rangeCoversVersion(candidate.range, record.version)) ?? holder);
+      home.set(record, profiles.find((candidate) => coversVersion(candidate.range, record.version)) ?? holder);
     }
   }
   return profiles.map((profile) => {
