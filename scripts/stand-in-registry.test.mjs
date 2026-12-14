@@ -455,7 +455,15 @@ server.listen(${JSON.stringify(`\\\\.\\pipe\\${name}`)}, () => process.stdout.wr
       { stdio: ["ignore", "pipe", "inherit"], windowsHide: true },
     );
     started(child);
-    const said = await folderOf(child);
+    // Its first line: "listening", or the bind's error.
+    const said = await new Promise((done) => {
+      let out = "";
+      child.stdout.on("data", (chunk) => {
+        out += chunk;
+        if (out.includes("\n")) done(out.slice(0, out.indexOf("\n")).trim());
+      });
+      child.on("exit", () => done(out.trim()));
+    });
     expect(said).toBe("listening");
     return child;
   };
