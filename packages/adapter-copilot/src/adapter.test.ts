@@ -99,13 +99,35 @@ describe("Copilot stop prevention", () => {
         guard:
           /^(?![\s\S]*On 1\.0\.101 the harness)[\s\S]*On 1\.0\.106 and 1\.0\.110 a run of top-level blocks drew nine blocks and eight continuations/,
       },
+      // The builds this profile's guard sentence names are not spelled here
+      // (ADR-0008): they are the versions of the records it cites, resolved
+      // below. The count is an expectation of its own.
       [COPILOT_RANGE]: {
         level: "approximate",
         records: ["copilot-stop-prevent-1.0.111", "copilot-stop-prevent-1.0.123"],
         guard:
-          /^(?![\s\S]*On 1\.0\.101 the harness)(?![\s\S]*1\.0\.1(?:06|10) )[\s\S]*On 1\.0\.111 and 1\.0\.123 a run of top-level blocks drew nine blocks and eight continuations/,
+          /^(?![\s\S]*the harness stopped after eight)[\s\S]*a run of top-level blocks drew nine blocks and eight continuations/,
       },
     };
+    // The current profile's guard sentence names exactly the builds of the
+    // records it cites, each resolved in that profile's own validatedOn.
+    const current = copilotCapabilityProfiles.find((profile) => profile.range === COPILOT_RANGE)!;
+    const citedVersions = expected[COPILOT_RANGE]!.records.map((id) => {
+      const record = current.source.validatedOn.find((item) => item.id === id);
+      expect(record, id).toBeDefined();
+      return record!.version;
+    });
+    expect(current.matrix["turn.stop.prevent"]?.rationale).toContain(
+      `On ${citedVersions.join(" and ")} a run of top-level blocks drew nine blocks and eight continuations`,
+    );
+    // ...and no other profile's builds.
+    for (const other of copilotCapabilityProfiles.filter((profile) => profile.range !== COPILOT_RANGE)) {
+      for (const record of other.source.validatedOn) {
+        if (!citedVersions.includes(record.version)) {
+          expect(current.matrix["turn.stop.prevent"]?.rationale, record.version).not.toContain(`On ${record.version} `);
+        }
+      }
+    }
     expect(copilotCapabilityProfiles.map((profile) => profile.range).sort()).toEqual(Object.keys(expected).sort());
     for (const profile of copilotCapabilityProfiles) {
       const cell = profile.matrix["turn.stop.prevent"];

@@ -1187,12 +1187,14 @@ How they were isolated:
   the owner could change, and the probe code from a bundle of the reviewed
   commit.
 - **The loopback playback model only.** No Copilot model credit was spent.
-- **Every Copilot launch recorded before it started**, its whole folder kept
-  after it and account-checked (the stop probe's sessions each in their own
-  home), and the check recorded; any failure there would have stopped the
-  batch. 11 launches, 19 Copilot process logs, each checked during the run and
-  again by the owner after collection: none with `Signed in to`, an account
-  self-fetch or a policy fetch, and no Copilot home without a log.
+- **Every probe attempt recorded before it started**, its whole folder kept
+  after it and account-checked, and the check recorded; any failure there
+  would have stopped the batch. 11 attempts: two stop-probe attempts of five
+  headless sessions each, every session's own process log checked, and nine
+  approval attempts of one session each. Their 19 Copilot process logs were
+  checked during the run and all rechecked by the owner after collection:
+  none with `Signed in to`, an account self-fetch or a policy fetch, and no
+  Copilot home without a log.
 - Temporary folders, the npm cache and the pnpm store private to the batch;
   each build a native executable in its own scratch npm prefix, selected with
   `COPILOT_BINARY`.
