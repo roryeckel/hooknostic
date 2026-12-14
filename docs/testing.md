@@ -1386,8 +1386,16 @@ the owner starts them: they spend model credits.
     group whose every member has ended. So once the signal reaches the group,
     its members' states are read: Linux from `/proc/*/stat`, macOS from
     `ps -A -o stat=,pgid=` (from the tool folder with `toolEnvironment()`). A
-    group of zombies only counts as gone. A listing that fails, or does not
-    show a member the signal reaches, counts as live.
+    listing that fails, or does not show a member the signal reaches, counts
+    as live. Making the runner a subreaper (`prctl(PR_SET_CHILD_SUBREAPER)`)
+    would need a native addon, and would not help on macOS.
+    - A scan that shows zombies only is not the same as a group that has
+      gone. The members are read one after another, so a member could fork a
+      child into the group and exit after the listing; the child is never
+      listed. So a zombie-only scan before `SIGKILL` sends `SIGKILL` to the
+      group at once and looks again. Once `SIGKILL` has reached the group,
+      nothing in it can run to fork, and a zombie-only scan counts as gone. A
+      group of zombies only is thus confirmed at once, not after 15 s.
     - On Linux, `/proc/<pid>/stat` gives the leader thread's state. A process
       whose main thread has exited shows `Z` there while another of its
       threads still runs (seen under WSL: stat `Z`, tasks `Z` and `S`). So a
@@ -1399,9 +1407,7 @@ the owner starts them: they spend model credits.
       the group is looked at again.
     - Only a process or thread that went while it was read (`ENOENT`,
       `ESRCH`) is passed over. Any other read error, or a task list that
-      cannot be read or is empty, counts as live. Making the runner a
-    subreaper (`prctl(PR_SET_CHILD_SUBREAPER)`) would need a native addon, and
-    would not help on macOS.
+      cannot be read or is empty, counts as live.
   - A process of the login's scope whose tree is not confirmed gone, finished
     or not, fails that scope, after the login is removed.
 - **No output in test results.** What a process prints stays in memory for

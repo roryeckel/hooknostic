@@ -35,6 +35,8 @@ import { resolveExecutable } from "./harness-launch.mjs";
 import { canonicalPath, toolEnvironment, toolFolder } from "./isolated-launch.mjs";
 import {
   aclProblem,
+  endProcessGroup,
+  groupState,
   liveMembers,
   opencodeV1Discovery,
   opencodeV1Version,
@@ -993,6 +995,86 @@ describe("a POSIX group's live members", () => {
     expect(processRuns(700, mac(0, ""))).toBeUndefined();
     expect(processRuns(700, mac(1, ""))).toBeUndefined();
     expect(processRuns(700, mac(null, "S\n"))).toBeUndefined();
+    // Reaped between the first signal and ps: a second signal finds it gone. Only that is an end.
+    const reaped = (status, stdout) => {
+      let probes = 0;
+      const signal = () => {
+        probes += 1;
+        if (probes > 1) failing("ESRCH");
+      };
+      return { platform: "darwin", signal, ps: () => ({ status, stdout }) };
+    };
+    expect(processRuns(700, reaped(1, ""))).toBe(false);
+    expect(processRuns(700, reaped(0, ""))).toBe(false);
+    expect(processRuns(700, mac(1, ""))).toBeUndefined();
+  });
+
+  /**
+   * Group 700: member 701 is a zombie; member 702 forks 703 into the group
+   * and exits after /proc is listed. Before SIGKILL each scan reads 702 as
+   * gone and never lists 703: zombies only, though 703 runs. SIGKILL ends
+   * 703, which the scans after it list as a zombie.
+   */
+  const replacement = () => {
+    const world = { killed: false, signals: [], scans: [] };
+    const before = proc({ 701: { stat: stat(701, "node", "Z", 700), tasks: { 701: "Z" } }, 702: { error: "ENOENT" } });
+    const after = proc({
+      701: { stat: stat(701, "node", "Z", 700), tasks: { 701: "Z" } },
+      703: { stat: stat(703, "node", "Z", 700), tasks: { 703: "Z" } },
+    });
+    const state = () => {
+      const left = groupState(700, {
+        signal: () => {},
+        states: () => procGroupStates(700, world.killed ? after : before),
+      });
+      world.scans.push({ killed: world.killed, left });
+      return left;
+    };
+    const send = (signal) => {
+      world.signals.push(signal);
+      if (signal === "SIGKILL") world.killed = true;
+    };
+    return { world, before, io: { send, state, pause: async () => {}, termMs: 200, killMs: 200 } };
+  };
+
+  it("does not take a scan of zombies only for a group gone: a member's replacement can be missed", () => {
+    const { before } = replacement();
+    // The scan misses 703 every time, and the group signal still reaches it.
+    expect(procGroupStates(700, before)).toEqual(["Z"]);
+    expect(procGroupStates(700, before)).toEqual(["Z"]);
+    expect(groupState(700, { signal: () => {}, states: () => procGroupStates(700, before) })).toBe("zombies");
+    expect(groupState(700, { signal: () => failing("ESRCH"), states: () => ["S"] })).toBe("gone");
+    expect(groupState(700, { signal: () => failing("EPERM"), states: () => ["Z"] })).toBe("live");
+    expect(groupState(700, { signal: () => {}, states: () => undefined })).toBe("live");
+  });
+
+  it("sends SIGKILL before it confirms a scan of zombies only, and confirms at once after it", async () => {
+    const { world, io } = replacement();
+    expect(await endProcessGroup(700, io)).toBe("confirmed");
+    expect(world.signals).toEqual(["SIGTERM", "SIGKILL"]);
+    // The zombie-only scan before SIGKILL did not confirm; the one after it did.
+    expect(world.scans).toEqual([
+      { killed: false, left: "zombies" },
+      { killed: true, left: "zombies" },
+    ]);
+  });
+
+  it("confirms a group gone without SIGKILL, and leaves one that still runs after SIGKILL unconfirmed", async () => {
+    const signals = [];
+    const send = (signal) => signals.push(signal);
+    const pause = async () => {};
+    expect(await endProcessGroup(700, { send, state: () => "gone", pause })).toBe("confirmed");
+    expect(signals).toEqual(["SIGTERM"]);
+    signals.length = 0;
+    // A member killed but still dying is looked at again; one still running when the time is up is not confirmed.
+    const looks = ["zombies", "live", "zombies"];
+    expect(await endProcessGroup(700, { send, state: () => looks.shift(), pause })).toBe("confirmed");
+    expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+    signals.length = 0;
+    expect(await endProcessGroup(700, { send, state: () => "live", pause, termMs: 20, killMs: 20 })).toBe(
+      "unconfirmed",
+    );
+    expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
   });
 
   it("never confirms on a partial read: only a process or thread that went is passed over", () => {

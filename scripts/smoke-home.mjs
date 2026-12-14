@@ -751,9 +751,15 @@ export function processRuns(
   if (platform === "darwin") {
     const listed = ps(pid);
     const state = listed.status === 0 ? listed.stdout.trim() : "";
-    // The signal reached it, so a ps that says nothing of it is an error, not an end.
-    if (state === "") return undefined;
-    return !state.startsWith("Z");
+    if (state !== "") return !state.startsWith("Z");
+    // ps said nothing of it: it may have been reaped since the signal reached
+    // it. Gone now is an end; still reachable is an error, not an end.
+    try {
+      signal(pid);
+    } catch (error) {
+      if (error.code === "ESRCH") return false;
+    }
+    return undefined;
   }
   return true;
 }
@@ -804,23 +810,94 @@ export function liveMembers(states) {
   return states.some((state) => !state.startsWith("Z"));
 }
 
+/** The states of the members of process group `pgid` on this platform, or undefined where they cannot be listed. */
+function memberStates(pgid) {
+  if (process.platform === "linux") return procGroupStates(pgid);
+  if (process.platform === "darwin") return psGroupStates(pgid);
+  return undefined;
+}
+
 /**
- * Whether any live process of the POSIX process group `pgid` remains: the
- * group signal reaches a member, and that member is not a zombie (Linux from
- * /proc, macOS from ps; any other platform counts every member as live).
+ * What is left of POSIX process group `pgid`:
+ *
+ * - "gone": the group signal reaches no process (ESRCH);
+ * - "zombies": it reaches one, and a scan of the members (liveMembers) shows
+ *   zombies only;
+ * - "live": anything else, an unknown state or another signal error included.
+ *
+ * "zombies" is not "gone". A scan reads the members one after another, so a
+ * member can fork a child in the group and exit after the listing: its read
+ * says it went, the child was never listed, and the zombies left make the
+ * scan look ended. Only once SIGKILL has reached the group can nothing in it
+ * still run to fork, so endProcessGroup trusts "zombies" only after it.
+ *
+ * @param {number} pgid
+ * @param {{ signal?: () => void, states?: () => string[] | undefined }} [io] for tests
+ * @returns {"gone" | "zombies" | "live"}
  */
-function groupAlive(pgid) {
+export function groupState(pgid, { signal = () => process.kill(-pgid, 0), states = () => memberStates(pgid) } = {}) {
   try {
-    process.kill(-pgid, 0);
+    signal();
   } catch (error) {
-    return error.code === "EPERM";
+    return error?.code === "ESRCH" ? "gone" : "live";
   }
-  if (process.platform === "linux") return liveMembers(procGroupStates(pgid));
-  if (process.platform === "darwin") return liveMembers(psGroupStates(pgid));
-  return true;
+  return liveMembers(states()) ? "live" : "zombies";
 }
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * Ends POSIX process group `pgid`: SIGTERM, up to `termMs` for it to go,
+ * then SIGKILL, up to `killMs`. "confirmed" once the group is gone, or once a
+ * scan after SIGKILL shows zombies only. A scan of zombies only before SIGKILL
+ * sends SIGKILL at once and looks again: it could have missed a member's
+ * replacement (groupState), and a zombie-only group need not wait out SIGTERM.
+ *
+ * @param {number} pgid
+ * @param {{ send?: (signal: string) => void, state?: () => "gone" | "zombies" | "live",
+ *   pause?: (ms: number) => Promise<void>, termMs?: number, killMs?: number }} [io] for tests
+ * @returns {Promise<"confirmed" | "unconfirmed">}
+ */
+export async function endProcessGroup(
+  pgid,
+  {
+    send = (signal) => process.kill(-pgid, signal),
+    state = () => groupState(pgid),
+    pause = wait,
+    termMs = 5_000,
+    killMs = 10_000,
+  } = {},
+) {
+  let killed = false;
+  const signal = (name) => {
+    if (name === "SIGKILL") killed = true;
+    try {
+      send(name);
+    } catch {
+      // Already gone: the next look says so.
+    }
+  };
+  signal("SIGTERM");
+  for (const [phase, ms] of [
+    ["SIGTERM", termMs],
+    ["SIGKILL", killMs],
+  ]) {
+    if (phase === "SIGKILL" && !killed) signal("SIGKILL");
+    const deadline = Date.now() + ms;
+    for (;;) {
+      const left = state();
+      if (left === "gone") return "confirmed";
+      if (left === "zombies") {
+        if (killed) return "confirmed";
+        signal("SIGKILL");
+        continue;
+      }
+      if (Date.now() >= deadline) break;
+      await pause(50);
+    }
+  }
+  return "unconfirmed";
+}
 
 /**
  * Starts `file prefix args` contained, and returns its handle at once:
@@ -976,24 +1053,7 @@ export function startContained({
   child.stderr.setEncoding("utf8").on("data", keep);
   const pgid = child.pid;
   let ending;
-  const endGroup = () =>
-    (ending ??= (async () => {
-      if (pgid === undefined) return "confirmed";
-      for (const [signal, waitMs] of [
-        ["SIGTERM", 5_000],
-        ["SIGKILL", 10_000],
-      ]) {
-        try {
-          process.kill(-pgid, signal);
-        } catch {
-          // Already gone.
-        }
-        const deadline = Date.now() + waitMs;
-        while (groupAlive(pgid) && Date.now() < deadline) await wait(50);
-        if (!groupAlive(pgid)) return "confirmed";
-      }
-      return "unconfirmed";
-    })());
+  const endGroup = () => (ending ??= (async () => (pgid === undefined ? "confirmed" : endProcessGroup(pgid)))());
   const streamsClosed = new Promise((done) => child.once("close", done));
   // Whether the leader itself is still running, apart from its group's
   // cleanup and its streams: a descendant can delay both well past its exit.
@@ -1041,7 +1101,8 @@ export function startContained({
       } catch {
         return;
       }
-      for (let waited = 0; groupAlive(pgid) && waited < 2_000; waited += 50) sleepSync(50);
+      // SIGKILL has been sent, so zombies only count as gone.
+      for (let waited = 0; groupState(pgid) === "live" && waited < 2_000; waited += 50) sleepSync(50);
     },
   };
 }
