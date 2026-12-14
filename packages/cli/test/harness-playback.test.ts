@@ -62,20 +62,27 @@ import {
   codexFailedHooks,
   codexHookTimeouts,
   copilotAccountEnv,
+  describeTimeout,
   expectOpenCodeShellDialect,
   freePort,
+  heldProcesses,
   helperProcessEnv,
   hookProcessOutputs,
   hookProcessRecorderEnv,
   hookProcessReport,
   initScratchRepository,
   launchEnvironment,
+  type ListedProcess,
+  LISTING_FAILURES,
+  listingFromOutput,
+  listWindowsProcesses,
   openCodeLaunch,
   openCodePlaybackHomeRoot,
   openCodePlaybackHomes,
   openCodeShellDialectExpectation,
   packageToolLaunch,
   packageToolSettings,
+  parseProcessListing,
   passedSettings,
   playbackHomesRoot,
   type PlaybackLaunch,
@@ -85,6 +92,8 @@ import {
   playbackQuiet,
   type PlaybackScenario,
   prepareOpenCodePluginDependency,
+  PROCESS_LISTING_DEADLINE_MS,
+  processLabel,
   profileReadLimit,
   removeScratchDirs,
   replayCommandFixtures,
@@ -476,6 +485,281 @@ describe("runProcess argument passing", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("runProcess timeout report", () => {
+  // A fixture process that runs while `keepalive` exists (two minutes at
+  // most): removing the file, or the folder holding it, ends it, and stays
+  // true after cleanup. Never ended by a pid read earlier.
+  const lingerer = (keepalive: string): string =>
+    `const { existsSync } = require("node:fs"); const end = Date.now() + 120000; ` +
+    `setInterval(() => { if (!existsSync(${JSON.stringify(keepalive)}) || Date.now() > end) process.exit(0); }, 100);`;
+
+  async function fixtureDir(): Promise<{ dir: string; keepalive: string }> {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic run process "));
+    const keepalive = join(dir, "keepalive");
+    await writeFile(keepalive, "");
+    return { dir, keepalive };
+  }
+
+  async function release(dir: string, keepalive: string): Promise<void> {
+    await rm(keepalive, { force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+  }
+
+  async function rejection(promise: Promise<unknown>): Promise<string> {
+    const outcome = await promise.then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(outcome).toBeInstanceOf(Error);
+    return (outcome as Error).message;
+  }
+
+  it("reports an observed exit whose stdio stayed open, its likely child first among the candidates", async () => {
+    const { dir, keepalive } = await fixtureDir();
+    const pidFile = join(dir, "holder.pid");
+    try {
+      // The child leaves a holder of its stdout and stderr and exits at once.
+      await writeFile(
+        join(dir, "leave-holder.mjs"),
+        [
+          'import { spawn } from "node:child_process";',
+          'import { writeFileSync } from "node:fs";',
+          `const held = spawn(process.execPath, ["-e", ${JSON.stringify(lingerer(keepalive))}], { cwd: ${JSON.stringify(tmpdir())}, detached: true, stdio: ["ignore", "inherit", "inherit"], windowsHide: true });`,
+          `writeFileSync(${JSON.stringify(pidFile)}, String(held.pid));`,
+          "held.unref();",
+          "",
+        ].join("\n"),
+      );
+      let root = 0;
+      const message = await rejection(
+        runProcess("node", [join(dir, "leave-holder.mjs")], {
+          cwd: dir,
+          env: toolOptions().env,
+          timeoutMs: 3_000,
+          onSpawn: (pid) => {
+            root = pid;
+          },
+          // A deterministic listing: another candidate first, then the fixture's holder.
+          listProcesses: async () => {
+            const holder = Number(await readFile(pidFile, "utf8"));
+            const now = Date.now();
+            return [
+              { pid: 999_999_1, ppid: 999_999_0, started: now, name: "node.exe", command: "node other.js" },
+              { pid: holder, ppid: root, started: now, name: "node.exe", command: 'node -e "..."' },
+            ];
+          },
+        }),
+      );
+      const holder = Number(await readFile(pidFile, "utf8"));
+      expect(message).toMatch(/exit observed of the started process after [\d.]+s; its stdio had not closed/);
+      expect(message).toContain("its process tree: not listed (the started process had exited)");
+      expect(message).toContain(
+        `parent gone; any user's):\n  node (eval) pid ${holder} parent ${root} (gone; the started process's pid)`,
+      );
+      expect(message).toContain("node (other) pid 9999991 parent 9999990 (gone)");
+    } finally {
+      await release(dir, keepalive);
+    }
+  });
+
+  it("reports no exit observed and the started process's tree", async () => {
+    const { dir, keepalive } = await fixtureDir();
+    try {
+      let root = 0;
+      const message = await rejection(
+        runProcess("node", ["-e", lingerer(keepalive)], {
+          cwd: dir,
+          env: toolOptions().env,
+          timeoutMs: 2_000,
+          onSpawn: (pid) => {
+            root = pid;
+          },
+          listProcesses: async () => {
+            const now = Date.now();
+            return [
+              { pid: 424_242, ppid: root, started: now + 1, name: "codex.exe", command: "" },
+              { pid: root, ppid: process.pid, started: now, name: "node.exe", command: "node -e ..." },
+            ];
+          },
+        }),
+      );
+      expect(message).toMatch(/no exit observed of the started process in [\d.]+s/);
+      expect(message).toContain(
+        `its process tree, direct children first:\n  node (eval) pid ${root} parent ${process.pid}, started`,
+      );
+      expect(message).toContain(`codex.exe pid 424242 parent ${root}`);
+    } finally {
+      await release(dir, keepalive);
+    }
+  });
+
+  it("keeps the exit state, and only a fixed failure text, when the listing never answers or fails", async () => {
+    const { dir, keepalive } = await fixtureDir();
+    const marker = "HKN-MARKER-7f3a";
+    try {
+      const started = Date.now();
+      const silent = await rejection(
+        runProcess("node", ["-e", lingerer(keepalive)], {
+          cwd: dir,
+          env: toolOptions().env,
+          timeoutMs: 1_000,
+          listProcesses: () => new Promise(() => {}),
+        }),
+      );
+      expect(silent).toMatch(
+        /no exit observed of the started process in [\d.]+s\nprocess listing: no answer within 5s\n/,
+      );
+      expect(Date.now() - started).toBeLessThan(15_000);
+      const rejected = await rejection(
+        runProcess("node", ["-e", lingerer(keepalive)], {
+          cwd: dir,
+          env: toolOptions().env,
+          timeoutMs: 1_000,
+          listProcesses: () => Promise.reject(new Error(`refused at C:\\Users\\${marker}\\x`)),
+        }),
+      );
+      expect(rejected).toMatch(/no exit observed of the started process in [\d.]+s\nprocess listing failed\n/);
+      expect(rejected).not.toContain(marker);
+      const free = await rejection(
+        runProcess("node", ["-e", lingerer(keepalive)], {
+          cwd: dir,
+          env: toolOptions().env,
+          timeoutMs: 1_000,
+          listProcesses: async () => `listing broke near ${marker}`,
+        }),
+      );
+      expect(free).toMatch(/\nprocess listing failed\n/);
+      expect(free).not.toContain(marker);
+    } finally {
+      await release(dir, keepalive);
+    }
+  });
+
+  it("turns a failed or unreadable listing into a fixed category, never its output", () => {
+    const marker = "HKN-MARKER-7f3a";
+    expect(listingFromOutput(0, `[{"p": 1, "q": 0, "c": "node ${marker}"`)).toBe(LISTING_FAILURES.unreadable);
+    expect(listingFromOutput(0, `[{"p": "${marker}", "q": 0}]`)).toBe(LISTING_FAILURES.unreadable);
+    expect(listingFromOutput(1, marker)).toBe(LISTING_FAILURES.exit);
+    expect(listingFromOutput(0, `[{"p": 1, "q": 0, "s": "0", "n": "node.exe", "c": "${marker}"}]`)).toHaveLength(1);
+  });
+
+  it.skipIf(process.platform !== "win32")(
+    "lists this machine's processes, or says why not, within its deadline",
+    async () => {
+      const started = Date.now();
+      const listing = await listWindowsProcesses();
+      expect(Date.now() - started).toBeLessThan(PROCESS_LISTING_DEADLINE_MS + 5_000);
+      if (typeof listing === "string") {
+        expect(Object.values(LISTING_FAILURES) as string[]).toContain(listing);
+      } else {
+        expect(listing.some((entry) => entry.pid === process.pid)).toBe(true);
+      }
+    },
+  );
+});
+
+describe("heldProcesses", () => {
+  const at = 1_000_000;
+  const entry = (pid: number, ppid: number, started: number, name: string, command = ""): ListedProcess => ({
+    pid,
+    ppid,
+    started,
+    name,
+    command,
+  });
+
+  it("follows the tree through running parents, direct children first, with fixed labels", () => {
+    const listing = [
+      entry(12, 11, at + 200, "codex.exe"),
+      entry(11, 10, at + 100, "node.exe", String.raw`"C:\Users\someone\node.exe" "C:\Users\someone\npm\codex.js" exec`),
+      entry(10, 1, at, "cmd.exe", String.raw`C:\Users\someone\cmd.exe /c codex.cmd`),
+      // A pid the tree's parent number names, but started before it: reused.
+      entry(13, 12, at - 5_000, "node.exe"),
+    ];
+    const { tree, candidates } = heldProcesses(listing, 10, at);
+    expect(tree).toEqual([
+      "cmd.exe pid 10 parent 1, started 0.0s after the drive",
+      "node (codex launcher) pid 11 parent 10, started 0.1s after the drive",
+      "codex.exe pid 12 parent 11, started 0.2s after the drive",
+    ]);
+    expect(candidates).toEqual([]);
+    expect(tree.join("\n")).not.toContain("someone");
+  });
+
+  it("seeds nothing from a root pid that names an older process", () => {
+    const listing = [entry(10, 1, at - 60_000, "explorer.exe"), entry(11, 10, at - 50_000, "node.exe")];
+    expect(heldProcesses(listing, 10, at).tree).toEqual([]);
+  });
+
+  it("lists machine-wide candidates whatever the order, and counts what it cuts", () => {
+    const listing = [
+      entry(30, 1, at + 7_000, "explorer.exe"),
+      // Its parent pid now names a process that started after it: reused.
+      entry(21, 30, at + 6_000, "powershell.exe"),
+      entry(20, 99, at + 5_000, "node.exe", String.raw`node C:\x\hooknostic.mjs`),
+      entry(22, 99, at - 60_000, "node.exe"),
+      entry(23, 99, at + 5_000, "notepad.exe"),
+    ];
+    const { candidates } = heldProcesses(listing, undefined, at);
+    expect([...candidates].sort()).toEqual([
+      "node (hook) pid 20 parent 99 (gone), started 5.0s after the drive",
+      "powershell.exe pid 21 parent 30 (gone), started 6.0s after the drive",
+    ]);
+    const many = Array.from({ length: 45 }, (_, i) => entry(100 + i, 99, at + i, "node.exe"));
+    const cut = heldProcesses(many, undefined, at).candidates;
+    expect(cut).toHaveLength(41);
+    expect(cut.at(-1)).toBe("(5 more not shown)");
+  });
+});
+
+describe("processLabel", () => {
+  it("prints fixed labels only, whatever the command line holds", () => {
+    const node = (command: string): string => processLabel({ name: "node.exe", command });
+    // An option's value that looks like a known script is not the script.
+    expect(node(String.raw`node --import file:///C:/x/hooknostic.mjs C:\Users\secret-name\tool.js`)).toBe(
+      "node (other)",
+    );
+    expect(node(String.raw`node "C:\Users\secret-name\hooknostic.mjs"`)).toBe("node (hook)");
+    expect(node(`node -e "import('codex.js')"`)).toBe("node (eval)");
+    expect(node(String.raw`node C:\Users\secret-name\secret-name.js`)).toBe("node (other)");
+    expect(node("")).toBe("node (other)");
+    expect(processLabel({ name: "secret-name.exe", command: "" })).toBe("(other image)");
+    expect(processLabel({ name: "Codex.EXE", command: "x" })).toBe("codex.exe");
+    // An unknown option may take the next argument: the script is then unknown.
+    expect(node(String.raw`node --unknown-option C:\x\hooknostic.mjs`)).toBe("node (other)");
+    expect(node(String.raw`node --experimental-strip-types C:\x\hooknostic.mjs`)).toBe("node (hook)");
+    // A known option's value is skipped, and the script after it is read.
+    expect(node(String.raw`node --import file:///C:/x/recorder.mjs C:\x\hooknostic.mjs`)).toBe("node (hook)");
+    expect(node(String.raw`node --max-old-space-size=4096 C:\x\codex.js exec`)).toBe("node (codex launcher)");
+  });
+});
+
+describe("parseProcessListing", () => {
+  it("keeps a multi-line command line in its own record, and reads a single record", () => {
+    const rows = parseProcessListing(
+      JSON.stringify([
+        { p: 5, q: 1, s: "0", n: "node.exe", c: 'node -e "a\n7\t1\t0\tcodex.exe"' },
+        { p: 6, q: 5, s: "133800000000000000", n: "cmd.exe", c: null },
+      ]),
+    );
+    expect(rows.map((row) => row.pid)).toEqual([5, 6]);
+    expect(rows[1]!.started).toBeGreaterThan(0);
+    expect(parseProcessListing(JSON.stringify({ p: 9, q: 1, s: "0", n: "x.exe", c: "" }))).toHaveLength(1);
+  });
+});
+
+describe("describeTimeout", () => {
+  it("does not list a tree once the started process's exit was observed", () => {
+    const listing: ListedProcess[] = [{ pid: 10, ppid: 1, started: 1_000, name: "cmd.exe", command: "" }];
+    const report = describeTimeout({ spawnedAt: 1_000, exitedAt: 2_000, timedOutAt: 5_000, pid: 10 }, listing);
+    expect(report).toContain("exit observed of the started process after 1.0s; its stdio had not closed 3.0s later");
+    expect(report).toContain("its process tree: not listed (the started process had exited)");
+    expect(report).not.toContain("its process tree, direct children first");
+    // Still visible, but only as a machine-wide candidate, not attributed.
+    expect(report).toContain("cmd.exe pid 10 parent 1 (gone)");
   });
 });
 
@@ -2148,12 +2432,18 @@ function spawnClaudePty(args: string[], options: Parameters<typeof ptySpawn>[2])
 describe("harness process environment", () => {
   // Scratch directories the builders under test create; the account home the
   // drive must replace comes from this process's HOME and USERPROFILE.
-  const scratch = mkdtempSync(join(tmpdir(), "hooknostic-env-test-"));
+  // Made when the first of these tests starts, not when the file is collected:
+  // a run that filters them all out (-t) runs no afterAll here, and the folder
+  // would stay.
+  let scratch!: string;
   const home = (name: string) => join(scratch, name);
+  beforeAll(() => {
+    scratch = mkdtempSync(join(tmpdir(), "hooknostic-env-test-"));
+  });
 
   afterAll(() => {
     vi.unstubAllEnvs();
-    rmSync(scratch, { recursive: true, force: true });
+    if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });
   });
 
   describe("the account's Codex skills", () => {

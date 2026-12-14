@@ -15,12 +15,12 @@
 // behalf. Owning the terminal here, rather than in the caller, makes all of
 // that inherit this process's environment and working folder.
 //
-// argv[2] is JSON: { file, args, cols, rows, name, module, platform }, where
-// `module` is the node-pty to load and `platform` the one its spawn-helper is
-// checked for (this one's, unless a test simulates a Mac). The terminal's
-// program runs in this process's working folder with this process's
-// environment, less the variables Node adds for this process's own IPC
-// channel.
+// argv[2] is JSON: { file, args, cols, rows, name, module, platform, cwd? },
+// where `module` is the node-pty to load and `platform` the one its
+// spawn-helper is checked for (this one's, unless a test simulates a Mac). The
+// terminal's program runs with this process's environment, less the variables
+// Node adds for this process's own IPC channel, in this process's working
+// folder, or in `cwd` when the caller named one (startPtyHost's `programCwd`).
 //
 // A terminal that cannot start is refused or reported with what it had to
 // work with (pty-helper.mjs): on macOS node-pty's spawn-helper is checked
@@ -53,7 +53,13 @@ import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { clearTimeout, setTimeout } from "node:timers";
 
-import { hideForkedConsoles, spawnFailureDetails, spawnHelperCheck } from "./pty-helper.mjs";
+import {
+  confirmedGone,
+  hideForkedConsoles,
+  killListsConsoleByProgramPid,
+  spawnFailureDetails,
+  spawnHelperCheck,
+} from "./pty-helper.mjs";
 
 // On Windows this process has no console (it is started detached), so a
 // console program it forks is given a new console, which Windows Terminal
@@ -90,8 +96,26 @@ const platform = spec.platform ?? process.platform;
 let term;
 let killedAt;
 let ended = false;
+// Windows ConPTY only (killListsConsoleByProgramPid): a program that has
+// exited, but whose exit node-pty has not reported yet, is not killed. There
+// node-pty reports an exit only once the console has been quiet for 1 s
+// (lib/windowsPtyAgent.js, FLUSH_DATA_INTERVAL), and a kill in that time forks
+// node-pty's console-list agent for a pid that has gone ("AttachConsole
+// failed" on stderr) and, 5 s later, kills that pid by number. Nothing is lost
+// by skipping it: the agent lists the console through that pid, so it cannot
+// list anything, and the pseudo-terminal, with anything still in it, closes
+// when this process ends (endSoon), as the kill would have closed it. Under
+// winpty, and on Linux and macOS, the kill is made as before.
+const skipKillAfterExit = killListsConsoleByProgramPid();
+// Once a probe has confirmed the program gone (ESRCH), that holds: a later
+// probe could find the number reused by an unrelated process.
+let programGone = false;
 const kill = () => {
-  if (term === undefined || killedAt !== undefined || ended) return;
+  if (term === undefined || killedAt !== undefined || ended || programGone) return;
+  if (skipKillAfterExit && confirmedGone(term.pid)) {
+    programGone = true;
+    return;
+  }
   killedAt = Date.now();
   try {
     term.kill();
@@ -170,17 +194,20 @@ if (problem !== undefined) {
 
 /** Start the terminal's program in `programEnv`, then serve it (once). */
 function start(programEnv) {
+  // The program's folder: this process's own, unless the caller named another
+  // (startPtyHost's `programCwd`, checked there like the host's).
+  const programCwd = spec.cwd ?? process.cwd();
   try {
     const pty = createRequire(import.meta.url)(spec.module);
     term = pty.spawn(spec.file, spec.args ?? [], {
       name: spec.name,
       cols: spec.cols,
       rows: spec.rows,
-      cwd: process.cwd(),
+      cwd: programCwd,
       env: programEnv,
     });
   } catch (error) {
-    refuse(`${String(error)}\n${spawnFailureDetails({ command: spec.file, cwd: process.cwd(), platform, root })}`);
+    refuse(`${String(error)}\n${spawnFailureDetails({ command: spec.file, cwd: programCwd, platform, root })}`);
   }
   if (term !== undefined) serve();
 }
