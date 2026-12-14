@@ -198,13 +198,27 @@ function completeEvent(
       problem: `harness.id ${JSON.stringify(harness["id"])} is not this target's adapter, ${JSON.stringify(adapter.id)}`,
     };
   }
+  // Where the harness states the call's directory in the field session.cwd
+  // also comes from (Codex, ADR-0045), a test's two values must be one, and an
+  // omitted session.cwd is the stated directory, as the decoder would make it.
+  const session = value["session"] as Record<string, unknown> | undefined;
+  const statedTool = value["tool"] as Record<string, unknown> | undefined;
+  const linkedCwd =
+    adapter.toolCwd?.source === "envelope" && adapter.toolCwd.sameAsSessionCwd === true && statedTool !== undefined
+      ? statedTool["cwd"]
+      : undefined;
+  if (typeof linkedCwd === "string" && session?.["cwd"] !== undefined && session["cwd"] !== linkedCwd) {
+    return {
+      problem: `tool.cwd and session.cwd differ, but the ${adapter.id} harness reports both from one field; state one value, or omit session.cwd`,
+    };
+  }
   const event: Record<string, unknown> = {
     schemaVersion: 1,
     correlation: {},
     raw: null,
     ...value,
     harness: { nativeEvent: DISPATCH_NATIVE_EVENT, ...harness, id: adapter.id },
-    session: { cwd: process.cwd(), ...(value["session"] as Record<string, unknown> | undefined) },
+    session: { cwd: typeof linkedCwd === "string" && linkedCwd !== "" ? linkedCwd : process.cwd(), ...session },
   };
   const envelope = baseHookEventSchema.safeParse(event);
   if (!envelope.success) return { problem: describeIssues(envelope.error.issues) };
@@ -257,7 +271,10 @@ function completeEvent(
   // adapter takes from the input is derived, like the shell view.
   const cwdStatable = adapter.toolCwd?.source === "envelope";
   const statedCwd = cwdStatable && "cwd" in tool ? tool["cwd"] : undefined;
-  if (statedCwd !== undefined && typeof statedCwd !== "string") return { problem: "tool.cwd must be a string" };
+  // A decoder never sets an empty one.
+  if (statedCwd !== undefined && (typeof statedCwd !== "string" || statedCwd === "")) {
+    return { problem: "tool.cwd must be a non-empty string" };
+  }
   const derived = DERIVED_TOOL_FIELDS.filter(
     (key) =>
       key in tool &&
@@ -308,6 +325,8 @@ function completeEvent(
     ...(dialect === undefined ? {} : { shellDialect: dialect }),
     ...(statedMcp === undefined ? {} : { mcp: { server: statedMcp.server, tool: statedMcp.tool } }),
     ...(statedCwd === undefined ? {} : { cwd: statedCwd as string }),
+    // The decoder's own: the directory the harness reported for the event.
+    eventDirectory: envelope.data.session.cwd,
   };
   // For the target's range, as its generated shim decodes (ADR-0032).
   const classified = adapter.classifyTool(

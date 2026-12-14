@@ -1073,7 +1073,7 @@ export default definePlugin({
       id: "cwd",
       capabilities: { "tool.before.block": "required" },
       run(event) {
-        return block("cwd " + event.tool.cwd);
+        return block("cwd " + event.tool.cwd + " session " + event.session.cwd);
       },
     }),
   ],
@@ -1084,9 +1084,9 @@ export default definePlugin({
   cwd: { adapter: "codex", version: ${JSON.stringify(CODEX_TOOL_CWD_RANGE)}, delivery: "project", output: "./dist/codex-cwd" },
 }`,
     );
-    const call = (nativeName: string, input: unknown, cwd?: string) => ({
+    const call = (nativeName: string, input: unknown, cwd?: unknown, sessionCwd?: string) => ({
       event: "tool.before",
-      session: { id: "s" },
+      session: { id: "s", ...(sessionCwd === undefined ? {} : { cwd: sessionCwd }) },
       tool: { nativeName, input, ...(cwd === undefined ? {} : { cwd }) },
     });
     const refusal = async (target: string, event: unknown) => {
@@ -1104,8 +1104,23 @@ export default definePlugin({
       call("Bash", { command: "ls" }, "C:\\project\\sub"),
       call("Bash", { command: "ls" }),
     ]);
-    expect(stated!.effects).toEqual([{ hookId: "cwd", effect: { kind: "block", reason: "cwd C:\\project\\sub" } }]);
-    expect(unstated!.effects).toEqual([{ hookId: "cwd", effect: { kind: "block", reason: "cwd undefined" } }]);
+    expect(stated!.effects).toEqual([
+      { hookId: "cwd", effect: { kind: "block", reason: "cwd C:\\project\\sub session C:\\project\\sub" } },
+    ]);
+    // Both come from stdin's cwd: an omitted session.cwd is the stated
+    // directory, an equal one is accepted, and a different one or an empty
+    // directory is an event Codex never sends.
+    const [same] = await dispatched(dir, "cwd", [call("Bash", { command: "ls" }, "C:\\p", "C:\\p")]);
+    expect(same!.effects).toEqual([{ hookId: "cwd", effect: { kind: "block", reason: "cwd C:\\p session C:\\p" } }]);
+    expect(await refusal("cwd", call("Bash", { command: "ls" }, "C:\\project\\sub", "C:\\project"))).toEqual([
+      "event 1: tool.cwd and session.cwd differ, but the codex harness reports both from one field; state one value, or omit session.cwd",
+    ]);
+    expect(await refusal("cwd", call("Bash", { command: "ls" }, ""))).toEqual([
+      "event 1: tool.cwd must be a non-empty string",
+    ]);
+    expect(unstated!.effects).toEqual([
+      { hookId: "cwd", effect: { kind: "block", reason: `cwd undefined session ${process.cwd()}` } },
+    ]);
     expect(await refusal("cwd", call("view_image", { path: "a.png" }, "C:\\project"))).toEqual([
       "event 1: tool.cwd is not what the codex target would give view_image: it takes none for that tool; omit it",
     ]);
@@ -1149,7 +1164,8 @@ export default definePlugin({
       JSON.stringify({
         oc: {
           adapter: "opencode",
-          version: opencodeV2Harness.recommendedRange,
+          // A range that rates tool.cwd; the recommended range reaches one that does not.
+          version: ">=2.2.0 <3",
           delivery: "project",
           output: "./dist/oc",
           // tool.error is observed approximately on OpenCode 2.x.
@@ -1157,9 +1173,10 @@ export default definePlugin({
         },
       }),
     );
-    const shell = (workdir?: string, extra: Record<string, unknown> = {}) => ({
+    // The event's directory shows the machine's path convention: Windows here.
+    const shell = (workdir?: string, extra: Record<string, unknown> = {}, cwd = "C:\\project") => ({
       event: "tool.before",
-      session: { id: "s" },
+      session: { id: "s", cwd },
       tool: { nativeName: "shell", input: { command: "dir", ...(workdir === undefined ? {} : { workdir }) }, ...extra },
     });
     const [absolute, relative, moved] = await dispatched(dir, "oc", [
@@ -1171,10 +1188,13 @@ export default definePlugin({
     expect(relative!.effects.at(-1)).toEqual({ hookId: "cwd", effect: { kind: "block", reason: "cwd undefined" } });
     // A rewrite moves it, as the shim re-derives it.
     expect(moved!.effects.at(-1)).toEqual({ hookId: "cwd", effect: { kind: "block", reason: "cwd C:\\to" } });
+    // On a POSIX machine a drive-letter workdir is relative, so none.
+    const [posix] = await dispatched(dir, "oc", [shell("C:\\work", {}, "/home/user/project")]);
+    expect(posix!.effects.at(-1)).toEqual({ hookId: "cwd", effect: { kind: "block", reason: "cwd undefined" } });
     const [failed] = await dispatched(dir, "oc", [
       {
         event: "tool.error",
-        session: { id: "s" },
+        session: { id: "s", cwd: "C:\\project" },
         tool: { nativeName: "shell", input: { command: "dir", workdir: "C:\\w" } },
         error: {},
       },
