@@ -19,14 +19,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { onFailureEnvironment, queryEnvironment } from "./environment.mjs";
+import { launchedEnvironment, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { claudeQuery } from "../claude-launch.mjs";
+import { codexQuery } from "../codex-query.mjs";
+import { ON_FAILURE_KEY, onFailureLaunch, onFailureSettings } from "./environment.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, runProcess, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 
 const argv = process.argv.slice(2);
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
@@ -48,8 +50,17 @@ const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
 mkdirSync(SCRATCH, { recursive: true });
 // Claude Code before the native builds shipped cli.js, which runs under Node.
 const invoke = (args) => (/\.m?js$/i.test(BIN) ? [process.execPath, [BIN, ...args]] : [BIN, args]);
-// Without the host's credentials or an enclosing session's variables (environment.mjs).
-const VERSION = execFileSync(...invoke(["--version"]), { encoding: "utf8", env: queryEnvironment(withoutCredentials()) })
+// In a run folder and launch of its own, with its config home made: no host
+// credential or enclosing session's variable (claudeQuery, codexQuery).
+const VERSION = (
+  HARNESS === "claude"
+    ? claudeQuery(...invoke(["--version"]), { parent: SCRATCH, prefix: "hkn-onfail-version-" })
+    : codexQuery(BIN, ["--version"], {
+        parent: SCRATCH,
+        prefix: "hkn-onfail-version-",
+        launchOf: (root, home) => onFailureLaunch("codex", root, home),
+      })
+)
   .trim()
   .replace(/^codex-cli\s+/, "")
   .replace(/\s*\(Claude Code\)$/, "");
@@ -152,7 +163,9 @@ function prepare(c) {
   mkdirSync(home, { recursive: true });
   writeFileSync(join(root, "probe.mjs"), PROBE, "utf8");
   writeFileSync(join(project, "README.md"), "# onFailure probe\n");
-  execFileSync("git", ["init", "-q"], { cwd: project });
+  const launch = onFailureLaunch(HARNESS, root, home);
+  execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project) });
+  if (HARNESS === "codex") reportProfileLimit("codex", project);
   const probe = join(root, "probe.mjs");
   const hooks = {};
   for (const [event, handlers] of Object.entries(c.hooks)) {
@@ -176,7 +189,7 @@ function prepare(c) {
   if (HARNESS === "claude") {
     writeFileSync(
       join(home, ".claude.json"),
-      JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ["hkn-onfail"], rejected: [] } }),
+      JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: [ON_FAILURE_KEY], rejected: [] } }),
     );
     if (c.route === "plugin") {
       mkdirSync(join(root, "plugin", ".claude-plugin"), { recursive: true });
@@ -191,12 +204,12 @@ function prepare(c) {
     mkdirSync(join(project, ".codex"), { recursive: true });
     writeFileSync(join(project, ".codex", "hooks.json"), JSON.stringify({ hooks }, null, 2));
   }
-  return { root, project, home, log: join(root, "probe.jsonl"), plugin: join(root, "plugin") };
+  return { root, project, home, launch, log: join(root, "probe.jsonl"), plugin: join(root, "plugin") };
 }
 
-/** The case's environment, without any spelling of an inherited session name (environment.mjs). */
+/** The case's environment: its launch, checked for a start in the project, and its settings (environment.mjs). */
 function environment(scratch, baseUrl) {
-  return onFailureEnvironment(withoutCredentials(), { harness: HARNESS, home: scratch.home, log: scratch.log, baseUrl });
+  return launchedEnvironment(scratch.launch, scratch.project, onFailureSettings({ harness: HARNESS, log: scratch.log, baseUrl }));
 }
 
 function writeCodexConfig(scratch, baseUrl, c) {
@@ -242,7 +255,6 @@ function script(c) {
 }
 
 async function run(scratch, playback, c, prompt, extra = []) {
-  const env = environment(scratch, playback.baseUrl);
   if (HARNESS === "claude") {
     return runProcess(
       ...invoke([
@@ -259,13 +271,13 @@ async function run(scratch, playback, c, prompt, extra = []) {
         ...(c.route === "plugin" ? ["--plugin-dir", scratch.plugin] : []),
         ...extra,
       ]),
-      { cwd: scratch.project, env, timeoutMs: 120_000 },
+      { cwd: scratch.project, env: environment(scratch, playback.baseUrl), timeoutMs: 120_000 },
     );
   }
   writeCodexConfig(scratch, playback.baseUrl, c);
   return runProcess(BIN, ["exec", "-", "--dangerously-bypass-hook-trust", "--skip-git-repo-check", "--color", "never"], {
     cwd: scratch.project,
-    env,
+    env: environment(scratch, playback.baseUrl),
     input: prompt,
     timeoutMs: 120_000,
   });

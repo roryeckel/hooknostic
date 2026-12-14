@@ -34,12 +34,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { execFormEnvironment, queryEnvironment } from "./environment.mjs";
+import { launchedEnvironment } from "../../scripts/isolated-launch.mjs";
+import { claudeLaunch, claudeQuery } from "../claude-launch.mjs";
+import { EXEC_FORM_KEY, execFormSettings } from "./environment.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 
 const argv = process.argv.slice(2);
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
@@ -50,10 +51,9 @@ if (BIN === undefined) {
 }
 // Builds before the native packages ship cli.js, which runs under Node.
 const invoke = (args) => (/\.m?js$/i.test(BIN) ? [process.execPath, [BIN, ...args]] : [BIN, args]);
-// The version and help reads start Claude too: never with this process's
-// environment, but without the host's credentials and the session's variables.
-const query = (args) =>
-  execFileSync(...invoke(args), { encoding: "utf8", env: queryEnvironment(withoutCredentials()) });
+// The version and help reads start Claude too: each in a run folder and
+// Claude launch of its own, with its config folder made (claudeQuery).
+const query = (args) => claudeQuery(...invoke(args), { parent: tmpdir(), prefix: "hkn-exec-form-query-" });
 const VERSION = query(["--version"]).trim().split(" ")[0];
 const HELP = query(["--help"]);
 const GENERATED = argv.includes("--generated");
@@ -170,21 +170,23 @@ function hooksFor(probe) {
 }
 
 // A drive started from inside an agent session must not look like a child of
-// it: environment.mjs removes the session's variables in every spelling.
-function environment(configDir, baseUrl) {
-  return execFormEnvironment(withoutCredentials(), { configDir, baseUrl });
+// it: the route's Claude launch (claudeLaunch) removes the session's variables
+// in every spelling, and is checked for the project as the session starts.
+function environment(launch, project, baseUrl) {
+  return launchedEnvironment(launch, project, execFormSettings(baseUrl));
 }
 
 async function probeRoute(route) {
   const root = mkdtempSync(join(tmpdir(), `hkn-exec-form-${route}-`));
   const project = join(root, "project");
   const configDir = join(root, "config");
+  const launch = claudeLaunch(root, configDir);
   mkdirSync(project, { recursive: true });
   mkdirSync(configDir, { recursive: true });
   writeFileSync(join(project, "README.md"), "# exec-form probe\n");
   writeFileSync(
     join(configDir, ".claude.json"),
-    JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ["hkn-exec-form"], rejected: [] } }),
+    JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: [EXEC_FORM_KEY], rejected: [] } }),
   );
   let probeDir = join(root, "probe");
   mkdirSync(probeDir, { recursive: true });
@@ -230,7 +232,7 @@ async function probeRoute(route) {
         "--verbose",
         ...extra,
       ]),
-      { cwd: project, env: environment(configDir, playback.baseUrl), timeoutMs: 120_000 },
+      { cwd: project, env: environment(launch, project, playback.baseUrl), timeoutMs: 120_000 },
     );
   } catch (caught) {
     error = String(caught?.message ?? caught).slice(0, 2000);
