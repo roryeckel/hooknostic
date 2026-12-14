@@ -26,6 +26,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -434,6 +435,24 @@ describe("a Copilot launch's own locations, final and resolved", () => {
     ).not.toThrow();
   });
 
+  it("takes the launch's own value set again in another spelling, passed or set, and gives the child one key", () => {
+    const run = inProjectRun();
+    const homes = (env) => Object.keys(env).filter((name) => name.toUpperCase() === "COPILOT_HOME");
+    const set = copilotEnvironment(run.launch, run.project, { extra: { Copilot_Home: run.home }, env: host });
+    expect(homes(set)).toEqual(["COPILOT_HOME"]);
+    expect(set["COPILOT_HOME"]).toBe(run.home);
+    const passed = copilotEnvironment(run.launch, run.project, {
+      pass: ["Copilot_Home"],
+      env: { Path: "C:\\Windows", Copilot_Home: run.home },
+    });
+    expect(homes(passed)).toEqual(["COPILOT_HOME"]);
+    expect(passed["COPILOT_HOME"]).toBe(run.home);
+    // Another value in another spelling is still a replacement.
+    expect(() =>
+      copilotEnvironment(run.launch, run.project, { extra: { Copilot_Home: join(run.root, "other-home") }, env: host }),
+    ).toThrow(/Copilot_Home is the launch's own setting; a passed or runner setting cannot replace it/);
+  });
+
   it("checks a state location a setting supplies: inside the run folder or refused", () => {
     const run = inProjectRun();
     const outside = tempDir("hkn-copilot-runtime-outside-");
@@ -577,11 +596,26 @@ describe("the binary discovery's npm lookup (scratchNpmRoot)", () => {
           npm_config_prefix: "/account/npm",
           NPM_CONFIG_USERCONFIG: "/account/.npmrc",
           COREPACK_HOME: "/account/corepack",
+          Gh_Config_Dir: "/account/.config/gh",
+          Github_Server_Url: "https://github.example.invalid",
+          github_api_url: "https://api.github.example.invalid",
+          Prefix: "/account/prefix",
+          DestDir: "/account/destdir",
         },
         () =>
           scratchNpmRoot({
             parent,
-            exec: reporter(["npm_config_prefix", "npm_config_userconfig", "COREPACK_HOME", "APPDATA"]),
+            exec: reporter([
+              "npm_config_prefix",
+              "npm_config_userconfig",
+              "COREPACK_HOME",
+              "GH_CONFIG_DIR",
+              "GITHUB_SERVER_URL",
+              "GITHUB_API_URL",
+              "PREFIX",
+              "DESTDIR",
+              "APPDATA",
+            ]),
           }),
       ),
     );
@@ -592,11 +626,42 @@ describe("the binary discovery's npm lookup (scratchNpmRoot)", () => {
       npm_config_prefix: [],
       npm_config_userconfig: [],
       COREPACK_HOME: [],
+      GH_CONFIG_DIR: [],
+      GITHUB_SERVER_URL: [],
+      GITHUB_API_URL: [],
+      PREFIX: [],
+      DESTDIR: [],
       APPDATA: [join(root, "tmp", "home", "AppData", "Roaming")],
     });
     expect(existsSync(root)).toBe(false);
     expect(asked.at(-1)).toEqual({ command: "npm", args: ["root", "-g"], shell: true });
   });
+
+  // The real npm beside this Node, which starts no harness. With POSIX
+  // defaults npm's config loader takes its global prefix from PREFIX and reads
+  // <PREFIX>/etc/npmrc, whose `prefix` would then name the folder `npm root -g`
+  // reports. On Windows the npmrc bundled with Node fixes the prefix to
+  // %APPDATA%\npm, so a planted PREFIX moves nothing there (observed with npm
+  // 11 on Windows 11) and this test shows only that the lookup is not
+  // redirected. The stand-in test above shows PREFIX never reaches npm on
+  // any platform.
+  it("cannot be redirected by a planted PREFIX and its npmrc", (context) => {
+    const planted = tempDir("hkn-copilot-npm-planted-prefix-");
+    const marker = tempDir("hkn-copilot-npm-marker-");
+    mkdirSync(join(planted, "etc"));
+    writeFileSync(join(planted, "etc", "npmrc"), `prefix=${marker.replaceAll("\\", "/")}\n`);
+    let reported;
+    try {
+      reported = withPlanted({ PREFIX: planted }, () => scratchNpmRoot({ parent: tempDir("hkn-copilot-npm-real-") }));
+    } catch (error) {
+      if (/ENOENT|not recognized|not found/i.test(String(error?.message)))
+        context.skip(`no npm here: ${error.message}`);
+      throw error;
+    }
+    const canonical = (path) => path.replaceAll("\\", "/").toLowerCase();
+    expect(canonical(reported)).not.toContain(canonical(marker));
+    expect(canonical(reported)).not.toContain(canonical(planted));
+  }, 120_000);
 
   it("is what binary discovery uses; only the stop-prevent probe asks for the account's real prefix", () => {
     for (const file of [".capture/copilot/probe.mjs", ".capture/copilot/interactive-skill-probe.mjs"]) {

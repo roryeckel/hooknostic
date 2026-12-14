@@ -176,12 +176,15 @@ export function copilotEnvironment(launch, cwd, { pass = [], extra = {}, env = p
     settings.set(name.toUpperCase(), [name, value]);
   }
   for (const [name, value] of Object.entries(extra)) settings.set(name.toUpperCase(), [name, typeof value === "string" ? value : null]);
-  for (const [name, value] of settings.values()) {
+  for (const [key, [name, value]] of settings) {
     if (!isProtected(name)) continue;
     if (value === null) throw new Error(`${name} is the launch's own setting; it cannot be unset`);
-    const own = Object.keys(launch.values).find((key) => same(key, name));
+    const own = Object.keys(launch.values).find((launchName) => same(launchName, name));
     if (own === undefined || launch.values[own] !== value)
       throw new Error(`${name} is the launch's own setting; a passed or runner setting cannot replace it`);
+    // The launch's own value, in any spelling: the launch supplies it, once,
+    // under its own name, so no second spelling reaches the child.
+    settings.delete(key);
   }
   const unset = [...settings.values()].filter(([, value]) => value === null).map(([name]) => name);
   const set = Object.fromEntries([...settings.values()].filter(([, value]) => value !== null));
@@ -288,12 +291,21 @@ export function copilotVersion(bin, parent, { pass = [], extra = {}, drop = [], 
 }
 
 /**
+ * What the binary discovery's npm lookup removes beyond the shared launch, in
+ * every spelling: npm's and pnpm's own settings (PACKAGE_TOOL_SETTINGS), what
+ * every Copilot child goes without ({@link COPILOT_DROP}), and PREFIX and
+ * DESTDIR, from which npm's config loader takes its global prefix, and so the
+ * global npmrc (<PREFIX>/etc/npmrc) it reads.
+ */
+export const NPM_LOOKUP_DROP = Object.freeze([...PACKAGE_TOOL_SETTINGS, ...COPILOT_DROP, "PREFIX", "DESTDIR"]);
+
+/**
  * The global modules folder `npm root -g` reports in a scratch home, for
  * finding an installed Copilot binary: npm runs in a launch of a run folder of
  * its own (scripts/isolated-launch.mjs), its home, application data and npm
- * cache there, and none of the account's npm or pnpm settings
- * (PACKAGE_TOOL_SETTINGS), so it reads no account configuration and writes
- * nothing outside the run folder, which is removed afterwards. Not the
+ * cache there, and none of {@link NPM_LOOKUP_DROP}, so it reads no account
+ * configuration and writes nothing outside the run folder, which is removed
+ * afterwards. Not the
  * account's real prefix: stop-prevent-probe.mjs uses npmGlobalModules for that,
  * to recognise and refuse the account's global install.
  *
@@ -303,7 +315,7 @@ export function copilotVersion(bin, parent, { pass = [], extra = {}, drop = [], 
 export function scratchNpmRoot({ exec = execFileSync, parent = tmpdir() } = {}) {
   const root = mkdtempSync(join(parent, "hkn-copilot-npm-root-"));
   try {
-    const launch = caseLaunch({ scratch: root, caseRoot: join(root, "tmp"), drop: [...PACKAGE_TOOL_SETTINGS] });
+    const launch = caseLaunch({ scratch: root, caseRoot: join(root, "tmp"), drop: [...NPM_LOOKUP_DROP] });
     const work = join(root, "work");
     launchedEnvironment(launch, work);
     makeFolderInside(work, root);
