@@ -125,6 +125,24 @@ async function fixture(
   await save();
   return { root, config, save, options: { configPath, registry, evaluate } };
 }
+/**
+ * Runs a project command and expects it ok; when it is not, the failure says
+ * why: its drift and the paths that changed (relative to the project), its
+ * errors, and each diagnostic's code, severity and message. Nothing of the
+ * environment is in it, and any path is the fixture's own.
+ */
+async function expectProjectOk(options: Parameters<typeof runProject>[0]) {
+  const result = await runProject(options);
+  const why = {
+    command: options.command,
+    drift: result.drift,
+    changes: result.changes,
+    errors: result.errors,
+    diagnostics: result.diagnostics.map(({ code, severity, message }) => ({ code, severity, message })),
+  };
+  expect(result.ok, `${options.command} was not ok: ${JSON.stringify(why, null, 2)}`).toBe(true);
+  return result;
+}
 const fm = (text: string) => parse(text.split("---")[1]!);
 const counts = (discovered: number, emitted: number) => ({ discovered, emitted, skipped: discovered - emitted });
 
@@ -167,9 +185,9 @@ describe("skill invocation policy builds", () => {
     ).toBe(false);
     await expect(readFile(join(f.root, ".pi/skills/review/SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
     await writeFile(join(f.root, "skills/review/SKILL.md"), manifest(false));
-    expect((await runProject({ ...f.options, command: "sync" })).ok).toBe(true);
+    await expectProjectOk({ ...f.options, command: "sync" });
     expect(fm(await readFile(path, "utf8"))["disable-model-invocation"]).toBeUndefined();
-    expect((await runProject({ ...f.options, command: "verify" })).ok).toBe(true);
+    await expectProjectOk({ ...f.options, command: "verify" });
   });
 
   it("projects Pi's skill directory and invocation policy together", async () => {
@@ -180,7 +198,7 @@ describe("skill invocation policy builds", () => {
     const text = await readFile(join(f.root, ".pi/skills/review/SKILL.md"), "utf8");
     expect(fm(text)["disable-model-invocation"]).toBe(true);
     expect(text).toContain("Run ./script.mjs");
-    expect((await runProject({ ...f.options, command: "verify" })).ok).toBe(true);
+    await expectProjectOk({ ...f.options, command: "verify" });
   });
   it("applies Copilot's native gate to a project skill", async () => {
     const f = await fixture("project", ["copilot"]);
@@ -419,7 +437,7 @@ describe("skill invocation policy builds", () => {
           );
       }
       if (behavior === "error") return;
-      expect((await runProject({ ...f.options, command: "sync" })).ok).toBe(true);
+      await expectProjectOk({ ...f.options, command: "sync" });
       for (const destination of [".claude/skills", ".agents/skills"]) {
         const path = join(f.root, destination, "review/SKILL.md");
         if (behavior === "warn") await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
@@ -491,7 +509,7 @@ describe("skill invocation policy builds", () => {
     expect(accepted.ok, JSON.stringify(accepted.report.diagnostics)).toBe(true);
     expect(accepted.report.targets.codex!.project!.components["agent-plugin.skills"]).toMatchObject(counts(1, 1));
     expect(accepted.report.targets.codex!.project!.components[SKILL_INVOCATION_POLICY]).toMatchObject(counts(1, 0));
-    expect((await runProject({ ...f.options, command: "sync" })).ok).toBe(true);
+    await expectProjectOk({ ...f.options, command: "sync" });
     expect(await readFile(path)).toEqual(original);
     await expect(readFile(join(f.root, ".agents/skills/review/SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
   }, 60_000);
@@ -542,7 +560,7 @@ describe("skill invocation policy builds", () => {
       expect(built.ok, JSON.stringify(built.report.diagnostics)).toBe(true);
       expect(built.report.targets[id]!.project!.components[SKILL_INVOCATION_POLICY]).toMatchObject(counts(1, 1));
       expect(built.report.targets[id]!.project!.components["agent-plugin.mcp.stdio"]).toBeUndefined();
-      expect((await runProject({ ...f.options, command: "sync" })).ok).toBe(true);
+      await expectProjectOk({ ...f.options, command: "sync" });
       const native = fm(await readFile(join(f.root, ".claude/skills/review/SKILL.md"), "utf8"));
       expect(native["disable-model-invocation"]).toBe(true);
       if (id === "oc2") expect(native.metadata["opencode/autoinvoke"]).toBe("false");
@@ -969,7 +987,7 @@ describe("skill invocation policy builds", () => {
         expect.objectContaining({ name: "review", component: SKILL_INVOCATION_POLICY }),
       );
     }
-    expect((await runProject({ ...f.options, command: "sync" })).ok).toBe(true);
+    await expectProjectOk({ ...f.options, command: "sync" });
     await expect(readFile(join(f.root, ".agents/skills/review/SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
   }, 60_000);
 
