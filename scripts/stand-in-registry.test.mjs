@@ -532,7 +532,8 @@ server.listen(${JSON.stringify(`\\\\.\\pipe\\${name}`)}, () => process.stdout.wr
     () => {
       for (const [index, spelling] of ["NODE_OPTIONS", "Node_Options"].entries()) {
         // By index: Windows folder names ignore case, as its variable names do.
-        const folder = join(root, `preload-marker-${index}`);
+        // With a space, as a temp path may have: the preload's path is quoted.
+        const folder = join(root, `preload marker ${index}`);
         mkdirSync(folder);
         const loaded = join(folder, "loaded.txt");
         const marker = join(folder, "marker.cjs");
@@ -543,7 +544,8 @@ server.listen(${JSON.stringify(`\\\\.\\pipe\\${name}`)}, () => process.stdout.wr
         const env = Object.fromEntries(
           Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "NODE_OPTIONS"),
         );
-        env[spelling] = `--require ${marker.replaceAll("\\", "/")}`;
+        // Quoted, with forward slashes: inside NODE_OPTIONS' quotes a backslash escapes.
+        env[spelling] = `--require "${marker.replaceAll("\\", "/")}"`;
         const module = pathToFileURL(join(REPO, "scripts", "stand-in-run.mjs")).href;
         const child = spawnSync(
           process.execPath,
@@ -591,21 +593,28 @@ process.stdout.write(String(liveStandInRun(env).folder !== undefined) + "\\n");`
     "refuses a run whose owner thread fails as it starts, and leaves no error uncaught",
     async () => {
       const env = {};
-      let failing;
+      let exited;
       await quietly(() =>
         startStandInRun(env, {
           base: root,
+          // The owner is the fault here: its bind is the wait this shortens.
           pipeTimeoutMs: 1_000,
           makeThread: (kind, code, options) => {
             if (kind !== "owner") return new Worker(code, options);
-            failing = new Worker('throw new Error("the owner thread failed")', { eval: true, execArgv: [], env: {} });
+            const failing = new Worker('throw new Error("the owner thread failed")', {
+              eval: true,
+              execArgv: [],
+              env: {},
+            });
+            // Awaited from its creation, so an exit that comes early is not missed.
+            exited = new Promise((done) => failing.once("exit", done));
             return failing;
           },
         }),
       );
       expect(liveStandInRun(env).problem).toMatch(/could not bind/);
-      // Its error is raised by now: to a listener, not as an uncaught exception.
-      await new Promise((done) => failing.once("exit", done));
+      // Its error is raised by its exit: to a listener, not as an uncaught exception.
+      await exited;
     },
     60_000,
   );
@@ -615,22 +624,29 @@ process.stdout.write(String(liveStandInRun(env).folder !== undefined) + "\\n");`
     async () => {
       const name = `hooknostic-stand-in-run-${randomUUID()}`;
       const env = {};
-      let failing;
+      let exited;
+      // The default bounds: the healthy owner's bind gets its full time, and
+      // the failed lookup is judged after PIPE_TIMEOUT_MS and its allowance.
       await quietly(() =>
         startStandInRun(env, {
           base: root,
           pipeName: name,
-          pipeTimeoutMs: 1_000,
           makeThread: (kind, code, options) => {
             if (kind !== "lookup") return new Worker(code, options);
-            failing = new Worker('throw new Error("the lookup thread failed")', { eval: true, execArgv: [], env: {} });
+            const failing = new Worker('throw new Error("the lookup thread failed")', {
+              eval: true,
+              execArgv: [],
+              env: {},
+            });
+            // Awaited from its creation, so an exit that comes early is not missed.
+            exited = new Promise((done) => failing.once("exit", done));
             return failing;
           },
         }),
       );
       expect(liveStandInRun(env).problem).toMatch(/was bound, but/);
       expect(await pipeGone(name), "the owner's listener, ended").toBe(true);
-      await new Promise((done) => failing.once("exit", done));
+      await exited;
     },
     60_000,
   );
