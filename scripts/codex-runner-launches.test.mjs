@@ -11,7 +11,17 @@
 // launch for that start, or the tool environment, never this process's. Every
 // value here is a placeholder; no harness runs.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,7 +37,7 @@ import {
 import { MCP_PROBE_DROP as PROJECT_DROP, projectProbeLaunch } from "../.capture/codex-project-mcp/environment.mjs";
 import { codexQuery } from "../.capture/codex-query.mjs";
 import { replyLaunch, replySettings } from "../.capture/codex-reply-acceptance/environment.mjs";
-import { compareLaunch, controlLaunch } from "../.capture/skill-directory/environment.mjs";
+import { compareLaunch, controlLaunch, withTemporaryLogin } from "../.capture/skill-directory/environment.mjs";
 import { launchedEnvironment } from "./isolated-launch.mjs";
 
 const made = [];
@@ -35,7 +45,7 @@ afterAll(() => {
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
 });
 const tempDir = (prefix) => {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   made.push(dir);
   return dir;
 };
@@ -111,7 +121,7 @@ const BUILDERS = [
   ],
   [
     "skill-directory compare",
-    (root) => compareLaunch(join(root, "run-01"), join(root, "run-01", "codex-home")),
+    (root) => compareLaunch(root, "run-01"),
     (root) => join(root, "run-01", "project"),
     {},
     { locator: false, hkn: false },
@@ -176,7 +186,7 @@ describe("the paid comparison's arms", () => {
   it("refuse a start in another arm's folder, and a CODEX_HOME there", () => {
     const root = tempDir("hkn-codex-compare-arms-");
     for (const arm of ["run-01", "run-02"]) mkdirSync(join(root, arm, "project"), { recursive: true });
-    const first = compareLaunch(join(root, "run-01"), join(root, "run-01", "codex-home"));
+    const first = compareLaunch(root, "run-01");
     expect(() => launchedEnvironment(first, join(root, "run-01", "project"), {}, host)).not.toThrow();
     expect(() => launchedEnvironment(first, join(root, "run-02", "project"), {}, host)).toThrow(
       /is not inside the scratch folder/,
@@ -184,10 +194,101 @@ describe("the paid comparison's arms", () => {
     expect(() => launchedEnvironment(first, join(root, "project"), {}, host)).toThrow(
       /is not inside the scratch folder/,
     );
-    const crossed = compareLaunch(join(root, "run-01"), join(root, "run-02", "codex-home"));
+    const crossed = compareLaunch(root, "run-01", join(root, "run-02", "codex-home"));
     expect(() => launchedEnvironment(crossed, join(root, "run-01", "project"), {}, host)).toThrow(
       /CODEX_HOME=.* is not inside the scratch folder/,
     );
+  });
+});
+
+/** A junction (a directory link elsewhere) at `path` to `target`, or a skip where this host cannot make one. */
+const linkOrSkip = (context, target, path) => {
+  try {
+    symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
+  } catch (error) {
+    if (!["EPERM", "EACCES", "ENOTSUP", "ENOSYS"].includes(error?.code)) throw error;
+    context.skip(`this host cannot create a link: ${error.code}`);
+  }
+};
+
+describe("a redirected arm", () => {
+  it("is refused, though everything inside it resolves inside it", (context) => {
+    const root = tempDir("hkn-codex-compare-redirected-");
+    const elsewhere = tempDir("hkn-codex-compare-elsewhere-");
+    mkdirSync(join(elsewhere, "project"));
+    linkOrSkip(context, elsewhere, join(root, "run-01"));
+    expect(() => compareLaunch(root, "run-01")).toThrow(/the arm folder .* is a link or junction/);
+    // An arm named outside the comparison root, and a root that is not canonical, are refused too.
+    expect(() => compareLaunch(elsewhere, "../x")).toThrow();
+    // A comparison root reached through a junction is not its canonical path.
+    const alias = join(tempDir("hkn-codex-compare-alias-"), "root");
+    linkOrSkip(context, root, alias);
+    expect(() => compareLaunch(alias, "run-02")).toThrow(/is not canonical/);
+  });
+});
+
+describe("the temporary login (withTemporaryLogin)", () => {
+  /** A comparison root with one arm, a login to copy, and an outside folder holding a login of its own. */
+  const setup = () => {
+    const root = tempDir("hkn-codex-login-");
+    const login = join(tempDir("hkn-codex-login-source-"), "auth.json");
+    writeFileSync(login, "TEMPORARY");
+    const external = tempDir("hkn-codex-login-external-");
+    writeFileSync(join(external, "auth.json"), "EXTERNAL");
+    const launch = compareLaunch(root, "run-01");
+    const home = join(root, "run-01", "codex-home");
+    return { root, login, external, launch, home };
+  };
+
+  it("copies the login into the arm's home for the session, then removes that copy only", async () => {
+    const { login, launch, home } = setup();
+    mkdirSync(home, { recursive: true });
+    const seen = await withTemporaryLogin(launch, login, home, async () =>
+      readFileSync(join(home, "auth.json"), "utf8"),
+    );
+    expect(seen).toBe("TEMPORARY");
+    expect(existsSync(join(home, "auth.json"))).toBe(false);
+    expect(readFileSync(login, "utf8")).toBe("TEMPORARY");
+  });
+
+  it("refuses a home redirected outside the arm, and leaves the login there intact", async (context) => {
+    const { external, launch, home } = setup();
+    mkdirSync(join(home, ".."), { recursive: true });
+    linkOrSkip(context, external, home);
+    let used = false;
+    await expect(
+      withTemporaryLogin(launch, join(external, "auth.json"), home, async () => (used = true)),
+    ).rejects.toThrow(/is not inside the scratch folder/);
+    expect(used).toBe(false);
+    expect(readFileSync(join(external, "auth.json"), "utf8")).toBe("EXTERNAL");
+  });
+
+  it("removes nothing through a home redirected during the session", async (context) => {
+    const { root, login, external, launch, home } = setup();
+    mkdirSync(home, { recursive: true });
+    await expect(
+      withTemporaryLogin(launch, login, home, async () => {
+        // The session's home is moved away and replaced by a junction to the outside login.
+        renameSync(home, join(root, "run-01", "moved-home"));
+        linkOrSkip(context, external, home);
+      }),
+    ).rejects.toThrow(/is not inside the scratch folder/);
+    expect(readFileSync(join(external, "auth.json"), "utf8")).toBe("EXTERNAL");
+  });
+
+  it("removes nothing through an arm redirected during the session", async (context) => {
+    const { root, login, external, launch, home } = setup();
+    mkdirSync(home, { recursive: true });
+    mkdirSync(join(external, "codex-home"));
+    writeFileSync(join(external, "codex-home", "auth.json"), "EXTERNAL");
+    await expect(
+      withTemporaryLogin(launch, login, home, async () => {
+        // The whole arm is moved away and replaced by a junction to an outside folder with a login of its own.
+        renameSync(join(root, "run-01"), join(root, "moved-arm"));
+        linkOrSkip(context, external, join(root, "run-01"));
+      }),
+    ).rejects.toThrow(/the arm folder .* is a link or junction/);
+    expect(readFileSync(join(external, "codex-home", "auth.json"), "utf8")).toBe("EXTERNAL");
   });
 });
 
@@ -329,7 +430,8 @@ const RUNNERS = [
     // run(command, args, cwd, launch, settings) starts Codex, git and bash, building the environment there.
     builds: [
       "env: launchedEnvironment(launch, cwd, settings)",
-      'copyInside(authSource, join(home, "auth.json"), state);',
+      "const session = await withTemporaryLogin(launch, authSource, home, () =>",
+      "  assertArm(launch.arm.root, launch.arm.state);\n  return new Promise(",
     ],
     helper: /^run\([^,]+, .*, (?:versionLaunch|launch)(?:, traced)?\)$/,
     // A read of PATH alone, which the probe puts Git Bash in front of.

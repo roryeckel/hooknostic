@@ -2,27 +2,105 @@
 // kept apart from the runners, which start one as soon as they are imported,
 // so a test can build them (scripts/codex-runner-launches.test.mjs,
 // scripts/session-markers.test.mjs).
-import { join } from "node:path";
+import { copyFileSync, existsSync, lstatSync, unlinkSync } from "node:fs";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 import { withoutSessionMarkers } from "../../scripts/environment-names.mjs";
-import { caseLaunch } from "../../scripts/isolated-launch.mjs";
+import { assertInside, canonicalPath, caseLaunch } from "../../scripts/isolated-launch.mjs";
 
 /**
- * compare-codex-paths.mjs's launch for one arm's run folder `state`
- * (scripts/isolated-launch.mjs), bounded by that folder alone: a home,
- * application data, temp, git and XDG folders in `<state>/launch`,
- * CODEX_HOME = `home` (inside `state`), no inherited credential (by name,
- * shape or selector), OPENAI_*, CODEX_* setting or enclosing session's
- * AI_AGENT and TRACEPARENT, and, as this runner always dropped them, no
- * inherited HKN_* name. A start in another arm's folder, or a CODEX_HOME
- * there, is refused: the paid comparison copies a login into each arm's home.
- * The runner adds its own settings to each start.
+ * Throws unless `state`, one arm's run folder, is where the comparison put it,
+ * judged from `root` alone, never from `state` itself. `root` is the
+ * comparison's fresh run folder, given as its canonical path, which the
+ * runner took once when it made the folder.
  *
+ * - `state` must be `<root>/<name>`, written so.
+ * - It must not be a link or junction.
+ * - Its canonical location, whatever lies on the way, must be exactly
+ *   `<root>/<name>`.
+ *
+ * So an arm folder redirected elsewhere is refused, even though its own
+ * contents would all resolve inside it.
+ *
+ * @param {string} root
  * @param {string} state
- * @param {string} home
  */
-export function compareLaunch(state, home) {
-  return caseLaunch({ scratch: state, caseRoot: join(state, "launch"), set: { CODEX_HOME: home }, drop: [/^HKN_/i] });
+export function assertArm(root, state) {
+  if (!isAbsolute(root) || canonicalPath(root) !== root) throw new Error(`the comparison root ${root} is not canonical`);
+  if (dirname(state) !== root) throw new Error(`${state} is not an arm folder directly in ${root}`);
+  if (existsSync(state) && lstatSync(state).isSymbolicLink())
+    throw new Error(`the arm folder ${state} is a link or junction`);
+  const real = canonicalPath(state);
+  if (real !== join(root, basename(state))) throw new Error(`the arm folder ${state} resolves to ${real}, not into ${root}`);
+}
+
+/**
+ * compare-codex-paths.mjs's launch for the arm `<root>/<name>`
+ * (scripts/isolated-launch.mjs). The arm is first checked against the
+ * comparison's root ({@link assertArm}), and the launch is bounded by the arm
+ * alone. It has:
+ *
+ * - a home, application data, temp, git and XDG folders in `<arm>/launch`;
+ * - CODEX_HOME = `<arm>/codex-home`;
+ * - no inherited credential (by name, shape or selector), OPENAI_*, CODEX_*
+ *   setting, or enclosing session's AI_AGENT and TRACEPARENT;
+ * - and, as this runner always dropped them, no inherited HKN_* name.
+ *
+ * A start in another arm's folder, or a CODEX_HOME there, is refused: the
+ * paid comparison copies a login into each arm's home. The runner adds its
+ * own settings to each start. The result carries `arm`: `{ root, state }`.
+ *
+ * @param {string} root
+ * @param {string} name
+ * @param {string} [home]
+ */
+export function compareLaunch(root, name, home = join(root, name, "codex-home")) {
+  const state = join(root, name);
+  assertArm(root, state);
+  const launch = caseLaunch({
+    scratch: state,
+    caseRoot: join(state, "launch"),
+    set: { CODEX_HOME: home },
+    drop: [/^HKN_/i],
+  });
+  return { ...launch, arm: { root, state } };
+}
+
+/**
+ * Copies the login `source` to `<home>/auth.json` for the arm of `launch`
+ * ({@link compareLaunch}), runs `use()`, and removes that copy, never any
+ * other file.
+ *
+ * - The arm ({@link assertArm}) and the destination (inside the arm) are
+ *   checked immediately before the copy, and again immediately before the
+ *   removal.
+ * - Only a copy this call made is removed. A refused copy removes nothing.
+ * - A destination that no longer resolves inside the arm by the removal
+ *   (the arm or its home redirected meanwhile) is left alone, and this throws:
+ *   the file there is not the one this call made.
+ *
+ * @template T
+ * @param {{ arm: { root: string, state: string } }} launch
+ * @param {string} source
+ * @param {string} home
+ * @param {() => Promise<T>} use
+ * @returns {Promise<T>}
+ */
+export async function withTemporaryLogin(launch, source, home, use) {
+  const { root, state } = launch.arm;
+  const destination = join(home, "auth.json");
+  const check = () => {
+    assertArm(root, state);
+    assertInside(destination, state);
+  };
+  check();
+  copyFileSync(source, destination);
+  try {
+    return await use();
+  } finally {
+    check();
+    if (existsSync(destination)) unlinkSync(destination);
+  }
 }
 
 /**

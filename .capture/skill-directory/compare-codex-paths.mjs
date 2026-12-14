@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Deliberate paid-model probe, separate from loopback playback. See comparison.md.
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, posix, relative, resolve } from "node:path";
@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { projectSkillText, RELATIVE_SKILL_TEXT } from "../../packages/agent-plugin/dist/index.js";
 import { codexSkillDirectoryValidation } from "../../packages/adapter-codex/src/skill-text.ts";
 import { assertInside, launchedEnvironment, makeFolderInside, readSetting, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
-import { compareLaunch } from "./environment.mjs";
+import { assertArm, compareLaunch, withTemporaryLogin } from "./environment.mjs";
 
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const option = (name, fallback) => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
@@ -28,7 +28,9 @@ const sourceRecord = readFileSync(new URL("codex-command.md", import.meta.url), 
 const bodyF = /````markdown\r?\n([\s\S]*?)\r?\n````/.exec(sourceRecord)?.[1] + "\n";
 if (!bodyF.startsWith("---\n") || !bodyF.includes("${SKILL_DIR}")) throw new Error("Missing body F reproduction.");
 const bodyE = bodyF.replace("description: Show this probe's status (where its script runs)\n", "description: Show this probe's status (where its script runs)\nallowed-tools: Bash\nmetadata:\n  argument-hint: \"[args]\"\n");
-const root = mkdtempSync(join(tmpdir(), "hkn-codex-path-comparison-"));
+// The comparison's fresh run folder, by its canonical path, taken once: every
+// arm is checked against it (assertArm), never against the arm itself.
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "hkn-codex-path-comparison-")));
 const output = resolve(option("output", join(repo, ".capture/skill-directory", `captured-comparison-${Date.now()}`)));
 mkdirSync(output, { recursive: true });
 const entry = join(process.env.APPDATA, "npm/node_modules/@openai/codex/package.json");
@@ -47,17 +49,20 @@ const SETTINGS = {
   CODEX_MANAGED_BY_NPM: "1",
   PATH: `${bashDirectory};${readSetting(process.env, "PATH") ?? ""}`,
 };
-/** copyFileSync, refused unless `destination` resolves inside `boundary` first. */
-const copyInside = (source, destination, boundary) => {
-  assertInside(destination, boundary);
+/** copyFileSync into an arm, refused unless the arm is where the comparison put it and `destination` resolves inside it. */
+const copyIntoArm = (source, destination, launch) => {
+  assertArm(launch.arm.root, launch.arm.state);
+  assertInside(destination, launch.arm.state);
   copyFileSync(source, destination);
 };
 const q = value => `'${String(value).replaceAll("'", "''")}'`;
 
-// Every start: its environment built from `launch` for `cwd` at the start
-// itself (launchedEnvironment), so a folder changed since an earlier start is
+// Every start: the arm checked against the comparison root (assertArm), and
+// the environment built from `launch` for `cwd` at the start itself
+// (launchedEnvironment), so a folder changed since an earlier start is
 // refused, never reused.
 function run(command, args, cwd, launch, settings = SETTINGS, input = "", timeoutMs = 180000) {
+  assertArm(launch.arm.root, launch.arm.state);
   return new Promise((resolvePromise, reject) => {
     const child = spawn(command, args, { cwd, env: launchedEnvironment(launch, cwd, settings), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     let stdout = "", stderr = "", timedOut = false;
@@ -73,9 +78,9 @@ function run(command, args, cwd, launch, settings = SETTINGS, input = "", timeou
 }
 
 // In a run folder and launch of its own, never the checkout, with its CODEX_HOME made.
-const versionState = join(root, "version");
+const versionLaunch = compareLaunch(root, "version");
+const versionState = versionLaunch.arm.state;
 const versionWork = join(versionState, "work");
-const versionLaunch = compareLaunch(versionState, join(versionState, "codex-home"));
 makeFolderInside(versionWork, versionState);
 makeFolderInside(versionLaunch.values.CODEX_HOME, versionState);
 const versionResult = await run(binary, ["--version"], versionWork, versionLaunch);
@@ -91,19 +96,22 @@ for (let round = 1; round <= runs; round++) {
     const projections = (round + bodyIndex) % 2 ? ["dot", "absolute-placeholder"] : ["absolute-placeholder", "dot"];
     for (const projection of projections) {
       const label = `run-${String(++sequence).padStart(2, "0")}`;
-      const state = join(root, label);
+      // The arm, checked against the comparison root before anything is made in it.
+      const launch = compareLaunch(root, label);
+      const state = launch.arm.state;
       const project = join(state, "project");
       const home = join(state, "codex-home");
       const marketplace = join(state, "marketplace");
       const plugin = join(marketplace, "plugins/skilldir-probe");
       const skill = join(plugin, "skills/where");
       const record = join(output, label);
-      for (const dir of [project, home, record, join(marketplace, ".agents/plugins"), join(plugin, ".codex-plugin"), join(plugin, "scripts"), join(skill, "scripts")]) mkdirSync(dir, { recursive: true });
-      const launch = compareLaunch(state, home);
+      for (const dir of [project, home, join(marketplace, ".agents/plugins"), join(plugin, ".codex-plugin"), join(plugin, "scripts"), join(skill, "scripts")]) makeFolderInside(dir, state);
+      mkdirSync(record, { recursive: true });
+      assertArm(root, state);
       reportProfileLimit("codex", project);
       // Keep the bundled model catalog stable without inheriting user config or skills.
       const catalog = join(dirname(authSource), "models_cache.json");
-      if (existsSync(catalog)) copyInside(catalog, join(home, "models_cache.json"), state);
+      if (existsSync(catalog)) copyIntoArm(catalog, join(home, "models_cache.json"), launch);
       writeFileSync(join(plugin, ".codex-plugin/plugin.json"), JSON.stringify({ name: "skilldir-probe", version: "0.0.2", description: "Skill-directory probe", skills: "./skills/" }));
       writeFileSync(join(plugin, "scripts/.keep"), "");
       const source = body === "F" ? bodyF : bodyE;
@@ -132,15 +140,9 @@ for (let round = 1; round <= runs; round++) {
       unlinkSync(executions);
       const args = ["exec", "--json", "--color", "never", "--sandbox", sandbox, "-c", `windows.sandbox=${q(windowsSandbox)}`, "-c", "approval_policy=\"never\"", "-c", `projects={${q(project)}={trust_level=${q("trusted")}}}`, "-m", model, "$skilldir-probe:where"];
       console.log(JSON.stringify({ phase: "running", label, round, body, projection }));
-      let session;
-      try {
-        // The login goes only into this arm's own home, checked where it is on disk first.
-        copyInside(authSource, join(home, "auth.json"), state);
-        session = await run(binary, args, project, launch, traced);
-      } finally {
-        const temporaryAuth = join(home, "auth.json");
-        if (existsSync(temporaryAuth)) unlinkSync(temporaryAuth);
-      }
+      // The login goes only into this arm's own home, and only the copy made
+      // here is removed, each checked immediately before (withTemporaryLogin).
+      const session = await withTemporaryLogin(launch, authSource, home, () => run(binary, args, project, launch, traced));
       writeFileSync(join(record, "stdout.jsonl"), session.stdout);
       writeFileSync(join(record, "stderr.txt"), session.stderr);
       const sessions = join(home, "sessions");
