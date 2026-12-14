@@ -52,7 +52,7 @@ export interface BaseHookEvent {
      * - Claude Code: the payload's `cwd`, which follows Claude after a `cd` or
      *   into a worktree (vendor documentation).
      * - Codex: the payload's `cwd`. From 0.166 a local shell call's tool events
-     *   (and its approval) report the call's directory, and from 0.175 so do a
+     *   (and its approval) report the call's directory, and on 0.175.0 (later builds are unread) so do a
      *   local intercepted `apply_patch`'s (the patch's directory). Other tool
      *   events, a remote call's and a direct `apply_patch`'s included, report
      *   the hook host's. Events that are not tool events report the turn's

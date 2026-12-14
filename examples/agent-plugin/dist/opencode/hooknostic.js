@@ -8054,12 +8054,12 @@ var kinds = {
 function pathConvention(eventDirectory) {
   if (eventDirectory === void 0) return void 0;
   if (/^[A-Za-z]:\\/.test(eventDirectory)) return "windows";
-  if (eventDirectory.startsWith("/")) return "posix";
+  if (/^\/(?![\\/])/.test(eventDirectory)) return "posix";
   return void 0;
 }
 function isFullyQualified(path, convention) {
   if (convention === "posix") return path.startsWith("/");
-  return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}(?![?.][\\/])[^\\/]+[\\/]+[^\\/]+/.test(path);
+  return /^[A-Za-z]:[\\/]/.test(path);
 }
 function opencodeV2ToolCwd(nativeName, input, eventDirectory) {
   const convention = pathConvention(eventDirectory);

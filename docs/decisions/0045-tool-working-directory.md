@@ -653,18 +653,26 @@ amendment, as scoped above. Nothing above is changed.
   replace both.
 - **Step 2, OpenCode 2.x.** An `input` source: the `shell` tool's `workdir`
   when it is fully qualified in the path convention of the machine OpenCode
-  runs on, which the event's own directory (`session.cwd`) shows: a
-  drive-letter or UNC path where that directory is a Windows one, a root path
-  where it is a POSIX one, and nothing where it is neither. Only the
-  drive-letter form was captured. Rated `exact` on `tool.before` and
+  runs on, which the event's own directory (`session.cwd`, the plugin's
+  directory on a tool callback) shows: a drive-letter path where that
+  directory is a Windows one, a root path where it is a POSIX one, and
+  nothing where it is neither (a UNC directory included). The drive-letter
+  form was captured; the root form ran in Linux playback, which checks the
+  printed directory. A UNC `workdir` is left out: no command was observed
+  running in a share. Rated `exact` on `tool.before` and
   `tool.after` on `>=2.0.17 <2.0.29` (captured on 2.0.17) and `>=2.2.0 <3`
   (2.4.5), so a target gets it only with a range within one of them; never set
   on `tool.error`, whose call may not have run (no error with a `workdir` was
-  captured). Not rated on `>=2.0.29 <2.2.0`: no build of it was driven with an
-  explicit `workdir`. One `shell` call on a build of that range with an
+  captured). Not rated on `>=2.0.29 <2.2.0`: playback shows commands there
+  running in a requested `workdir` (2.0.32 on Windows, 2.0.32 and 2.1.4 on
+  Linux), but kept no hook payloads, so that both hook inputs carried the key
+  is not established. One `shell` call on a build of that range with an
   absolute `workdir` distinct from the project, recording its `execute.before`,
   its completed `execute.after` and the command's printed working directory,
-  would establish it (`fixtures/opencode/2.0/tool-cwd/README.md`).
+  retaining both hook inputs, would establish it
+  (`fixtures/opencode/2.0/tool-cwd/README.md`). `hooknostic dispatch` installs
+  the rewrite derivation only on events whose field the target's range rates,
+  as the shim does, so a rewrite cannot create one elsewhere.
 - **Step 4.** `docs/writing-hooks-safely.md`, "Reason about paths with a base, a
   root and a resolved comparison".
 
