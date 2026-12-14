@@ -500,21 +500,20 @@ const INVENTORY = {
     [
       'const result = await runProcess(pi.command, [...pi.args, "--version"], {',
       1,
-      "checked: isolatedPiVersion's base comes from its caller; in this scope, a checked launch's (probe-abort-prevent) or withoutCredentials() (probe-features), each through isolatedPiEnvironment",
+      "checked: isolatedPiVersion's base comes from its caller; in this scope, a launch's environment (probe-abort-prevent, probe-features), through isolatedPiEnvironment",
     ],
   ],
-  // scripts/session-markers.test.mjs requires the session environment to
-  // drop an enclosing session's AI_AGENT and TRACEPARENT.
+  // scripts/pi-runner-launches.test.mjs pins each start's environment().
   ".capture/pi/probe-features.mjs": [
     [
       "result = await runProcess(",
       1,
-      "excepted: a feature case's pi, with withoutPiVariables(withoutNames(withoutCredentials(), SESSION_MARKERS)) and its own home in a temporary root; not yet on isolated-launch.mjs",
+      "checked: a feature case's pi, env: environment(), the session's launch (featureLaunch: its home the run folder itself) built and checked at the start for the project",
     ],
     [
-      'const installed = await runProcess(pi.command, [...pi.args, "install", "-l", "--approve", pkg], { cwd: project, env });',
+      'const installed = await runProcess(pi.command, [...pi.args, "install", "-l", "--approve", pkg], { cwd: project, env: environment() });',
       1,
-      "excepted: pi installs the case's package, with the same environment as the case; not yet on isolated-launch.mjs",
+      "checked: pi installs the case's package, env: environment(), the session's launch built and checked at the start for the project",
     ],
   ],
   ".capture/pi/probe-completion.mjs": [

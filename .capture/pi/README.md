@@ -1161,3 +1161,26 @@ the records do not say whether either was set. This change leaves
 `probe-sessions.mjs` as they were: they start pi through a launch
 (`scripts/isolated-launch.mjs`) or `withoutSecrets`, which remove both. The
 observations are unchanged; nothing was recaptured.
+
+**Feature probe launch (2026-12-13).** `probe-features.mjs` now starts pi,
+its package installs included, in a launch of each session's run folder
+(`feature-launch.mjs`, `scripts/isolated-launch.mjs`). Each start's
+environment is built and checked there, and its version read starts from a
+launch's environment.
+
+pi's home is still the run folder and its agent folder `<root>/agent`. What
+changed:
+
+- Application data, temp, git config and XDG folders are now the launch's
+  own. Before, they were inherited from the account: the account's
+  `%APPDATA%`, temporary folder and global git configuration reached pi.
+- The GIT_*, NODE_*, proxy and XDG_* families, record folders and every
+  credential shape go too, not only PI_* and the named credentials.
+- A PATH a shell case sets now replaces every inherited spelling. Before, on
+  Windows, the case's `PATH` could sit beside the inherited `Path`, and a
+  child read either.
+
+The shell and file observations recorded under `captured-features/` and
+`feature-evidence/` predate this layout and were not re-run. A re-run is a
+new capture, and the `powershell-windows` and `powershell-pwsh` cases may
+resolve their shell differently.
