@@ -1,12 +1,12 @@
 // .capture/copilot/approval-dialog.mjs with stand-ins: scripted screens, a
 // recorded keyboard, a fake clock, a fake session log and a fake rm. No Copilot, terminal or process runs here.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   answerNo,
@@ -15,14 +15,22 @@ import {
   endSession,
   finishRun,
   keyWhenCursor,
+  NO_NOTE,
+  NO_PLANS,
+  readyFor,
   REASON_PROMPT_EXIT,
   reasonPrompt,
   reasonPromptResult,
+  reconcileSession,
   retrySubmit,
+  selectedNoRow,
+  SELECTION_MOVED,
   submitted,
   TEARDOWN_TIMEOUT_EXIT,
+  TERMINAL_EXITED,
   unsubmitted,
 } from "../.capture/copilot/approval-dialog.mjs";
+import { reconcileFolder } from "../.capture/copilot/approval-reconcile.mjs";
 
 const PROBE = fileURLToPath(new URL("../.capture/copilot/interactive-approval-probe.mjs", import.meta.url));
 const INNER = fileURLToPath(new URL("../.capture/copilot/interactive-approval-inner.mjs", import.meta.url));
@@ -166,6 +174,330 @@ describe("answering No", () => {
       /cursor was never on no/,
     );
     expect(keys).toEqual(["\u001b[B"]);
+  });
+});
+
+describe("the No plans", () => {
+  // The No row once NO_NOTE is typed into it.
+  const noted = () => dialog("no").replace("2. No (Esc to stop)", `2. ${NO_NOTE}`);
+
+  /**
+   * A dialog that answers the keys as `react` says: given the key and the
+   * screen, the next screen. Keys are recorded with the fake clock's time.
+   */
+  function scripted(react, time) {
+    let screen = dialog("yes");
+    const keys = [];
+    return {
+      keys,
+      write(key) {
+        keys.push({ key, at: time.now() });
+        screen = react(key, screen) ?? screen;
+      },
+      read: () => screen,
+    };
+  }
+  const moves = (key, screen) => (key === "\u001b[B" ? dialog("no") : key === "\r" || key === "\n" ? CLOSED : screen);
+
+  it("lists the plans the batch runs, the 1.0.101 and 1.0.123 answer first", () => {
+    expect(Object.keys(NO_PLANS)).toEqual(["down-enter", "digit", "down-lf", "down-pause-enter", "down-note-enter"]);
+    expect(NO_PLANS["down-enter"].map((step) => step.key)).toEqual(["\u001b[B", "\r"]);
+  });
+
+  it("refuses an unknown plan before sending any key", async () => {
+    const time = clock();
+    const term = scripted(moves, time);
+    await expect(answerNo(term, { plan: "down-tab", denied: log(1), clock: time })).rejects.toThrow(
+      /unknown No plan down-tab/,
+    );
+    expect(term.keys).toEqual([]);
+  });
+
+  it("digit: sends the choice's number alone, with the cursor on Yes", async () => {
+    const time = clock();
+    const term = scripted((key) => (key === "2" ? CLOSED : undefined), time);
+    const result = await answerNo(term, { plan: "digit", denied: log(1), clock: time });
+    expect(term.keys.map((k) => k.key)).toEqual(["2"]);
+    expect(dialogCursor(result.before)).toBe("yes");
+    expect(result).toMatchObject({ plan: "digit", outcome: "closed", confirmed: true });
+  });
+
+  it("digit: records a cursor that only moved to No as unchanged, cursor on No", async () => {
+    const time = clock();
+    const term = scripted((key) => (key === "2" ? dialog("no") : undefined), time);
+    const result = await answerNo(term, { plan: "digit", denied: log(undefined), settleMs: 2_000, clock: time });
+    expect(term.keys.map((k) => k.key)).toEqual(["2"]);
+    expect(result).toMatchObject({ plan: "digit", outcome: "unchanged", confirmed: false, cursorAfter: "no" });
+  });
+
+  it("down-lf: a line feed, not a carriage return, once the cursor is on No", async () => {
+    const time = clock();
+    const term = scripted(moves, time);
+    const result = await answerNo(term, { plan: "down-lf", denied: log(1), clock: time });
+    expect(term.keys.map((k) => k.key)).toEqual(["\u001b[B", "\n"]);
+    expect(dialogCursor(result.before)).toBe("no");
+    expect(result.outcome).toBe("closed");
+  });
+
+  it("down-pause-enter: Enter two seconds after the cursor shows on No, not before", async () => {
+    const time = clock();
+    const term = scripted(moves, time);
+    await answerNo(term, { plan: "down-pause-enter", denied: log(1), clock: time });
+    const [down, enter] = term.keys;
+    expect([down.key, enter.key]).toEqual(["\u001b[B", "\r"]);
+    expect(enter.at - down.at).toBeGreaterThanOrEqual(2_000);
+  });
+
+  it("down-note-enter: types the note on No, and Enter only once the dialog shows it", async () => {
+    const time = clock();
+    let typed = false;
+    let closed = false;
+    let reads = 0;
+    const term = scripted((key) => {
+      if (key === "\u001b[B") return dialog("no");
+      if (key === NO_NOTE) typed = true;
+      if (key === "\r") closed = true;
+      return undefined;
+    }, time);
+    // The note shows only a few reads after it is typed, as a redraw would.
+    const read = term.read;
+    term.read = () => (closed ? CLOSED : typed && ++reads > 3 ? noted() : read());
+    const result = await answerNo(term, { plan: "down-note-enter", denied: log(1), clock: time });
+    expect(term.keys.map((k) => k.key)).toEqual(["\u001b[B", NO_NOTE, "\r"]);
+    expect(reads).toBeGreaterThan(3);
+    expect(result.before).toContain(NO_NOTE);
+    expect(result.outcome).toBe("closed");
+  });
+
+  it("down-note-enter: sends no Enter when the dialog never shows the note", async () => {
+    const time = clock();
+    const term = scripted((key) => (key === "\u001b[B" ? dialog("no") : undefined), time);
+    await expect(
+      answerNo(term, { plan: "down-note-enter", denied: log(1), readyMs: 2_000, clock: time }),
+    ).rejects.toThrow(/never showed HKNNOTE/);
+    expect(term.keys.map((k) => k.key)).toEqual(["\u001b[B", NO_NOTE]);
+  });
+
+  it("types a note that is never taken for a reason input", () => {
+    expect(reasonPrompt(dialog("no"), noted())).toBeUndefined();
+  });
+
+  it("down-pause-enter: sends no Enter when the selection moves during the pause", async () => {
+    const time = clock();
+    let screen = dialog("yes");
+    const keys = [];
+    const io = {
+      write(key) {
+        keys.push(key);
+        if (key === "\u001b[B") screen = dialog("no");
+      },
+      read: () => screen,
+    };
+    // The pause's sleep: the cursor goes back to Yes while it lasts.
+    const sleep = async (ms) => {
+      if (ms === 2_000) screen = dialog("yes");
+      await time.sleep(ms);
+    };
+    await expect(answerNo(io, { plan: "down-pause-enter", denied: log(1), clock: { ...time, sleep } })).rejects.toThrow(
+      SELECTION_MOVED,
+    );
+    expect(keys).toEqual(["\u001b[B"]);
+  });
+
+  it("finds the note only on the selected No row", () => {
+    expect(readyFor("note", noted())).toBe(true);
+    // On the No row with the cursor on Yes.
+    const unselected = dialog("yes").replace("2. No (Esc to stop)", `2. ${NO_NOTE}`);
+    expect(readyFor("note", unselected)).toBe(false);
+    // Elsewhere on the screen with the cursor on No.
+    expect(readyFor("note", dialog("no").replace("│ approval probe │", `│ ${NO_NOTE} │`))).toBe(false);
+    // A sent prompt line also starts with ❯; it is not the No row.
+    expect(readyFor("note", `❯ ${NO_NOTE} typed 12:00\n${dialog("no")}`)).toBe(false);
+    expect(selectedNoRow(dialog("no"))).toBe("No (Esc to stop)");
+  });
+
+  it("down-note-enter: sends no Enter when the note shows off the selected row", async () => {
+    const time = clock();
+    const term = scripted(
+      (key) =>
+        key === "\u001b[B"
+          ? dialog("no")
+          : key === NO_NOTE
+            ? dialog("yes").replace("2. No (Esc to stop)", `2. ${NO_NOTE}`)
+            : undefined,
+      time,
+    );
+    await expect(
+      answerNo(term, { plan: "down-note-enter", denied: log(1), readyMs: 2_000, clock: time }),
+    ).rejects.toThrow(/selected No row never showed HKNNOTE/);
+    expect(term.keys.map((k) => k.key)).toEqual(["\u001b[B", NO_NOTE]);
+  });
+});
+
+describe("a terminal that exits", () => {
+  it("is never read as an unchanged dialog: an exit while settling is its own outcome", async () => {
+    const time = clock();
+    let alive = true;
+    const term = terminal([dialog("no")]);
+    term.alive = () => alive;
+    const read = term.read;
+    // The process exits a few reads after Enter; its last frame still shows the dialog.
+    let reads = 0;
+    term.read = () => {
+      if (term.keys.includes("\r") && ++reads > 3) alive = false;
+      return read();
+    };
+    const result = await answerNo(term, { denied: log(undefined), settleMs: 2_000, clock: time });
+    expect(result).toMatchObject({ outcome: "exited", confirmed: false });
+  });
+
+  it("is recorded as exited when it dies during the last read of the settling", async () => {
+    const time = clock();
+    let alive = true;
+    const term = terminal([dialog("no")]);
+    term.alive = () => alive;
+    const read = term.read;
+    // Alive when that poll checks, gone once it has read: only the check at
+    // the end of the settling can see it.
+    term.read = () => {
+      if (term.keys.includes("\r") && time.now() >= 2_000) alive = false;
+      return read();
+    };
+    const result = await answerNo(term, { denied: log(undefined), settleMs: 2_000, clock: time });
+    expect(result.outcome).toBe("exited");
+  });
+
+  it("takes no frame painted after the exit for an answer, a reason line included", async () => {
+    const time = clock();
+    let alive = true;
+    // After Enter: one frame of the dialog, then the process is gone and the
+    // next frame shows a reason line.
+    const term = terminal([dialog("no"), REASON_ONLY]);
+    term.alive = () => alive;
+    const read = term.read;
+    let reads = 0;
+    term.read = () => {
+      const shown = read();
+      if (term.keys.includes("\r") && ++reads === 1) alive = false;
+      return shown;
+    };
+    const result = await answerNo(term, { denied: log(undefined), settleMs: 2_000, clock: time });
+    expect(result.outcome).toBe("exited");
+  });
+
+  it("gets no key once it has exited", async () => {
+    const time = clock();
+    const term = terminal([CLOSED]);
+    let alive = true;
+    term.alive = () => alive;
+    const write = term.write;
+    term.write = (key) => {
+      write(key);
+      if (key === "\u001b[B") alive = false;
+    };
+    await expect(answerNo(term, { denied: log(1), clock: time })).rejects.toThrow(TERMINAL_EXITED);
+    expect(term.keys).toEqual(["\u001b[B"]);
+  });
+});
+
+describe("reconciling after the job has drained (approval-reconcile.mjs)", () => {
+  const made = [];
+  afterEach(() => {
+    for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+  function probeFolder({ approval = false } = {}) {
+    const root = mkdtempSync(join(tmpdir(), "hkn-reconcile-"));
+    made.push(root);
+    const state = join(root, "project", ".copilot-home", "session-state", "s1");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(
+      join(state, "events.jsonl"),
+      [
+        { type: "session.start", data: { copilotVersion: "1.0.110" } },
+        {
+          type: "permission.requested",
+          data: { requestId: "r1", permissionRequest: { kind: "hook", toolCallId: "c1" } },
+        },
+      ]
+        .map((event) => JSON.stringify(event))
+        .join("\n"),
+    );
+    if (approval) writeFileSync(join(root, "project", "approval.txt"), "approval-ok");
+    return root;
+  }
+
+  it("reads the kept session and marker, and says it was drained", () => {
+    expect(reconcileFolder(probeFolder({ approval: true }))).toMatchObject({
+      drained: true,
+      sessionState: true,
+      approvalFile: true,
+      copilotVersions: ["1.0.110"],
+      requests: [{ requestId: "r1", toolCallId: "c1", kind: "hook" }],
+      completions: [],
+    });
+  });
+
+  it("refuses a link where it reads", () => {
+    const root = probeFolder();
+    const elsewhere = mkdtempSync(join(tmpdir(), "hkn-reconcile-elsewhere-"));
+    made.push(elsewhere);
+    symlinkSync(elsewhere, join(root, "project", ".copilot-home", "session-state", "linked"), "junction");
+    expect(() => reconcileFolder(root)).toThrow(/a link/);
+  });
+});
+
+describe("reconciling the session", () => {
+  const events = [
+    { type: "session.start", data: { copilotVersion: "1.0.106" } },
+    { type: "permission.requested", data: { requestId: "r1", permissionRequest: { kind: "hook", toolCallId: "c1" } } },
+    {
+      type: "permission.completed",
+      data: {
+        requestId: "r1",
+        toolCallId: "c1",
+        result: { kind: "denied-interactively-by-user" },
+        decisionSource: "human_response",
+      },
+    },
+    { type: "tool.execution_complete", data: { toolCallId: "c1", success: false } },
+    { type: "assistant.message", data: {} },
+  ];
+
+  it("records the build, each request and completion by its ids, and the marker file", () => {
+    expect(reconcileSession(events, { approvalFile: false })).toEqual({
+      approvalFile: false,
+      copilotVersions: ["1.0.106"],
+      requests: [{ requestId: "r1", toolCallId: "c1", kind: "hook" }],
+      completions: [
+        {
+          requestId: "r1",
+          toolCallId: "c1",
+          kind: "denied-interactively-by-user",
+          decisionSource: "human_response",
+          feedback: null,
+        },
+      ],
+      toolCompletions: [{ toolCallId: "c1", success: false }],
+    });
+  });
+
+  it("reads feedback where either form carries it, and keeps a request with no completion open", () => {
+    const withFeedback = [
+      ...events.slice(0, 2),
+      {
+        type: "permission.completed",
+        data: {
+          requestId: "r1",
+          toolCallId: "c1",
+          result: { kind: "denied-interactively-by-user", feedback: "HKNNOTE" },
+        },
+      },
+    ];
+    expect(reconcileSession(withFeedback, { approvalFile: false }).completions[0].feedback).toBe("HKNNOTE");
+    expect(reconcileSession(events.slice(0, 2), { approvalFile: true })).toMatchObject({
+      approvalFile: true,
+      completions: [],
+    });
   });
 });
 
@@ -407,6 +739,38 @@ describe("the probe", () => {
     expect(afterImports.startsWith("/** One probe run")).toBe(true);
     expect(afterImports).toMatch(/^\/\*\*[^]*?\*\/\nexport async function runApproval\(argv\) \{[^]*\n\}$/);
     expect(source).not.toMatch(/process\.argv|process\.exit\(/);
+  });
+
+  it("answers No by the plan --no-plan names, in folders of its own, the no mode only", () => {
+    expect(source).toMatch(/answer = await answerNo\(screen, \{\s*plan,/);
+    expect(source).toContain('if (planAt !== -1 && (mode !== "no" || !Object.hasOwn(NO_PLANS, plan ?? ""))) {');
+    expect(source).toContain('const suffix = mode === "no" && plan !== "down-enter" ? `-${plan}` : "";');
+    // Both folders carry the plan's suffix, so one plan's run never clears another's.
+    expect(source).toContain("mkdtempSync(join(tmpdir(), `hkn-copilot-approval-${mode}${suffix}-`))");
+    expect(source).toContain('`interactive-approval-${mode}${suffix}${loopback ? "-loopback" : ""}`');
+    // The session log's state is recorded with the answer, whatever the screen showed.
+    expect(source).toContain("log: permissionInLog(callId),");
+  });
+
+  it("tells the dialog reader whether the terminal is still alive", () => {
+    expect(source).toContain(
+      "const screen = { write: (data) => child.write(data), read: () => terminal.plain(), alive: () => !exited };",
+    );
+    expect(source).toContain("child.onExit(() => {\n  exited = true;");
+  });
+
+  it("reconciles the marker file and the session log after teardown, on every path", () => {
+    const finished = source.indexOf("const done = await finishRun({");
+    const final = source.indexOf('writeFileSync(join(OUT, "final.json")');
+    expect(finished).toBeGreaterThan(-1);
+    expect(final).toBeGreaterThan(finished);
+    expect(source).toContain(
+      '...reconcileSession(events, { approvalFile: existsSync(join(SCRATCH, "approval.txt")) }),',
+    );
+    // No return between finishRun's end and the reconcile.
+    const after = source.indexOf("for (const message of done.messages) console.error(message);");
+    expect(after).toBeGreaterThan(finished);
+    expect(source.slice(after, final)).not.toMatch(/\breturn\b/);
   });
 
   it("confirms No by the log, and ends through finishRun", () => {
