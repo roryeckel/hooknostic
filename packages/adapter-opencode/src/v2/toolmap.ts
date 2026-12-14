@@ -50,32 +50,39 @@ const kinds: Readonly<Record<string, ToolKind>> = {
 };
 
 /**
- * The path convention of the machine OpenCode runs on, read from a directory
- * it reported for the event (`session.cwd`: the event's location, else the
- * plugin's). OpenCode reports those from its own process, so their form is
- * that machine's: a drive-letter path with a backslash on Windows
- * (fixtures/opencode/2.0, captured on Windows) and a root path on Linux
- * (tool-before-watch-linux). Anything else, or no directory, is unknown.
+ * The path convention of the machine OpenCode runs on, read from the directory
+ * the decoder reports for the event (`session.cwd`): the event's own location
+ * where it has one, else the plugin's directory, which the shim takes from the
+ * plugin context it was set up with (a tool callback such as execute.before
+ * carries no location of its own). OpenCode gives both from its own process,
+ * so their form is that machine's: a drive-letter path with a backslash on
+ * Windows (fixtures/opencode/2.0, captured on Windows) and a root path on Linux
+ * (tool-before-watch-linux). Anything else is unknown, a UNC directory such as
+ * //server/share/project included: on Windows a root path there would need a
+ * drive.
  */
 function pathConvention(eventDirectory: string | undefined): "windows" | "posix" | undefined {
   if (eventDirectory === undefined) return undefined;
   if (/^[A-Za-z]:\\/.test(eventDirectory)) return "windows";
-  if (eventDirectory.startsWith("/")) return "posix";
+  if (/^\/(?![\\/])/.test(eventDirectory)) return "posix";
   return undefined;
 }
 
 /**
  * Whether a path names its directory without a base, by the executor's own
- * rules. POSIX: it starts at the root. Windows: a drive letter and a separator,
- * or a UNC path naming a server and a share. A Windows path from the root of
- * the current drive (`\dir`, `/dir`), a drive-relative one (`C:dir`), a UNC
- * prefix with no share, and a device path (`\\?\`, `\\.\`) are not; nor, on
- * POSIX, is anything starting with a drive letter. Only the Windows
- * drive-letter form has been captured.
+ * rules, in the forms a command has been observed to run in. Windows: a drive
+ * letter and a separator, captured on 2.0.17 and 2.4.5 (the command printed or
+ * wrote that directory). POSIX: a root path, which the Linux playback lane's
+ * `tools` drive gives the shell tool as its workdir, checking that the command
+ * printed it (packages/cli/test/opencode-v2-playback.test.ts). Not: a Windows
+ * path from the root of the current drive (`\dir`, `/dir`) or relative to a
+ * drive (`C:dir`), a device path, or on POSIX anything starting with a drive
+ * letter. A UNC workdir is left out too: no command has been observed running
+ * in the share it names.
  */
 function isFullyQualified(path: string, convention: "windows" | "posix"): boolean {
   if (convention === "posix") return path.startsWith("/");
-  return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}(?![?.][\\/])[^\\/]+[\\/]+[^\\/]+/.test(path);
+  return /^[A-Za-z]:[\\/]/.test(path);
 }
 
 /**

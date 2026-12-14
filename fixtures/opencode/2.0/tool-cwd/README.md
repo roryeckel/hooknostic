@@ -20,8 +20,15 @@ Each `workdir` is a Windows drive-letter path, and each event's directory
 
 ## Not established: `>=2.0.29 <2.2.0`
 
-No build of that range was driven with an explicit `workdir`. The capture
-that would establish it: on one build of the range (Windows, isolated state,
+Execution is not the gap. A command ran in a requested absolute `workdir` on
+builds of that range: the playback suite's `tools` drive gives the shell tool
+one and checks the directory the command printed
+(`packages/cli/test/opencode-v2-playback.test.ts`), and it passed on 2.0.32 on
+Windows (`.capture/harness-playback/README.md`, 2026-10-17) and on 2.0.32 and
+2.1.4 on Linux (the harness-watch records of d91011a9 and b5544190). Those runs
+kept no hook payloads, so that the hook inputs, `execute.before` and the
+completed `execute.after`, both carried the `workdir` key is not established
+there. The capture that would establish it: on one build of the range (Windows, isolated state,
 the loopback model), one `shell` call whose `workdir` is an absolute path
 distinct from the project, such as `<project>\working directory`, recording
 its `execute.before`, its completed `execute.after`, and the command's printed

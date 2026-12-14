@@ -38,7 +38,15 @@ const target = { id: "modern", version: opencodeV2Harness.recommendedRange, deli
 const facade = opencodeAdapter();
 const adapter = resolveTargetAdapter(facade, target).adapter!;
 const fixtures = fileURLToPath(new URL("../../../../fixtures/opencode/2.0/", import.meta.url));
-describeAdapterContract(adapter, { fixturesDir: fixtures });
+describeAdapterContract(adapter, {
+  fixturesDir: fixtures,
+  // The captured workdir calls, decoded for each range that rates tool.cwd (ADR-0045).
+  toolCwdCanonicals: [">=2.0.17 <2.0.29", ">=2.2.0 <3"].map((range) => ({
+    dir: `${fixtures}tool-cwd`,
+    range,
+    harnessVersion: opencodeV2Harness.referenceVersion,
+  })),
+});
 
 // #236: the shim shares its live instances through globalThis, which outlives
 // every test in this file; a test's cleanup hands its sessions to the next.
@@ -2448,14 +2456,12 @@ describe("v2 captured boundary", () => {
 
     it("takes a workdir fully qualified by the convention of the machine OpenCode runs on", () => {
       // The event's own directory shows that machine's convention.
-      for (const qualified of [
-        "C:\\Users\\user\\project\\working directory",
-        "d:/work",
-        "\\\\server\\share\\dir",
-        "//server/share",
-      ])
+      for (const qualified of ["C:\\Users\\user\\project\\working directory", "d:/work"])
         expect(at(qualified, WINDOWS), `windows ${qualified}`).toBe(qualified);
       for (const ambiguous of [
+        // UNC: no command has been observed running in the share it names.
+        "\\\\server\\share\\dir",
+        "//server/share",
         "/work", // from the root of the current drive
         "\\work",
         "C:relative", // drive-relative
@@ -2477,6 +2483,9 @@ describe("v2 captured boundary", () => {
       // No directory, or one of no known convention: nothing is established.
       for (const directory of [undefined, "relative\\dir", "\\\\server\\share\\project"])
         expect(at("C:\\work", directory), String(directory)).toBeUndefined();
+      // A UNC directory written with slashes is not a POSIX root: /work there would need a drive.
+      for (const directory of ["//server/share/project", "/\\server\\share"])
+        expect(at("/work", directory), directory).toBeUndefined();
       // Only the shell tool: a file tool's path is a target, not where it runs.
       expect(at("C:\\work", WINDOWS, "read")).toBeUndefined();
       // And only where the target's range rates it.

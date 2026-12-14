@@ -87,10 +87,11 @@ export function opencodeV2Adapter(
       fromInput: opencodeV2ToolCwd,
       rationale:
         "The shell tool's workdir, when it is fully qualified in the path convention of the machine OpenCode runs on, " +
-        "which the event's directory shows (drive-letter or UNC on Windows, a root path on POSIX): one was captured, and " +
+        "which the event's directory shows (a drive-letter path on Windows, a root path on POSIX): one was captured, and " +
         "the command ran there. A relative or ambiguous workdir and a call without one get none: which directory OpenCode " +
         "resolves them against in nested checkouts is not established. File tools get none either, and so does a target " +
-        "range reaching 2.0.29 to 2.1.x, where no build was driven with a workdir. It follows the input through a rewrite.",
+        "range reaching 2.0.29 to 2.1.x, where no hook input showing the workdir was kept. It follows the input through a " +
+        "rewrite.",
       evidence: "fixtures/opencode/2.0",
     },
     shellDialect: {

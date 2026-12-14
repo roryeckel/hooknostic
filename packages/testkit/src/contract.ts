@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -39,6 +39,15 @@ export interface AdapterContractOptions {
    * artifact.
    */
   repositoryRoot?: string;
+  /**
+   * Canonicals decoded for a range that rates `tool.cwd` (ADR-0045), kept out
+   * of `fixturesDir` because the suite reads that against the recommended
+   * range. Each `*.canonical.json` in `dir` is the decode, for `range`, of the
+   * input of the same name in `dir` or else `fixturesDir`, minus `raw`;
+   * `harnessVersion` is the build the decode passes, and a canonical without
+   * `harness.version` leaves it out.
+   */
+  toolCwdCanonicals?: readonly { dir: string; range: string; harnessVersion?: string }[];
 }
 
 /**
@@ -251,7 +260,9 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
       // the adapter declares its harness states it on (ADR-0032); anywhere else
       // the classifier must reach it from the name or not at all.
       for (const name of fixtureNames) {
-        const fixture = loadFixtureFrom<{ event?: string; tool?: ToolInvocation }>(join(options.fixturesDir, name));
+        const fixture = loadFixtureFrom<{ event?: string; tool?: ToolInvocation; session?: { cwd?: string } }>(
+          join(options.fixturesDir, name),
+        );
         const tool = fixture.tool;
         if (tool === undefined) continue;
         expect(adapter.classifyTool, `${name} has a tool but adapter has no classifyTool`).toBeDefined();
@@ -269,19 +280,14 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
           ...(dialect === undefined ? {} : { shellDialect: dialect }),
           ...(stated === undefined ? {} : { mcp: stated }),
           ...(statedCwd === undefined ? {} : { cwd: statedCwd }),
-          // No eventDirectory: these canonicals are decoded with no target
-          // range, where an input-backed tool.cwd is off, and the obligation
-          // on the declared tool.cwd source below checks it range by range.
+          // The directory the harness reported for the event, as the decoder had it.
+          ...(fixture.session?.cwd === undefined ? {} : { eventDirectory: fixture.session.cwd }),
         };
-        expect(
-          adapter.classifyTool!(
-            tool.nativeName,
-            tool.input,
-            Object.keys(reported).length > 0 ? reported : undefined,
-            reference,
-          ),
-          name,
-        ).toEqual(tool);
+        // These canonicals are decoded with no target range, so they are
+        // classified with none: a range is what turns on a field the decoder
+        // sets only where the target rates it (ADR-0045), and the obligation on
+        // the declared tool.cwd source below decodes the inputs range by range.
+        expect(adapter.classifyTool!(tool.nativeName, tool.input, reported, undefined), name).toEqual(tool);
       }
     });
 
@@ -350,12 +356,15 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
       });
     });
 
-    it("holds its classifier and fixtures to the tool.cwd source it declares", () => {
+    it("holds its decoder, classifier and fixtures to the tool.cwd source it declares", async () => {
       // ADR-0045: `inspect`, the support page and `hooknostic dispatch` act on
       // this declaration. Each tool-bearing fixture is re-classified with a
       // stated directory, and without one, to see where the classifier takes
       // tool.cwd from: only from the input on `input`, only from a statement on
-      // `envelope`, and never on `none`.
+      // `envelope`, and never on `none`. Then every input is decoded for each
+      // range the adapter declares, as a shim built for it decodes, and held to
+      // the field's rating for the event it decodes to; and the canonicals an
+      // adapter keeps for a range that rates the field are held to that decode.
       if (adapter.classifyTool === undefined) return;
       const declared = adapter.toolCwd;
       expect(declared, "an adapter that classifies tools declares where tool.cwd comes from").toBeDefined();
@@ -364,39 +373,104 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
       expect(declared!.fromInput !== undefined, "fromInput belongs to an input source, and only there").toBe(
         declared!.source === "input",
       );
+      const ranges = [reference, ...adapter.supportedHarnessVersions()];
+      const fieldsAt = (range: string) =>
+        adapter.capabilities({ id: adapter.id, version: range, delivery: "project", output: "." }).fields ?? {};
+      const rates = (range: string, event: HookEventName) =>
+        fieldsAt(range)[`${event}.tool.cwd` as EventFieldId] !== undefined;
+
       const probe = "/hooknostic-contract-probe";
       const tools = fixtureNames
         .map((name) => ({
           name,
-          ...loadFixtureFrom<{ event: HookEventName; tool?: ToolInvocation; session?: { cwd?: string } }>(
-            join(options.fixturesDir, name),
-          ),
+          ...loadFixtureFrom<{ tool?: ToolInvocation; session?: { cwd?: string } }>(join(options.fixturesDir, name)),
         }))
         .filter((entry): entry is typeof entry & { tool: ToolInvocation } => entry.tool !== undefined);
-      // At every range the adapter declares, as a shim built for it classifies.
-      for (const range of [reference, ...adapter.supportedHarnessVersions()]) {
-        const fields =
-          adapter.capabilities({ id: adapter.id, version: range, delivery: "project", output: "." }).fields ?? {};
-        for (const { name, event, tool, session } of tools) {
+      for (const range of ranges) {
+        for (const { name, tool, session } of tools) {
           const facts = session?.cwd === undefined ? {} : { eventDirectory: session.cwd };
           const label = `${name} at ${range}`;
           const plain = adapter.classifyTool(tool.nativeName, tool.input, facts, range).cwd;
           const told = adapter.classifyTool(tool.nativeName, tool.input, { ...facts, cwd: probe }, range).cwd;
           if (declared!.source !== "input") expect(plain, `${label}: tool.cwd from the input`).toBeUndefined();
-          else {
-            expect(told, `${label}: an input source ignores a stated directory`).toBe(plain);
-            // fromInput is the classifier's derivation, where the range rates the field.
-            const rated = fields[`${event}.tool.cwd` as EventFieldId] !== undefined;
-            expect(plain, `${label}: fromInput where rated, nothing elsewhere`).toBe(
-              rated && session?.cwd !== undefined
-                ? declared!.fromInput!(tool.nativeName, tool.input, session.cwd)
-                : undefined,
-            );
-          }
+          else expect(told, `${label}: an input source ignores a stated directory`).toBe(plain);
           if (declared!.source === "none") {
             expect(told, `${label}: a none source takes no stated directory`).toBeUndefined();
             expect(tool.cwd, `${name}: a fixture carries tool.cwd on a none source`).toBeUndefined();
           }
+        }
+      }
+
+      // What a fixture's enrichment says the shim heard beside the payload: the
+      // native event a payload does not name, where the adapter needs one.
+      const hintFor = (stem: string, dir: string): string | undefined => {
+        const path = join(dir, `${stem}.enrichment.json`);
+        const hint = existsSync(path) ? loadFixtureFrom<{ nativeEvent?: unknown }>(path).nativeEvent : undefined;
+        return typeof hint === "string" ? hint : undefined;
+      };
+      const decodeFor = async (input: unknown, range: string, hint?: string, harnessVersion?: string) => {
+        try {
+          return await adapter.runtime.decode(
+            input,
+            { targetId: adapter.id, targetRange: range, ...(harnessVersion === undefined ? {} : { harnessVersion }) },
+            hint,
+          );
+        } catch {
+          return undefined; // a declined payload, or one this sweep cannot hint
+        }
+      };
+      const inputs = readdirSync(options.fixturesDir)
+        .filter((name) => name.endsWith(".input.json"))
+        .map((name) => name.slice(0, -".input.json".length));
+      for (const range of ranges) {
+        for (const stem of inputs) {
+          const input = loadFixtureFrom(join(options.fixturesDir, `${stem}.input.json`));
+          const decoded = await decodeFor(input, range, hintFor(stem, options.fixturesDir));
+          if (decoded === undefined || !("tool" in decoded)) continue;
+          // An event whose field the range does not rate never carries one,
+          // whatever the classifier would give its tool (tool.error, say).
+          if (!rates(range, decoded.event)) {
+            expect(decoded.tool.cwd, `${stem} decoded for ${range} (${decoded.event})`).toBeUndefined();
+          }
+        }
+      }
+
+      for (const expected of options.toolCwdCanonicals ?? []) {
+        expect(
+          (["tool.before", "tool.after"] as const).some((event) => rates(expected.range, event)),
+          `${expected.range} rates tool.cwd`,
+        ).toBe(true);
+        const canonicals = readdirSync(expected.dir).filter((name) => name.endsWith(".canonical.json"));
+        expect(canonicals.length, `${expected.dir} holds canonicals`).toBeGreaterThan(0);
+        for (const name of canonicals) {
+          const stem = name.slice(0, -".canonical.json".length);
+          const canonical = loadFixtureFrom<{
+            harness: { version?: string };
+            tool?: ToolInvocation;
+            session: { cwd: string };
+          }>(join(expected.dir, name));
+          const own = join(expected.dir, `${stem}.input.json`);
+          const inputDir = existsSync(own) ? expected.dir : options.fixturesDir;
+          const input = loadFixtureFrom(join(inputDir, `${stem}.input.json`));
+          const decoded = await decodeFor(input, expected.range, hintFor(stem, inputDir), expected.harnessVersion);
+          expect(decoded, `${name} decodes for ${expected.range}`).toBeDefined();
+          const { raw: _raw, ...event } = decoded!;
+          const compared =
+            canonical.harness.version === undefined
+              ? { ...event, harness: { ...event.harness, version: undefined } }
+              : event;
+          expect(JSON.parse(JSON.stringify(compared)), `${name} decoded for ${expected.range}`).toEqual(canonical);
+          // And dispatch's classification of the same call, for the same range.
+          const tool = canonical.tool!;
+          expect(
+            adapter.classifyTool(
+              tool.nativeName,
+              tool.input,
+              { eventDirectory: canonical.session.cwd },
+              expected.range,
+            ),
+            `${name} classified for ${expected.range}`,
+          ).toEqual(tool);
         }
       }
     });
