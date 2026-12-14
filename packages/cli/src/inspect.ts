@@ -239,6 +239,15 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
           // Likewise per call (ADR-0032). Null where the classifier alone decides;
           // `applies` says whether the requested range is within the declared one.
           mcpIdentity: adapter.mcpIdentity === undefined ? null : { ...adapter.mcpIdentity, applies: mcpIdentityHolds },
+          // Where tool.cwd comes from (ADR-0045); whether this range produces it is its field rating.
+          toolCwd:
+            adapter.toolCwd === undefined
+              ? null
+              : {
+                  source: adapter.toolCwd.source,
+                  rationale: adapter.toolCwd.rationale,
+                  evidence: adapter.toolCwd.evidence,
+                },
           components: componentRows,
           projectionProfiles: projection?.profilesUsed ?? [],
         },
@@ -290,6 +299,13 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
       const where = source === "statement" && events !== undefined ? ` (stated on ${events.join(", ")})` : "";
       options.io.stdout(`${source.padEnd(12)} tool.mcp source${where}\n             ${rationale} (${evidence})`);
     }
+  }
+  // Where tool.cwd comes from on this target (ADR-0045); its field ratings above
+  // say whether this range produces it.
+  if (single === undefined && adapter.toolCwd !== undefined) {
+    const { source, rationale, evidence } = adapter.toolCwd;
+    options.io.stdout("");
+    options.io.stdout(`${source.padEnd(12)} tool.cwd source\n             ${rationale} (${evidence})`);
   }
   if (componentRows.length > 0) {
     options.io.stdout("");

@@ -147,6 +147,13 @@ export function piAdapter(): HarnessAdapter {
     fileShapes: PI_FILE_SHAPES,
     classifyTool: (nativeName, input, reported, range) =>
       classifyPiTool(nativeName, input, reported, range === undefined || piNativeMcp(range)),
+    toolCwd: {
+      source: "none",
+      rationale:
+        "bash and powershell take no directory, and that each call runs in the extension context's cwd is inferred, " +
+        "not captured, so no tool event carries tool.cwd; read session.cwd, that context's cwd.",
+      evidence: "fixtures/pi/1.3",
+    },
     shellDialect: {
       source: "tool",
       rationale:

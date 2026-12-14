@@ -45,6 +45,24 @@ export interface BaseHookEvent {
 
   session: {
     id?: string;
+    /**
+     * The directory the harness reports for this event (ADR-0045). Not
+     * promised to be where the session started, nor where a tool call runs:
+     *
+     * - Claude Code: the payload's `cwd`, which follows Claude after a `cd` or
+     *   into a worktree (vendor documentation).
+     * - Codex: the payload's `cwd`. From 0.166 a local shell call's tool events
+     *   (and its approval) report the call's directory, other tool events the
+     *   hook host's; other events report the turn's directory, which a client
+     *   can change between turns.
+     * - GitHub Copilot CLI: the payload's `cwd`.
+     * - OpenCode 1.x: the plugin's directory, given when it loads.
+     * - OpenCode 2.x: the event's location directory, else the plugin's.
+     * - Pi: the extension context's `cwd`.
+     *
+     * For a tool call's own directory read `tool.cwd`, where the target
+     * produces it; a hook's policy root is its own choice.
+     */
     cwd: string;
   };
 

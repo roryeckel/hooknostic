@@ -50,13 +50,16 @@ them natively (`tool.before` is `PreToolUse` on Claude and Codex, and the
 `tool.execute.before` callback on OpenCode).
 
 Every event your hook receives carries a normalized envelope — which harness fired it,
-the working directory it reports (`session.cwd`), correlation ids where the harness
-provides them — plus the **complete raw native payload** in `event.raw`. The directory is
-usually the session's. On Codex 0.166 and later a tool event reports the tool call's own
-working directory instead, which can differ from the session's
-([capture](../.capture/codex-tool-cwd/README.md)). Normalization never hides data: if
-you need something harness-specific, it's right there, along with the native event and
-tool names.
+the directory it reports for the event (`session.cwd`), correlation ids where the harness
+provides them — plus the **complete raw native payload** in `event.raw`. `session.cwd` is
+whatever the harness reports, which is not always the session's directory: Claude Code's
+follows a `cd`, and on Codex 0.166 and later a shell call's tool events report the call's
+own directory while other tool events report the hook host's
+([capture](../.capture/codex-tool-cwd/README.md)). Where an adapter has established the
+directory a tool call runs in, the event says so separately, as `tool.cwd`, below.
+Normalization never hides data: if you need something harness-specific, it's right
+there, along with the native event and tool names.
+([Decision 0045](decisions/0045-tool-working-directory.md))
 
 Tool events additionally classify the tool being invoked into a portable `kind`
 (`shell`, `file.read`, `file.write`, `file.edit`, `web.fetch`, `web.search`, `agent`,
@@ -78,6 +81,16 @@ establish it, and is absent where it cannot, which is every Codex call. A hook
 that parses or quotes a command branches on it and treats absent as unknown.
 ([Decision 0029](decisions/0029-shell-dialect.md),
 [writing hooks safely](writing-hooks-safely.md#branch-on-the-shell-dialect-and-decide-what-unknown-means))
+
+A relative target, such as a relative path in `tool.file.paths`, needs a base: the
+directory the call runs in. `tool.cwd` is that directory, set only where the adapter has
+established both the directory and that the call runs where a hook can name it: on
+OpenCode 2.x for a `shell` call with an absolute `workdir`, and on Codex 0.175.0 for a
+local shell call and an intercepted patch. Everywhere else it is absent, which means
+"not established", never "the session's directory". It is an optional field, rated per
+target like the ones below (`fields: ["tool.cwd"]`).
+([Decision 0045](decisions/0045-tool-working-directory.md),
+[writing hooks safely](writing-hooks-safely.md#reason-about-paths-with-a-base-a-root-and-a-resolved-comparison))
 
 Optional fields such as `turn.stop`'s `lastMessage` or `correlation.turnId` are rated
 per target like capabilities, because not every harness sends them: OpenCode's stop

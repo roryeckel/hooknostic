@@ -153,7 +153,7 @@ const EVENT_FIELDS: Record<HookEventName, Readonly<Record<string, FieldCheck>>> 
  * What the target's classifier derives. A test supplies `nativeName` and `input`,
  * and may state one part of `shell`: see {@link statesOnlyDialect}.
  */
-const DERIVED_TOOL_FIELDS = ["kind", "mcp", "shell"];
+const DERIVED_TOOL_FIELDS = ["kind", "mcp", "shell", "cwd"];
 
 /** Whether a test's tool.mcp is a stated identity: server and tool, both strings, nothing else (ADR-0032). */
 function statesMcpIdentity(value: unknown): value is { server: string; tool: string } {
@@ -251,9 +251,19 @@ function completeEvent(
   const mcpEvents = statedMcpEvents(identity, version);
   const mcpStatable = mcpEvents.includes(name as (typeof mcpEvents)[number]);
   const statedMcp = mcpStatable && statesMcpIdentity(tool["mcp"]) ? tool["mcp"] : undefined;
+  // A directory the harness states beside the call (ADR-0045) may be stated by
+  // a test, on a target whose adapter takes it from there; the field check above
+  // has already refused it where the target's range never produces it. One the
+  // adapter takes from the input is derived, like the shell view.
+  const cwdStatable = adapter.toolCwd?.source === "envelope";
+  const statedCwd = cwdStatable && "cwd" in tool ? tool["cwd"] : undefined;
+  if (statedCwd !== undefined && typeof statedCwd !== "string") return { problem: "tool.cwd must be a string" };
   const derived = DERIVED_TOOL_FIELDS.filter(
     (key) =>
-      key in tool && !(key === "shell" && statesOnlyDialect(tool[key])) && !(key === "mcp" && statedMcp !== undefined),
+      key in tool &&
+      !(key === "shell" && statesOnlyDialect(tool[key])) &&
+      !(key === "mcp" && statedMcp !== undefined) &&
+      !(key === "cwd" && cwdStatable),
   );
   if (derived.length > 0) {
     const [verb, pronoun] = derived.length === 1 ? ["is", "it"] : ["are", "them"];
@@ -275,7 +285,12 @@ function completeEvent(
     };
   }
   const extra = Object.keys(tool).find(
-    (key) => key !== "nativeName" && key !== "input" && key !== "shell" && !(key === "mcp" && statedMcp !== undefined),
+    (key) =>
+      key !== "nativeName" &&
+      key !== "input" &&
+      key !== "shell" &&
+      !(key === "mcp" && statedMcp !== undefined) &&
+      !(key === "cwd" && statedCwd !== undefined),
   );
   if (extra !== undefined) return { problem: `tool has no field ${JSON.stringify(extra)}` };
   const stated = statesOnlyDialect(tool["shell"]) ? tool["shell"].dialect : undefined;
@@ -292,6 +307,7 @@ function completeEvent(
   const reported = {
     ...(dialect === undefined ? {} : { shellDialect: dialect }),
     ...(statedMcp === undefined ? {} : { mcp: { server: statedMcp.server, tool: statedMcp.tool } }),
+    ...(statedCwd === undefined ? {} : { cwd: statedCwd as string }),
   };
   // For the target's range, as its generated shim decodes (ADR-0032).
   const classified = adapter.classifyTool(
@@ -333,6 +349,20 @@ function completeEvent(
     return {
       problem: `tool.shell.dialect ${JSON.stringify(dialect)} is not what the ${adapter.id} target would give ${nativeName}: ${actual}; omit it`,
     };
+  }
+  // Likewise for a stated directory: the classifier decides whether the target
+  // would give this tool one (ADR-0045).
+  if (statedCwd !== undefined && classified.cwd !== statedCwd) {
+    return {
+      problem: `tool.cwd is not what the ${adapter.id} target would give ${nativeName}: it takes none for that tool; omit it`,
+    };
+  }
+  // A directory the classifier derives from the input reaches a hook only on an
+  // event whose field the target produces (ADR-0027): OpenCode 2.x derives one
+  // for a shell call, and leaves it off tool.error.
+  const cwdRating = fieldMatrix[`${name}.tool.cwd` as EventFieldId];
+  if (classified.cwd !== undefined && (cwdRating === undefined || cwdRating.level === "unsupported")) {
+    delete classified.cwd;
   }
   event["tool"] = classified;
   return { event: event as unknown as HookEvent, ...(dialect === undefined ? {} : { shellDialect: dialect }) };
@@ -435,6 +465,8 @@ export async function dispatchEventsWith(
       policy: effectiveRuntime(config),
       ...(adapter.shellCodec === undefined ? {} : { shellCodec: adapter.shellCodec }),
       ...(adapter.fileCodec === undefined ? {} : { fileCodec: adapter.fileCodec }),
+      // What the shim re-derives tool.cwd with after a rewrite (ADR-0045).
+      ...(adapter.toolCwd?.fromInput === undefined ? {} : { toolCwd: adapter.toolCwd.fromInput }),
       ...(pluginRoot === undefined ? {} : { plugin: { root: pluginRoot } }),
     };
     const results: DispatchResult[] = [];

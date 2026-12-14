@@ -262,9 +262,13 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
           statedEvents.includes(fixture.event as (typeof statedEvents)[number])
             ? { server: tool.mcp.server, tool: tool.mcp.tool }
             : undefined;
+        // A directory the harness stated beside the call is handed back too,
+        // on an adapter that takes it from there (ADR-0045).
+        const statedCwd = adapter.toolCwd?.source === "envelope" ? tool.cwd : undefined;
         const reported = {
           ...(dialect === undefined ? {} : { shellDialect: dialect }),
           ...(stated === undefined ? {} : { mcp: stated }),
+          ...(statedCwd === undefined ? {} : { cwd: statedCwd }),
         };
         expect(
           adapter.classifyTool!(
@@ -341,6 +345,44 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
         pins: declared!.source === "tool",
         hears: declared!.source === "statement" ? "everything" : "nothing",
       });
+    });
+
+    it("holds its classifier and fixtures to the tool.cwd source it declares", () => {
+      // ADR-0045: `inspect`, the support page and `hooknostic dispatch` act on
+      // this declaration. Each tool-bearing fixture is re-classified with a
+      // stated directory, and without one, to see where the classifier takes
+      // tool.cwd from: only from the input on `input`, only from a statement on
+      // `envelope`, and never on `none`.
+      if (adapter.classifyTool === undefined) return;
+      const declared = adapter.toolCwd;
+      expect(declared, "an adapter that classifies tools declares where tool.cwd comes from").toBeDefined();
+      expect(declared!.rationale, "toolCwd needs a rationale").toBeTruthy();
+      expect(declared!.evidence, "toolCwd needs evidence").toBeTruthy();
+      expect(declared!.fromInput !== undefined, "fromInput belongs to an input source, and only there").toBe(
+        declared!.source === "input",
+      );
+      const probe = "/hooknostic-contract-probe";
+      const tools = fixtureNames
+        .map((name) => ({
+          name,
+          tool: loadFixtureFrom<{ tool?: ToolInvocation }>(join(options.fixturesDir, name)).tool,
+        }))
+        .filter((entry): entry is { name: string; tool: ToolInvocation } => entry.tool !== undefined);
+      for (const { name, tool } of tools) {
+        const plain = adapter.classifyTool(tool.nativeName, tool.input, undefined, reference).cwd;
+        const told = adapter.classifyTool(tool.nativeName, tool.input, { cwd: probe }, reference).cwd;
+        if (declared!.source !== "input") expect(plain, `${name}: tool.cwd from the input`).toBeUndefined();
+        else {
+          expect(told, `${name}: an input source ignores a stated directory`).toBe(plain);
+          expect(plain, `${name}: fromInput is the classifier's derivation`).toBe(
+            declared!.fromInput!(tool.nativeName, tool.input),
+          );
+        }
+        if (declared!.source === "none") {
+          expect(told, `${name}: a none source takes no stated directory`).toBeUndefined();
+          expect(tool.cwd, `${name}: a fixture carries tool.cwd on a none source`).toBeUndefined();
+        }
+      }
     });
 
     it("backs every shell shape table entry with a fixture", () => {
