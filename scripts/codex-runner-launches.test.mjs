@@ -251,6 +251,36 @@ describe("the temporary login (withTemporaryLogin)", () => {
     expect(readFileSync(login, "utf8")).toBe("TEMPORARY");
   });
 
+  it("never replaces a login already in the home, and does not start the session", async () => {
+    const { login, launch, home } = setup();
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, "auth.json"), "PREEXISTING");
+    let used = false;
+    await expect(withTemporaryLogin(launch, login, home, async () => (used = true))).rejects.toThrow(
+      /a login is already there/,
+    );
+    expect(used).toBe(false);
+    expect(readFileSync(join(home, "auth.json"), "utf8")).toBe("PREEXISTING");
+  });
+
+  it("removes nothing when the home points at another directory inside the same arm", async (context) => {
+    const { root, login, launch, home } = setup();
+    mkdirSync(home, { recursive: true });
+    const other = join(root, "run-01", "other-home");
+    mkdirSync(other);
+    writeFileSync(join(other, "auth.json"), "OTHER");
+    await expect(
+      withTemporaryLogin(launch, login, home, async () => {
+        // Inside the arm still, but not the directory the login was copied to.
+        renameSync(home, join(root, "run-01", "moved-home"));
+        linkOrSkip(context, other, home);
+      }),
+    ).rejects.toThrow(/the temporary login made at .* was left in place/);
+    expect(readFileSync(join(other, "auth.json"), "utf8")).toBe("OTHER");
+    // The copy this call made is where it was made, reported rather than chased.
+    expect(readFileSync(join(root, "run-01", "moved-home", "auth.json"), "utf8")).toBe("TEMPORARY");
+  });
+
   it("refuses a home redirected outside the arm, and leaves the login there intact", async (context) => {
     const { external, launch, home } = setup();
     mkdirSync(join(home, ".."), { recursive: true });

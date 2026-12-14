@@ -2,7 +2,7 @@
 // kept apart from the runners, which start one as soon as they are imported,
 // so a test can build them (scripts/codex-runner-launches.test.mjs,
 // scripts/session-markers.test.mjs).
-import { copyFileSync, existsSync, lstatSync, unlinkSync } from "node:fs";
+import { constants, copyFileSync, existsSync, lstatSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
 import { withoutSessionMarkers } from "../../scripts/environment-names.mjs";
@@ -74,10 +74,13 @@ export function compareLaunch(root, name, home = join(root, name, "codex-home"))
  * - The arm ({@link assertArm}) and the destination (inside the arm) are
  *   checked immediately before the copy, and again immediately before the
  *   removal.
- * - Only a copy this call made is removed. A refused copy removes nothing.
- * - A destination that no longer resolves inside the arm by the removal
- *   (the arm or its home redirected meanwhile) is left alone, and this throws:
- *   the file there is not the one this call made.
+ * - Only a copy this call made is removed. A login already at the destination
+ *   is never replaced: the copy is exclusive (COPYFILE_EXCL), and this throws
+ *   before `use()` starts. A refused copy removes nothing.
+ * - A destination that no longer resolves inside the arm by the removal, or a
+ *   home that no longer resolves to the directory it was at the copy (even
+ *   another directory inside the arm), is left alone, and this throws: the
+ *   file there is not the one this call made.
  *
  * @template T
  * @param {{ arm: { root: string, state: string } }} launch
@@ -94,11 +97,28 @@ export async function withTemporaryLogin(launch, source, home, use) {
     assertInside(destination, state);
   };
   check();
-  copyFileSync(source, destination);
+  // The home as it is now, by its canonical location: the removal must find
+  // the same directory, not merely one inside the arm.
+  const homeReal = canonicalPath(home);
+  // Never over a login already there: that one is not this call's to replace
+  // or remove, so the session does not start.
+  try {
+    copyFileSync(source, destination, constants.COPYFILE_EXCL);
+  } catch (error) {
+    if (error?.code === "EEXIST")
+      throw new Error(`refusing to use ${destination}: a login is already there, and this run did not put it there`);
+    throw error;
+  }
   try {
     return await use();
   } finally {
     check();
+    const now = canonicalPath(home);
+    if (now !== homeReal) {
+      throw new Error(
+        `${home} now resolves to ${now}, not ${homeReal}: the temporary login made at ${join(homeReal, "auth.json")} was left in place, and nothing was removed`,
+      );
+    }
     if (existsSync(destination)) unlinkSync(destination);
   }
 }
