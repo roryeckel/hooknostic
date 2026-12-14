@@ -1,7 +1,7 @@
-import { symlinkSync } from "node:fs";
+import { realpathSync, symlinkSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import semver from "semver";
@@ -125,6 +125,72 @@ async function fixture(
   await save();
   return { root, config, save, options: { configPath, registry, evaluate } };
 }
+/** This checkout's root: an SDK path the fixtures name (`evaluate`) lies in it. */
+const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+/**
+ * `text` with each of `roots` (`[path, label]`) replaced by its label, in
+ * either slash direction, and without regard to case on Windows, where paths
+ * ignore it; the longest root first, so one inside another keeps its own label.
+ */
+function withRootsNamed(text: string, roots: readonly (readonly [string, string])[], platform = process.platform) {
+  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  let named = text;
+  for (const [path, label] of [...roots].sort((a, b) => b[0].length - a[0].length)) {
+    const bare = path.replace(/[\\/]+$/, "");
+    if (bare === "") continue;
+    // Any separator where the root has one.
+    const pattern = bare
+      .split(/[\\/]+/)
+      .map(escape)
+      .join("[\\\\/]+");
+    named = named.replace(new RegExp(pattern, platform === "win32" ? "gi" : "g"), label);
+  }
+  return named;
+}
+/**
+ * Why a project command was not ok: the command, its drift and the paths that
+ * changed (relative to the project), its errors, and each diagnostic's code,
+ * severity and message, with the fixture's root and this checkout's root, in
+ * errors and messages, replaced by `<fixture>` and `<repo>`. Those texts are
+ * otherwise as the command gave them, which may quote any other path an
+ * underlying error names.
+ */
+function notOkReport(
+  command: string,
+  result: Pick<Awaited<ReturnType<typeof runProject>>, "drift" | "changes" | "errors" | "diagnostics">,
+  fixtureRoot: string,
+  platform = process.platform,
+) {
+  // Each as given and at its real location (macOS's temp folder is behind /var).
+  const real = (path: string) => {
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return path;
+    }
+  };
+  const roots = [
+    [fixtureRoot, "<fixture>"],
+    [real(fixtureRoot), "<fixture>"],
+    [REPO_ROOT, "<repo>"],
+    [real(REPO_ROOT), "<repo>"],
+  ] as const;
+  const name = (text: string) => withRootsNamed(text, roots, platform);
+  const why = {
+    command,
+    drift: result.drift,
+    changes: result.changes,
+    errors: result.errors.map(name),
+    diagnostics: result.diagnostics.map(({ code, severity, message }) => ({ code, severity, message: name(message) })),
+  };
+  return `${command} was not ok: ${JSON.stringify(why, null, 2)}`;
+}
+/** Runs a project command and expects it ok; when it is not, the failure says why (notOkReport). */
+async function expectProjectOk(options: Parameters<typeof runProject>[0]) {
+  const result = await runProject(options);
+  expect(result.ok, notOkReport(options.command, result, dirname(options.configPath))).toBe(true);
+  return result;
+}
 const fm = (text: string) => parse(text.split("---")[1]!);
 const counts = (discovered: number, emitted: number) => ({ discovered, emitted, skipped: discovered - emitted });
 
@@ -154,6 +220,56 @@ function skillPermission(permission: NativePermissions, name: string): Permissio
   return rules.reverse().find((rule) => matches("skill", rule.tool) && matches(name, rule.pattern))?.action ?? "ask";
 }
 
+describe("a project command's not-ok report", () => {
+  // Synthetic roots: no real path of any account.
+  const roots = [
+    ["C:\\work\\checkout", "<repo>"],
+    ["C:\\Temp\\hkn-policy-build-x", "<fixture>"],
+  ] as const;
+
+  it("names a root in either slash direction, and any case under Windows rules", () => {
+    const text =
+      'Could not resolve "c:/WORK/checkout/packages/sdk/src/index.ts" from C:\\Temp\\hkn-policy-build-x\\hooks.ts';
+    expect(withRootsNamed(text, roots, "win32")).toBe(
+      'Could not resolve "<repo>/packages/sdk/src/index.ts" from <fixture>\\hooks.ts',
+    );
+  });
+
+  it("names a root only as spelled under POSIX rules", () => {
+    const posixRoots = [
+      ["/work/checkout", "<repo>"],
+      ["/tmp/hkn-policy-build-x", "<fixture>"],
+    ] as const;
+    expect(withRootsNamed("/work/checkout/packages/sdk/src/index.ts and /Work/Checkout/x", posixRoots, "linux")).toBe(
+      "<repo>/packages/sdk/src/index.ts and /Work/Checkout/x",
+    );
+  });
+
+  it("names the checkout's SDK path an error quotes, in errors and diagnostic messages", () => {
+    // The SDK path the fixtures hand the bundler (`evaluate`), in both slash directions.
+    const sdk = evaluate.alias["@hooknostic/sdk"];
+    const fixtureRoot = join(tmpdir(), "hkn-policy-build-synthetic");
+    const report = notOkReport(
+      "verify",
+      {
+        drift: false,
+        changes: [],
+        errors: [`Could not resolve "${sdk}" from ${join(fixtureRoot, "hooks.ts")}`],
+        diagnostics: [
+          { code: "HN110", severity: "error", message: `cannot load ${sdk.replaceAll("\\", "/")}` },
+        ] as Awaited<ReturnType<typeof runProject>>["diagnostics"],
+      },
+      fixtureRoot,
+    );
+    expect(report).toContain("<repo>");
+    expect(report).toContain("<fixture>");
+    // Checked without printing them: neither root may appear, in any spelling.
+    const fold = (text: string) => text.replaceAll("\\\\", "/").replaceAll("\\", "/").toLowerCase();
+    expect(fold(report).includes(fold(REPO_ROOT.replace(/[\\/]+$/, ""))), "the checkout's root").toBe(false);
+    expect(fold(report).includes(fold(fixtureRoot)), "the fixture's root").toBe(false);
+  });
+});
+
 describe("skill invocation policy builds", () => {
   it("gates shared Codex copies for the excluded Pi discovery reader and removes the gate with the policy", async () => {
     const f = await fixture("project", ["codex", "pi"], { components: { targets: ["codex"] }, hooks: true });
@@ -167,9 +283,9 @@ describe("skill invocation policy builds", () => {
     ).toBe(false);
     await expect(readFile(join(f.root, ".pi/skills/review/SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
     await writeFile(join(f.root, "skills/review/SKILL.md"), manifest(false));
-    expect((await runProject({ ...f.options, command: "sync" })).ok).toBe(true);
+    await expectProjectOk({ ...f.options, command: "sync" });
     expect(fm(await readFile(path, "utf8"))["disable-model-invocation"]).toBeUndefined();
-    expect((await runProject({ ...f.options, command: "verify" })).ok).toBe(true);
+    await expectProjectOk({ ...f.options, command: "verify" });
   });
 
   it("projects Pi's skill directory and invocation policy together", async () => {
@@ -180,7 +296,7 @@ describe("skill invocation policy builds", () => {
     const text = await readFile(join(f.root, ".pi/skills/review/SKILL.md"), "utf8");
     expect(fm(text)["disable-model-invocation"]).toBe(true);
     expect(text).toContain("Run ./script.mjs");
-    expect((await runProject({ ...f.options, command: "verify" })).ok).toBe(true);
+    await expectProjectOk({ ...f.options, command: "verify" });
   });
   it("applies Copilot's native gate to a project skill", async () => {
     const f = await fixture("project", ["copilot"]);
@@ -419,7 +535,7 @@ describe("skill invocation policy builds", () => {
           );
       }
       if (behavior === "error") return;
-      expect((await runProject({ ...f.options, command: "sync" })).ok).toBe(true);
+      await expectProjectOk({ ...f.options, command: "sync" });
       for (const destination of [".claude/skills", ".agents/skills"]) {
         const path = join(f.root, destination, "review/SKILL.md");
         if (behavior === "warn") await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
@@ -491,7 +607,7 @@ describe("skill invocation policy builds", () => {
     expect(accepted.ok, JSON.stringify(accepted.report.diagnostics)).toBe(true);
     expect(accepted.report.targets.codex!.project!.components["agent-plugin.skills"]).toMatchObject(counts(1, 1));
     expect(accepted.report.targets.codex!.project!.components[SKILL_INVOCATION_POLICY]).toMatchObject(counts(1, 0));
-    expect((await runProject({ ...f.options, command: "sync" })).ok).toBe(true);
+    await expectProjectOk({ ...f.options, command: "sync" });
     expect(await readFile(path)).toEqual(original);
     await expect(readFile(join(f.root, ".agents/skills/review/SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
   }, 60_000);
@@ -542,7 +658,7 @@ describe("skill invocation policy builds", () => {
       expect(built.ok, JSON.stringify(built.report.diagnostics)).toBe(true);
       expect(built.report.targets[id]!.project!.components[SKILL_INVOCATION_POLICY]).toMatchObject(counts(1, 1));
       expect(built.report.targets[id]!.project!.components["agent-plugin.mcp.stdio"]).toBeUndefined();
-      expect((await runProject({ ...f.options, command: "sync" })).ok).toBe(true);
+      await expectProjectOk({ ...f.options, command: "sync" });
       const native = fm(await readFile(join(f.root, ".claude/skills/review/SKILL.md"), "utf8"));
       expect(native["disable-model-invocation"]).toBe(true);
       if (id === "oc2") expect(native.metadata["opencode/autoinvoke"]).toBe("false");
@@ -969,7 +1085,7 @@ describe("skill invocation policy builds", () => {
         expect.objectContaining({ name: "review", component: SKILL_INVOCATION_POLICY }),
       );
     }
-    expect((await runProject({ ...f.options, command: "sync" })).ok).toBe(true);
+    await expectProjectOk({ ...f.options, command: "sync" });
     await expect(readFile(join(f.root, ".agents/skills/review/SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
   }, 60_000);
 
