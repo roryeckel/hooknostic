@@ -3,6 +3,7 @@
 // Each case injects the launching process's environment (`self`) and, where a
 // rule is platform-specific, the platform, so both rule sets run on any host.
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -399,6 +400,88 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
       process.env.SystemRoot = saved.SystemRoot;
       process.env.windir = saved.windir;
     }
+  });
+
+  /**
+   * Another process listening on the Windows pipe `name`, answering every
+   * connection with `answer`: what a stale or unrelated listener would be.
+   */
+  const listenerOn = async (name, answer) => {
+    const child = spawn(
+      process.execPath,
+      [
+        "-e",
+        `const server = require("node:net").createServer((socket) => { socket.on("error", () => {}); socket.end(${JSON.stringify(answer)}); });
+server.on("error", (error) => { process.stdout.write("error " + error.code + "\\n"); });
+server.listen(${JSON.stringify(`\\\\.\\pipe\\${name}`)}, () => process.stdout.write("listening\\n"));`,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"], windowsHide: true },
+    );
+    const said = await folderOf(child);
+    expect(said).toBe("listening");
+    return child;
+  };
+  const ownerRecord = (folder) => JSON.parse(readFileSync(join(folder, "run.json"), "utf8"));
+
+  it.runIf(process.platform === "win32")(
+    "refuses a run whose owner pipe another process answers on after the owner ended",
+    async () => {
+      const base = join(root, "pipe-reused");
+      mkdirSync(base);
+      const owner = runChild(base, "wait");
+      const folder = await folderOf(owner);
+      const { pipe } = ownerRecord(folder);
+      expect(pipe, "a Windows run is identified by its owner pipe").toBeTypeOf("string");
+      owner.kill("SIGKILL");
+      await ended(owner);
+      // The same name, now another process's: it does not know the run's nonce.
+      const other = await listenerOn(pipe, `${JSON.stringify({ pid: owner.pid, nonce: "another process" })}\n`);
+      try {
+        expect(liveStandInRun({ HKN_STAND_IN_RUN: folder }).problem).toMatch(/the process that started .* has ended/);
+      } finally {
+        other.kill();
+        await ended(other);
+      }
+    },
+    60_000,
+  );
+
+  it.runIf(process.platform === "win32")(
+    "records no identity for a run whose owner pipe it could not bind, and refuses with the reason",
+    async () => {
+      const name = `hooknostic-stand-in-run-${randomUUID()}`;
+      const other = await listenerOn(name, "not a run\n");
+      const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      try {
+        const env = {};
+        const run = startStandInRun(env, { base: root, pipeName: name });
+        expect(ownerRecord(run).pipe, "the name another process holds").toBeUndefined();
+        expect(liveStandInRun(env).problem).toMatch(/EADDRINUSE|could not bind/);
+      } finally {
+        spy.mockRestore();
+        other.kill();
+        await ended(other);
+      }
+    },
+    60_000,
+  );
+
+  it("refuses an owner pipe record on a host other than Windows", () => {
+    // On Windows a live run's own record; elsewhere a record written as one would be.
+    const env = {};
+    let folder;
+    if (process.platform === "win32") folder = startStandInRun(env, { base: root });
+    else {
+      folder = join(root, "pipe-record-elsewhere");
+      mkdirSync(folder);
+      writeFileSync(join(folder, "stand-ins.txt"), "");
+      writeFileSync(
+        join(folder, "run.json"),
+        JSON.stringify({ pid: process.pid, pipe: `hooknostic-stand-in-run-${randomUUID()}`, nonce: "0".repeat(64) }),
+      );
+      env.HKN_STAND_IN_RUN = folder;
+    }
+    expect(liveStandInRun(env, { host: "linux" }).problem).toMatch(/only on Windows/);
   });
 
   it("starts what the launch check approved: a stand-in with its prefix, a granted real harness as given, nothing else", () => {

@@ -7,15 +7,18 @@
 // its name or content. scripts/harness-launch.mjs accepts a launch under the
 // test runner only for a registered file of a live run.
 //
-// The run is its process instance, asked again at every check. On Windows it
-// is a named pipe with a random name that the run's process listens on: the
-// pipe exists exactly while that process lives (no child inherits it), so a
-// check is one stat of its name, with no process started and no pid involved
-// (ownerPipe). Elsewhere it is the pid and the start time the OS reports for
-// it (probeStartTime), recorded together: a process that now holds a recycled
-// pid has another start time, so it is not the run. A host that can tell
-// neither is reported when the run starts, and every stand-in launch is then
-// refused with the reason.
+// The run is its process instance, asked again at every check. On Windows a
+// thread of the run's process listens on a named pipe with a random name, and
+// answers each connection with the run's pid and a random nonce, all three
+// recorded in the run folder once its own server has bound the name
+// (ownerPipe). A check connects, through a thread of the checking process (no
+// process is started), and accepts only that pid and nonce, within a short
+// timeout (ownerAnswers): no pipe, another answer, or none in time is no live
+// run. Elsewhere it is the pid and the start time the OS reports for it
+// (probeStartTime), recorded together: a process that now holds a recycled pid
+// has another start time, so it is not the run. A host that can tell neither
+// is reported when the run starts, and every stand-in launch is then refused
+// with the reason.
 //
 // A messy environment refuses rather than accepts: a stale HKN_STAND_IN_RUN from
 // the developer's shell is replaced when the run starts; a child given no run,
@@ -28,8 +31,9 @@
 // check; removing such folders is the developer's to do (docs/testing.md).
 //
 // Plain JavaScript with no side effects on import.
+import { Buffer } from "node:buffer";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
@@ -45,9 +49,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { Worker } from "node:worker_threads";
 
 import { toolEnvironment, toolFolder } from "./isolated-launch.mjs";
 
@@ -175,59 +179,175 @@ const ownStartTime = () => (own ??= probeStartTime(process.pid, process.platform
 
 /** The Windows named-pipe path of a run's owner pipe, by its recorded name. */
 const PIPE_NAME = /^hooknostic-stand-in-run-[0-9a-f-]{36}$/;
+const NONCE = /^[0-9a-f]{64}$/;
 const pipePath = (name) => `\\\\.\\pipe\\${name}`;
-
 /**
- * Whether the owner pipe `name` exists now, by one stat of its path: no process
- * is started. Answers `{ live: true }` (it exists; EBUSY, every instance busy,
- * is also only said of a pipe that exists), `{ gone: true }` (no such pipe), or
- * `{ unavailable }`, which is never taken as live or as dead.
+ * How long a check waits for the owner's answer, and the owner for its own
+ * pipe to be bound. The owner answers from a thread of its own, so a busy main
+ * thread does not delay it; no answer in this time is no live run, with the
+ * reason.
  */
-export function probeOwnerPipe(name) {
-  if (typeof name !== "string" || !PIPE_NAME.test(name))
-    return { unavailable: `${JSON.stringify(name)} is no owner pipe name` };
-  try {
-    statSync(pipePath(name));
-    return { live: true };
-  } catch (error) {
-    if (error?.code === "EBUSY") return { live: true };
-    if (error?.code === "ENOENT") return { gone: true };
-    return {
-      unavailable: `the owner pipe ${pipePath(name)} could not be looked up (${error?.code ?? firstLine(error)})`,
-    };
+const PIPE_TIMEOUT_MS = 10_000;
+
+/** A shared buffer a thread answers in: [state, length] and the answer's UTF-8 bytes. */
+const answerBuffer = () => new SharedArrayBuffer(8 + 8192);
+/**
+ * Waits on `shared` (answerBuffer) for at most `timeoutMs`: the answer's state
+ * (0 none, 1 or 2 as the thread set it) and its text.
+ */
+function awaitAnswer(shared, timeoutMs) {
+  const header = new Int32Array(shared, 0, 2);
+  const deadline = Date.now() + timeoutMs;
+  while (Atomics.load(header, 0) === 0) {
+    const left = deadline - Date.now();
+    if (left <= 0) break;
+    Atomics.wait(header, 0, 0, left);
   }
+  const state = Atomics.load(header, 0);
+  const text = state === 0 ? "" : Buffer.from(new Uint8Array(shared, 8, Atomics.load(header, 1))).toString("utf8");
+  return { state, text };
+}
+
+// Thread code, plain CommonJS, run with no inherited execArgv (no preload of
+// the parent's reaches it). `answer(shared, state, text)` fills an answerBuffer.
+const ANSWER = `
+const answer = (shared, state, text) => {
+  const header = new Int32Array(shared, 0, 2);
+  const bytes = new Uint8Array(shared, 8);
+  const data = Buffer.from(text, "utf8").subarray(0, bytes.length);
+  bytes.set(data);
+  Atomics.store(header, 1, data.length);
+  Atomics.store(header, 0, state);
+  Atomics.notify(header, 0);
+};`;
+
+/** The owner's thread: listens on the pipe and answers each connection with the run's identity. */
+const OWNER_THREAD = `${ANSWER}
+const { workerData } = require("node:worker_threads");
+const { path, identity, shared } = workerData;
+const server = require("node:net").createServer((socket) => {
+  socket.on("error", () => {});
+  socket.end(identity);
+});
+server.on("error", (error) => {
+  answer(shared, 2, String(error?.code ?? error?.message ?? error));
+  server.close();
+});
+server.listen(path, () => answer(shared, 1, ""));`;
+
+/** A checker's thread: asks one pipe per message, answering in the buffer the message carries. */
+const ASK_THREAD = `${ANSWER}
+const { parentPort } = require("node:worker_threads");
+const net = require("node:net");
+parentPort.on("message", ({ path, timeoutMs, shared }) => {
+  let done = false;
+  let text = "";
+  const socket = net.connect(path);
+  const finish = (state, said) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    socket.destroy();
+    answer(shared, state, said);
+  };
+  // 1: what the owner said; 2: why nothing was said ("ENOENT": no such pipe).
+  const timer = setTimeout(() => finish(2, "no answer within " + timeoutMs + " ms"), timeoutMs);
+  socket.setEncoding("utf8");
+  socket.on("data", (chunk) => {
+    text += chunk;
+    // An identity is one line.
+    if (text.includes("\\n")) finish(1, text.slice(0, text.indexOf("\\n")));
+    else if (text.length > 4096) finish(2, "an answer longer than any identity");
+  });
+  socket.on("end", () => finish(1, text));
+  socket.on("error", (error) => finish(2, String(error?.code ?? error?.message ?? error)));
+});`;
+
+let asker;
+/**
+ * Asks the owner pipe `name` for its identity, synchronously, through a thread
+ * of this process (no process is started), waiting at most PIPE_TIMEOUT_MS:
+ * `{ said }`, the answer; `{ gone: true }`, no such pipe; or `{ unavailable }`.
+ */
+function askOwnerPipe(name) {
+  asker ??= (() => {
+    const thread = new Worker(ASK_THREAD, { eval: true, execArgv: [] });
+    thread.unref();
+    thread.on("error", () => {
+      asker = undefined;
+    });
+    return thread;
+  })();
+  const shared = answerBuffer();
+  asker.postMessage({ path: pipePath(name), timeoutMs: PIPE_TIMEOUT_MS, shared });
+  const { state, text } = awaitAnswer(shared, PIPE_TIMEOUT_MS + 2_000);
+  if (state === 1) return { said: text };
+  if (state === 2 && text === "ENOENT") return { gone: true };
+  if (state === 2) return { unavailable: `asking ${pipePath(name)} failed (${text})` };
+  // The thread itself did not answer: a fresh one next time.
+  void asker?.terminate();
+  asker = undefined;
+  return { unavailable: `asking ${pipePath(name)} got no answer from this process's lookup thread` };
 }
 
 /**
- * On Windows, a named pipe this process listens on for as long as it lives,
- * created and seen to exist before this returns: `{ pipe }`, its name, or
- * `{ unavailable }`, why there is none. Connections to it (each lookup is one)
- * are closed at once; it keeps nothing alive.
+ * On Windows, a named pipe a thread of this process listens on for as long as
+ * the process lives, answering each connection with this run's identity (this
+ * pid and a fresh nonce). Returns `{ pipe, nonce }` only once this process's
+ * own server has bound it and has answered with that identity, or
+ * `{ unavailable }`, why not (a name another process holds is refused at the
+ * bind: EADDRINUSE).
  */
-function ownerPipe() {
-  const name = `${PREFIX}${randomUUID()}`;
-  const server = createServer((socket) => socket.destroy());
-  let failed;
-  server.on("error", (error) => {
-    failed ??= error;
-  });
+function ownerPipe(name = `${PREFIX}${randomUUID()}`) {
+  const nonce = randomBytes(32).toString("hex");
+  const identity = `${JSON.stringify({ pid: process.pid, nonce })}\n`;
+  const shared = answerBuffer();
+  let thread;
   try {
-    server.listen(pipePath(name));
+    thread = new Worker(OWNER_THREAD, {
+      eval: true,
+      execArgv: [],
+      workerData: { path: pipePath(name), identity, shared },
+    });
   } catch (error) {
-    return { unavailable: `could not listen on ${pipePath(name)} (${firstLine(error)})` };
+    return { unavailable: `could not start the thread that listens on ${pipePath(name)} (${firstLine(error)})` };
   }
-  server.unref();
-  // The listen binds synchronously; a bind that failed is seen here as no pipe.
-  const seen = probeOwnerPipe(name);
-  if (!seen.live) {
-    server.close();
+  thread.unref();
+  const { state, text } = awaitAnswer(shared, PIPE_TIMEOUT_MS);
+  if (state !== 1) {
+    void thread.terminate();
     return {
-      unavailable: `the owner pipe ${pipePath(name)} does not exist after listening on it (${
-        failed?.code ?? seen.unavailable ?? "not found"
-      })`,
+      unavailable: `could not bind ${pipePath(name)} (${state === 2 ? text : `no answer within ${PIPE_TIMEOUT_MS} ms`})`,
     };
   }
-  return { pipe: name };
+  // Bound by this process's server: and what answers on it is this run.
+  const check = ownerAnswers(name, { pid: process.pid, nonce });
+  if (check !== undefined) {
+    void thread.terminate();
+    return { unavailable: `${pipePath(name)} was bound, but ${check}` };
+  }
+  return { pipe: name, nonce };
+}
+
+/**
+ * Why the owner pipe `name` does not answer as the run recorded (`pid` and
+ * `nonce`), or undefined when it does: "has ended" when no such pipe exists or
+ * another identity answers on it.
+ */
+function ownerAnswers(name, { pid, nonce }) {
+  const asked = askOwnerPipe(name);
+  if (asked.gone) return "it has ended (no process listens on its owner pipe)";
+  if (asked.unavailable !== undefined) return `its owner pipe could not be asked: ${asked.unavailable}`;
+  let said;
+  try {
+    said = JSON.parse(asked.said);
+  } catch {
+    said = undefined;
+  }
+  if (said?.pid !== pid || said?.nonce !== nonce) {
+    return "it has ended (another process answers on its owner pipe)";
+  }
+  return undefined;
 }
 
 /**
@@ -240,19 +360,23 @@ function ownerPipe() {
  * The identity comes from this host, whatever `platform` (which sets only the
  * rules for variable names). If the host cannot give one, the run says so
  * once, here, on stderr, with what was tried, and records the reason: every
- * stand-in of the run is then refused with it. `probe` replaces the host's
- * method with a start-time probe for this process, for a test.
+ * stand-in of the run is then refused with it. For a test: `probe` replaces
+ * the host's method with a start-time probe for this process, and `pipeName`
+ * names the Windows owner pipe instead of a random name.
  */
-export function startStandInRun(env = process.env, { base = tmpdir(), platform = process.platform, probe } = {}) {
+export function startStandInRun(
+  env = process.env,
+  { base = tmpdir(), platform = process.platform, probe, pipeName } = {},
+) {
   for (const name of Object.keys(env)) if (sameName(name, STAND_IN_RUN, platform)) delete env[name];
   const folder = realpathSync.native(mkdtempSync(join(base, PREFIX)));
   writeFileSync(join(folder, REGISTRY), "");
   let owner;
   if (probe === undefined && process.platform === "win32") {
-    const self = ownerPipe();
+    const self = ownerPipe(pipeName);
     owner =
       self.pipe !== undefined
-        ? { pid: process.pid, pipe: self.pipe }
+        ? { pid: process.pid, pipe: self.pipe, nonce: self.nonce }
         : { pid: process.pid, unavailable: `the run's owner pipe cannot be read on this host: ${self.unavailable}` };
   } else {
     const self = probe ? probe(process.pid) : ownStartTime();
@@ -285,10 +409,11 @@ export function startStandInRun(env = process.env, { base = tmpdir(), platform =
  * The live run `env` names, as `{ folder }` by real location, or `{ problem }`
  * saying why there is none: none named; its folder, registry or owner record
  * missing; its host unable to identify the run's process; or its recorded
- * process instance (its owner pipe, or its pid and start time) gone, or not
- * shown to be there.
+ * process instance (its owner pipe's answer, or its pid and start time) gone,
+ * or not shown to be there. An owner pipe record is refused on a `host` other
+ * than Windows (this one's, unless a test names another).
  */
-export function liveStandInRun(env = process.env, { platform = process.platform } = {}) {
+export function liveStandInRun(env = process.env, { platform = process.platform, host = process.platform } = {}) {
   const named = valueOf(env, STAND_IN_RUN, platform);
   if (named === undefined || named === "")
     return { problem: `${STAND_IN_RUN} is not set: vitest.config.ts starts one` };
@@ -304,12 +429,27 @@ export function liveStandInRun(env = process.env, { platform = process.platform 
   if (typeof owner?.unavailable === "string") {
     return { problem: owner.unavailable };
   }
-  if (typeof owner?.pipe === "string") {
-    // The same process instance: the pipe it listens on for as long as it lives.
-    const now = probeOwnerPipe(owner.pipe);
-    if (now.unavailable !== undefined) return { problem: `the run's owner pipe cannot be read: ${now.unavailable}` };
-    if (now.gone) return { problem: `the process that started ${folder} has ended` };
-    return { folder };
+  if (owner?.pipe !== undefined) {
+    // A Windows identity: elsewhere \\.\pipe\... is only a relative path.
+    if (host !== "win32") {
+      return { problem: `${join(folder, OWNER)} records an owner pipe, which identifies a run only on Windows` };
+    }
+    if (
+      typeof owner.pipe !== "string" ||
+      !PIPE_NAME.test(owner.pipe) ||
+      !Number.isInteger(owner.pid) ||
+      typeof owner.nonce !== "string" ||
+      !NONCE.test(owner.nonce)
+    ) {
+      return { problem: `${join(folder, OWNER)} records no well-formed owner pipe identity` };
+    }
+    // The same process instance: on its pipe, it answers with the pid and nonce recorded.
+    const why = ownerAnswers(owner.pipe, owner);
+    if (why === undefined) return { folder };
+    if (why.startsWith("it has ended")) {
+      return { problem: `the process that started ${folder} has ended (${why.slice("it has ended (".length, -1)})` };
+    }
+    return { problem: `the process that started ${folder} cannot be identified: ${why}` };
   }
   if (!Number.isInteger(owner?.pid) || typeof owner?.started !== "string") {
     return { problem: `${join(folder, OWNER)} records no process instance` };
