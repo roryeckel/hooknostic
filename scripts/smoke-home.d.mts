@@ -10,6 +10,7 @@ export interface SmokeRun {
   code: number | null;
   signal: string | null;
   timedOut: boolean;
+  stopped: boolean;
   teardown: "confirmed" | "unconfirmed";
   output: string;
 }
@@ -32,7 +33,14 @@ export interface SmokeHome {
   start(
     command: string,
     args: string[],
-    options: { cwd?: string; ready: RegExp; readyMs?: number; timeoutMs?: number; extra?: Record<string, string> },
+    options: {
+      cwd?: string;
+      ready: RegExp;
+      readyMs?: number;
+      settleMs?: number;
+      timeoutMs?: number;
+      extra?: Record<string, string>;
+    },
   ): Promise<{ match: RegExpExecArray; stop(): Promise<unknown> }>;
   check<M extends string>(result: SmokeRun, markers: Record<M, string>): SmokeCheck<M>;
   environment(cwd?: string, extra?: Record<string, string>): Record<string, string | undefined>;

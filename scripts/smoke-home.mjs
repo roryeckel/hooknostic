@@ -14,14 +14,17 @@
 //   system names a program needs to run (SYSTEM_NAMES), the launch's own
 //   values, and the settings each harness needs by name. Nothing else
 //   inherited reaches it.
-// - The one thing read from the real home is a copy of the harness's
-//   credential file, from where the harness's own documentation or source
-//   says it keeps it (SMOKE_HARNESSES). The program itself is found on PATH.
+// - The one thing read from the real home is the harness's credential file,
+//   from where the harness's own documentation or source says it keeps it
+//   (SMOKE_HARNESSES). The scratch home gets only an access-only login taken
+//   from it (an API key), never a login that refreshes (LOGIN_POLICY); a
+//   harness without one is skipped with the reason. The program itself is
+//   found on PATH.
 // - Every process runs contained: on Windows in a Job Object from its
 //   creation (.capture/copilot/job-launch.mjs), elsewhere in a process group
 //   of its own. A run ends, by itself or on its timeout, only once its whole
-//   tree is confirmed gone, and the credential copy is removed only after
-//   every process of the home is.
+//   tree is confirmed gone, and the login is removed only after every process
+//   of the home is; a tree not confirmed gone fails the login's scope.
 // - What a process prints is kept in memory for marker checks and never put
 //   in an error or a result's summary (check), so a credential a harness or
 //   provider echoes never reaches the test output.
@@ -35,16 +38,15 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
-  constants,
-  copyFileSync,
   existsSync,
   lstatSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, win32 } from "node:path";
@@ -65,6 +67,7 @@ import {
   toolFolder,
   writeFileInside,
 } from "./isolated-launch.mjs";
+import { removeHeldFolderSync } from "./remove-held-folder.mjs";
 
 /** The prefix of every smoke home folder, in the private root. */
 export const SMOKE_PREFIX = "hkn-smoke-home-";
@@ -103,16 +106,33 @@ export const SYSTEM_NAMES = Object.freeze([
   "ALLUSERSPROFILE",
 ]);
 
+/** The provider of the OpenCode smoke test's model (ollama-cloud/deepseek-v4.1-flash, a models.dev catalog provider). */
+export const OPENCODE_PROVIDER = "ollama-cloud";
+
+/**
+ * The login policy (the owner's decision, 2026-12-13): a disposable run never
+ * gets a personal login that refreshes. A refreshed token lands in the scratch
+ * copy, which is thrown away, and where the refresh token is single-use the
+ * real login is spent with it. So each harness's `select` takes only an
+ * access-only form of its login (an API key), or skips with the reason and
+ * what would enable it. There is no switch that hands a run a refreshing
+ * login.
+ */
+export const LOGIN_POLICY = "no-refreshing-login";
+
 /**
  * What each smoke test's harness needs, and where its login lives. Each
- * credential location cites its source; none is guessed.
+ * credential location and form cites its source; none is guessed.
  *
  * - `own`: the harness's state folder, made in the case (caseLaunch).
  * - `keep`: inherited names passed by name (never a credential).
  * - `extra(values)`: settings every process of the home gets, from the
  *   launch's values.
  * - `credential.source(env, platform, home)`: the real file, or `{ skip }`.
- * - `credential.target`: where the copy goes, as [launch value name, ...path].
+ * - `credential.select(text)`: from that file's text, `{ contents }`, the
+ *   access-only login the scratch home gets (LOGIN_POLICY), or `{ skip }`.
+ *   The skip reason never holds any of the text.
+ * - `credential.target`: where it goes, as [launch value name, ...path].
  * - `seed`: settings the session needs, written into the scratch home.
  * - `limit`: the profileReadLimit harness name, printed before a session.
  */
@@ -125,28 +145,29 @@ export const SMOKE_HARNESSES = Object.freeze({
     extra: () => ({ DISABLE_AUTOUPDATER: "1" }),
     credential: {
       // Claude Code's authentication docs, "Credential management" (fetched
-      // 2026-12-13, https://code.claude.com/docs/en/authentication): on Linux
-      // `~/.claude/.credentials.json` (mode 0600), on Windows
-      // `%USERPROFILE%\.claude\.credentials.json`, and under CLAUDE_CONFIG_DIR
-      // instead when that is set; on macOS the encrypted Keychain, keyed to
-      // the config dir, with that file only as a fallback when the Keychain
-      // rejects the write.
+      // 2026-12-13, https://code.claude.com/docs/en/authentication): the
+      // claude.ai login /login stores is in `~/.claude/.credentials.json` on
+      // Linux and Windows (under CLAUDE_CONFIG_DIR when that is set), and in
+      // the Keychain on macOS. It is an OAuth login that Claude Code refreshes,
+      // and its env-vars reference says of a claude.ai refresh token: "A
+      // refresh token works once, because the exchange replaces it"
+      // (https://code.claude.com/docs/en/env-vars, CLAUDE_CODE_OAUTH_REFRESH_TOKEN).
+      // A disposable copy that refreshed would use up the real login's token.
+      // No access-only form of that file is documented, so none is taken.
       describe: "~/.claude/.credentials.json (or $CLAUDE_CONFIG_DIR/.credentials.json)",
-      source(env, platform, home) {
-        if (platform === "darwin") {
-          return {
-            skip:
-              "on macOS Claude Code keeps its login in the Keychain, keyed to its config dir, and writes " +
-              "~/.claude/.credentials.json only as a fallback when the Keychain rejects the write " +
-              "(https://code.claude.com/docs/en/authentication, Credential management). Whether a session with another " +
-              "config dir reads that fallback is not documented, so the smoke test copies nothing there. To run it on " +
-              "macOS, the test would have to hand the session Claude Code's own CLAUDE_CODE_OAUTH_TOKEN (from " +
-              "`claude setup-token`); it does not today.",
-          };
-        }
-        return join(readSetting(env, "CLAUDE_CONFIG_DIR", platform) || join(home, ".claude"), ".credentials.json");
+      source(_env, platform) {
+        return {
+          skip:
+            "Claude Code's stored login is a claude.ai OAuth login that it refreshes, and a claude.ai refresh token " +
+            '"works once, because the exchange replaces it" (https://code.claude.com/docs/en/env-vars, ' +
+            "CLAUDE_CODE_OAUTH_REFRESH_TOKEN): a disposable copy could use up the real login's token, and no " +
+            "access-only form of ~/.claude/.credentials.json is documented, so the smoke test gives it no login" +
+            (platform === "darwin" ? " (on macOS that login is in the Keychain besides)" : "") +
+            ". It would run with an access-only (API-key) credential file, once one is established for the " +
+            "installed Claude Code; none is documented today",
+        };
       },
-      missing: "log in with `claude auth login`, which writes it",
+      missing: "",
       target: ["CLAUDE_CONFIG_DIR", ".credentials.json"],
     },
   },
@@ -166,6 +187,43 @@ export const SMOKE_HARNESSES = Object.freeze({
       describe: "~/.codex/auth.json (or $CODEX_HOME/auth.json)",
       source(env, platform, home) {
         return join(readSetting(env, "CODEX_HOME", platform) || join(home, ".codex"), "auth.json");
+      },
+      // Only an API-key login. Codex 0.148.0 (rust-v0.148.0,
+      // codex-rs/login/src/auth/storage.rs AuthDotJson, manager.rs
+      // resolved_mode): auth.json's mode is `auth_mode`, else
+      // personalAccessToken, bedrockApiKey or apikey by which field is set,
+      // else chatgpt. A ChatGPT login is refreshed during use, a 401 included,
+      // and a reused refresh token is refused (refresh_token_reused needs a new
+      // sign-in), so a disposable copy could end the real login. The scratch
+      // auth.json holds the API key alone, which resolves to apikey.
+      select(text) {
+        let auth;
+        try {
+          auth = JSON.parse(text);
+        } catch {
+          return { skip: "~/.codex/auth.json is not JSON" };
+        }
+        const mode =
+          auth?.auth_mode ??
+          (auth?.personal_access_token != null
+            ? "personalAccessToken"
+            : auth?.bedrock_api_key != null
+              ? "bedrockApiKey"
+              : auth?.OPENAI_API_KEY != null
+                ? "apikey"
+                : "chatgpt");
+        const key = auth?.OPENAI_API_KEY;
+        if (mode !== "apikey" || typeof key !== "string" || key === "") {
+          return {
+            skip:
+              `the Codex login in ~/.codex/auth.json is a ${mode === "chatgpt" ? "ChatGPT" : "non-API-key"} login, which ` +
+              "Codex refreshes during use (a 401 included), and a reused refresh token is refused until a new sign-in " +
+              "(rust-v0.148.0 codex-rs/login/src/auth/manager.rs, refresh_token_reused): a disposable copy could end the " +
+              "real login, so only an API-key login is used. Sign Codex in with an API key " +
+              "(https://developers.openai.com/codex/auth, Sign in with an API key) to run it",
+          };
+        }
+        return { contents: `${JSON.stringify({ OPENAI_API_KEY: key })}\n` };
       },
       missing:
         'Codex keeps its login there only with cli_auth_credentials_store = "file" (or "auto" where no OS credential ' +
@@ -253,6 +311,29 @@ export const SMOKE_HARNESSES = Object.freeze({
         );
       },
       missing: "connect the provider with `opencode auth login`, which writes it",
+      // Only the smoke model's provider's API-key entry. auth.json is a map
+      // from provider to login (Auth.Info in packages/opencode/src/auth/index.ts,
+      // v1.18.18: `api` {key}, `oauth` {refresh, access, expires} or
+      // `wellknown`); other providers' entries, OAuth logins that rotate among
+      // them, are never written. The scratch auth.json holds that one entry.
+      select(text) {
+        let auth;
+        try {
+          auth = JSON.parse(text);
+        } catch {
+          return { skip: "~/.local/share/opencode/auth.json is not JSON" };
+        }
+        const entry = auth?.[OPENCODE_PROVIDER];
+        if (entry?.type !== "api" || typeof entry.key !== "string" || entry.key === "") {
+          return {
+            skip:
+              `OpenCode's auth.json holds no API-key login for ${OPENCODE_PROVIDER}, the smoke model's provider; only ` +
+              "that entry is used, never another provider's or an OAuth login. Connect it with " +
+              `\`opencode auth login ${OPENCODE_PROVIDER}\` and an API key`,
+          };
+        }
+        return { contents: `${JSON.stringify({ [OPENCODE_PROVIDER]: { type: "api", key: entry.key } })}\n` };
+      },
       target: ["XDG_DATA_HOME", "opencode", "auth.json"],
     },
   },
@@ -299,6 +380,10 @@ export function smokeAvailability(harness, { env = process.env, platform = proce
   if (!file) {
     return { run: false, reason: `no login file at ${plan.credential.describe}: ${plan.credential.missing}` };
   }
+  // The text is read only to decide; what the scratch home gets is derived
+  // again when it is written (withCredential).
+  const selected = plan.credential.select(readFileSync(source, "utf8"));
+  if (selected.skip !== undefined) return { run: false, reason: selected.skip };
   return { run: true, source, pass: {} };
 }
 
@@ -335,24 +420,45 @@ export function windowsAcl(path, { set = false } = {}) {
   return JSON.parse(result.stdout.trim());
 }
 
-/** Why `acl` (windowsAcl) is not private to its user, or undefined. */
+/** FileSystemRights.FullControl. */
+const FULL_CONTROL = 0x1f01ff;
+/** InheritanceFlags.ContainerInherit | ObjectInherit. */
+const INHERITED_BY_ALL = 0x1 | 0x2;
+
+/**
+ * Why `acl` (windowsAcl) is not private to its user, or undefined. Private:
+ * owned by the user, nothing inherited from the parent, every rule an allow
+ * rule for the user, and one of them full control inherited by every folder
+ * and file made inside it (ContainerInherit and ObjectInherit, no propagation
+ * flag), so a smoke home and the credential in it get exactly that rule.
+ */
 export function aclProblem(acl) {
   if (acl.owner !== acl.user) return `it is owned by ${acl.owner}, not by ${acl.user}`;
   if (acl.protected !== true) return "it inherits access rules from its parent";
-  if (acl.rules.length === 0) return "it has no access rule for its user";
   const other = acl.rules.find((rule) => rule.sid !== acl.user || rule.type !== "Allow");
   if (other !== undefined) return `it has a ${other.type} rule for ${other.sid}`;
+  const inheritable = acl.rules.some(
+    (rule) =>
+      (rule.rights & FULL_CONTROL) === FULL_CONTROL &&
+      (rule.inheritance & INHERITED_BY_ALL) === INHERITED_BY_ALL &&
+      rule.propagation === 0,
+  );
+  if (!inheritable) return "it has no full-control rule for its user that everything made inside inherits";
   return undefined;
 }
 
 /**
  * The private folder every smoke home is made in: `hkn-smoke-homes-<user>` in
- * `base` (the system temporary folder), made if absent and then verified
- * before it is used. Refused when it is a link or junction, or not private:
+ * `base` (the system temporary folder), verified before it is used. When it
+ * is absent it is made under a name of its own, made private and checked, and
+ * only then renamed into place, so a process using it at the same time never
+ * sees it unprivate. Refused when it is a link or junction, or not private:
  * on Linux and macOS not this user's or not mode 0700 (one this run makes is
  * made 0700); on Windows not owned by the user, inheriting its parent's
- * rules, or with a rule for anyone else (one this run makes is given exactly
- * that, smoke-home-acl.ps1). Nothing is copied into a folder that fails.
+ * rules, with a rule for anyone else, or without the user's full-control rule
+ * that everything inside inherits (aclProblem; one this run makes is given
+ * exactly that, smoke-home-acl.ps1). Nothing is written into a folder that
+ * fails.
  *
  * @param {{ base?: string, platform?: string, acl?: typeof windowsAcl }} [options]
  */
@@ -360,12 +466,33 @@ export function privateRoot({ base = tmpdir(), platform = process.platform, acl 
   const account = userInfo();
   const who = platform === "win32" ? account.username : `${account.username}-${account.uid}`;
   const root = join(base, `hkn-smoke-homes-${who.replace(/[^\w.-]/g, "_")}`);
-  let made = false;
-  try {
-    mkdirSync(root, { mode: 0o700 });
-    made = true;
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
+  const check = (folder) => {
+    if (platform === "win32") {
+      const problem = aclProblem(acl(folder));
+      if (problem !== undefined) throw new Error(`refusing the smoke root ${root}: it is not private (${problem})`);
+      return;
+    }
+    const now = statSync(folder);
+    if (now.uid !== process.getuid?.()) throw new Error(`refusing the smoke root ${root}: it is not this user's`);
+    if ((now.mode & 0o077) !== 0) {
+      throw new Error(`refusing the smoke root ${root}: its mode ${(now.mode & 0o777).toString(8)} is not 700`);
+    }
+  };
+  if (!existsSync(root)) {
+    // Made under a name of its own, made private and checked, then renamed
+    // into place in one step: another process using the root at the same
+    // time never sees it before it is private.
+    const fresh = mkdtempSync(`${root}.new-`);
+    try {
+      if (platform === "win32") acl(fresh, { set: true });
+      else chmodSync(fresh, 0o700);
+      check(fresh);
+      renameSync(fresh, root);
+    } catch (error) {
+      rmSync(fresh, { recursive: true, force: true });
+      // Another process put its own root in place first: that one is checked below.
+      if (!["EEXIST", "ENOTEMPTY", "EPERM", "EACCES"].includes(error.code)) throw error;
+    }
   }
   const stat = lstatSync(root);
   if (
@@ -375,17 +502,7 @@ export function privateRoot({ base = tmpdir(), platform = process.platform, acl 
   ) {
     throw new Error(`refusing the smoke root ${root}: it is a link, a junction or not a folder`);
   }
-  if (platform === "win32") {
-    const problem = aclProblem(acl(root, { set: made }));
-    if (problem !== undefined) throw new Error(`refusing the smoke root ${root}: it is not private (${problem})`);
-  } else {
-    if (made) chmodSync(root, 0o700);
-    const now = statSync(root);
-    if (now.uid !== process.getuid?.()) throw new Error(`refusing the smoke root ${root}: it is not this user's`);
-    if ((now.mode & 0o077) !== 0) {
-      throw new Error(`refusing the smoke root ${root}: its mode ${(now.mode & 0o777).toString(8)} is not 700`);
-    }
-  }
+  check(root);
   return root;
 }
 
@@ -477,80 +594,145 @@ function groupAlive(pgid) {
   }
 }
 
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
 /**
  * Starts `file prefix args` contained, and returns its handle at once:
  * `{ output(), exited, stop(), stopSync() }`. `exited` resolves, never
- * rejects, to `{ code, signal, timedOut, teardown }` once the whole tree is
- * confirmed gone (`teardown: "confirmed"`), or could not be
- * (`"unconfirmed"`). On Windows the process is created in a kill-on-close Job
- * Object (runInJob), which is ended when the process exits, on the timeout,
- * or when stop() ends the launcher that holds the job's only handle. Elsewhere
- * it leads a process group of its own, which is ended (SIGTERM, then SIGKILL)
- * the same way, and confirmed empty.
+ * rejects, to `{ code, signal, timedOut, stopped, teardown }`, where
+ * `teardown` is `"confirmed"` only once the whole tree is known to be gone:
+ *
+ * - Windows: the process is created in a kill-on-close Job Object (runInJob),
+ *   whose one handle its launcher holds. The launcher ends the job when the
+ *   process exits and exits itself only once the job is empty; it reports a
+ *   job it could not empty with its exit code 3, which therefore counts as
+ *   unconfirmed whatever printed it (an inner exit code 3 too: it fails
+ *   closed). On the timeout or stop() the launcher is ended, which closes the
+ *   job's handle and ends the tree; that counts as confirmed only once the
+ *   launcher is seen to exit, within `goneMs`. Nothing is read from the
+ *   child's output to decide.
+ * - Elsewhere: it leads a process group of its own. When the leader exits
+ *   (not when its streams close, which a descendant holding them would put
+ *   off), on the timeout or on stop(), the group gets SIGTERM, then SIGKILL,
+ *   and must be empty. The streams are then waited for, at most `streamsMs`.
+ *
+ * `job` is for tests.
  */
-function startContained({ file, prefix, args, cwd, env, timeoutMs, platform }) {
+export function startContained({
+  file,
+  prefix,
+  args,
+  cwd,
+  env,
+  timeoutMs,
+  platform,
+  goneMs = 10_000,
+  streamsMs = 5_000,
+  job = runInJob,
+}) {
   let output = "";
   const keep = (chunk) => {
     if (output.length < OUTPUT_LIMIT) output += chunk;
   };
   let timedOut = false;
+  let stopped = false;
+  const result = (code, signal, teardown) => ({
+    code: timedOut || stopped ? null : code,
+    signal: timedOut || stopped ? null : signal,
+    timedOut,
+    stopped,
+    teardown,
+  });
   if (platform === "win32") {
     let launcher;
-    let launcherTimedOut = false;
-    const exited = runInJob({
-      file,
-      args: [...prefix, ...args],
-      env,
-      cwd,
-      timeoutMs,
-      onLauncher: (spawned) => (launcher = spawned),
-      onOutput: keep,
-      // The launcher's own notes: never printed, only read for the timeout.
-      log: (line) => {
-        if (/TEARDOWN TIMED OUT: the job launcher had not finished/.test(line)) launcherTimedOut = true;
-      },
-    }).then((code) => {
-      timedOut ||= launcherTimedOut;
-      // 3 with the launcher's note: the job still held processes after the run.
-      const teardown = code === 3 && /TEARDOWN TIMED OUT/.test(output) ? "unconfirmed" : "confirmed";
-      return { code: timedOut ? null : code, signal: null, timedOut, teardown };
+    let launcherGone = false;
+    let ending;
+    // Ends the launcher, and with its handle the job, and waits to see it go.
+    const endJob = () =>
+      (ending ??= (async () => {
+        if (launcherGone) return "confirmed";
+        launcher?.kill();
+        const deadline = Date.now() + goneMs;
+        while (!launcherGone && Date.now() < deadline) await wait(50);
+        return launcherGone ? "confirmed" : "unconfirmed";
+      })());
+    let settle;
+    let timer;
+    const exited = new Promise((done) => {
+      settle = done;
+      const running = job({
+        file,
+        args: [...prefix, ...args],
+        env,
+        cwd,
+        // This module keeps the time; the launcher's own bound is only a backstop.
+        timeoutMs: timeoutMs + goneMs + 60_000,
+        onLauncher: (spawned) => {
+          launcher = spawned;
+          spawned.once("exit", () => (launcherGone = true));
+        },
+        onOutput: keep,
+        // The launcher's own notes are never printed.
+        log: () => {},
+      });
+      timer = setTimeout(() => {
+        timedOut = true;
+        void endJob().then((teardown) => done(result(null, null, teardown)));
+      }, timeoutMs);
+      void running.then(async (code) => {
+        clearTimeout(timer);
+        launcherGone = true;
+        if (ending !== undefined) done(result(code, null, await ending));
+        else done(result(code, null, code === 3 ? "unconfirmed" : "confirmed"));
+      });
     });
     return {
       output: () => output,
       exited,
-      // Ending the launcher closes the job's only handle: kill-on-close ends the tree.
+      // Settles the run with what ending the launcher showed, whether or not
+      // the launcher's own promise ever settles.
       stop: async () => {
-        launcher?.kill();
+        clearTimeout(timer);
+        stopped = true;
+        settle(result(null, null, await endJob()));
         return exited;
       },
       // On the way out of the process: the job's members end with its handle;
       // a moment for Windows to let go of their files before the folder goes.
       stopSync: () => {
-        if (launcher?.kill()) sleepSync(1_000);
+        if (!launcherGone && launcher?.kill()) sleepSync(1_000);
       },
     };
   }
-  const child = spawn(file, [...prefix, ...args], { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(file, [...prefix, ...args], {
+    cwd,
+    env,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   child.stdout.setEncoding("utf8").on("data", keep);
   child.stderr.setEncoding("utf8").on("data", keep);
   const pgid = child.pid;
-  const endGroup = async () => {
-    if (pgid === undefined) return "confirmed";
-    for (const [signal, waitMs] of [
-      ["SIGTERM", 5_000],
-      ["SIGKILL", 10_000],
-    ]) {
-      try {
-        process.kill(-pgid, signal);
-      } catch {
-        // Already gone.
+  let ending;
+  const endGroup = () =>
+    (ending ??= (async () => {
+      if (pgid === undefined) return "confirmed";
+      for (const [signal, waitMs] of [
+        ["SIGTERM", 5_000],
+        ["SIGKILL", 10_000],
+      ]) {
+        try {
+          process.kill(-pgid, signal);
+        } catch {
+          // Already gone.
+        }
+        const deadline = Date.now() + waitMs;
+        while (groupAlive(pgid) && Date.now() < deadline) await wait(50);
+        if (!groupAlive(pgid)) return "confirmed";
       }
-      const deadline = Date.now() + waitMs;
-      while (groupAlive(pgid) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
-      if (!groupAlive(pgid)) return "confirmed";
-    }
-    return "unconfirmed";
-  };
+      return "unconfirmed";
+    })());
+  const streamsClosed = new Promise((done) => child.once("close", done));
   const exited = new Promise((done) => {
     const timer = setTimeout(() => {
       timedOut = true;
@@ -558,19 +740,26 @@ function startContained({ file, prefix, args, cwd, env, timeoutMs, platform }) {
     }, timeoutMs);
     child.once("error", () => {
       clearTimeout(timer);
-      done({ code: null, signal: null, timedOut, teardown: "confirmed" });
+      done(result(null, null, "confirmed"));
     });
-    child.once("close", async (code, signal) => {
+    child.once("exit", async (code, signal) => {
       clearTimeout(timer);
-      // The leader is gone; whatever it left in its group goes now.
+      // The leader is gone; whatever it left in its group goes now, whether
+      // or not it still holds the streams.
       const teardown = await endGroup();
-      done({ code: timedOut ? null : code, signal: timedOut ? null : signal, timedOut, teardown });
+      const closed = await Promise.race([streamsClosed.then(() => true), wait(streamsMs).then(() => false)]);
+      if (!closed) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }
+      done(result(code, signal, teardown));
     });
   });
   return {
     output: () => output,
     exited,
     stop: async () => {
+      stopped = true;
       await endGroup();
       return exited;
     },
@@ -590,11 +779,13 @@ function startContained({ file, prefix, args, cwd, env, timeoutMs, platform }) {
 function statusOf(result) {
   const status = result.timedOut
     ? "timed out"
-    : result.signal
-      ? `ended by ${result.signal}`
-      : result.code === null
-        ? "did not start"
-        : `exit ${result.code}`;
+    : result.stopped
+      ? "stopped"
+      : result.signal
+        ? `ended by ${result.signal}`
+        : result.code === null
+          ? "did not start"
+          : `exit ${result.code}`;
   return result.teardown === "confirmed" ? status : `${status}, teardown unconfirmed`;
 }
 
@@ -659,8 +850,9 @@ function disposeAll() {
 function arm() {
   if (armed) return;
   armed = true;
-  // First of all exit listeners: another that throws (toolFolder's removal
-  // fails while a job launcher still works in that folder) would skip the rest.
+  // First of all exit listeners: the home's job launchers work in the tool
+  // folder, so they must be ended before releaseToolFolderAtExit removes it,
+  // and an earlier listener that throws would skip every later one.
   process.prependOnceListener("exit", disposeAll);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.once(signal, () => {
@@ -694,9 +886,10 @@ function arm() {
  *   string is in the output, and the status in words; nothing of the output.
  * - `initRepository()`: `git init` in the project, refused unless git says
  *   the project is its worktree root.
- * - `withCredential(fn)`: copies the credential in (0600 where the OS has
- *   modes), runs `fn`, then ends every process of the home and only then
- *   removes the copy, whatever `fn` does.
+ * - `withCredential(fn)`: writes the access-only login `select` takes from
+ *   the account's file (0600 where the OS has modes), runs `fn`, then ends
+ *   every process of the home and only then removes it, whatever `fn` does;
+ *   throws when a process of the scope was not confirmed gone.
  * - `dispose()`: ends every process of the home and removes the folder.
  *
  * @param {keyof typeof SMOKE_HARNESSES} harness
@@ -711,6 +904,7 @@ export function smokeHome(
     home = homedir(),
     base = tmpdir(),
     print = (line) => process.stderr.write(`${line}\n`),
+    startProcess = startContained,
   } = {},
 ) {
   const available = smokeAvailability(harness, { env, platform, home });
@@ -721,6 +915,7 @@ export function smokeHome(
   sweepStaleSmokeHomes(root);
   const scratch = mkdtempSync(join(root, `${SMOKE_PREFIX}${harness}-`));
   const running = new Set();
+  const unconfirmed = [];
   const programs = new Map();
   let disposed = false;
   const smoke = {
@@ -740,7 +935,6 @@ export function smokeHome(
     dispose,
   };
   live.add(smoke);
-  arm();
   try {
     if (platform !== "win32") chmodSync(scratch, 0o700);
     writeFileInside(join(scratch, OWNER_FILE), JSON.stringify({ pid: process.pid }), scratch);
@@ -786,9 +980,13 @@ export function smokeHome(
     if (disposed) throw new Error("this smoke home was removed");
     const childEnv = environment(cwd, extra);
     const { file, prefix } = program(command, childEnv, cwd);
-    const handle = startContained({ file, prefix, args, cwd, env: childEnv, timeoutMs, platform });
+    const handle = startProcess({ file, prefix, args, cwd, env: childEnv, timeoutMs, platform });
     running.add(handle);
-    void handle.exited.then(() => running.delete(handle));
+    void handle.exited.then((result) => {
+      running.delete(handle);
+      // A tree not known to be gone is kept against the credential's scope.
+      if (result.teardown !== "confirmed") unconfirmed.push(handle);
+    });
     return handle;
   }
 
@@ -798,22 +996,37 @@ export function smokeHome(
     return { ...result, output: handle.output() };
   }
 
-  async function start(command, args, { cwd, ready, readyMs = 60_000, timeoutMs = 30 * 60_000, extra } = {}) {
+  /**
+   * `ready` is matched against complete lines only (output up to its last
+   * newline), so a line still being written, such as a port cut between two
+   * writes, never matches. A child that has exited is refused before its
+   * output is looked at, and one that reports ready must still be running
+   * `settleMs` later.
+   */
+  async function start(
+    command,
+    args,
+    { cwd, ready, readyMs = 60_000, settleMs = 1_500, timeoutMs = 30 * 60_000, extra } = {},
+  ) {
     const handle = contained(command, args, { cwd, timeoutMs, extra });
     const deadline = Date.now() + readyMs;
     let ended = false;
     void handle.exited.then(() => (ended = true));
+    const refuse = async (why) => {
+      const result = await handle.stop();
+      throw new Error(`${command} ${why(result)}`);
+    };
     for (;;) {
-      const match = ready.exec(handle.output());
-      if (match !== null) return { match, stop: () => handle.stop() };
-      if (ended || Date.now() > deadline) {
-        const exitedFirst = ended;
-        const result = await handle.stop();
-        throw new Error(
-          `${command} ${exitedFirst ? `exited (${statusOf(result)})` : `was not ready within ${readyMs} ms`} before it reported ready`,
-        );
+      if (ended) return refuse((result) => `exited (${statusOf(result)}) before it reported ready`);
+      const output = handle.output();
+      const match = ready.exec(output.slice(0, output.lastIndexOf("\n") + 1));
+      if (match !== null) {
+        await wait(settleMs);
+        if (ended) return refuse((result) => `exited (${statusOf(result)}) just after it reported ready`);
+        return { match, stop: () => handle.stop() };
       }
-      await new Promise((done) => setTimeout(done, 100));
+      if (Date.now() > deadline) return refuse(() => `was not ready within ${readyMs} ms`);
+      await wait(100);
     }
   }
 
@@ -831,8 +1044,15 @@ export function smokeHome(
     if (!existsSync(join(smoke.project, ".git"))) throw new Error("git init made no .git in the smoke project");
     const top = await run(git, ["rev-parse", "--show-toplevel"], { timeoutMs: 60_000 });
     const reported = top.output.trim().split(/\r?\n/).pop() ?? "";
-    if (top.code !== 0 || !isAbsolute(reported) || canonicalPath(reported) !== canonicalPath(smoke.project)) {
-      throw new Error(`git does not report the smoke project as its worktree root (${statusOf(top)}): ${reported}`);
+    let same = false;
+    try {
+      same = isAbsolute(reported) && canonicalPath(reported) === canonicalPath(smoke.project);
+    } catch {
+      same = false;
+    }
+    // A fixed reason and the status: what git printed is never put in an error.
+    if (top.code !== 0 || top.teardown !== "confirmed" || !same) {
+      throw new Error(`git does not report the smoke project as its worktree root (${statusOf(top)})`);
     }
   }
 
@@ -868,31 +1088,44 @@ export function smokeHome(
     return opencodeV1Version(version.output);
   }
 
+  /** Ends every running process of the home; true when each tree is confirmed gone. */
   async function stopAll() {
     const results = await Promise.all([...running].map((handle) => handle.stop()));
     return results.every((result) => result.teardown === "confirmed");
   }
 
+  /**
+   * Writes the login `select` takes from the account's file (never the file
+   * itself) where the harness reads it, runs `fn`, then ends every process
+   * of the home and only then removes it. Throws, after removing it, when any
+   * process started in this scope, finished or not, was not confirmed gone.
+   */
   async function withCredential(fn) {
     if (disposed) throw new Error("this smoke home was removed");
     const target = smoke.credentialTarget;
     if (target !== undefined) {
       makeFolderInside(dirname(target), scratch);
+      let selected;
       try {
-        copyFileSync(available.source, target, constants.COPYFILE_EXCL);
+        selected = plan.credential.select(readFileSync(available.source, "utf8"));
+      } catch (error) {
+        // The code only: the paths name the account's files.
+        throw new Error(`could not read ${plan.credential.describe} (${error.code ?? "error"})`);
+      }
+      if (selected.skip !== undefined) throw new Error(`the ${harness} smoke test cannot run: ${selected.skip}`);
+      try {
+        writeFileSync(target, selected.contents, { flag: "wx", mode: 0o600 });
         if (platform !== "win32") chmodSync(target, 0o600);
       } catch (error) {
-        rmSync(target, { force: true });
-        // The code only: the paths name the account's files.
-        throw new Error(`could not copy ${plan.credential.describe} into the smoke home (${error.code ?? "error"})`);
+        throw new Error(`could not write the login into the smoke home (${error.code ?? "error"})`);
       }
     }
-    let confirmed = true;
+    const before = unconfirmed.length;
     try {
       return await fn();
     } finally {
-      // Every process of the home ends, confirmed, before the copy goes.
-      confirmed = await stopAll();
+      // Every process of the home ends, confirmed, before the login goes.
+      const confirmed = (await stopAll()) && unconfirmed.length === before;
       if (target !== undefined) rmSync(target, { force: true, maxRetries: 5, retryDelay: 200 });
       if (!confirmed) {
         // eslint-disable-next-line no-unsafe-finally
@@ -905,16 +1138,8 @@ export function smokeHome(
     if (disposed) return;
     disposed = true;
     for (const handle of running) handle.stopSync();
-    // Windows refuses to remove a file an ending process still holds: retry
-    // for a while, the last failure thrown.
-    for (const deadline = Date.now() + 15_000; ; sleepSync(250)) {
-      try {
-        rmSync(scratch, { recursive: true, force: true });
-        break;
-      } catch (error) {
-        if (Date.now() > deadline) throw error;
-      }
-    }
+    // Windows refuses to remove a file an ending process still holds.
+    removeHeldFolderSync(scratch);
     live.delete(smoke);
   }
 }

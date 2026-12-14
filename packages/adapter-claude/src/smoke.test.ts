@@ -150,7 +150,7 @@ describe.skipIf(availability?.run !== true)("Claude Code smoke (real harness)", 
     // marker, which only exists if updatedInput was honored. Session context
     // observable: the token reached the model.
     const seen = smoke.check(result, { rewritten: "hooknostic-rewritten", context: "hooknostic-context-7c4f1" });
-    expect(seen.markers, JSON.stringify(seen)).toEqual({ rewritten: true, context: true });
+    expect(seen).toEqual({ status: "exit 0", markers: { rewritten: true, context: true } });
     // Block observable: the marker file was never created.
     expect(existsSync(join(dir, "forbidden-marker.txt"))).toBe(false);
   });

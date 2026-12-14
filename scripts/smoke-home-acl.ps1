@@ -2,8 +2,10 @@
 # private root on Windows (scripts/smoke-home.mjs, privateRoot): owned by the
 # current user, inheritance from the parent cut, and one rule, full control for
 # the current user, inherited by everything made inside. Prints one JSON line:
-# { user, owner, protected, rules: [{ sid, type, inherited }] }, every account
-# by SID. Windows PowerShell 5.1; started from a tool folder with
+# { user, owner, protected, rules: [{ sid, type, inherited, rights,
+# inheritance, propagation }] }, every account by SID and each rule's
+# FileSystemRights, InheritanceFlags and PropagationFlags as numbers.
+# Windows PowerShell 5.1; started from a tool folder with
 # toolEnvironment(), and it starts nothing.
 param([Parameter(Mandatory = $true)][string]$Path, [switch]$Set)
 $ErrorActionPreference = "Stop"
@@ -20,7 +22,14 @@ if ($Set) {
 $acl = Get-Acl -LiteralPath $Path
 $sid = [System.Security.Principal.SecurityIdentifier]
 $rules = @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object {
-    [pscustomobject]@{ sid = $_.IdentityReference.Value; type = "$($_.AccessControlType)"; inherited = $_.IsInherited }
+    [pscustomobject]@{
+      sid         = $_.IdentityReference.Value
+      type        = "$($_.AccessControlType)"
+      inherited   = $_.IsInherited
+      rights      = [int]$_.FileSystemRights
+      inheritance = [int]$_.InheritanceFlags
+      propagation = [int]$_.PropagationFlags
+    }
   })
 [pscustomobject]@{
   user      = $user.Value

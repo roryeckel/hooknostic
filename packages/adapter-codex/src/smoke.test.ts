@@ -164,7 +164,7 @@ describe.skipIf(availability?.run !== true)("Codex smoke (real harness)", () => 
     // Only marker booleans and the status: never the transcript itself.
     const seen = smoke.check(result, { rewritten: "hooknostic-rewritten", context: "hooknostic-context-7c4f1" });
     // Input rewrite honored end-to-end, and session context reached the model.
-    expect(seen.markers, JSON.stringify(seen)).toEqual({ rewritten: true, context: true });
+    expect(seen).toEqual({ status: "exit 0", markers: { rewritten: true, context: true } });
     // Block honored: the marker file was never created.
     expect(existsSync(join(SMOKE_DIR, "forbidden-marker.txt"))).toBe(false);
   });

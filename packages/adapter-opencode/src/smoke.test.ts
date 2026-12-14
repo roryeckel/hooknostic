@@ -188,7 +188,7 @@ describe.skipIf(availability?.run !== true)("OpenCode smoke (real harness)", () 
     );
 
     const seen = smoke.check(result, { rewritten: "hooknostic-rewritten" });
-    expect(seen.markers, JSON.stringify(seen)).toEqual({ rewritten: true });
+    expect(seen).toEqual({ status: "exit 0", markers: { rewritten: true } });
     expect(existsSync(join(SMOKE_DIR, "forbidden-marker.txt"))).toBe(false);
   });
 
@@ -259,7 +259,7 @@ describe.skipIf(availability?.run !== true)("OpenCode smoke (real harness)", () 
  */
 async function driveStop(smoke: SmokeHome, dir: string) {
   const server = await smoke.start("opencode", ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
-    ready: /opencode server listening on (http:\/\/127\.0\.0\.1:\d+)/,
+    ready: /^opencode server listening on (http:\/\/127\.0\.0\.1:\d+)\r?$/m,
     readyMs: 40_000,
     extra: pwd(dir),
   });

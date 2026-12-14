@@ -8,6 +8,7 @@
 // summary or an error, and no process of a run may outlive it.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -23,6 +24,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { setImmediate, setTimeout } from "node:timers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -40,6 +42,7 @@ import {
   SMOKE_PREFIX,
   smokeAvailability,
   smokeHome,
+  startContained,
   sweepStaleSmokeHomes,
   SYSTEM_NAMES,
   windowsAcl,
@@ -80,6 +83,26 @@ const CREDENTIAL_AT = {
   opencode: [".local", "share", "opencode", "auth.json"],
 };
 
+/**
+ * The fake logins under the fake real home: Claude's claude.ai OAuth form, an
+ * API-key Codex login, and an OpenCode map holding the smoke provider's API
+ * key beside another provider's OAuth login.
+ */
+const FAKE_LOGIN = {
+  claude: { claudeAiOauth: { accessToken: "fake-access", refreshToken: "fake-claude-refresh", expiresAt: 1 } },
+  codex: { OPENAI_API_KEY: "sk-fake-codex-key" },
+  opencode: {
+    "ollama-cloud": { type: "api", key: "fake-ollama-key" },
+    openai: { type: "oauth", refresh: "fake-openai-refresh", access: "fake-openai-access", expires: 1 },
+  },
+};
+
+/** What the scratch home gets from each: the access-only login alone. */
+const SCRATCH_LOGIN = {
+  codex: `${JSON.stringify({ OPENAI_API_KEY: "sk-fake-codex-key" })}\n`,
+  opencode: `${JSON.stringify({ "ollama-cloud": { type: "api", key: "fake-ollama-key" } })}\n`,
+};
+
 /** Where the harness reads it in the child's environment, by the same sources. */
 const READ_AT = {
   claude: (env) => join(env.CLAUDE_CONFIG_DIR, ".credentials.json"),
@@ -108,7 +131,7 @@ function fakeAccount({ byok = false } = {}) {
   const home = temp("hkn-smoke-real-");
   for (const [harness, parts] of Object.entries(CREDENTIAL_AT)) {
     mkdirSync(join(home, ...parts.slice(0, -1)), { recursive: true });
-    writeFileSync(join(home, ...parts), `{"fake":"${harness}-credential"}\n`);
+    writeFileSync(join(home, ...parts), `${JSON.stringify(FAKE_LOGIN[harness])}\n`);
   }
   const env = {
     ...toolEnvironment(process.env),
@@ -191,19 +214,14 @@ async function until(condition, ms, what) {
   }
 }
 
-/** The harnesses whose smoke test can run on this platform with a copied file. */
-const FILE_HARNESSES = Object.keys(CREDENTIAL_AT).filter(
-  (harness) => !(harness === "claude" && process.platform === "darwin"),
-);
+/** The harnesses whose smoke test can run with an access-only login from a file. */
+const FILE_HARNESSES = ["codex", "opencode"];
 
 describe("where each harness's credential is read from", () => {
   it("is the documented file under the real home, or the harness's own folder variable", () => {
     const { home, env } = fakeAccount();
     const bare = toolEnvironment(process.env);
     for (const platform of ["linux", "win32"]) {
-      expect(smokeAvailability("claude", { env: bare, home, platform }).source).toBe(
-        join(home, ".claude", ".credentials.json"),
-      );
       expect(smokeAvailability("codex", { env: bare, home, platform }).source).toBe(join(home, ".codex", "auth.json"));
       expect(smokeAvailability("opencode", { env: bare, home, platform }).source).toBe(
         join(home, ".local", "share", "opencode", "auth.json"),
@@ -211,12 +229,11 @@ describe("where each harness's credential is read from", () => {
     }
     const moved = temp("hkn-smoke-moved-");
     for (const [name, harness, parts] of [
-      ["CLAUDE_CONFIG_DIR", "claude", [".credentials.json"]],
       ["CODEX_HOME", "codex", ["auth.json"]],
       ["XDG_DATA_HOME", "opencode", ["opencode", "auth.json"]],
     ]) {
       mkdirSync(join(moved, name, ...parts.slice(0, -1)), { recursive: true });
-      writeFileSync(join(moved, name, ...parts), "{}");
+      writeFileSync(join(moved, name, ...parts), JSON.stringify(FAKE_LOGIN[harness]));
       const available = smokeAvailability(harness, {
         env: { ...env, [name]: join(moved, name) },
         home,
@@ -229,10 +246,15 @@ describe("where each harness's credential is read from", () => {
   it("skips, with the precise reason and no resolved path, where the login is not a file it copies", () => {
     const { home, env } = fakeAccount();
     const empty = temp("hkn-smoke-empty-");
+    for (const platform of ["linux", "win32"]) {
+      const skipped = smokeAvailability("claude", { env, home, platform });
+      expect(skipped.run).toBe(false);
+      expect(skipped.reason).toMatch(/works once, because the exchange replaces it/);
+      expect(skipped.reason).toMatch(/would run with an access-only \(API-key\) credential file/);
+    }
     const claude = smokeAvailability("claude", { env, home, platform: "darwin" });
     expect(claude.run).toBe(false);
     expect(claude.reason).toMatch(/Keychain/);
-    expect(claude.reason).toMatch(/only as a fallback/);
     const codex = smokeAvailability("codex", { env: toolEnvironment(process.env), home: empty, platform: "linux" });
     expect(codex.run).toBe(false);
     expect(codex.reason).toMatch(/OS credential store/);
@@ -266,6 +288,59 @@ describe("where each harness's credential is read from", () => {
         COPILOT_MODEL: "byok-model",
       },
     });
+  });
+});
+
+describe("the login a disposable run gets (LOGIN_POLICY)", () => {
+  const codex = (login) => SMOKE_HARNESSES.codex.credential.select(JSON.stringify(login));
+  const opencode = (login) => SMOKE_HARNESSES.opencode.credential.select(JSON.stringify(login));
+  const SECRETS = ["fake-refresh", "fake-access", "fake-id", "sk-in-a-chatgpt-file", "fake-oauth-key"];
+  const tokens = { id_token: "fake-id", access_token: "fake-access", refresh_token: "fake-refresh" };
+
+  it("is Codex's API key alone, and never a ChatGPT or other login", () => {
+    expect(codex({ OPENAI_API_KEY: "sk-key", last_refresh: "2026-01-01T00:00:00Z" })).toEqual({
+      contents: `${JSON.stringify({ OPENAI_API_KEY: "sk-key" })}\n`,
+    });
+    expect(codex({ auth_mode: "apikey", OPENAI_API_KEY: "sk-key" }).contents).toBeDefined();
+    const refused = [
+      codex({ OPENAI_API_KEY: null, tokens, last_refresh: "2026-01-01T00:00:00Z" }),
+      codex({ auth_mode: "chatgpt", OPENAI_API_KEY: "sk-in-a-chatgpt-file", tokens }),
+      codex({ personal_access_token: "fake-access", OPENAI_API_KEY: "sk-in-a-chatgpt-file" }),
+      codex({ OPENAI_API_KEY: "" }),
+      codex({}),
+    ];
+    for (const result of refused) {
+      expect(result.contents).toBeUndefined();
+      expect(result.skip).toMatch(/only an API-key login is used/);
+      for (const secret of SECRETS) expect(result.skip).not.toContain(secret);
+    }
+    expect(codex({ OPENAI_API_KEY: null, tokens }).skip).toMatch(/ChatGPT login/);
+    expect(SMOKE_HARNESSES.codex.credential.select("not json").skip).toMatch(/not JSON/);
+  });
+
+  it("is OpenCode's ollama-cloud API key alone, never another provider's entry or an OAuth login", () => {
+    expect(opencode(FAKE_LOGIN.opencode)).toEqual({ contents: SCRATCH_LOGIN.opencode });
+    const refused = [
+      opencode({ "ollama-cloud": { type: "oauth", refresh: "fake-refresh", access: "fake-access", expires: 1 } }),
+      opencode({ openai: { type: "api", key: "fake-oauth-key" } }),
+      opencode({ "ollama-cloud": { type: "api", key: "" } }),
+    ];
+    for (const result of refused) {
+      expect(result.contents).toBeUndefined();
+      expect(result.skip).toMatch(/no API-key login for ollama-cloud/);
+      for (const secret of SECRETS) expect(result.skip).not.toContain(secret);
+    }
+  });
+
+  it("skips a harness whose file holds only a refreshing login, before anything is made", () => {
+    const { home, env } = fakeAccount();
+    writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify({ OPENAI_API_KEY: null, tokens }));
+    const skipped = smokeAvailability("codex", { env: toolEnvironment(process.env), home });
+    expect(skipped.run).toBe(false);
+    expect(skipped.reason).toMatch(/ChatGPT login/);
+    const base = temp("hkn-smoke-base-");
+    expect(() => smokeHome("codex", { env, home, base, print: () => {} })).toThrow(/cannot run: .*ChatGPT login/);
+    expect(readdirSync(base)).toEqual([]);
   });
 });
 
@@ -307,17 +382,54 @@ describe("the private root", () => {
     expect(() => privateRoot({ base })).toThrow(/link, a junction/);
   });
 
-  it("reads a Windows ACL as private only when the user alone has an allow rule and nothing is inherited", () => {
+  it("reads a Windows ACL as private only with the user's inheritable full-control rule and nothing else", () => {
     const user = "S-1-5-21-1-2-3-1001";
-    const own = { sid: user, type: "Allow", inherited: false };
-    expect(aclProblem({ user, owner: user, protected: true, rules: [own] })).toBeUndefined();
-    expect(aclProblem({ user, owner: "S-1-5-32-544", protected: true, rules: [own] })).toMatch(/owned by/);
-    expect(aclProblem({ user, owner: user, protected: false, rules: [own] })).toMatch(/inherits/);
-    expect(aclProblem({ user, owner: user, protected: true, rules: [] })).toMatch(/no access rule/);
-    expect(aclProblem({ user, owner: user, protected: true, rules: [own, { sid: "S-1-1-0", type: "Allow" }] })).toMatch(
-      /S-1-1-0/,
+    // FullControl, ContainerInherit | ObjectInherit, no propagation flag.
+    const own = { sid: user, type: "Allow", inherited: false, rights: 0x1f01ff, inheritance: 3, propagation: 0 };
+    const acl = (rules, more = {}) => aclProblem({ user, owner: user, protected: true, rules, ...more });
+    expect(acl([own])).toBeUndefined();
+    expect(acl([own], { owner: "S-1-5-32-544" })).toMatch(/owned by/);
+    expect(acl([own], { protected: false })).toMatch(/inherits/);
+    expect(acl([])).toMatch(/no full-control rule/);
+    expect(acl([own, { ...own, sid: "S-1-1-0" }])).toMatch(/S-1-1-0/);
+    expect(acl([{ ...own, type: "Deny" }])).toMatch(/Deny/);
+    // A user-only allow rule that does not reach what is made inside.
+    expect(acl([{ ...own, inheritance: 0 }])).toMatch(/no full-control rule/);
+    expect(acl([{ ...own, inheritance: 1 }])).toMatch(/no full-control rule/);
+    expect(acl([{ ...own, propagation: 1 }])).toMatch(/no full-control rule/);
+    expect(acl([{ ...own, rights: 0x1200a9 }])).toMatch(/no full-control rule/);
+  });
+
+  it("is made once, and private, by processes that first use it at the same time", SLOW, async () => {
+    const base = temp("hkn-smoke-base-");
+    const code = `const { privateRoot } = await import(${JSON.stringify(MODULE)}); process.stdout.write(privateRoot({ base: ${JSON.stringify(base)} }));`;
+    const users = Array.from({ length: 4 }, () =>
+      spawn(process.execPath, ["--input-type=module", "-e", code], {
+        cwd: base,
+        env: toolEnvironment(process.env),
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      }),
     );
-    expect(aclProblem({ user, owner: user, protected: true, rules: [{ ...own, type: "Deny" }] })).toMatch(/Deny/);
+    const results = await Promise.all(
+      users.map(
+        (child) =>
+          new Promise((done) => {
+            let out = "";
+            let err = "";
+            child.stdout.setEncoding("utf8").on("data", (chunk) => (out += chunk));
+            child.stderr.setEncoding("utf8").on("data", (chunk) => (err += chunk));
+            child.on("close", (status) => done({ status, out, err }));
+          }),
+      ),
+    );
+    for (const result of results) expect(result, result.err).toMatchObject({ status: 0 });
+    expect(new Set(results.map((result) => result.out)).size).toBe(1);
+    const root = results[0].out;
+    if (windows) expect(aclProblem(windowsAcl(root))).toBeUndefined();
+    else expect(statSync(root).mode & 0o777).toBe(0o700);
+    // Only the root: no name of its own is left behind.
+    expect(readdirSync(base)).toEqual([basename(root)]);
   });
 });
 
@@ -404,9 +516,9 @@ describe("the launch each smoke test builds", () => {
   });
 });
 
-describe("the credential copy", () => {
+describe("the login in the scratch home", () => {
   it.each(FILE_HARNESSES)(
-    "%s: exists, private, only while the session runs, and the source is untouched",
+    "%s: the access-only login alone, private, only while the session runs, and the source untouched",
     async (harness) => {
       const account = fakeAccount();
       const source = join(account.home, ...CREDENTIAL_AT[harness]);
@@ -414,7 +526,7 @@ describe("the credential copy", () => {
       const home = make(harness, account);
       expect(existsSync(home.credentialTarget)).toBe(false);
       await home.withCredential(async () => {
-        expect(readFileSync(home.credentialTarget)).toEqual(before);
+        expect(readFileSync(home.credentialTarget, "utf8")).toBe(SCRATCH_LOGIN[harness]);
         if (!windows) expect(statSync(home.credentialTarget).mode & 0o777).toBe(0o600);
       });
       expect(existsSync(home.credentialTarget)).toBe(false);
@@ -428,15 +540,37 @@ describe("the credential copy", () => {
     },
   );
 
-  it("reports a failed copy without the account's path", async () => {
+  it("reports a failed write without the account's path", async () => {
     const account = fakeAccount();
     const home = make("codex", account);
     mkdirSync(dirname(home.credentialTarget), { recursive: true });
     writeFileSync(home.credentialTarget, "stale");
     const failure = await home.withCredential(async () => "ran").catch((error) => error);
     expect(failure).toBeInstanceOf(Error);
-    expect(failure.message).toMatch(/could not copy ~\/\.codex\/auth\.json .*\(EEXIST\)/);
+    expect(failure.message).toMatch(/could not write the login into the smoke home \(EEXIST\)/);
     expect(failure.message).not.toContain(account.home);
+  });
+
+  it("fails the scope, after removing the login, when a process of it was not confirmed gone", async () => {
+    const account = fakeAccount();
+    // A contained start whose tree could not be confirmed gone, as a Windows
+    // launcher that does not exit after its job is ended reports it.
+    const unconfirmed = () => ({
+      output: () => "",
+      exited: Promise.resolve({ code: null, signal: null, timedOut: true, stopped: false, teardown: "unconfirmed" }),
+      stop: async () => ({ teardown: "unconfirmed" }),
+      stopSync: () => {},
+    });
+    const home = make("codex", account, { startProcess: unconfirmed });
+    const failure = await home
+      .withCredential(async () => {
+        const result = await home.run(process.execPath, ["-e", ""]);
+        expect(home.check(result, {}).status).toBe("timed out, teardown unconfirmed");
+      })
+      .catch((error) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure.message).toMatch(/outlived its run/);
+    expect(existsSync(home.credentialTarget)).toBe(false);
   });
 });
 
@@ -490,8 +624,7 @@ describe("a stand-in harness started through the smoke home", () => {
       expect(report.wrote.length).toBeGreaterThanOrEqual(11);
       for (const dir of report.wrote) expect(inside(dir, home.scratch), dir).toBe(true);
       if (harness !== "copilot") {
-        const source = join(account.home, ...CREDENTIAL_AT[harness]);
-        expect(report.credential).toBe(createHash("sha256").update(readFileSync(source)).digest("hex"));
+        expect(report.credential).toBe(createHash("sha256").update(SCRATCH_LOGIN[harness]).digest("hex"));
       }
       home.dispose();
       expect(existsSync(home.scratch)).toBe(false);
@@ -513,16 +646,29 @@ describe("what a run reports", () => {
   it("keeps the output for marker checks, and never puts it in a summary", SLOW, async () => {
     const home = make("codex", fakeAccount());
     const loud = script("loud.mjs", LOUD);
-    const exited = await home.run(loud, ["3"], { timeoutMs: 120_000 });
+    const exited = await home.run(loud, ["4"], { timeoutMs: 120_000 });
     expect(exited.output).toContain(SECRET);
     const seen = home.check(exited, { secret: SECRET, absent: "not printed" });
-    expect(seen).toEqual({ status: "exit 3", markers: { secret: true, absent: false } });
+    expect(seen).toEqual({ status: "exit 4", markers: { secret: true, absent: false } });
     expect(JSON.stringify(seen)).not.toContain(SECRET);
 
     const hung = await home.run(loud, ["hang"], { timeoutMs: windows ? 15_000 : 3_000 });
     const timedOut = home.check(hung, { secret: SECRET });
     expect(timedOut.status).toBe("timed out");
     expect(JSON.stringify(timedOut)).not.toContain(SECRET);
+  });
+
+  it("fails a smoke assertion when a harness prints every marker and then hangs", SLOW, async () => {
+    const home = make("codex", fakeAccount());
+    const marking = script(
+      "marking.mjs",
+      'process.stdout.write("hooknostic-rewritten hooknostic-context-7c4f1\\n"); setInterval(() => {}, 1000);',
+    );
+    const result = await home.run(marking, [], { timeoutMs: windows ? 15_000 : 3_000 });
+    const seen = home.check(result, { rewritten: "hooknostic-rewritten", context: "hooknostic-context-7c4f1" });
+    // The markers are there; the status is what the smoke tests' assertion fails on.
+    expect(seen).toEqual({ status: "timed out", markers: { rewritten: true, context: true } });
+    expect(seen).not.toEqual({ status: "exit 0", markers: { rewritten: true, context: true } });
   });
 
   it("refuses a server that exits or is not ready, without its output", SLOW, async () => {
@@ -543,6 +689,81 @@ describe("what a run reports", () => {
     expect(late.message).toMatch(/was not ready within/);
     expect(late.message).not.toContain(SECRET);
   });
+
+  it("takes a readiness line only once it is complete, from a server still running", SLOW, async () => {
+    const home = make("codex", fakeAccount());
+    const ready = /^listening on (http:\/\/127\.0\.0\.1:\d+)\r?$/m;
+    // The port is cut between two writes 1.5 s apart.
+    const split = script(
+      "split.mjs",
+      'process.stdout.write("listening on http://127.0.0.1:4"); setTimeout(() => process.stdout.write("1234\\n"), 1500); setInterval(() => {}, 1000);',
+    );
+    const server = await home.start(split, [], { ready, readyMs: 120_000 });
+    expect(server.match[1]).toBe("http://127.0.0.1:41234");
+    await server.stop();
+    // A complete line, then an exit at once: refused, never handed out.
+    const gone = script("gone.mjs", 'process.stdout.write("listening on http://127.0.0.1:41234\\n"); process.exit(0);');
+    const refused = await home.start(gone, [], { ready, readyMs: 120_000, settleMs: 5_000 }).catch((error) => error);
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused.message).toMatch(/exited \(exit 0\) (?:just after|before) it reported ready/);
+  });
+});
+
+/** A fake job launcher (runInJob's `onLauncher` child): `kill` ends it unless `stuck`. */
+function fakeJob({ code, stuck = false, exitsAfterMs } = {}) {
+  let resolveRun;
+  const launcher = new EventEmitter();
+  launcher.kill = () => {
+    if (!stuck) setImmediate(() => finish(1));
+    return true;
+  };
+  const finish = (exit) => {
+    launcher.emit("exit", exit);
+    resolveRun(exit);
+  };
+  const job = ({ onLauncher }) => {
+    const running = new Promise((done) => (resolveRun = done));
+    onLauncher(launcher);
+    if (exitsAfterMs !== undefined) setTimeout(() => finish(code), exitsAfterMs);
+    return running;
+  };
+  return job;
+}
+
+describe("a Windows run's teardown, from the launcher alone", () => {
+  const start = (job, more = {}) =>
+    startContained({
+      file: "harness.exe",
+      prefix: [],
+      args: [],
+      cwd: tmpdir(),
+      env: {},
+      timeoutMs: 200,
+      platform: "win32",
+      goneMs: 300,
+      job,
+      ...more,
+    });
+
+  it("is confirmed when the launcher exits by itself with the run's code", async () => {
+    const run = start(fakeJob({ code: 0, exitsAfterMs: 10 }), { timeoutMs: 60_000 });
+    expect(await run.exited).toMatchObject({ code: 0, timedOut: false, teardown: "confirmed" });
+  });
+
+  it("is unconfirmed when the launcher reports a job it could not empty (exit 3), whatever was printed", async () => {
+    const run = start(fakeJob({ code: 3, exitsAfterMs: 10 }), { timeoutMs: 60_000 });
+    expect(await run.exited).toMatchObject({ teardown: "unconfirmed" });
+  });
+
+  it("is confirmed on a timeout only once the ended launcher is seen to exit", async () => {
+    expect(await start(fakeJob({})).exited).toMatchObject({ code: null, timedOut: true, teardown: "confirmed" });
+    expect(await start(fakeJob({ stuck: true })).exited).toMatchObject({ timedOut: true, teardown: "unconfirmed" });
+  });
+
+  it("reports a stop the same way", async () => {
+    const stopped = start(fakeJob({ stuck: true }), { timeoutMs: 60_000 });
+    expect(await stopped.stop()).toMatchObject({ stopped: true, teardown: "unconfirmed" });
+  });
 });
 
 /**
@@ -553,12 +774,12 @@ describe("what a run reports", () => {
  */
 const PARENT = `
 import { spawn } from "node:child_process";
-const [pidFile, target, mode] = process.argv.slice(2);
+const [pidFile, target, mode, stdio = "ignore"] = process.argv.slice(2);
 const code = "const fs = require('node:fs'); fs.writeFileSync(process.argv[1], String(process.pid));" +
   "setInterval(() => { try { fs.writeFileSync(process.argv[2], 'refreshed'); } catch {} }, 50);";
 spawn(process.execPath, ["-e", code, pidFile, target], {
   detached: process.platform === "win32",
-  stdio: "ignore",
+  stdio,
 }).unref();
 if (mode === "hang") setInterval(() => {}, 1000);
 else setTimeout(() => process.exit(0), 1500);
@@ -575,6 +796,22 @@ describe("no process outlives its run", () => {
     expect(home.check(result, {}).status).toBe("exit 0");
     const grandchild = Number(readFileSync(pidFile, "utf8"));
     expect(alive(grandchild)).toBe(false);
+    await sleep(500);
+    expect(existsSync(home.credentialTarget)).toBe(false);
+  });
+
+  it("ends the tree when the leader exits, though a grandchild holds its output open", SLOW, async () => {
+    const home = make("codex", fakeAccount());
+    const parent = script("parent.mjs", PARENT);
+    const pidFile = join(temp("hkn-smoke-pid-"), "grandchild.pid");
+    const began = Date.now();
+    const result = await home.withCredential(() =>
+      home.run(parent, [pidFile, home.credentialTarget, "exit", "inherit"], { timeoutMs: 120_000 }),
+    );
+    // Long before the timeout: the end of the leader, not of its streams, ends the run.
+    expect(Date.now() - began).toBeLessThan(60_000);
+    expect(home.check(result, {}).status).toBe("exit 0");
+    expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
     await sleep(500);
     expect(existsSync(home.credentialTarget)).toBe(false);
   });
@@ -724,7 +961,10 @@ const mode = ${JSON.stringify(mode)};
 const [command] = process.argv.slice(2);
 if (mode === "fail") process.exit(1);
 if (command === "init" && mode !== "nogit") mkdirSync(join(process.cwd(), ".git"), { recursive: true });
-if (command === "rev-parse") process.stdout.write((mode === "elsewhere" ? ${JSON.stringify(tmpdir())} : process.cwd()) + "\\n");
+if (command === "rev-parse") {
+  const reported = { elsewhere: ${JSON.stringify(tmpdir())}, secret: ${JSON.stringify(`${SECRET}/../${SECRET}`)} }[mode];
+  process.stdout.write((reported ?? process.cwd()) + "\\n");
+}
 `,
   );
 
@@ -742,6 +982,13 @@ describe("the Git root a session runs in", () => {
   ])("is refused when git %s", SLOW, async (mode, refusal) => {
     const home = make("codex", fakeAccount());
     await expect(home.initRepository({ git: git(mode) })).rejects.toThrow(refusal);
+  });
+
+  it("is refused with a fixed reason that holds nothing git printed", SLOW, async () => {
+    const home = make("codex", fakeAccount());
+    const failure = await home.initRepository({ git: git("secret") }).catch((error) => error);
+    expect(failure.message).toBe("git does not report the smoke project as its worktree root (exit 0)");
+    expect(failure.message).not.toContain(SECRET);
   });
 });
 
@@ -828,6 +1075,8 @@ describe("the smoke tests", () => {
         `smokeHome("${harness}")`,
         ".withCredential(",
         ".check(",
+        // Markers alone pass a harness that prints them and hangs.
+        'status: "exit 0"',
       ]) {
         expect(source.includes(needed), needed).toBe(true);
       }
