@@ -602,14 +602,104 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-/** Whether any process of the POSIX process group `pgid` remains. */
+/**
+ * The states of the members of process group `pgid`, from Linux's /proc:
+ * each /proc/<pid>/stat whose pgrp (field 5) is `pgid` gives its state (field
+ * 3). The command (field 2) is in parentheses and may hold spaces or
+ * parentheses itself, so the fields are read after its last `)`. A process
+ * that goes while it is read is passed over. Undefined when /proc cannot be
+ * listed, so the caller fails closed.
+ *
+ * @param {number} pgid
+ * @param {{ list?: () => string[], read?: (pid: string) => string }} [io] for tests
+ * @returns {string[] | undefined}
+ */
+export function procGroupStates(
+  pgid,
+  { list = () => readdirSync("/proc"), read = (pid) => readFileSync(`/proc/${pid}/stat`, "utf8") } = {},
+) {
+  let names;
+  try {
+    names = list();
+  } catch {
+    return undefined;
+  }
+  const states = [];
+  for (const name of names) {
+    if (!/^\d+$/.test(name)) continue;
+    let stat;
+    try {
+      stat = read(name);
+    } catch {
+      continue;
+    }
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    // After the command: state, ppid, pgrp.
+    if (Number(fields[2]) === pgid) states.push(fields[0]);
+  }
+  return states;
+}
+
+/**
+ * The states of the members of process group `pgid`, from `ps -A -o
+ * stat=,pgid=` (macOS and other BSDs), started from toolFolder() with
+ * toolEnvironment(). Undefined when ps fails.
+ *
+ * @param {number} pgid
+ * @param {{ ps?: () => string | undefined }} [io] for tests
+ * @returns {string[] | undefined}
+ */
+export function psGroupStates(
+  pgid,
+  {
+    ps = () => {
+      const listed = spawnSync("/bin/ps", ["-A", "-o", "stat=,pgid="], {
+        cwd: toolFolder(),
+        env: toolEnvironment(),
+        encoding: "utf8",
+      });
+      return listed.status === 0 ? listed.stdout : undefined;
+    },
+  } = {},
+) {
+  const listed = ps();
+  if (listed === undefined) return undefined;
+  return listed
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter((fields) => fields.length === 2 && Number(fields[1]) === pgid)
+    .map((fields) => fields[0]);
+}
+
+/**
+ * Whether the states of a group's members (`procGroupStates`,
+ * `psGroupStates`) show a live member: any state but a zombie's (`Z`). A
+ * zombie keeps its group membership until it is reaped, which an orphan may
+ * never be where PID 1 does not reap (a container's init), so a group of
+ * zombies only is gone. Unknown states, and a group the signal reaches but
+ * the listing does not show, count as live: never gone on a guess.
+ *
+ * @param {string[] | undefined} states
+ */
+export function liveMembers(states) {
+  if (states === undefined || states.length === 0) return true;
+  return states.some((state) => !state.startsWith("Z"));
+}
+
+/**
+ * Whether any live process of the POSIX process group `pgid` remains: the
+ * group signal reaches a member, and that member is not a zombie (Linux from
+ * /proc, macOS from ps; any other platform counts every member as live).
+ */
 function groupAlive(pgid) {
   try {
     process.kill(-pgid, 0);
-    return true;
   } catch (error) {
     return error.code === "EPERM";
   }
+  if (process.platform === "linux") return liveMembers(procGroupStates(pgid));
+  if (process.platform === "darwin") return liveMembers(psGroupStates(pgid));
+  return true;
 }
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));

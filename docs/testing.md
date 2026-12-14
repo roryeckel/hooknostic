@@ -1381,6 +1381,15 @@ the owner starts them: they spend model credits.
     group gets `SIGTERM`, then `SIGKILL`, and must be empty. This happens on
     the leader's exit, not when its output closes, which a descendant holding
     the streams would put off. The streams are then waited for, at most 5 s.
+    A zombie keeps its group membership until it is reaped. Where PID 1 does
+    not reap orphans (a container's init), the group signal still reaches a
+    group whose every member has ended. So once the signal reaches the group,
+    its members' states are read: Linux from `/proc/*/stat`, macOS from
+    `ps -A -o stat=,pgid=` (from the tool folder with `toolEnvironment()`). A
+    group of zombies only counts as gone. A listing that fails, or does not
+    show a member the signal reaches, counts as live. Making the runner a
+    subreaper (`prctl(PR_SET_CHILD_SUBREAPER)`) would need a native addon, and
+    would not help on macOS.
   - A process of the login's scope whose tree is not confirmed gone, finished
     or not, fails that scope, after the login is removed.
 - **No output in test results.** What a process prints stays in memory for

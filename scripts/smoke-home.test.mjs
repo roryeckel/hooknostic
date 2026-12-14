@@ -34,10 +34,13 @@ import { runInJob } from "../.capture/copilot/job-launch.mjs";
 import { canonicalPath, toolEnvironment, toolFolder } from "./isolated-launch.mjs";
 import {
   aclProblem,
+  liveMembers,
   opencodeV1Discovery,
   opencodeV1Version,
   OWNER_FILE,
   privateRoot,
+  procGroupStates,
+  psGroupStates,
   resolveCommand,
   SMOKE_HARNESSES,
   SMOKE_PREFIX,
@@ -881,6 +884,119 @@ function fakeJob({
   };
   return job;
 }
+
+describe("a POSIX group's live members", () => {
+  // /proc/<pid>/stat: pid (comm) state ppid pgrp ...; comm may hold spaces and parentheses.
+  const stat = (pid, comm, state, pgrp) => `${pid} (${comm}) ${state} 1 ${pgrp} ${pgrp} 0 -1 4194560`;
+  const proc = (entries) => ({
+    list: () => ["self", "cpuinfo", ...Object.keys(entries)],
+    read: (pid) => {
+      if (entries[pid] === undefined) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      return entries[pid];
+    },
+  });
+
+  it("reads each member's state from /proc, the command's parentheses and spaces notwithstanding", () => {
+    const states = procGroupStates(
+      700,
+      proc({
+        700: stat(700, "node", "Z", 700),
+        701: stat(701, "a) b (c", "Z", 700),
+        702: stat(702, "other", "S", 999),
+        703: undefined,
+      }),
+    );
+    expect(states).toEqual(["Z", "Z"]);
+  });
+
+  it("counts a group of zombies only as gone, and any live member, or not knowing, as live", () => {
+    expect(liveMembers(["Z", "Z"])).toBe(false);
+    expect(liveMembers(["Z", "S"])).toBe(true);
+    expect(liveMembers(["R"])).toBe(true);
+    // The signal reached a member the listing does not show, or the listing failed: never gone on a guess.
+    expect(liveMembers([])).toBe(true);
+    expect(liveMembers(undefined)).toBe(true);
+    expect(
+      procGroupStates(700, {
+        list: () => {
+          throw Object.assign(new Error("no /proc"), { code: "ENOENT" });
+        },
+      }),
+    ).toBeUndefined();
+  });
+
+  it("reads the same from ps on macOS", () => {
+    const listed = "  Ss     1\n  Z    700\n  Z+   700\n  S    701\n";
+    expect(psGroupStates(700, { ps: () => listed })).toEqual(["Z", "Z+"]);
+    expect(liveMembers(psGroupStates(700, { ps: () => listed }))).toBe(false);
+    expect(psGroupStates(700, { ps: () => undefined })).toBeUndefined();
+  });
+});
+
+/**
+ * A leader whose group, once it exits, holds a zombie only, whatever PID 1
+ * does: the leader forks P, which moves to a group of its own (same session)
+ * and never reaps; P forks Z, which joins the leader's group, says so, and
+ * exits. P stays alive, so Z stays a zombie in the leader's group. The
+ * leader records P's and Z's pids and its group, then exits 0.
+ */
+const ZOMBIE_LEADER = `
+import os, sys, time
+leader_group = os.getpgrp()
+joined_r, joined_w = os.pipe()
+report_r, report_w = os.pipe()
+p = os.fork()
+if p == 0:
+    os.setpgid(0, 0)
+    # P outlives the leader: it keeps none of the leader's output open.
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    z = os.fork()
+    if z == 0:
+        os.setpgid(0, leader_group)
+        os.write(joined_w, b"j")
+        os._exit(0)
+    os.read(joined_r, 1)
+    os.write(report_w, f"{os.getpid()} {z} {leader_group}\\n".encode())
+    time.sleep(600)
+    os._exit(0)
+line = os.read(report_r, 100).decode()
+with open(sys.argv[1], "w") as out:
+    out.write(line)
+sys.exit(0)
+`;
+
+describe.skipIf(windows)("a POSIX group left with a zombie only", () => {
+  it("is confirmed gone at once, not after the 15 s SIGTERM and SIGKILL waits", SLOW, async () => {
+    const dir = temp("hkn-smoke-zombie-");
+    const leader = join(dir, "leader.py");
+    writeFileSync(leader, ZOMBIE_LEADER);
+    const report = join(dir, "pids");
+    const began = Date.now();
+    const run = startContained({
+      file: "python3",
+      prefix: [],
+      args: [leader, report],
+      cwd: dir,
+      env: toolEnvironment(process.env),
+      timeoutMs: 60_000,
+      platform: process.platform,
+    });
+    const result = await run.exited;
+    const [p, z, group] = readFileSync(report, "utf8").trim().split(" ").map(Number);
+    try {
+      // The case is the one meant: Z is still a zombie in the leader's group.
+      const states = process.platform === "linux" ? procGroupStates(group) : psGroupStates(group);
+      expect(states).toEqual([expect.stringMatching(/^Z/)]);
+      expect(alive(z)).toBe(true);
+      expect(result).toMatchObject({ code: 0, teardown: "confirmed" });
+      expect(Date.now() - began).toBeLessThan(5_000);
+    } finally {
+      process.kill(p, "SIGKILL");
+    }
+  });
+});
 
 describe("a Windows run's output", () => {
   it("is read once the launcher's streams close, not when it exits (exit, then the last data, then close)", async () => {
