@@ -100,3 +100,18 @@ base as "the `cwd` the payload reports". Whether `session.cwd` should instead
 carry the session's directory on these events, with the call's directory in a
 field of its own, is an open normalization decision; until it is made, the
 decoder keeps the reported `cwd` and the new 0.175.0 fields stay in `raw`.
+
+## Amendment — 2026-12-13: `tool.cwd` is the base
+
+ADR-0045 made that decision: `session.cwd` stays the directory the harness
+reports, and the call's own directory is a field of its own, `tool.cwd`. So
+decision 3's base for a relative path in `tool.file.paths`, a Codex patch's
+included, is `tool.cwd` where the event carries it. Where it does not, no base
+is stated, and the hook decides per call what to do without one. "The `cwd` the
+payload reports" no longer stands as a base: on Codex a direct `apply_patch`
+reports the hook host's directory there, not the patch's.
+
+Decision 3 otherwise stands: paths stay verbatim, and Hooknostic resolves
+nothing. `parent_tool_use_id` and `workspace_cwd` stay in `raw`; the Codex
+decoder reads the first, with `tool_target_is_remote`, only to recognize an
+intercepted patch.

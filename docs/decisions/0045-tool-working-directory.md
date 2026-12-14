@@ -603,3 +603,83 @@ read above:
 
 Nothing above is changed: the field, its name and its rating still land in a
 later change.
+
+## Amendment, 2026-12-13: `tool.cwd`, and what lands with it
+
+**The name.** By owner decision on 2026-12-13, the tool-scoped field is
+`tool.cwd`, matching `session.cwd`, not `tool.workingDirectory`. That closes the
+first half of "Names" under Open decisions. The session field's name stays open
+with the field itself.
+
+**What this change lands.** Steps 1, 2 and 4 of the Decision, and the ADR-0026
+amendment, as scoped above. Nothing above is changed.
+
+- **Step 1.** `session.cwd` is documented as the directory the harness reports
+  for the event, per adapter, in the SDK's `BaseHookEvent` and in
+  `docs/concepts.md`. No value changes.
+- **Step 2, the field.** `ToolInvocation.cwd`, with registered field ids
+  `tool.before.tool.cwd`, `tool.after.tool.cwd`, `tool.error.tool.cwd` and
+  `permission.request.tool.cwd` (ADR-0027). Each adapter declares its source,
+  `input`, `envelope` or `none`, which `inspect` and the generated support page
+  print and the contract suite holds the classifier to. A rewrite re-derives an
+  `input` one and drops any other. `hooknostic dispatch` derives an `input` one,
+  refuses one a test states there, accepts a stated `envelope` one only where the
+  target's range rates the field and the target's classifier gives that tool
+  one, and leaves a derived value off an event whose field the target does not
+  rate.
+- **Step 2, Codex.** Rated `exact` on `tool.before` and `tool.after` in a
+  profile for the build 0.175.0 alone (`CODEX_TOOL_CWD_RANGE`,
+  `>=0.175.0 <=0.175.0`, which no prerelease satisfies). The exception above
+  names that build and no other, and 0.176.0 and 0.177.x were already
+  published, unread. So the profile split has 0.175.0 on one side and every
+  other build of the model-request range on the other
+  (`>=0.171 <0.175.0 || >0.175.0 <1`), and a target gets the field only with a
+  range within 0.175.0, such as `0.175.0`; a prerelease target such as
+  `0.175.1-beta.1` does not. The rolling playback record is placed in the
+  profile covering the build it records. `hooknostic dispatch` refuses an empty
+  stated directory, and, because stdin's one `cwd` is both `session.cwd` and
+  `tool.cwd` here, a test that states the two differently; an omitted
+  `session.cwd` takes the stated directory. The decoder sets it on exactly the cases of step 2: an
+  unmarked `Bash` PreToolUse or PostToolUse, and an intercepted `apply_patch`
+  marked local. It is never set on PermissionRequest, and is dropped by any
+  rewrite. The rating cites the captured local value and says that the remote
+  marker guarantee is source-read at `rust-v0.175.0`, not captured or
+  live-probe.
+- **Step 2, Codex fixtures.** `fixtures/codex/0.175`. The intercepted pair is
+  the captured 0.175.0 payloads. The `Bash` PreToolUse is captured on 0.175.0
+  (`.capture/interrupt`). The `Bash` PostToolUse is projected: the background
+  command's event from `.capture/codex-tool-cwd` with another session's
+  metadata, as its README says. A run that keeps one session's pair would
+  replace both.
+- **Step 2, OpenCode 2.x.** An `input` source: the `shell` tool's `workdir`
+  when it is fully qualified in the path convention of the machine OpenCode
+  runs on, which the event's own directory (`session.cwd`, the plugin's
+  directory on a tool callback) shows: a drive-letter path where that
+  directory is a Windows one, a root path where it is a POSIX one, and
+  nothing where it is neither (a UNC directory included). The drive-letter
+  form was captured; the root form ran in Linux playback, which checks the
+  printed directory. A UNC `workdir` is left out: no command was observed
+  running in a share. Rated `exact` on `tool.before` and
+  `tool.after` on `>=2.0.17 <2.0.29` (captured on 2.0.17) and `>=2.2.0 <3`
+  (2.4.5), so a target gets it only with a range within one of them; never set
+  on `tool.error`, whose call may not have run (no error with a `workdir` was
+  captured). Not rated on `>=2.0.29 <2.2.0`: playback shows commands there
+  running in a requested `workdir` (2.0.32 on Windows, 2.0.32 and 2.1.4 on
+  Linux), but kept no hook payloads, so that both hook inputs carried the key
+  is not established. One `shell` call on a build of that range with an
+  absolute `workdir` distinct from the project, recording its `execute.before`,
+  its completed `execute.after` and the command's printed working directory,
+  retaining both hook inputs, would establish it
+  (`fixtures/opencode/2.0/tool-cwd/README.md`). `hooknostic dispatch` installs
+  the rewrite derivation only on events whose field the target's range rates,
+  as the shim does, so a rewrite cannot create one elsewhere.
+- **Step 4.** `docs/writing-hooks-safely.md`, "Reason about paths with a base, a
+  root and a resolved comparison".
+
+**What stays open.** `session.root` and its name (step 3: no mapping qualifies);
+any enrichment source outside the payload; the candidates in the table above;
+`tool.cwd` on Codex approvals, on Codex builds other than 0.175.0, and after a
+rewrite; a relative `workdir` on OpenCode 2.x, and OpenCode 2.0.29 to 2.1.x;
+and migration timing. No
+playback lane drives Codex 0.175.0 with a target of that range, so the Codex
+mapping is checked against fixtures only.

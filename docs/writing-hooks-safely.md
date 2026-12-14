@@ -284,6 +284,55 @@ a shell call, not a file call, so `tool.file` never sees it — and on Codex eve
 goes through the shell. A file guard that matters also needs a shell guard. And paths
 are reported as the harness sent them, relative or absolute, never resolved.
 
+## Reason about paths with a base, a root and a resolved comparison
+
+A hook that confines what a tool touches works with three directories, and the event
+names at most one of them ([Decision 0045](decisions/0045-tool-working-directory.md)):
+
+- **A base**, needed only for a relative target. An absolute path names its file without
+  one. `tool.cwd` is the directory the call runs in, where the adapter has established it
+  (`hooknostic inspect <target>` prints where it comes from). It is absent everywhere else,
+  and absent means "not established": `session.cwd` is the directory the harness reports
+  for the event, which on some harnesses is the hook host's directory, not the call's.
+- **A policy root**: the directory your hook confines targets to. That is your choice, from
+  your hook's configuration or a directory you decide to trust. No harness states it, and
+  no field promises it.
+- **A resolved comparison.** Containment is not a string prefix. A target can leave the
+  root through a symlink or a Windows junction, can differ only in case on a
+  case-insensitive filesystem, and can change between your check and the call. Compare
+  resolved, filesystem-aware paths, and accept that the race remains.
+
+So a relative target without a base is a decision, like an absent view. A guard fails
+closed. This example checks only that every relative target has a base; the containment
+check itself, resolving each path and comparing it with your root, is left to you:
+
+```ts
+import { isAbsolute } from "node:path";
+
+hook("tool.before", {
+  id: "stay-in-root",
+  match: { kind: ["file.write", "file.edit"] },
+  fields: ["tool.cwd"],
+  capabilities: { "tool.before.block": "required" },
+  run({ tool }) {
+    const paths = tool.file?.paths;
+    if (paths === undefined) return block(`Unrecognized ${tool.nativeName} input`);
+    for (const path of paths) {
+      if (isAbsolute(path)) continue; // needs no base
+      if (tool.cwd === undefined) return block(`No base for the relative path ${path}`);
+    }
+    // Not shown: resolve each path (against tool.cwd when relative), realpath
+    // it, and compare it with your root. Until then this guard confines nothing.
+  },
+});
+```
+
+Declaring `fields: ["tool.cwd"]` fails the build with HN108 on each target that never
+produces it, until you accept it there (`compatibility.accept`), so you learn where every
+relative target will be refused. File access
+through the shell is not covered by any of this (above), and Hooknostic is not a security
+boundary: a guard like this narrows what an agent does by mistake; it does not sandbox it.
+
 ## Branch on the shell dialect, and decide what unknown means
 
 A shell tool's name does not identify its grammar. `nativeName` is harness

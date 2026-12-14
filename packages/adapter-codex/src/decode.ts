@@ -25,12 +25,54 @@ interface CodexPayload {
 }
 
 /**
+ * The directory a tool event's stdin states for the call, where its markers
+ * establish that it is the call's (ADR-0045), on PreToolUse and PostToolUse
+ * only:
+ *
+ * - `Bash` (exec_command): `cwd`, unless `tool_target_is_remote` or
+ *   `review_only` is true. That an unmarked event is local is source-read at
+ *   rust-v0.175.0, by the ADR's exception to ADR-0043.
+ * - `apply_patch`: `cwd` only for an intercepted patch marked local, carrying
+ *   both `parent_tool_use_id` and `tool_target_is_remote: false`, and not
+ *   `review_only: true`. A direct `apply_patch` is marked false too, and
+ *   reports the hook host's directory.
+ *
+ * Every other tool, and PermissionRequest, reports the host's directory or
+ * leaves a remote action unmarked, so none is taken there.
+ */
+function statedToolCwd(payload: CodexPayload, nativeName: string): string | undefined {
+  if (nativeName !== "PreToolUse" && nativeName !== "PostToolUse") return undefined;
+  if (typeof payload.cwd !== "string" || payload.cwd === "") return undefined;
+  if (payload["review_only"] === true || payload["tool_target_is_remote"] === true) return undefined;
+  if (payload.tool_name === "Bash") return payload.cwd;
+  const parent = payload["parent_tool_use_id"];
+  if (
+    payload.tool_name === "apply_patch" &&
+    typeof parent === "string" &&
+    parent !== "" &&
+    payload["tool_target_is_remote"] === false
+  ) {
+    return payload.cwd;
+  }
+  return undefined;
+}
+
+/**
  * Tolerant decoder for Codex command-hook stdin payloads. The 0.148.0 wire
  * schemas are strict on the vendor side; this decoder still only validates
  * what the canonical event needs, so additive future fields pass through to
  * `raw` untouched.
+ *
+ * `toolCwd` sets `tool.cwd` where {@link statedToolCwd} establishes it. The
+ * caller sets it where the target's range rates that field (0.175.0 only), so
+ * a target reaching any other build never sees it: before 0.175.0 nothing
+ * marks a remote call, and later builds are not yet read.
  */
-export function decodeCodex(nativeEvent: unknown, invocation: InvocationContext): HookEvent {
+export function decodeCodex(
+  nativeEvent: unknown,
+  invocation: InvocationContext,
+  options: { toolCwd?: boolean } = {},
+): HookEvent {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new CodexDecodeError("native event is not an object");
   }
@@ -52,10 +94,11 @@ export function decodeCodex(nativeEvent: unknown, invocation: InvocationContext)
     },
     session: {
       ...(typeof payload.session_id === "string" ? { id: payload.session_id } : {}),
-      // As reported. From 0.166.0 a tool event's `cwd` is the call's working
-      // directory, not the session's (.capture/codex-tool-cwd). Only 0.175.0's
-      // intercepted apply_patch also states the session's (`workspace_cwd`),
-      // and its paths resolve against `cwd`. Open decision, kept in `raw`.
+      // As reported (ADR-0045 step 1). From 0.166.0 a tool event's `cwd` is
+      // the call's working directory for a local shell call and the hook
+      // host's for most other tools (.capture/codex-tool-cwd). `tool.cwd`
+      // carries it where it is established as the call's; `workspace_cwd`
+      // stays in `raw`.
       cwd: payload.cwd,
     },
     correlation: {
@@ -70,7 +113,13 @@ export function decodeCodex(nativeEvent: unknown, invocation: InvocationContext)
     if (typeof payload.tool_name !== "string") {
       throw new CodexDecodeError(`${nativeName} event has no tool_name`);
     }
-    return classifyCodexTool(payload.tool_name, payload.tool_input);
+    const cwd = options.toolCwd === true ? statedToolCwd(payload, nativeName) : undefined;
+    return classifyCodexTool(
+      payload.tool_name,
+      payload.tool_input,
+      cwd === undefined ? undefined : { cwd },
+      options.toolCwd === true,
+    );
   };
 
   const agent = () => ({

@@ -96,6 +96,11 @@ export function decodeOpenCodeV2(
   raw: unknown,
   invocation: InvocationContext,
   enrichment: OpenCodeV2Enrichment = {},
+  /**
+   * `toolCwd`: whether the target's range rates `tool.cwd` (ADR-0045), so a
+   * shell call's fully qualified `workdir` is set there. The caller settles it.
+   */
+  options: { toolCwd?: boolean } = {},
 ): HookEvent {
   const native = record(raw);
   if (typeof native.hook !== "string" || typeof native.directory !== "string" || !native.event)
@@ -125,12 +130,17 @@ export function decodeOpenCodeV2(
     const tool = classifyOpenCodeV2Tool(
       event.tool,
       clone(pinned !== undefined ? pinned.value : event.input),
-      shellDialect !== undefined ? { shellDialect } : undefined,
+      { ...(shellDialect !== undefined ? { shellDialect } : {}), eventDirectory: base.session.cwd },
+      options.toolCwd === true,
     );
     if (native.hook === "execute.before") return { ...base, event: "tool.before", tool };
     if (event.status === "error") {
       const message = record(event.error).message;
-      return { ...base, event: "tool.error", tool, error: typeof message === "string" ? { message } : {} };
+      // No tool.cwd on an error (ADR-0045): it names where a call executes,
+      // and a failed call, such as one a permission.request block denied, may
+      // not have run at all. No error with a workdir has been captured.
+      const { cwd: _cwd, ...failed } = tool;
+      return { ...base, event: "tool.error", tool: failed, error: typeof message === "string" ? { message } : {} };
     }
     if (event.status !== "completed") throw new OpenCodeV2DecodeError("unknown v2 tool status");
     return { ...base, event: "tool.after", tool, output: clone(record(event.result).content) };
