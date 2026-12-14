@@ -1171,6 +1171,14 @@ export default definePlugin({
           // tool.error is observed approximately on OpenCode 2.x.
           compatibility: { minimum: "approximate" },
         },
+        // A range that does not rate tool.cwd: no hook may get one, a rewrite's included.
+        mid: {
+          adapter: "opencode",
+          version: ">=2.0.29 <2.2.0",
+          delivery: "project",
+          output: "./dist/mid",
+          compatibility: { minimum: "approximate" },
+        },
       }),
     );
     // The event's directory shows the machine's path convention: Windows here.
@@ -1188,6 +1196,10 @@ export default definePlugin({
     expect(relative!.effects.at(-1)).toEqual({ hookId: "cwd", effect: { kind: "block", reason: "cwd undefined" } });
     // A rewrite moves it, as the shim re-derives it.
     expect(moved!.effects.at(-1)).toEqual({ hookId: "cwd", effect: { kind: "block", reason: "cwd C:\\to" } });
+    // On a target that does not rate it, a rewrite naming a workdir creates none
+    // for the next hook, as the shim built for that range gives none.
+    const [unrated] = await dispatched(dir, "mid", [shell("C:\\from")]);
+    expect(unrated!.effects.at(-1)).toEqual({ hookId: "cwd", effect: { kind: "block", reason: "cwd undefined" } });
     // On a POSIX machine a drive-letter workdir is relative, so none.
     const [posix] = await dispatched(dir, "oc", [shell("C:\\work", {}, "/home/user/project")]);
     expect(posix!.effects.at(-1)).toEqual({ hookId: "cwd", effect: { kind: "block", reason: "cwd undefined" } });

@@ -484,8 +484,6 @@ export async function dispatchEventsWith(
       policy: effectiveRuntime(config),
       ...(adapter.shellCodec === undefined ? {} : { shellCodec: adapter.shellCodec }),
       ...(adapter.fileCodec === undefined ? {} : { fileCodec: adapter.fileCodec }),
-      // What the shim re-derives tool.cwd with after a rewrite (ADR-0045).
-      ...(adapter.toolCwd?.fromInput === undefined ? {} : { toolCwd: adapter.toolCwd.fromInput }),
       ...(pluginRoot === undefined ? {} : { plugin: { root: pluginRoot } }),
     };
     const results: DispatchResult[] = [];
@@ -500,8 +498,17 @@ export async function dispatchEventsWith(
       // themselves still see raw as the event has it.
       const { native: nativeEvent, standIn } = nativeForPortableEvent(adapter.runtime, event);
       const validateEffect = adapter.runtime.validateEffect;
+      // What the shim re-derives tool.cwd with after a rewrite (ADR-0045), on
+      // an event whose field the target's range rates, as the shim settles it
+      // from the same rating; elsewhere a rewrite must not create one.
+      const cwdRating = (resolved.fields ?? {})[`${event.event}.tool.cwd` as EventFieldId];
+      const deriveCwd =
+        adapter.toolCwd?.fromInput !== undefined && cwdRating !== undefined && cwdRating.level !== "unsupported"
+          ? adapter.toolCwd.fromInput
+          : undefined;
       const result = await dispatch(plugin.hooks, event, {
         ...common,
+        ...(deriveCwd === undefined ? {} : { toolCwd: deriveCwd }),
         harness: event.harness,
         // What a shim that heard the harness state its shell hands dispatch (ADR-0029).
         ...(shellDialect === undefined ? {} : { shellDialect }),
