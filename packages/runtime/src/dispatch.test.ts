@@ -1516,6 +1516,59 @@ describe("file view coherence across rewrites (ADR-0026)", () => {
   });
 });
 
+describe("tool.cwd across rewrites (ADR-0045)", () => {
+  const withCwd = (cwd: string): ToolBeforeEvent => {
+    const event = toolBefore({ command: "ls", workdir: cwd });
+    event.tool.cwd = cwd;
+    return event;
+  };
+  const rewriteThenRead = (input: unknown, seen: (string | undefined)[]) => [
+    hook("tool.before", {
+      id: "rewriter",
+      capabilities: { "input.replace": "required" },
+      async run() {
+        return replaceInput(input);
+      },
+    }),
+    hook("tool.before", {
+      id: "reader",
+      async run(event) {
+        seen.push(event.tool.cwd);
+      },
+    }),
+  ];
+  // OpenCode 2.x's rule, in small: an absolute workdir.
+  const fromInput = (_name: string, input: unknown) => {
+    const workdir = (input as { workdir?: unknown }).workdir;
+    return typeof workdir === "string" && workdir.startsWith("/") ? workdir : undefined;
+  };
+
+  it("drops a stated directory on any rewrite, even one that keeps the input's keys", async () => {
+    // A directory the harness stated beside the call describes the call as it
+    // arrived; a later hook must not read it as where the rewritten call runs.
+    const seen: (string | undefined)[] = [];
+    const event = withCwd("/project/sub");
+    await dispatch(rewriteThenRead({ command: "ls -la", workdir: "/project/sub" }, seen), event, OPTIONS);
+    expect(seen).toEqual([undefined]);
+    expect(event.tool.cwd).toBeUndefined();
+  });
+
+  it("re-derives an input-backed directory from the rewritten input, and drops one it no longer names", async () => {
+    const moved: (string | undefined)[] = [];
+    await dispatch(rewriteThenRead({ command: "ls", workdir: "/elsewhere" }, moved), withCwd("/project"), {
+      ...OPTIONS,
+      toolCwd: fromInput,
+    });
+    expect(moved).toEqual(["/elsewhere"]);
+    const relative: (string | undefined)[] = [];
+    await dispatch(rewriteThenRead({ command: "ls", workdir: "sub" }, relative), withCwd("/project"), {
+      ...OPTIONS,
+      toolCwd: fromInput,
+    });
+    expect(relative).toEqual([undefined]);
+  });
+});
+
 describe("updateShell lowering", () => {
   const codexish = shellCodec({
     Bash: { commandKey: "command" },

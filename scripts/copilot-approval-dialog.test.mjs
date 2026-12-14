@@ -746,7 +746,7 @@ describe("the probe", () => {
     expect(source).toContain('if (planAt !== -1 && (mode !== "no" || !Object.hasOwn(NO_PLANS, plan ?? ""))) {');
     expect(source).toContain('const suffix = mode === "no" && plan !== "down-enter" ? `-${plan}` : "";');
     // Both folders carry the plan's suffix, so one plan's run never clears another's.
-    expect(source).toContain('join(process.env.TEMP ?? ".", `hooknostic-copilot-approval-${mode}${suffix}`)');
+    expect(source).toContain("mkdtempSync(join(tmpdir(), `hkn-copilot-approval-${mode}${suffix}-`))");
     expect(source).toContain('`interactive-approval-${mode}${suffix}${loopback ? "-loopback" : ""}`');
     // The session log's state is recorded with the answer, whatever the screen showed.
     expect(source).toContain("log: permissionInLog(callId),");

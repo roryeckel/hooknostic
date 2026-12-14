@@ -379,10 +379,16 @@ importers:
       '@hooknostic/sdk':
         specifier: workspace:*
         version: link:../sdk
+      semver:
+        specifier: catalog:semver-runtime
+        version: 7.8.6
     devDependencies:
       '@hooknostic/testkit':
         specifier: workspace:*
         version: link:../testkit
+      '@types/semver':
+        specifier: 'catalog:'
+        version: 7.8.0
 
   packages/adapter-copilot:
     dependencies:

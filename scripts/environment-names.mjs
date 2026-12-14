@@ -188,7 +188,7 @@ export function withoutSecrets(env, { platform = process.platform } = {}) {
  * Claude Code's Git Bash locator: where its Windows build finds a shell. It is
  * the host's configuration, which a harness on Windows may need, not a session's.
  */
-const GIT_BASH_LOCATOR = "CLAUDE_CODE_GIT_BASH_PATH";
+export const GIT_BASH_LOCATOR = "CLAUDE_CODE_GIT_BASH_PATH";
 
 /**
  * What an enclosing agent session sets in the processes it starts, whatever

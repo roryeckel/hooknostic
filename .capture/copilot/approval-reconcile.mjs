@@ -5,8 +5,9 @@
 // one is what a batch compares it with.
 //
 // usage: node .capture/copilot/approval-reconcile.mjs <probe folder> <out file>
-//   <probe folder>: the run's hooknostic-copilot-approval-<mode>[-<plan>]
-//   folder (or a kept copy of it); <out file> must not exist yet.
+//   <probe folder>: the run's own folder, hkn-copilot-approval-<mode>[-<plan>]-XXXXXX
+//   (the probe prints it as "run folder"), or a kept copy of it, as long as it
+//   keeps project/.copilot-home; <out file> must not exist yet.
 //
 // It reads files only: every events.jsonl under project/.copilot-home/
 // session-state, and whether project/approval.txt exists, never following a

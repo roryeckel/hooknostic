@@ -4,8 +4,9 @@
 //
 // --no-plan (the no mode only) names the keys No is answered with
 // (approval-dialog.mjs NO_PLANS; down-enter by default). A plan other than the
-// default runs in folders of its own: hooknostic-copilot-approval-no-<plan>
-// under TEMP, captured/interactive-approval-no-<plan>[-loopback].
+// default is named in both of its folders: its run folder
+// (hkn-copilot-approval-no-<plan>-XXXXXX in the temporary folder, new for
+// every run) and captured/interactive-approval-no-<plan>[-loopback].
 //
 // A preToolUse hook returns permissionDecision "ask". The probe drives the
 // real TUI under node-pty, answers the native "Hook permission request"
@@ -51,7 +52,8 @@
 // after that entry has verified the job).
 import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { createRequire, register } from "node:module";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
@@ -69,7 +71,7 @@ import {
   retrySubmit,
   TEARDOWN_TIMEOUT_EXIT,
 } from "./approval-dialog.mjs";
-import { copilotCaptureEnv, takePass } from "./isolation.mjs";
+import { copilotEnvironment, copilotLaunch, takePass } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 /** One probe run, `argv` being its arguments after the script; resolves to its exit code. */
@@ -100,7 +102,10 @@ if (planAt !== -1 && (mode !== "no" || !Object.hasOwn(NO_PLANS, plan ?? ""))) {
 // never clears another's.
 const suffix = mode === "no" && plan !== "down-enter" ? `-${plan}` : "";
 
-const ROOT = join(process.env.TEMP ?? ".", `hooknostic-copilot-approval-${mode}${suffix}`);
+// A run folder of its own, made for this run: the project, and beside it the
+// Copilot launch's own folders (isolation.mjs). A plan other than the default
+// names it too (suffix).
+const ROOT = mkdtempSync(join(tmpdir(), `hkn-copilot-approval-${mode}${suffix}-`));
 const SCRATCH = join(ROOT, "project");
 const OUT = join(REPO, ".capture/copilot/captured", `interactive-approval-${mode}${suffix}${loopback ? "-loopback" : ""}`);
 
@@ -124,7 +129,7 @@ const playback = loopback
 const loopbackEnv = loopback
   ? await (async () => {
       const { copilotEnv } = await import(pathToFileURL(join(import.meta.dirname, "surface-probe.mjs")).href);
-      return (home, extra) => copilotEnv(playback.baseUrl, home, { modelId: "claude-sonnet-4.5", extra });
+      return (paths, extra) => copilotEnv(playback.baseUrl, paths, { modelId: "claude-sonnet-4.5", extra });
     })()
   : undefined;
 
@@ -194,9 +199,10 @@ function permissionEvidence(home, toolCallId) {
 }
 
 // Retried while Windows still holds a folder; a clear failure otherwise.
-clearProbeRoot(ROOT);
 clearProbeRoot(OUT);
-mkdirSync(join(SCRATCH, ".copilot-home"), { recursive: true });
+// COPILOT_HOME where the probe has always had it, in the project.
+const LAUNCH = copilotLaunch(ROOT, { home: join(SCRATCH, ".copilot-home") });
+console.log(`run folder: ${ROOT}`);
 mkdirSync(join(SCRATCH, ".github", "hooks"), { recursive: true });
 mkdirSync(OUT, { recursive: true });
 writeFileSync(
@@ -300,8 +306,8 @@ const child = startPtyHost(BIN, ["--disable-client-telemetry", "--no-auto-update
   env: (() => {
     const own = { COPILOT_ALLOW_ALL: "true", COPILOT_AUTO_UPDATE: "false", TERM: "xterm-256color" };
     return loopbackEnv !== undefined
-      ? loopbackEnv(home, own)
-      : copilotCaptureEnv({ scratch: SCRATCH, home, accountHome: join(SCRATCH, ".copilot-account"), pass: PASS, extra: own });
+      ? loopbackEnv({ launch: LAUNCH, project: SCRATCH }, own)
+      : copilotEnvironment(LAUNCH, SCRATCH, { pass: PASS, extra: own });
   })(),
 });
 const terminal = screenReader();

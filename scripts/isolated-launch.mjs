@@ -28,13 +28,13 @@ import {
   openSync,
   readSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { CREDENTIAL_NAMES, CREDENTIAL_SELECTORS, CREDENTIAL_SHAPE, withoutNames } from "./environment-names.mjs";
+import { removeHeldFolderSync } from "./remove-held-folder.mjs";
 
 /** The variables that locate a home, application data, a temp folder, git's global config or an XDG base folder. */
 export const HOME_NAMES = Object.freeze([
@@ -488,6 +488,26 @@ export function assertCaseLaunch(launch, cwd, env, expected, workRoot) {
   });
 }
 
+/**
+ * The environment one start of a child of `launch` ({@link caseLaunch}) gets
+ * in `cwd`: {@link caseEnvironment} from `env` with `extra`, refused unless
+ * {@link assertCaseLaunch} passes for `cwd` (inside the launch's scratch
+ * folder, or `workRoot` itself or inside it). A runner calls this at each
+ * start, its `--version` and `git init` included, and passes `cwd` as the
+ * start's working folder.
+ *
+ * @param {ReturnType<typeof caseLaunch>} launch
+ * @param {string} cwd
+ * @param {Record<string, string | undefined>} [extra]
+ * @param {Record<string, string | undefined>} [env]
+ * @param {string} [workRoot]
+ */
+export function launchedEnvironment(launch, cwd, extra = {}, env = process.env, workRoot) {
+  const built = caseEnvironment(launch, extra, env);
+  assertCaseLaunch(launch, cwd, built.env, built.expected, workRoot);
+  return built.env;
+}
+
 /** The account's profile folder as the OS names it, whatever HOME or USERPROFILE say. */
 export function accountProfile() {
   try {
@@ -760,7 +780,7 @@ let toolScratch;
 export function toolFolder() {
   if (toolScratch === undefined) {
     toolScratch = mkdtempSync(join(tmpdir(), "hkn-tool-"));
-    process.once("exit", releaseToolFolder);
+    process.once("exit", releaseToolFolderAtExit);
   }
   return toolScratch;
 }
@@ -770,11 +790,25 @@ export function toolFolder() {
  * makes a new one. A process that is ended without an `exit` event (a test
  * runner's worker is) never runs the handler toolFolder registers, so the test
  * setup (scripts/vitest-tool-folder.mjs) calls this after each test file.
+ * A folder Windows still holds is retried for about five seconds
+ * (removeHeldFolderSync); then the error thrown names it.
  */
 export function releaseToolFolder() {
   if (toolScratch === undefined) return;
-  rmSync(toolScratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  removeHeldFolderSync(toolScratch, { attempts: 25 });
   toolScratch = undefined;
+}
+
+/**
+ * releaseToolFolder for an `exit` listener, where a throw would replace the
+ * exit code: a folder that could not be removed is named on stderr instead.
+ */
+export function releaseToolFolderAtExit() {
+  try {
+    releaseToolFolder();
+  } catch (error) {
+    process.stderr.write(`hooknostic: ${error.message}; it is left in the temporary folder\n`);
+  }
 }
 
 /**

@@ -34,11 +34,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
-import { copilotCaptureEnv, copilotVersion as isolatedVersion, runHelper } from "./isolation.mjs";
+import { copilotEnvironment, copilotLaunch, copilotVersion as isolatedVersion, runInLaunch } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -90,18 +90,16 @@ export function hookFile(variant, hookPath, nonce) {
 }
 
 /**
- * The loopback session's environment. `home` is the case's COPILOT_HOME,
- * `<root>/copilot-home` (prepareProject), and the case's root is its scratch
- * folder: copilotCaptureEnv (isolation.mjs) strips every inherited COPILOT_*
- * name, key, token and other harness setting, gives the case a scratch
- * account home with Copilot's application data in it and no inherited XDG_*
- * directory, and refuses a location outside the root. The loopback variables
- * below are the whole configuration.
+ * The loopback session's environment, for a start in the case's project.
+ * `paths` is what prepareProject returned: the case's Copilot launch
+ * (isolation.mjs: COPILOT_HOME `<root>/copilot-home`, the launch's own home,
+ * application data, temp and XDG folders in `<root>/tmp`; no inherited
+ * COPILOT_* or GH_* name, key, token or other harness setting) and its
+ * project, the start's working folder, where the environment is checked. The
+ * loopback variables below are the whole configuration.
  */
-export function copilotEnv(baseUrl, home, extra = {}) {
-  return copilotCaptureEnv({
-    scratch: dirname(home),
-    home,
+export function copilotEnv(baseUrl, paths, extra = {}) {
+  return copilotEnvironment(paths.launch, paths.project, {
     extra: {
       COPILOT_AUTO_UPDATE: "false",
       COPILOT_ALLOW_ALL: "true",
@@ -124,19 +122,23 @@ export function copilotVersion() {
   return isolatedVersion(BIN, tmpdir());
 }
 
-/** Prepare a scratch git project with the variant's hook file and a private COPILOT_HOME. */
+/**
+ * Prepare a scratch git project with the variant's hook file, a private
+ * COPILOT_HOME, and the case's Copilot launch, its own folders in
+ * `<root>/tmp`, beside the project.
+ */
 export function prepareProject(variant, label) {
   const root = mkdtempSync(join(tmpdir(), `hkn-copilot-ssn-${label}-`));
   const project = join(root, "project");
   const home = join(root, "copilot-home");
   mkdirSync(join(project, ".github", "hooks"), { recursive: true });
-  mkdirSync(home, { recursive: true });
+  const launch = copilotLaunch(root, { home });
   writeFileSync(join(project, "README.md"), "# session start notice probe\n");
-  runHelper("git", ["init", "-q"], { scratch: root, cwd: project });
+  runInLaunch(launch, "git", ["init", "-q"], { cwd: project });
   const hookPath = join(root, "notify-hook.mjs");
   writeFileSync(hookPath, HOOK, "utf8");
   writeFileSync(join(project, ".github", "hooks", "notify.json"), JSON.stringify(hookFile(variant, hookPath, NONCE), null, 2));
-  return { root, project, home, log: join(root, "hook-log.jsonl") };
+  return { root, project, home, launch, log: join(root, "hook-log.jsonl") };
 }
 
 export function hookEnv(variant, log) {
@@ -222,7 +224,7 @@ async function run(paths, variant, label, args) {
       {
         cwd: paths.project,
         timeoutMs: 180_000,
-        env: copilotEnv(playback.baseUrl, paths.home, hookEnv(variant, paths.log)),
+        env: copilotEnv(playback.baseUrl, paths, hookEnv(variant, paths.log)),
       },
     );
   } finally {

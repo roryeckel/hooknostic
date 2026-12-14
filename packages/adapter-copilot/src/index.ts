@@ -191,6 +191,13 @@ export function copilotAdapter(): HarnessAdapter {
     fileCodec: copilotFileCodec,
     fileShapes: COPILOT_FILE_SHAPES,
     classifyTool: (nativeName, input) => classifyCopilotTool(nativeName, input),
+    toolCwd: {
+      source: "none",
+      rationale:
+        "Shell tools take no directory, and where a call runs, and whether the payload's cwd follows a cd, are not " +
+        "captured, so no tool event carries tool.cwd; read session.cwd, the directory the harness reports for the event.",
+      evidence: "fixtures/copilot/1.0",
+    },
     shellDialect: COPILOT_SHELL_DIALECT,
     mcpIdentity: COPILOT_MCP_IDENTITY,
 

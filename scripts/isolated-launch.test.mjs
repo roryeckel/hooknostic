@@ -25,6 +25,7 @@ import {
   assertScratchInstall,
   caseEnvironment,
   caseLaunch,
+  launchedEnvironment,
   npmCache,
   npmGlobalModules,
   RECORD_LOCATIONS,
@@ -335,6 +336,29 @@ describe("a case launch", () => {
     expect(() =>
       assertCaseLaunch(launch, join(scratch, "case", "home"), { ...env, TMPDIR: tmpdir() }, expected),
     ).toThrow(/TMPDIR/);
+  });
+
+  it("builds one start's environment with launchedEnvironment, and refuses a start it cannot check", () => {
+    const scratch = tempDir("hooknostic-launch-start-");
+    const outside = tempDir("hooknostic-launch-start-outside-");
+    const launch = caseLaunch({
+      scratch,
+      caseRoot: join(scratch, "case"),
+      set: { CODEX_HOME: join(scratch, "codex") },
+    });
+    const project = join(scratch, "project");
+    const inherited = { PATH: "/bin", OPENAI_API_KEY: "sk-outer", CODEX_HOME: "/account/.codex", AI_AGENT: "outer" };
+    const env = launchedEnvironment(launch, project, { HKN_PROBE_LOG: join(scratch, "log") }, inherited);
+    expect(env).toEqual(caseEnvironment(launch, { HKN_PROBE_LOG: join(scratch, "log") }, inherited).env);
+    expect(env["CODEX_HOME"]).toBe(join(scratch, "codex"));
+    for (const name of ["OPENAI_API_KEY", "AI_AGENT"]) expect(env[name], name).toBeUndefined();
+    // A start outside the case, or with no working folder, is refused.
+    expect(() => launchedEnvironment(launch, outside, {}, inherited)).toThrow(/is not inside the scratch folder/);
+    expect(() => launchedEnvironment(launch, undefined, {}, inherited)).toThrow(/needs a working folder/);
+    // A named work root admits it.
+    expect(() => launchedEnvironment(launch, outside, {}, inherited, outside)).not.toThrow();
+    // An extra home value outside the case is refused, as a launch's own would be.
+    expect(() => launchedEnvironment(launch, project, { HOME: outside }, inherited)).toThrow(/HOME=/);
   });
 
   it("refuses a working folder outside the case unless the caller names it", () => {

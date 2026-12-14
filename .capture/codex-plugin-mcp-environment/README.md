@@ -39,6 +39,15 @@ and without `env_vars` in its `.mcp.json`.
 
 **Session markers (2026-12-11).** `probe.mjs` now also removes an enclosing agent session's `AI_AGENT` and `TRACEPARENT` (`SESSION_MARKERS`, `scripts/environment-names.mjs`) from the environment it hands Codex. No version of the probe removed either, so in the runs recorded here an inherited marker would have reached Codex had the shell set it; the records do not say whether one was set. The plugin's stdio server receives a platform baseline, its configured `env` values and the variables `env_vars` names; neither marker was forwarded to it. The observations are unchanged; nothing was recaptured.
 
+**Launch layout (2026-12-13).** `probe.mjs` now starts Codex, its plugin
+commands and git in a launch of the probe's scratch folder
+(`pluginProbeLaunch`, `scripts/isolated-launch.mjs`). It has its own home,
+application data, temp, git config and XDG folders, and drops every
+inherited name a launch drops. Every inherited name that contains ANTHROPIC,
+OPENAI or CODEX_HOME goes too, as before. The committed `observations.json`,
+whose MCP server records the names of the variables it was given, predates
+this layout. It was not re-run or rewritten; a re-run is a new capture.
+
 ## Observations
 
 - A plugin stdio server is started with a fixed platform baseline and nothing

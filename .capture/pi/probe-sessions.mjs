@@ -13,7 +13,7 @@
 // GIT_* or NODE_* families; the evidence check reads no git configuration of
 // the checkout's (checkoutState) and writes nothing; the bundler loads from
 // the template's folder; the TUI's PTY
-// lives in pty-host.mjs; and the runner refuses a home or state location
+// lives in the shared PTY host (scripts/pty-host.mjs); and the runner refuses a home or state location
 // outside that folder once links are resolved (probe-sessions-runner.mjs,
 // .capture/README.md).
 //
@@ -86,6 +86,7 @@ const {
   runnerBaseEnvironment,
   sessionEnvironment,
   startPty,
+  stopPty,
   uncoveredLoads,
   verifyDist,
   withProcessEnvironment,
@@ -401,9 +402,10 @@ async function runRpc(args, options) {
 }
 
 /**
- * The interactive TUI under node-pty, in a PTY host forked into the case
- * folder with the session's environment (startPty, pty-host.mjs), so the
- * console host and node-pty's teardown helper start there too: type the prompt
+ * The interactive TUI under node-pty, run in the project from the shared PTY
+ * host started in the case folder with the session's environment (startPty,
+ * scripts/pty-host.mjs), so the console host and node-pty's teardown helper
+ * start there too: type the prompt
  * once the session has started, wait for the run to settle, watch, then kill.
  * The exit code is the kill's, so it is not recorded. pi must stay up until
  * that kill: an exit before it, at any point in the session, fails the session
@@ -411,10 +413,12 @@ async function runRpc(args, options) {
  * settle cannot be recorded as "no continuation".
  */
 async function runTui(args, options) {
+  // Both folders are checked against this case's own root before the host starts.
   const child = startPty(pi.command, [...pi.args, ...args], {
     cwd: options.cwd,
     env: options.env,
     hostCwd: options.root,
+    root: options.root,
   });
   let stderr = "";
   /** `delay(ms)` that fails as soon as the PTY's process has exited. */
@@ -442,19 +446,14 @@ async function runTui(args, options) {
     stderr = String(error);
   } finally {
     // node-pty's kill, in the host: on Windows it forks its console-list
-    // helper there, with the host's environment and folder.
-    child.kill();
-    const exited = await Promise.race([child.exited.then(() => true), delay(10000).then(() => false)]);
-    if (!exited && process.platform === "win32") {
-      // The host did not report the PTY's exit: end its tree, isolated too.
-      const { pid } = await child.ready.catch(() => ({ pid: child.host.pid }));
-      await runProcess("taskkill", ["/pid", String(pid), "/T", "/F"], {
-        cwd: options.root,
-        env: childEnvironment(baseEnv, options.root),
-        timeoutMs: 5000,
-      }).catch(() => {});
+    // helper there, with the host's environment and folder. Only the host's
+    // report of pi's exit confirms it, and the host must exit too; otherwise
+    // the session fails, and nothing is signalled by pid (stopPty).
+    try {
+      await stopPty(child);
+    } catch (error) {
+      stderr = stderr === "" ? String(error) : `${stderr}\n${String(error)}`;
     }
-    if (child.host.connected) child.host.disconnect();
   }
   if (stderr !== "") throw new Error(stderr);
   return { code: 0, stdout: "", stderr: "" };
@@ -507,7 +506,9 @@ for (const [label, config] of selected) {
           ? {}
           : { HOOKNOSTIC_PLAYBACK_TRACE: tracePath, HOOKNOSTIC_PLAYBACK_EFFECTS: config.hook.join(",") }),
       });
-      assertInside(scratch ?? root, env, [project]);
+      // Against this case's own root, not the whole --scratch folder: a
+      // project that leads into another case's folder is refused.
+      assertInside(root, env, [project]);
       const server = await startModelPlayback("openai-chat", "rewrite", config.turns);
       let result;
       try {

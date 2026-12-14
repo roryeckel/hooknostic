@@ -24,9 +24,10 @@
 //   --prefix <prefix>`, never the account's global install
 //   (assertScratchInstall);
 // - the sessions run in a fresh folder under --scratch (freshRunFolder), each
-//   with its own scratch account home and COPILOT_HOME through
-//   surface-probe.mjs's copilotEnv (copilotCaptureEnv, the builder the lane
-//   uses), the model being the loopback playback server;
+//   with its own COPILOT_HOME and a Copilot launch of its own (home,
+//   application data, temp and XDG folders beside the project) through
+//   surface-probe.mjs's copilotEnv (isolation.mjs, copilotLaunch), the model
+//   being the loopback playback server;
 // - after each session, its COPILOT_HOME's process log must exist and show no
 //   sign-in or account fetch, whatever Copilot's exit, and then the exit must
 //   be 0 (checkSessionRun); otherwise the probe stops there, a failed account

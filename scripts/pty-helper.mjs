@@ -1,8 +1,6 @@
 // Why node-pty cannot start a terminal, for pty-host.mjs to report before it
 // tries and after it fails. Reports paths, modes and existence only: never an
-// environment value. The same check as the pi capture runner's
-// .capture/pi/pty-helper.mjs (a sibling branch); see docs/testing.md,
-// "node-pty on macOS".
+// environment value. See docs/testing.md, "node-pty on macOS".
 //
 // On macOS, node-pty 1.1.0 does not start the terminal's process itself. It
 // posix_spawn()s its `spawn-helper` binary on an absolute path
@@ -19,6 +17,7 @@
 // install has a helper posix_spawn refuses (EACCES).
 import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
+import { release as osRelease } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 
 const requireFromCli = createRequire(new URL("../packages/cli/package.json", import.meta.url));
@@ -108,6 +107,42 @@ export function spawnFailureDetails({ command, cwd, platform = process.platform,
     lines.push("errno: not reported (node-pty 1.1.0 throws without posix_spawn's return value)");
   }
   return lines.join("\n");
+}
+
+/**
+ * Whether node-pty's kill lists the console's processes through the
+ * program's own pid: Windows with ConPTY, which node-pty 1.1.0 uses, when a
+ * spawn gives no `useConpty` or `useConptyDll` (pty-host.mjs gives neither),
+ * from Windows build 18309 on (lib/windowsPtyAgent.js, `_getWindowsBuildNumber`,
+ * read from os.release() the same way). There a kill forks the console-list
+ * agent for the program's pid. Under winpty (older builds) the kill lists the
+ * console through winpty's own agent pid, so it can still reach processes
+ * after the program has gone; on Linux and macOS the kill is a signal to the
+ * program's pid.
+ *
+ * @param {{ platform?: string, release?: string }} [options]
+ */
+export function killListsConsoleByProgramPid({ platform = process.platform, release = osRelease() } = {}) {
+  if (platform !== "win32") return false;
+  const version = /(\d+)\.(\d+)\.(\d+)/.exec(release);
+  return version !== null && Number.parseInt(version[3], 10) >= 18309;
+}
+
+/**
+ * Whether process `pid` is confirmed gone: only a probe that fails with ESRCH
+ * says so. Success, EPERM or any other error is no proof. `kill` is for
+ * tests.
+ *
+ * @param {number} pid
+ * @param {(pid: number, signal: number) => unknown} [kill]
+ */
+export function confirmedGone(pid, kill = (target, signal) => process.kill(target, signal)) {
+  try {
+    kill(pid, 0);
+    return false;
+  } catch (error) {
+    return error?.code === "ESRCH";
+  }
 }
 
 /**

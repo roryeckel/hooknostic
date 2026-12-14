@@ -90,6 +90,7 @@ export const toolInvocationSchema = z
       })
       .strict()
       .optional(),
+    cwd: z.string().optional(),
   })
   .strict();
 

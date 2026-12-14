@@ -27,22 +27,21 @@
 // HKN_CAPTURE_DIR for the probe.
 //
 // Writes .capture/interrupt/captured/claude/<version>/ (git-ignored).
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire, register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { withoutClaudeSession } from "../../scripts/environment-names.mjs";
-import { NONCE, PROBE, SLOW_COMMAND, compact, plain, scratchOption, sleep, startHoldProxy, until, withOverrides } from "./lib.mjs";
+import { launchedEnvironment } from "../../scripts/isolated-launch.mjs";
+import { claudeLaunch, claudeQuery, loopbackSettings } from "../claude-launch.mjs";
+import { NONCE, PROBE, SLOW_COMMAND, compact, plain, scratchOption, sleep, startHoldProxy, until } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { startModelPlayback, describeTools } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 const pty = createRequire(join(REPO, "packages/cli/package.json"))("node-pty");
 
 const NOTICE = `HKN-INTERRUPT-NOTICE-${NONCE}`;
@@ -64,29 +63,32 @@ const SETTLE_MS = 600;
 const SCRATCH = scratchOption(process.argv.slice(2));
 const binary = process.env["HOOKNOSTIC_CLAUDE_BIN"];
 if (!binary) throw new Error("set HOOKNOSTIC_CLAUDE_BIN to the claude executable");
-// Without credentials or an enclosing session's variables, as the session.
-const version = execFileSync(binary, ["--version"], {
-  encoding: "utf8",
-  env: withoutClaudeSession(withoutCredentials()),
-})
+// In a run folder and Claude launch of its own, with its config folder made (claudeQuery).
+const version = claudeQuery(binary, ["--version"], { parent: tmpdir(), prefix: "hkn-interrupt-claude-version-" })
   .trim()
   .split(" ")[0];
 const OUT = join(REPO, ".capture/interrupt/captured/claude", version);
 
-function environment(baseUrl, configDir, captureDir) {
-  // No credentials, and an enclosing Claude session's variables gone in every
-  // spelling a Windows child reads; the Git Bash locator stays.
-  return withOverrides(withoutClaudeSession(withoutCredentials()), {
-    ANTHROPIC_API_KEY: "hooknostic-playback",
-    ANTHROPIC_BASE_URL: baseUrl,
-    CLAUDE_CONFIG_DIR: configDir,
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
+/**
+ * Where a start in the project may be: the run folder's own project, inside
+ * the launch's scratch folder, or the folder the caller named with --scratch,
+ * parsed apart from any start (scratchOption). Never the start's own folder.
+ */
+const WORK_ROOT = SCRATCH;
+
+/**
+ * A TUI process's environment: its own Claude launch (claudeLaunch), checked
+ * for a start in the project, with the loopback model and the probe's record
+ * folder over it. No credentials, and an enclosing Claude session's variables
+ * gone in every spelling a Windows child reads; the Git Bash locator stays.
+ */
+function environment(launch, project, baseUrl, captureDir) {
+  const settings = {
+    ...loopbackSettings(baseUrl, "hooknostic-playback"),
     CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1",
-    DISABLE_AUTOUPDATER: "1",
-    DISABLE_TELEMETRY: "1",
     HKN_CAPTURE_DIR: captureDir,
-  });
+  };
+  return launchedEnvironment(launch, project, settings, process.env, WORK_ROOT);
 }
 
 function mainPromptVisible(screen) {
@@ -145,12 +147,14 @@ function prepare(root, label) {
   const settingsPath = join(root, `${label}-settings.json`);
   writeFileSync(settingsPath, JSON.stringify({ hooks }, null, 2), "utf8");
   const configDir = join(root, `${label}-config`);
+  // Each process its own launch folders in the run folder.
+  const launch = claudeLaunch(root, configDir, { caseRoot: join(root, `${label}-launch`) });
   mkdirSync(configDir);
   writeFileSync(
     join(configDir, ".claude.json"),
     JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ["hooknostic-playback"], rejected: [] } }),
   );
-  return { project, captureDir, settingsPath, configDir };
+  return { project, captureDir, settingsPath, launch };
 }
 
 const readHooks = (captureDir) => {
@@ -166,7 +170,7 @@ const setControl = (captureDir, control) => writeFileSync(join(captureDir, "cont
 
 /** One TUI process running `cases` in order; returns one record per case. */
 async function runProcess(root, label, extraArgs, cases) {
-  const { project, captureDir, settingsPath, configDir } = prepare(root, label);
+  const { project, captureDir, settingsPath, launch } = prepare(root, label);
   setControl(captureDir, { Interrupt: { systemMessage: NOTICE } });
   // One scripted action, re-pointed per request: the case's first agent turn
   // gets the slow Bash call when its prompt asks for one, every other turn text.
@@ -188,7 +192,7 @@ async function runProcess(root, label, extraArgs, cases) {
     },
   });
   const argv = ["--settings", settingsPath, "--model", "hooknostic-playback", ...extraArgs];
-  const options = { name: "xterm-256color", cols: 160, rows: 50, cwd: project, env: environment(proxy.baseUrl, configDir, captureDir) };
+  const options = { name: "xterm-256color", cols: 160, rows: 50, cwd: project, env: environment(launch, project, proxy.baseUrl, captureDir) };
   const term = pty.spawn(binary, argv, options);
   let raw = "";
   term.onData((data) => {

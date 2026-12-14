@@ -30,12 +30,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { withoutClaudeSession, withoutSessionMarkers } from "../../scripts/environment-names.mjs";
+import { launchedEnvironment, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
+import { claudeLaunch, claudeQuery, loopbackSettings } from "../claude-launch.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
-const { driveEnvironment, prepareScratch } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
+const { prepareScratch } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 const pty = createRequire(join(REPO, "packages/cli/package.json"))("node-pty");
 
 const OUT = join(REPO, ".capture/claude-output/captured/session-start-pty");
@@ -67,7 +68,12 @@ process.stdout.write(JSON.stringify(body));
 
 function claudeBinary() {
   if (process.env["HOOKNOSTIC_CLAUDE_BIN"]) return process.env["HOOKNOSTIC_CLAUDE_BIN"];
-  const found = execSync(process.platform === "win32" ? "where claude" : "which claude", { encoding: "utf8" })
+  // A lookup on PATH alone: a scratch folder, and only what the tool needs.
+  const found = execSync(process.platform === "win32" ? "where claude" : "which claude", {
+    encoding: "utf8",
+    cwd: toolFolder(),
+    env: toolEnvironment(),
+  })
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find((line) => (process.platform === "win32" ? /\.(?:exe|cmd|bat)$/i.test(line) : line !== ""));
@@ -75,22 +81,19 @@ function claudeBinary() {
   return found;
 }
 
-function environment(baseUrl, configDir, variant) {
-  // An enclosing Claude session's variables go in every spelling a Windows
-  // child reads; the Git Bash locator stays.
-  return {
-    ...withoutClaudeSession(driveEnvironment()),
-    ANTHROPIC_API_KEY: "hooknostic-playback",
-    ANTHROPIC_BASE_URL: baseUrl,
-    CLAUDE_CONFIG_DIR: configDir,
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
-    DISABLE_AUTOUPDATER: "1",
-    DISABLE_TELEMETRY: "1",
+/**
+ * A TUI session's environment: the run's Claude launch (claudeLaunch), checked
+ * for a start in `scratch`, with the loopback model and the probe's own
+ * settings over it. An enclosing Claude session's variables go in every
+ * spelling a Windows child reads; the Git Bash locator stays.
+ */
+function environment(launch, scratch, baseUrl, variant) {
+  return launchedEnvironment(launch, scratch, {
+    ...loopbackSettings(baseUrl, "hooknostic-playback"),
     HKN_NOTIFY_VARIANT: variant,
     HKN_NOTICE: NOTICE,
     HKN_CONTEXT: CONTEXT,
-  };
+  });
 }
 
 const plain = (text) =>
@@ -157,9 +160,9 @@ async function until(predicate, timeoutMs, what) {
 
 /** One TUI process. Every step records the screen rendered and the requests made from its start onward. */
 async function session(context, label, argv) {
-  const { binary, scratch, settingsPath, configDir, playback, variant, steps, log } = context;
+  const { binary, scratch, settingsPath, launch, playback, variant, steps, log } = context;
   const fullArgv = ["--settings", settingsPath, "--model", "hooknostic-playback", ...argv];
-  const options = { name: "xterm-256color", cols: 160, rows: 50, cwd: scratch, env: environment(playback.baseUrl, configDir, variant) };
+  const options = { name: "xterm-256color", cols: 160, rows: 50, cwd: scratch, env: environment(launch, scratch, playback.baseUrl, variant) };
   const term =
     process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binary)
       ? pty.spawn(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, ...fullArgv], options)
@@ -269,6 +272,7 @@ async function variantRun(binary, version, variant) {
   });
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2), "utf8");
   const configDir = join(root, "claude-config");
+  const launch = claudeLaunch(root, configDir);
   mkdirSync(configDir);
   writeFileSync(
     join(configDir, ".claude.json"),
@@ -286,7 +290,7 @@ async function variantRun(binary, version, variant) {
 
   const playback = await startModelPlayback("anthropic-messages", "rewrite", [{ kind: "text", text: "ready" }]);
   const steps = [];
-  const context = { binary, scratch, settingsPath, configDir, playback, variant, steps, log };
+  const context = { binary, scratch, settingsPath, launch, playback, variant, steps, log };
   const screens = {};
   try {
     screens.A = await session(context, "A", []);
@@ -340,7 +344,15 @@ async function variantRun(binary, version, variant) {
 }
 
 const binary = claudeBinary();
-// Without an enclosing agent session's AI_AGENT or TRACEPARENT; the Git Bash locator stays.
-const version = execSync(`"${binary}" --version`, { encoding: "utf8", env: withoutSessionMarkers(process.env) }).trim();
+// In a run folder and Claude launch of its own, with its config folder made
+// (claudeQuery); a .cmd or .bat shim through the command interpreter.
+const version = (
+  process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binary)
+    ? claudeQuery(process.env["ComSpec"] ?? "cmd.exe", ["/d", "/c", binary, "--version"], {
+        parent: tmpdir(),
+        prefix: "hkn-session-start-pty-version-",
+      })
+    : claudeQuery(binary, ["--version"], { parent: tmpdir(), prefix: "hkn-session-start-pty-version-" })
+).trim();
 const requested = process.argv.slice(2);
 for (const variant of requested.length > 0 ? requested : ["notify", "compose", "context"]) await variantRun(binary, version, variant);

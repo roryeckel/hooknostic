@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { claudeHarness } from "@hooknostic/adapter-claude";
-import { CODEX_PLUGIN_MODE_RANGE, codexHarness } from "@hooknostic/adapter-codex";
+import { CODEX_PLUGIN_MODE_RANGE, CODEX_TOOL_CWD_RANGE, codexHarness } from "@hooknostic/adapter-codex";
 import { COPILOT_TOOL_CALL_ID_RANGE, copilotHarness } from "@hooknostic/adapter-copilot";
 import { opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
 import {
@@ -575,7 +575,7 @@ export default definePlugin({ name: "opencode-validation", hooks: [
         JSON.stringify({ event: "prompt.before" }),
         JSON.stringify({ event: "agent.start" }),
         JSON.stringify({ event: "turn.stop", lastmessage: "done" }),
-        JSON.stringify({ event: "tool.before", tool: { nativeName: "Bash", input: { command: "ls" }, cwd: "." } }),
+        JSON.stringify({ event: "tool.before", tool: { nativeName: "Bash", input: { command: "ls" }, workdir: "." } }),
       ].join("\n") + "\n",
     );
     const cli = captureIO();
@@ -591,7 +591,7 @@ export default definePlugin({ name: "opencode-validation", hooks: [
       "event 6: prompt must be a string",
       "event 7: agent must be an object with optional string id and type",
       'event 8: turn.stop has no field "lastmessage"',
-      'event 9: tool has no field "cwd"',
+      'event 9: tool has no field "workdir"',
     ]);
 
     await writeFile(events, `${JSON.stringify({ event: "turn.stop" })}\n\n{nope\n`);
@@ -1057,6 +1057,171 @@ export default definePlugin({
     // The refusal is the field's: without it, the recommended range takes the call.
     const [plain] = await dispatched(dir, "copilot", [call("tool.before", {})]);
     expect(plain!.effects).toEqual([{ hookId: "call-id", effect: { kind: "block", reason: "call undefined" } }]);
+  });
+
+  it("takes a stated Codex tool.cwd only for the 0.175.0 target, and only for a tool that gets one", async () => {
+    // ADR-0045: Codex states the call's directory beside it, so a test may
+    // state it where the target's range rates tool.cwd, and nowhere else.
+    const dir = await project(
+      `
+import { block, definePlugin, hook } from "@hooknostic/sdk";
+
+export default definePlugin({
+  name: "dispatch-codex-cwd",
+  hooks: [
+    hook("tool.before", {
+      id: "cwd",
+      capabilities: { "tool.before.block": "required" },
+      run(event) {
+        return block("cwd " + event.tool.cwd + " session " + event.session.cwd);
+      },
+    }),
+  ],
+});
+`,
+      `{
+  codex: { version: ${JSON.stringify(codexHarness.recommendedRange)}, delivery: "project", output: "./dist/codex" },
+  cwd: { adapter: "codex", version: ${JSON.stringify(CODEX_TOOL_CWD_RANGE)}, delivery: "project", output: "./dist/codex-cwd" },
+}`,
+    );
+    const call = (nativeName: string, input: unknown, cwd?: unknown, sessionCwd?: string) => ({
+      event: "tool.before",
+      session: { id: "s", ...(sessionCwd === undefined ? {} : { cwd: sessionCwd }) },
+      tool: { nativeName, input, ...(cwd === undefined ? {} : { cwd }) },
+    });
+    const refusal = async (target: string, event: unknown) => {
+      const outcome = await dispatchEvents({
+        config: join(dir, "hooknostic.config.ts"),
+        target,
+        events: [event],
+        registry: defaultAdapterRegistry(),
+        evaluate: EVALUATE,
+      });
+      return outcome.ok ? [] : outcome.errors;
+    };
+
+    const [stated, unstated] = await dispatched(dir, "cwd", [
+      call("Bash", { command: "ls" }, "C:\\project\\sub"),
+      call("Bash", { command: "ls" }),
+    ]);
+    expect(stated!.effects).toEqual([
+      { hookId: "cwd", effect: { kind: "block", reason: "cwd C:\\project\\sub session C:\\project\\sub" } },
+    ]);
+    // Both come from stdin's cwd: an omitted session.cwd is the stated
+    // directory, an equal one is accepted, and a different one or an empty
+    // directory is an event Codex never sends.
+    const [same] = await dispatched(dir, "cwd", [call("Bash", { command: "ls" }, "C:\\p", "C:\\p")]);
+    expect(same!.effects).toEqual([{ hookId: "cwd", effect: { kind: "block", reason: "cwd C:\\p session C:\\p" } }]);
+    expect(await refusal("cwd", call("Bash", { command: "ls" }, "C:\\project\\sub", "C:\\project"))).toEqual([
+      "event 1: tool.cwd and session.cwd differ, but the codex harness reports both from one field; state one value, or omit session.cwd",
+    ]);
+    expect(await refusal("cwd", call("Bash", { command: "ls" }, ""))).toEqual([
+      "event 1: tool.cwd must be a non-empty string",
+    ]);
+    expect(unstated!.effects).toEqual([
+      { hookId: "cwd", effect: { kind: "block", reason: `cwd undefined session ${process.cwd()}` } },
+    ]);
+    expect(await refusal("cwd", call("view_image", { path: "a.png" }, "C:\\project"))).toEqual([
+      "event 1: tool.cwd is not what the codex target would give view_image: it takes none for that tool; omit it",
+    ]);
+    expect(await refusal("codex", call("Bash", { command: "ls" }, "C:\\project\\sub"))).toEqual([
+      "event 1: tool.before.tool.cwd is never produced by the codex decoder for this target's version range; omit it (see `hooknostic inspect codex`)",
+    ]);
+  });
+
+  it("derives OpenCode 2.x's tool.cwd from an absolute workdir, and never takes one a test states", async () => {
+    const dir = await project(
+      `
+import { block, definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+
+export default definePlugin({
+  name: "dispatch-opencode-cwd",
+  hooks: [
+    hook("tool.before", {
+      id: "move",
+      capabilities: { "tool.before.input.replace": "required" },
+      run(event) {
+        const input = event.tool.input as { workdir?: string };
+        return input.workdir === "C:\\\\from" ? replaceInput({ command: "dir", workdir: "C:\\\\to" }) : undefined;
+      },
+    }),
+    hook("tool.before", {
+      id: "cwd",
+      capabilities: { "tool.before.block": "required" },
+      run(event) {
+        return block("cwd " + event.tool.cwd);
+      },
+    }),
+    hook("tool.error", {
+      id: "error",
+      run(event) {
+        if (event.tool.cwd !== undefined) throw new Error("tool.error carried tool.cwd");
+      },
+    }),
+  ],
+});
+`,
+      JSON.stringify({
+        oc: {
+          adapter: "opencode",
+          // A range that rates tool.cwd; the recommended range reaches one that does not.
+          version: ">=2.2.0 <3",
+          delivery: "project",
+          output: "./dist/oc",
+          // tool.error is observed approximately on OpenCode 2.x.
+          compatibility: { minimum: "approximate" },
+        },
+        // A range that does not rate tool.cwd: no hook may get one, a rewrite's included.
+        mid: {
+          adapter: "opencode",
+          version: ">=2.0.29 <2.2.0",
+          delivery: "project",
+          output: "./dist/mid",
+          compatibility: { minimum: "approximate" },
+        },
+      }),
+    );
+    // The event's directory shows the machine's path convention: Windows here.
+    const shell = (workdir?: string, extra: Record<string, unknown> = {}, cwd = "C:\\project") => ({
+      event: "tool.before",
+      session: { id: "s", cwd },
+      tool: { nativeName: "shell", input: { command: "dir", ...(workdir === undefined ? {} : { workdir }) }, ...extra },
+    });
+    const [absolute, relative, moved] = await dispatched(dir, "oc", [
+      shell("C:\\work"),
+      shell("sub"),
+      shell("C:\\from"),
+    ]);
+    expect(absolute!.effects.at(-1)).toEqual({ hookId: "cwd", effect: { kind: "block", reason: "cwd C:\\work" } });
+    expect(relative!.effects.at(-1)).toEqual({ hookId: "cwd", effect: { kind: "block", reason: "cwd undefined" } });
+    // A rewrite moves it, as the shim re-derives it.
+    expect(moved!.effects.at(-1)).toEqual({ hookId: "cwd", effect: { kind: "block", reason: "cwd C:\\to" } });
+    // On a target that does not rate it, a rewrite naming a workdir creates none
+    // for the next hook, as the shim built for that range gives none.
+    const [unrated] = await dispatched(dir, "mid", [shell("C:\\from")]);
+    expect(unrated!.effects.at(-1)).toEqual({ hookId: "cwd", effect: { kind: "block", reason: "cwd undefined" } });
+    // On a POSIX machine a drive-letter workdir is relative, so none.
+    const [posix] = await dispatched(dir, "oc", [shell("C:\\work", {}, "/home/user/project")]);
+    expect(posix!.effects.at(-1)).toEqual({ hookId: "cwd", effect: { kind: "block", reason: "cwd undefined" } });
+    const [failed] = await dispatched(dir, "oc", [
+      {
+        event: "tool.error",
+        session: { id: "s", cwd: "C:\\project" },
+        tool: { nativeName: "shell", input: { command: "dir", workdir: "C:\\w" } },
+        error: {},
+      },
+    ]);
+    expect(failed!.errors).toEqual([]);
+    const outcome = await dispatchEvents({
+      config: join(dir, "hooknostic.config.ts"),
+      target: "oc",
+      events: [shell("C:\\work", { cwd: "C:\\work" })],
+      registry: defaultAdapterRegistry(),
+      evaluate: EVALUATE,
+    });
+    expect(outcome.ok ? [] : outcome.errors).toEqual([
+      "event 1: tool.cwd is derived from tool.nativeName and tool.input by the target's classifier; omit it",
+    ]);
   });
 
   it("refuses what build refuses, including a global problem outside the target", async () => {

@@ -380,18 +380,39 @@ re-run:
   names. `scripts/pi-isolated-environment.test.mjs` pins what it removes.
 - The location check resolves real paths (junctions, symlinks, 8.3 names)
   and refuses a location written with `..`.
-- The TUI's PTY is owned by `pty-host.mjs`, forked into the case folder with
-  the session's environment and no execArgv. Under ConPTY the console host,
-  and on kill node-pty's `conpty_console_list_agent` (forked with
-  `child_process.fork(path, [pid])` and no options, node-pty 1.1.0
-  `lib/windowsPtyAgent.js`), inherit that process's environment and folder,
-  not the runner's. node-pty has no option to choose them.
+- The TUI's PTY is owned by the repository's shared PTY host
+  (`scripts/pty-host.mjs`, started by `startPtyHost` in
+  `scripts/pty-process.mjs`), started in the case folder with the session's
+  environment; pi runs in the case's project (`programCwd`). Under ConPTY the
+  console host, and on kill node-pty's `conpty_console_list_agent` (forked
+  with `child_process.fork(path, [pid])` and no options, node-pty 1.1.0
+  `lib/windowsPtyAgent.js`), inherit the host's environment and folder, not
+  the runner's. node-pty has no option to choose them. On Windows the host is
+  started detached, so a runner that dies is a disconnect the host sees, and
+  it stops pi (`docs/testing.md`, "The shared PTY host"). Both folders are
+  checked to lie inside the case's own folder, links followed, before the
+  host starts; all three folders must be absolute. The terminal is 120
+  columns by 40 rows. After the runner's kill, only the host's report of pi's
+  exit confirms it (`stopPty`). Without that report the session fails and
+  nothing is recorded, and pi's saved pid is never signalled. The host must
+  exit as well, ended through the runner's own handle on it if it outlives
+  its cleanup interval, or the session fails with an incomplete teardown.
+- Until 2026-12 the runner had a host of its own (`.capture/pi/pty-host.mjs`),
+  and the committed stop-prevent evidence was recorded with it. It differed
+  from the shared host in these ways:
+  - it was started with a non-detached `fork`;
+  - after a kill it waited up to 10 s for the host's report of pi's exit,
+    then, on Windows only, ended pi's tree by its pid without checking that pi
+    was gone;
+  - it checked the PTY's folder only against the `--scratch` folder.
+
+  The terminal was also 120 by 40.
 - On macOS, node-pty 1.1.0 starts every terminal through its `spawn-helper`,
   which it publishes without the execute bit. The host checks the helper
-  first (`pty-helper.mjs`) and refuses with its path, its mode and the fix.
-  Any other spawn failure is reported with the command, the working folder,
-  the helper, and whether each exists (`docs/testing.md`, "node-pty on
-  macOS").
+  first (`scripts/pty-helper.mjs`) and refuses with its path, its mode and the
+  fix. Any other spawn failure is reported with the command, the working
+  folder, the helper, and whether each exists (`docs/testing.md`, "node-pty
+  on macOS").
 
 The committed record shows its exits were the expected ones:
 - **Print mode:** all five print runs record exit code 0, the first reply
@@ -1140,3 +1161,34 @@ the records do not say whether either was set. This change leaves
 `probe-sessions.mjs` as they were: they start pi through a launch
 (`scripts/isolated-launch.mjs`) or `withoutSecrets`, which remove both. The
 observations are unchanged; nothing was recaptured.
+
+**Feature probe launch (2026-12-13).** `probe-features.mjs` now starts pi,
+its package installs included, in a launch of each session's run folder
+(`feature-launch.mjs`, `scripts/isolated-launch.mjs`). Each start's
+environment is built and checked there. The tee's record folder
+`<root>/captured` is one of the launch's own locations, checked where it
+resolves at each start.
+
+The `--version` read runs in a feature launch of a fresh folder of its own
+(`featureVersion`): its agent and work folders are made first, and it keeps
+`PI_OFFLINE=1` and `PI_SKIP_VERSION_CHECK=1` as it always had. The feature
+sessions and their local installs leave both unset, as before.
+
+pi's home is still the run folder and its agent folder `<root>/agent`. What
+changed:
+
+- Application data, temp, git config and XDG folders are now the launch's
+  own. Before, they were inherited from the account: the account's
+  `%APPDATA%`, temporary folder and global git configuration reached pi.
+- The GIT_*, NODE_*, proxy and XDG_* families, record folders and every
+  credential shape go too, not only PI_* and the named credentials.
+- A PATH a shell case sets now replaces every inherited spelling. Before, on
+  Windows, the case's `PATH` could sit beside the inherited `Path`, and a
+  child read either.
+
+Every observation the probe recorded under `captured-features/` and
+`feature-evidence/` predates this layout: the shell and file cases, the skill
+routes and states, and the turn fields alike, since all ran in the same
+session launch. None was re-run. A re-run is a new capture, and the
+`powershell-windows` and `powershell-pwsh` cases may resolve their shell
+differently.

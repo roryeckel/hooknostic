@@ -9,20 +9,22 @@ import { fileURLToPath } from "node:url";
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, runProcess, startModelPlayback, writePiProviderExtension } =
   await import("../../packages/cli/test/harness-playback.ts");
-const { withoutCredentials } = await import("../../scripts/drive-capture-session.mjs");
-const { SESSION_MARKERS, withoutNames } = await import("../../scripts/environment-names.mjs");
+const { launchedEnvironment, toolFolder } = await import("../../scripts/isolated-launch.mjs");
+const { featureLaunch, featureSettings, featureVersion } = await import("./feature-launch.mjs");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
-// A scratch install only, every pi started without inherited PI_* variables
-// and with a disposable home (isolated-pi.mjs).
-const { isolatedPiVersion, scratchPiBinary, withoutPiVariables } = await import("./isolated-pi.mjs");
+// A scratch install only (isolated-pi.mjs), every pi started in a launch of
+// its own run folder (featureLaunch), checked at each start.
+const { scratchPiBinary } = await import("./isolated-pi.mjs");
 const pi = scratchPiBinary();
 const mode = process.argv[2] ?? "all";
 if (!["all", "shells", "files", "skills", "fields"].includes(mode)) throw new Error("Unknown probe mode: " + mode);
 const only = process.argv[3];
 const out = resolve(process.env.HKN_PI_FEATURE_OUTPUT ?? join(repo, ".capture/pi/captured-features", process.platform));
 mkdirSync(out, { recursive: true });
-const version = await isolatedPiVersion(runProcess, pi, withoutCredentials());
+// In one fresh run folder and a feature launch of it, its agent and work
+// folders made and the environment it gets checked at the start (featureVersion).
+const version = await featureVersion(runProcess, pi, toolFolder());
 // A capture session may probe a candidate build before the metadata moves to it.
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
@@ -51,16 +53,12 @@ async function session(label, options = {}) {
     const capture = join(root, "captured");
     for (const path of [project, agent, capture, join(project, ".git"), join(project, ".pi")])
       mkdirSync(path, { recursive: true });
-    const env = {
-      // No enclosing agent session's AI_AGENT or TRACEPARENT either.
-      ...withoutPiVariables(withoutNames(withoutCredentials(), SESSION_MARKERS)),
-      HOME: root,
-      USERPROFILE: root,
-      PI_CODING_AGENT_DIR: agent,
-      HKN_CAPTURE_DIR: capture,
-      HKN_PI_PROBE: "tee",
-      ...options.env,
-    };
+    // The session's launch (featureLaunch): its home is the run folder itself,
+    // its record folder <root>/captured one of its checked locations, and each
+    // start builds its environment there, checked for the project.
+    const launch = featureLaunch(root);
+    if (launch.values.HKN_CAPTURE_DIR !== capture) throw new Error(`the launch records to ${launch.values.HKN_CAPTURE_DIR}, not ${capture}`);
+    const environment = () => launchedEnvironment(launch, project, featureSettings(options.env));
     // A disposable home and a repository boundary prevent global/ancestor skills.
     writeFileSync(join(project, ".pi/settings.json"), JSON.stringify(options.settings ?? {}));
     cpSync(join(repo, ".capture/pi/hooknostic-capture.ts"), join(project, "capture.ts"));
@@ -72,7 +70,7 @@ async function session(label, options = {}) {
       const probe = join(project, "interpreter.cjs");
       writeFileSync(probe, readFileSync(probe, "utf8").replaceAll("i < 5", "i < 3"));
     }
-    if (options.setup) await options.setup({ root, project, agent, env });
+    if (options.setup) await options.setup({ root, project, agent, environment });
     const server = await startModelPlayback(
       "openai-chat",
       "rewrite",
@@ -102,7 +100,7 @@ async function session(label, options = {}) {
           "-p",
           options.prompt ?? "Perform the harmless feature probe, then stop.",
         ],
-        { cwd: project, env, timeoutMs: 45000 },
+        { cwd: project, env: environment(), timeoutMs: 45000 },
       );
     } finally {
       await server.close();
@@ -225,7 +223,7 @@ if (mode === "all" || mode === "skills") {
         skills: true,
         prompt:
           state === "explicit" ? "/skill:feature-probe report the probe body" : "Reply done without loading any skill.",
-        setup: async ({ root, project, agent, env }) => {
+        setup: async ({ root, project, agent, environment }) => {
           const base =
             route === "package"
               ? join(root, "package/skills")
@@ -256,7 +254,7 @@ if (mode === "all" || mode === "skills") {
               join(pkg, "package.json"),
               JSON.stringify({ name: "pi-feature-probe", version: "1.0.0", pi: { skills: ["./skills"] } }),
             );
-            const installed = await runProcess(pi.command, [...pi.args, "install", "-l", "--approve", pkg], { cwd: project, env });
+            const installed = await runProcess(pi.command, [...pi.args, "install", "-l", "--approve", pkg], { cwd: project, env: environment() });
             if (installed.code !== 0) throw new Error(installed.stderr);
           }
           writeFileSync(join(agent, "settings.json"), "{}\n");

@@ -42,7 +42,13 @@ export {
   CODEX_PLUGIN_RUNTIME_PATH,
   generateCodexArtifacts,
 } from "./generate.js";
-export { CODEX_LEGACY_RANGE, CODEX_MODEL_REQUEST_RANGE, codexCapabilityProfiles } from "./profile.js";
+export {
+  CODEX_LEGACY_RANGE,
+  CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
+  CODEX_MODEL_REQUEST_RANGE,
+  CODEX_TOOL_CWD_RANGE,
+  codexCapabilityProfiles,
+} from "./profile.js";
 export { codexAgentPluginProjector } from "./project-agent-plugin.js";
 export { runCodexCommandShim } from "./shim.js";
 export type { CodexShimOptions } from "./shim.js";
@@ -71,6 +77,7 @@ export function codexShimEntrySource(options: {
   minimumCapabilityLevel?: SupportLevel;
   harnessVersion?: string;
   pluginRootOffset?: string;
+  toolCwd?: boolean;
 }): string {
   return [
     `import { runCodexCommandShim${options.pluginRootOffset !== undefined ? ", pluginRootFrom" : ""} } from "@hooknostic/adapter-codex/shim";`,
@@ -88,9 +95,23 @@ export function codexShimEntrySource(options: {
     ...(options.pluginRootOffset !== undefined
       ? [`  pluginRoot: pluginRootFrom(import.meta.url, ${JSON.stringify(options.pluginRootOffset)}),`]
       : []),
+    ...(options.toolCwd === true ? [`  toolCwd: true,`] : []),
     `});`,
     "",
   ].join("\n");
+}
+
+/**
+ * Whether the decoder sets `tool.cwd` for a target range: where the range's
+ * resolved ratings claim it on both tool events, through the same resolution a
+ * build uses (ADR-0045). A range reaching any build but 0.175.0 resolves it
+ * absent, and a decoder that set it there would hand that target a field its
+ * build refuses. Without a range (the reference build), no.
+ */
+function toolCwdFor(range: string | undefined): boolean {
+  if (range === undefined) return false;
+  const fields = resolveCapabilityMatrix("codex", codexCapabilityProfiles, range).fields ?? {};
+  return (["tool.before.tool.cwd", "tool.after.tool.cwd"] as const).every((id) => fields[id]?.level === "exact");
 }
 
 export function codexAdapter(): HarnessAdapter {
@@ -123,7 +144,27 @@ export function codexAdapter(): HarnessAdapter {
     shellShapes: CODEX_SHELL_SHAPES,
     fileCodec: codexFileCodec,
     fileShapes: CODEX_FILE_SHAPES,
-    classifyTool: classifyCodexTool,
+    // For the target's range, as its shim decodes: a stated directory applies
+    // only where the range rates tool.cwd (ADR-0045).
+    classifyTool: (nativeName, input, reported, range) =>
+      classifyCodexTool(
+        nativeName,
+        input,
+        reported?.cwd === undefined ? undefined : { cwd: reported.cwd },
+        toolCwdFor(range),
+      ),
+    toolCwd: {
+      source: "envelope",
+      // Both come from stdin's cwd.
+      sameAsSessionCwd: true,
+      rationale:
+        "On 0.175.0 only: stdin's cwd on a Bash (exec_command) PreToolUse or PostToolUse not marked tool_target_is_remote or " +
+        "review_only, and on an intercepted apply_patch's marked local (parent_tool_use_id with tool_target_is_remote: false). " +
+        "Never on other tools, on PermissionRequest, on other builds, or after an input rewrite. That an unmarked Bash event is " +
+        "local is source-read at rust-v0.175.0, by ADR-0045's exception to ADR-0043; a target gets it only with a range within " +
+        "0.175.0 (such as 0.175.0 itself).",
+      evidence: ".capture/codex-tool-cwd",
+    },
     shellDialect: {
       source: "none",
       rationale:
@@ -142,7 +183,7 @@ export function codexAdapter(): HarnessAdapter {
     },
 
     shimEntry(options) {
-      return codexShimEntrySource(options);
+      return codexShimEntrySource({ ...options, toolCwd: toolCwdFor(options.targetRange) });
     },
 
     shimAliases() {
@@ -196,7 +237,7 @@ export function codexAdapter(): HarnessAdapter {
 
     runtime: {
       async decode(nativeEvent, invocation) {
-        return decodeCodex(nativeEvent, invocation);
+        return decodeCodex(nativeEvent, invocation, { toolCwd: toolCwdFor(invocation.targetRange) });
       },
       apply: applyCodex,
       validateEffect: validateCodexEffect,
