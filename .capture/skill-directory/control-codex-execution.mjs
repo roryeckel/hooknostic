@@ -6,7 +6,8 @@ import { createRequire, register } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { controlBaseEnvironment } from "./environment.mjs";
+import { launchedEnvironment, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { controlLaunch } from "./environment.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { playbackModelInfo, startModelPlayback } = await import("../../packages/cli/test/harness-playback.ts");
@@ -25,8 +26,14 @@ writeFileSync(catalog, JSON.stringify({ models: [playbackModelInfo({ tool_mode: 
 const packageJson = join(process.env.APPDATA, "npm/node_modules/@openai/codex/package.json");
 const require = createRequire(packageJson);
 const binary = join(dirname(require.resolve("@openai/codex-win32-x64/package.json")), "vendor/x86_64-pc-windows-msvc/bin/codex.exe");
-const env = controlBaseEnvironment(process.env);
-Object.assign(env, { CODEX_HOME: home, HOME: root, USERPROFILE: root, CODEX_MANAGED_PACKAGE_ROOT: dirname(packageJson), CODEX_MANAGED_BY_NPM: "1" });
+// Codex runs in the project, in the run folder's launch (controlLaunch,
+// scripts/isolated-launch.mjs), checked before it starts; the npm-managed
+// package is named over it.
+const env = launchedEnvironment(controlLaunch(root, home), project, {
+  CODEX_MANAGED_PACKAGE_ROOT: dirname(packageJson),
+  CODEX_MANAGED_BY_NPM: "1",
+});
+reportProfileLimit("codex", project);
 const q = value => `'${String(value).replaceAll("'", "''")}'`;
 const sandbox = process.argv.includes("--unsandboxed") ? "danger-full-access" : "workspace-write";
 const args = ["exec", "--json", "--skip-git-repo-check", "--sandbox", sandbox, "-c", 'windows.sandbox="unelevated"', "-c", 'approval_policy="never"', "-c", `model_catalog_json=${q(catalog)}`, "-c", 'model_provider="comparison_control"', "-c", `model_providers.comparison_control={name="Control",base_url=${q(server.baseUrl + "/v1")},wire_api="responses",requires_openai_auth=false,request_max_retries=0,stream_max_retries=0}`, "-m", "hooknostic-playback", "Run the control command."];

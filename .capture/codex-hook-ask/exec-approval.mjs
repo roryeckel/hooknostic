@@ -9,6 +9,10 @@
 //
 // Prints one line per build and variant, and writes exec-approval.json beside
 // this script with every result (merged with earlier runs, keyed by version).
+//
+// Every start, the --version read and git init included, runs in a launch of
+// its run folder (approvalLaunch, scripts/isolated-launch.mjs), checked by
+// launchedEnvironment before it starts.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
@@ -16,13 +20,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { approvalCaseEnvironment, approvalVersionEnvironment } from "./approval-environment.mjs";
+import { launchedEnvironment, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { approvalLaunch } from "./approval-environment.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO = resolve(HERE, "../..");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 const toml = (value) => `'${String(value).replaceAll("'", "''")}'`;
 
 const argv = process.argv.slice(2);
@@ -43,8 +47,16 @@ const VARIANTS = {
 const outPath = join(HERE, "exec-approval.json");
 const results = existsSync(outPath) ? JSON.parse(readFileSync(outPath, "utf8")) : {};
 for (const bin of bins) {
-  // Without an enclosing agent session's AI_AGENT or TRACEPARENT (approval-environment.mjs).
-  const version = execFileSync(bin, ["--version"], { encoding: "utf8", env: approvalVersionEnvironment(process.env) })
+  // In a run folder and launch of its own, like a case.
+  const versionRoot = mkdtempSync(join(tmpdir(), "hkn-exec-approval-version-"));
+  const versionWork = join(versionRoot, "work");
+  mkdirSync(versionWork);
+  const versionLaunch = approvalLaunch(versionRoot, join(versionRoot, "home"));
+  const version = execFileSync(bin, ["--version"], {
+    cwd: versionWork,
+    encoding: "utf8",
+    env: launchedEnvironment(versionLaunch, versionWork),
+  })
     .trim()
     .replace(/^codex-cli\s+/, "");
   results[version] = {};
@@ -54,7 +66,9 @@ for (const bin of bins) {
     const home = join(root, "home");
     mkdirSync(project);
     mkdirSync(home);
-    execFileSync("git", ["init", "-q"], { cwd: project });
+    const launch = approvalLaunch(root, home);
+    execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project) });
+    reportProfileLimit("codex", project);
     if (variant.toml) writeFileSync(join(home, "config.toml"), `${variant.toml}\n`);
     const playback = await startModelPlayback("openai-responses", "rewrite", [{ kind: "text", text: "done" }]);
     try {
@@ -88,7 +102,7 @@ for (const bin of bins) {
           cwd: project,
           input: "Reply done.",
           timeoutMs: 60_000,
-          env: approvalCaseEnvironment(withoutCredentials(), home),
+          env: launchedEnvironment(launch, project),
         },
       );
       const output = `${result.stdout}\n${result.stderr}`;

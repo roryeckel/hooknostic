@@ -2,10 +2,11 @@
 // shared filters (.capture/README.md, "Removing variables from a harness's
 // environment"): an enclosing session's variables go in every spelling a child
 // reads, and Claude Code's Git Bash locator stays. Both once filtered with a
-// hand-written, case-sensitive loop. Then the starts of three more drivers
-// (hook-on-failure, codex-reply-acceptance, reply-surrogates), each of which
-// once handed its harness an enclosing session's TRACEPARENT. Every value here
-// is a placeholder.
+// hand-written, case-sensitive loop. Then the starts of two more drivers
+// (hook-on-failure, reply-surrogates), each of which once handed its harness
+// an enclosing session's TRACEPARENT; codex-reply-acceptance starts Codex in a
+// launch now (scripts/codex-runner-launches.test.mjs). Every value here is a
+// placeholder.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -124,14 +125,6 @@ const DRIVES = [
       "const env = environment(scratch, playback.baseUrl);",
       "return onFailureEnvironment(withoutCredentials(), {",
     ],
-  },
-  {
-    file: ".capture/codex-reply-acceptance/drive.mjs",
-    helpers: [],
-    // The version read and the session.
-    harness: 2,
-    env: /env: (?:queryEnvironment\(withoutCredentials\(\)\)|environment\(scratch\))/,
-    builds: ["return replyEnvironment(withoutCredentials(), {"],
   },
   {
     file: ".capture/reply-surrogates/drive.mjs",

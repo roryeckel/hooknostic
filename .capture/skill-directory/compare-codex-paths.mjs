@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 
 import { projectSkillText, RELATIVE_SKILL_TEXT } from "../../packages/agent-plugin/dist/index.js";
 import { codexSkillDirectoryValidation } from "../../packages/adapter-codex/src/skill-text.ts";
-import { compareBaseEnvironment } from "./environment.mjs";
+import { launchedEnvironment, readSetting, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { compareLaunch } from "./environment.mjs";
 
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const option = (name, fallback) => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
@@ -35,13 +36,17 @@ const require = createRequire(entry);
 const binary = process.env.HKN_CODEX_BINARY ?? join(dirname(require.resolve("@openai/codex-win32-x64/package.json")), "vendor/x86_64-pc-windows-msvc/bin/codex.exe");
 const authSource = join(process.env.CODEX_HOME ?? join(homedir(), ".codex"), "auth.json");
 if (!existsSync(authSource)) throw new Error("A logged-in Codex auth.json is required; its contents are never printed or saved as evidence.");
-const baseEnv = compareBaseEnvironment(process.env);
-Object.assign(baseEnv, { CODEX_MANAGED_PACKAGE_ROOT: dirname(entry), CODEX_MANAGED_BY_NPM: "1" });
 // Pin one Windows-compatible Bash for both arms; bare system Bash is WSL here.
 const bashDirectory = "C:/Program Files/Git/bin";
 if (!existsSync(join(bashDirectory, "bash.exe"))) throw new Error("Git Bash is required for this Windows probe.");
-baseEnv.PATH = `${bashDirectory};${baseEnv.PATH ?? baseEnv.Path ?? ""}`;
-delete baseEnv.Path;
+// What every start gets over its launch (compareLaunch, scripts/isolated-launch.mjs,
+// checked by launchedEnvironment): the npm-managed package, and PATH with that
+// Bash first, replacing every inherited spelling of PATH.
+const SETTINGS = {
+  CODEX_MANAGED_PACKAGE_ROOT: dirname(entry),
+  CODEX_MANAGED_BY_NPM: "1",
+  PATH: `${bashDirectory};${readSetting(process.env, "PATH") ?? ""}`,
+};
 const q = value => `'${String(value).replaceAll("'", "''")}'`;
 
 function run(command, args, cwd, env, input = "", timeoutMs = 180000) {
@@ -59,7 +64,12 @@ function run(command, args, cwd, env, input = "", timeoutMs = 180000) {
   });
 }
 
-const versionResult = await run(binary, ["--version"], repo, baseEnv);
+// In a run folder and launch of its own, never the checkout.
+const versionState = join(root, "version");
+const versionWork = join(versionState, "work");
+mkdirSync(versionWork, { recursive: true });
+const versionEnv = launchedEnvironment(compareLaunch(root, versionState, join(versionState, "codex-home")), versionWork, SETTINGS);
+const versionResult = await run(binary, ["--version"], versionWork, versionEnv);
 const version = /\d+\.\d+\.\d+/.exec(versionResult.stdout)?.[0];
 if (version !== codexSkillDirectoryValidation.version) throw new Error(`Expected ${codexSkillDirectoryValidation.version}, got ${version}`);
 const metadata = { version, model, runsPerCell: runs, bodies, windowsSandbox, sandbox, bashDirectory, placeholder, root, output, startedAt: new Date().toISOString(), reconstructedFrontmatter: { "allowed-tools": "Bash", "metadata.argument-hint": "[args]" } };
@@ -80,7 +90,9 @@ for (let round = 1; round <= runs; round++) {
       const skill = join(plugin, "skills/where");
       const record = join(output, label);
       for (const dir of [project, home, record, join(marketplace, ".agents/plugins"), join(plugin, ".codex-plugin"), join(plugin, "scripts"), join(skill, "scripts")]) mkdirSync(dir, { recursive: true });
-      const env = { ...baseEnv, CODEX_HOME: home, HOME: state, USERPROFILE: state, XDG_CONFIG_HOME: join(state, "config"), XDG_DATA_HOME: join(state, "data"), XDG_CACHE_HOME: join(state, "cache"), XDG_STATE_HOME: join(state, "state") };
+      const launch = compareLaunch(root, state, home);
+      let env = launchedEnvironment(launch, project, SETTINGS);
+      reportProfileLimit("codex", project);
       // Keep the bundled model catalog stable without inheriting user config or skills.
       const catalog = join(dirname(authSource), "models_cache.json");
       if (existsSync(catalog)) copyFileSync(catalog, join(home, "models_cache.json"));
@@ -104,7 +116,10 @@ for (let round = 1; round <= runs; round++) {
       const executions = join(project, "executions.tsv");
       const bashPwd = await run("bash", ["-c", "pwd -P"], project, env);
       if (bashPwd.code !== 0) throw new Error(`Cannot identify bash's working directory: ${bashPwd.stderr}`);
-      env.HKN_EXECUTION_TRACE = posix.join(bashPwd.stdout.trim(), "executions.tsv");
+      env = launchedEnvironment(launch, project, {
+        ...SETTINGS,
+        HKN_EXECUTION_TRACE: posix.join(bashPwd.stdout.trim(), "executions.tsv"),
+      });
       const bashLauncher = posix.resolve(bashPwd.stdout.trim(), relative(project, join(installedSkill, "scripts/where.sh")).replaceAll("\\", "/"));
       const control = await run("bash", [bashLauncher, "--project", project], project, env);
       if (control.code !== 0 || !existsSync(executions)) throw new Error(`Launcher control failed: ${control.stdout}\n${control.stderr}`);

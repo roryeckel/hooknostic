@@ -488,6 +488,26 @@ export function assertCaseLaunch(launch, cwd, env, expected, workRoot) {
   });
 }
 
+/**
+ * The environment one start of a child of `launch` ({@link caseLaunch}) gets
+ * in `cwd`: {@link caseEnvironment} from `env` with `extra`, refused unless
+ * {@link assertCaseLaunch} passes for `cwd` (inside the launch's scratch
+ * folder, or `workRoot` itself or inside it). A runner calls this at each
+ * start, its `--version` and `git init` included, and passes `cwd` as the
+ * start's working folder.
+ *
+ * @param {ReturnType<typeof caseLaunch>} launch
+ * @param {string} cwd
+ * @param {Record<string, string | undefined>} [extra]
+ * @param {Record<string, string | undefined>} [env]
+ * @param {string} [workRoot]
+ */
+export function launchedEnvironment(launch, cwd, extra = {}, env = process.env, workRoot) {
+  const built = caseEnvironment(launch, extra, env);
+  assertCaseLaunch(launch, cwd, built.env, built.expected, workRoot);
+  return built.env;
+}
+
 /** The account's profile folder as the OS names it, whatever HOME or USERPROFILE say. */
 export function accountProfile() {
   try {

@@ -1,29 +1,38 @@
-// The environments the skill-directory runners hand a harness, kept apart
-// from the runners, which start one as soon as they are imported, so a test
-// can build them (scripts/session-markers.test.mjs).
-import { SESSION_MARKERS, withoutNames, withoutSessionMarkers } from "../../scripts/environment-names.mjs";
+// The launches and environments the skill-directory runners hand a harness,
+// kept apart from the runners, which start one as soon as they are imported,
+// so a test can build them (scripts/codex-runner-launches.test.mjs,
+// scripts/session-markers.test.mjs).
+import { join } from "node:path";
+
+import { withoutSessionMarkers } from "../../scripts/environment-names.mjs";
+import { caseLaunch } from "../../scripts/isolated-launch.mjs";
 
 /**
- * compare-codex-paths.mjs's base: `base` (this process's environment) without
- * credential-shaped names, OPENAI_*, CODEX_* or HKN_* names, or an enclosing
- * agent session's AI_AGENT and TRACEPARENT. The runner adds its own settings.
+ * compare-codex-paths.mjs's launch for one run folder `state` inside `root`
+ * (scripts/isolated-launch.mjs): a home, application data, temp, git and XDG
+ * folders in `<state>/launch`, CODEX_HOME = `home`, no inherited credential
+ * (by name, shape or selector), OPENAI_*, CODEX_* setting or enclosing
+ * session's AI_AGENT and TRACEPARENT, and, as this runner always dropped them,
+ * no inherited HKN_* name. The runner adds its own settings to each start.
  *
- * @param {Record<string, string | undefined>} base
- * @param {{ platform?: string }} [options]
+ * @param {string} root
+ * @param {string} state
+ * @param {string} home
  */
-export function compareBaseEnvironment(base, { platform = process.platform } = {}) {
-  return withoutNames(base, [/TOKEN|SECRET|PASSWORD|API_KEY|^OPENAI_|^CODEX_|^HKN_/i, ...SESSION_MARKERS], { platform });
+export function compareLaunch(root, state, home) {
+  return caseLaunch({ scratch: root, caseRoot: join(state, "launch"), set: { CODEX_HOME: home }, drop: [/^HKN_/i] });
 }
 
 /**
- * control-codex-execution.mjs's base: as {@link compareBaseEnvironment}, but
- * HKN_* names stay, as they always have there.
+ * control-codex-execution.mjs's launch in its run folder `root`: as
+ * {@link compareLaunch}, with its folders in `<root>/launch`, and HKN_* names
+ * kept, as they always have been there.
  *
- * @param {Record<string, string | undefined>} base
- * @param {{ platform?: string }} [options]
+ * @param {string} root
+ * @param {string} home
  */
-export function controlBaseEnvironment(base, { platform = process.platform } = {}) {
-  return withoutNames(base, [/TOKEN|SECRET|PASSWORD|API_KEY|^OPENAI_|^CODEX_/i, ...SESSION_MARKERS], { platform });
+export function controlLaunch(root, home) {
+  return caseLaunch({ scratch: root, caseRoot: join(root, "launch"), set: { CODEX_HOME: home } });
 }
 
 /**

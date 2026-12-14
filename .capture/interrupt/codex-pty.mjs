@@ -18,7 +18,9 @@
 // --scratch names the folder Codex runs in (.capture/README.md); without it the
 // runner makes a new one. CODEX_HOME, the probe and its records stay in the
 // runner's own temporary folder, and the runner sets HKN_CAPTURE_DIR for the
-// probe.
+// probe. Every start, the --version and --help reads and git init included,
+// runs in a launch of that temporary folder (scripts/isolated-launch.mjs),
+// checked before it starts.
 //
 // Writes .capture/interrupt/captured/codex/<version>/ (git-ignored).
 import { execFileSync } from "node:child_process";
@@ -29,15 +31,14 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
-import { NONCE, PROBE, SLOW_COMMAND, scratchOption, shellToolOf, sleep, startHoldProxy, until, withOverrides } from "./lib.mjs";
+import { caseLaunch, launchedEnvironment, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { NONCE, PROBE, SLOW_COMMAND, scratchOption, shellToolOf, sleep, startHoldProxy, until } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
 
 const argv = process.argv.slice(2);
@@ -48,10 +49,31 @@ if (BIN === undefined) {
   console.error("usage: codex-pty.mjs --bin <codex.exe>");
   process.exit(2);
 }
-const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", env: withoutSession() })
+/**
+ * The launch of the run folder `root` (scripts/isolated-launch.mjs): a home,
+ * application data, temp, git and XDG folders in `<root>/launch`, CODEX_HOME
+ * = `home`, and no inherited credential, other harness's or enclosing
+ * session's setting: a drive started from inside one must not look like a
+ * child of it.
+ */
+const codexLaunch = (root, home) => caseLaunch({ scratch: root, caseRoot: join(root, "launch"), set: { CODEX_HOME: home } });
+// The version and help reads, in a run folder and launch of their own.
+const QUERY_ROOT = mkdtempSync(join(tmpdir(), "hkn-interrupt-codex-query-"));
+const QUERY_WORK = join(QUERY_ROOT, "work");
+mkdirSync(QUERY_WORK);
+const QUERY_LAUNCH = codexLaunch(QUERY_ROOT, join(QUERY_ROOT, "codex-home"));
+const VERSION = execFileSync(BIN, ["--version"], {
+  cwd: QUERY_WORK,
+  encoding: "utf8",
+  env: launchedEnvironment(QUERY_LAUNCH, QUERY_WORK),
+})
   .trim()
   .replace(/^codex-cli\s+/, "");
-const HELP = execFileSync(BIN, ["--help"], { encoding: "utf8", env: withoutSession() });
+const HELP = execFileSync(BIN, ["--help"], {
+  cwd: QUERY_WORK,
+  encoding: "utf8",
+  env: launchedEnvironment(QUERY_LAUNCH, QUERY_WORK),
+});
 const OUT = join(REPO, ".capture/interrupt/captured/codex", VERSION);
 const NOTICE = `HKN-INTERRUPT-NOTICE-${NONCE}`;
 const COLS = 160;
@@ -74,8 +96,11 @@ function prepare() {
     EVENTS.map((event) => [event, [{ hooks: [{ type: "command", command: `node "${probe}" ${event}`, timeout: event === "Interrupt" ? 3 : 30 }] }]]),
   );
   writeFileSync(join(project, ".codex", "hooks.json"), JSON.stringify({ hooks }, null, 2));
-  execFileSync("git", ["init", "-q"], { cwd: project });
-  return { root, project, home, captureDir };
+  const launch = codexLaunch(root, home);
+  // The project is the run folder's, or the caller's --scratch folder.
+  execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project, {}, process.env, project) });
+  reportProfileLimit("codex", project);
+  return { root, project, home, captureDir, launch };
 }
 
 function writeConfig(scratch, baseUrl) {
@@ -109,18 +134,9 @@ function writeConfig(scratch, baseUrl) {
   );
 }
 
-/**
- * This process's environment without credentials or an enclosing agent
- * session's variables: a drive started from inside one must not look like a
- * child of it. Those go in every spelling a Windows child reads;
- * deleteClaudeNames also removes AI_AGENT and TRACEPARENT.
- */
-function withoutSession() {
-  return deleteClaudeNames(withoutCredentials(), [/^CODEX_/, "AI_AGENT"]);
-}
-
+/** The TUI's environment: the run's launch, for a start in the project, and the probe's record folder. */
 function environment(scratch) {
-  return withOverrides(withoutSession(), { CODEX_HOME: scratch.home, HKN_CAPTURE_DIR: scratch.captureDir });
+  return launchedEnvironment(scratch.launch, scratch.project, { HKN_CAPTURE_DIR: scratch.captureDir }, process.env, scratch.project);
 }
 
 function screenReader() {

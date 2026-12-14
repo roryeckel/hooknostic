@@ -306,7 +306,16 @@ describe("the Codex account-skills control", () => {
         for (const name of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "CODEX_HOME"]) {
           expect(env[name]?.startsWith(scratch), `${name}=${env[name]}`).toBe(true);
         }
-        expect(Object.keys(env).filter((name) => name.startsWith("XDG_"))).toEqual([]);
+        // The launch's own XDG folders (scripts/isolated-launch.mjs), inside
+        // the scratch folder; never the account's planted one.
+        const xdg = Object.entries(env).filter(([name]) => name.toUpperCase().startsWith("XDG_"));
+        expect(xdg.map(([name]) => name).sort()).toEqual([
+          "XDG_CACHE_HOME",
+          "XDG_CONFIG_HOME",
+          "XDG_DATA_HOME",
+          "XDG_STATE_HOME",
+        ]);
+        for (const [name, value] of xdg) expect(value.startsWith(scratch), `${name}=${value}`).toBe(true);
       }
     }
   }, 300_000);

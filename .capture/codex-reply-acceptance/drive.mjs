@@ -16,14 +16,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { queryEnvironment, replyEnvironment } from "./environment.mjs";
+import { launchedEnvironment, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { replyLaunch, replySettings } from "./environment.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, runProcess, startModelPlayback } = await import(
   pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href
 );
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 
 const argv = process.argv.slice(2);
 const option = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
@@ -42,8 +42,16 @@ if (argv.includes("--scratch") && !option("--scratch")) {
 }
 const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
 mkdirSync(SCRATCH, { recursive: true });
-// Without the host's credentials or an enclosing session's variables (environment.mjs).
-const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", env: queryEnvironment(withoutCredentials()) })
+// In a run folder and launch of its own (replyLaunch), like a case: no host
+// credential or enclosing session's variable.
+const QUERY_ROOT = mkdtempSync(join(SCRATCH, "hkn-reply-version-"));
+const QUERY_WORK = join(QUERY_ROOT, "work");
+mkdirSync(QUERY_WORK);
+const VERSION = execFileSync(BIN, ["--version"], {
+  cwd: QUERY_WORK,
+  encoding: "utf8",
+  env: launchedEnvironment(replyLaunch(QUERY_ROOT, join(QUERY_ROOT, "home")), QUERY_WORK),
+})
   .trim()
   .replace(/^codex-cli\s+/, "");
 const OUT = join(REPO, ".capture/codex-reply-acceptance/captured", VERSION);
@@ -137,7 +145,9 @@ function prepare(c) {
   mkdirSync(home, { recursive: true });
   writeFileSync(join(root, "probe.mjs"), PROBE, "utf8");
   writeFileSync(join(project, "README.md"), "# reply acceptance probe\n");
-  execFileSync("git", ["init", "-q"], { cwd: project });
+  const launch = replyLaunch(root, home);
+  execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project) });
+  reportProfileLimit("codex", project);
   const probe = join(root, "probe.mjs").replaceAll("\\", "/");
   const hooks = {};
   for (const event of ["PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "PermissionRequest"]) {
@@ -146,12 +156,12 @@ function prepare(c) {
   writeFileSync(join(project, ".codex", "hooks.json"), JSON.stringify({ hooks }, null, 2));
   const spec = join(root, "spec.json");
   writeFileSync(spec, JSON.stringify({ [c.event]: { reply: c.reply, once: c.once === true } }));
-  return { root, project, home, spec, log: join(root, "probe.jsonl") };
+  return { root, project, home, launch, spec, log: join(root, "probe.jsonl") };
 }
 
-/** The case's environment, without any spelling of an inherited session name (environment.mjs). */
+/** The case's environment: its launch, checked for a start in the project, and its probe files. */
 function environment(scratch) {
-  return replyEnvironment(withoutCredentials(), { home: scratch.home, log: scratch.log, spec: scratch.spec });
+  return launchedEnvironment(scratch.launch, scratch.project, replySettings(scratch));
 }
 
 function writeConfig(scratch, baseUrl, c) {

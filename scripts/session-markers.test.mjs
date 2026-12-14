@@ -11,18 +11,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { clientProbeEnvironment } from "../.capture/codex-client-extension/probe/environment.mjs";
-import {
-  approvalCaseEnvironment,
-  approvalVersionEnvironment,
-} from "../.capture/codex-hook-ask/approval-environment.mjs";
-import { pluginProbeEnvironment } from "../.capture/codex-plugin-mcp-environment/environment.mjs";
-import { projectProbeEnvironment } from "../.capture/codex-project-mcp/environment.mjs";
 import { isolatedPiEnvironment, teeEnvironment } from "../.capture/pi/isolated-pi.mjs";
-import {
-  accountEnvironment,
-  compareBaseEnvironment,
-  controlBaseEnvironment,
-} from "../.capture/skill-directory/environment.mjs";
+import { accountEnvironment } from "../.capture/skill-directory/environment.mjs";
 import { copilotAccountEnv, helperProcessEnv, withoutCredentials } from "../packages/cli/test/harness-playback.ts";
 import { deleteClaudeNames, withoutClaudeSession, withoutSessionMarkers } from "./environment-names.mjs";
 import { claudeProbeEnvironment, claudeStdioEnvironment, codexProbeEnvironment } from "./probe-environments.mjs";
@@ -141,22 +131,11 @@ describe("helperProcessEnv", () => {
 
 // Each runner's --version (and --help) reads, which once had this process's
 // whole environment: each now gets the environment its session is built from,
-// through deleteClaudeNames or withoutClaudeSession (pinned above).
+// through deleteClaudeNames or withoutClaudeSession (pinned above). The Codex
+// runners that moved onto launches are pinned in
+// scripts/codex-runner-launches.test.mjs; a launch removes both markers
+// (scripts/isolated-launch.test.mjs).
 const VERSION_READS = [
-  {
-    file: ".capture/codex-session-start/drive.mjs",
-    start: /^const (?:VERSION|HELP) = execFileSync\(BIN, /,
-    env: /env: withoutSession\(\)/,
-    count: 2,
-    builds: 'return deleteClaudeNames(withoutCredentials(), [/^CODEX_/, "AI_AGENT"]);',
-  },
-  {
-    file: ".capture/interrupt/codex-pty.mjs",
-    start: /^const (?:VERSION|HELP) = execFileSync\(BIN, /,
-    env: /env: withoutSession\(\)/,
-    count: 2,
-    builds: 'return deleteClaudeNames(withoutCredentials(), [/^CODEX_/, "AI_AGENT"]);',
-  },
   {
     file: ".capture/interrupt/claude-pty.mjs",
     start: /^const version = execFileSync\(binary, /,
@@ -208,12 +187,6 @@ describe("pi's probe-features session", () => {
 // every spelling on Windows, removed; the locator kept; nothing else changed.
 const BUILDERS = [
   ["withoutSessionMarkers", (base, platform) => withoutSessionMarkers(base, { platform })],
-  ["exec-approval's version read", (base, platform) => approvalVersionEnvironment(base, { platform })],
-  ["exec-approval's case", (base, platform) => approvalCaseEnvironment(base, "/scratch/home", { platform })],
-  ["codex-plugin-mcp-environment", (base, platform) => pluginProbeEnvironment(base, "/scratch/home", { platform })],
-  ["codex-project-mcp", (base, platform) => projectProbeEnvironment(base, { platform })],
-  ["skill-directory compare", (base, platform) => compareBaseEnvironment(base, { platform })],
-  ["skill-directory control", (base, platform) => controlBaseEnvironment(base, { platform })],
   ["skill-directory claude mode", (base, platform) => accountEnvironment(base, { platform })],
   ["codex-client-extension", (base, platform) => clientProbeEnvironment(base, { platform })],
   ["the Codex Vitest probes", (base, platform) => codexProbeEnvironment(base, { platform })],
@@ -272,7 +245,7 @@ function rawStarts(source, helpers = []) {
 
 /** The builders a runner may hand this process's environment to. */
 const BUILDER_CALL =
-  /\b(?:approvalVersionEnvironment|pluginProbeEnvironment|projectProbeEnvironment|compareBaseEnvironment|controlBaseEnvironment|withoutSession|clientProbeEnvironment|claudeProbeEnvironment|claudeStdioEnvironment|codexProbeEnvironment|withoutSessionMarkers|withoutClaudeSession)\(process\.env\b/;
+  /\b(?:withoutSession|clientProbeEnvironment|claudeProbeEnvironment|claudeStdioEnvironment|codexProbeEnvironment|withoutSessionMarkers|withoutClaudeSession)\(process\.env\b/;
 /** `process.env` itself, not one of its variables. */
 const BARE = /process\.env(?![\w$.[])/;
 
@@ -286,62 +259,6 @@ const BARE = /process\.env(?![\w$.[])/;
  * environment not built from a builder, fails here.
  */
 const INLINE = [
-  {
-    file: ".capture/codex-hook-ask/exec-approval.mjs",
-    harness: /^\w+\( ?bin\b/,
-    count: 2,
-    env: /env: approval(?:Version|Case)Environment\((?:process\.env|withoutCredentials\(\), home)\)/,
-    builds: [],
-    exempt: [],
-  },
-  {
-    file: ".capture/codex-plugin-mcp-environment/probe.mjs",
-    harness: /^\w+\("codex"/,
-    count: 5,
-    env: /[{,] env ?[,}]/,
-    builds: ["const env = pluginProbeEnvironment(process.env, home);"],
-    // The MCP server's own script, which records the names it was given.
-    exempt: ["names: Object.keys(process.env).sort(),"],
-  },
-  {
-    // run(command, ...) starts codex and git alike, always with env.
-    file: ".capture/codex-project-mcp/probe.mjs",
-    harness: /^spawnSync\(command\b/,
-    count: 1,
-    env: /[{,] env ?[,}]/,
-    builds: ["const env = projectProbeEnvironment(process.env);"],
-    exempt: [],
-    helpers: ["run"],
-    helper: /^run\(/,
-  },
-  {
-    file: ".capture/codex-project-mcp/startup.mjs",
-    harness: /^spawn\("codex"/,
-    count: 1,
-    env: /[{,] env ?[,}]/,
-    builds: ["const env = projectProbeEnvironment(process.env);"],
-    exempt: [],
-  },
-  {
-    // run(command, args, cwd, env) starts codex, git and bash alike; each call
-    // must pass baseEnv or a case's env built from it.
-    file: ".capture/skill-directory/compare-codex-paths.mjs",
-    harness: /^spawn\(command\b/,
-    count: 1,
-    env: /[{,] env ?[,}]/,
-    builds: ["const baseEnv = compareBaseEnvironment(process.env);", "const env = { ...baseEnv, CODEX_HOME: home,"],
-    exempt: [],
-    helpers: ["run"],
-    helper: /^run\([^,]+, [^)]*, (?:baseEnv|env)(?:, |\))/,
-  },
-  {
-    file: ".capture/skill-directory/control-codex-execution.mjs",
-    harness: /^spawn\(binary\b/,
-    count: 1,
-    env: /[{,] env ?[,}]/,
-    builds: ["const env = controlBaseEnvironment(process.env);"],
-    exempt: [],
-  },
   {
     file: ".capture/codex-client-extension/probe/run.mts",
     harness: /^runProcess\(command\b/,

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
-import { pluginProbeEnvironment } from "./environment.mjs";
+import { launchedEnvironment, reportProfileLimit, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
+import { pluginProbeLaunch, PROBE_SETTINGS } from "./environment.mjs";
 const scratch = mkdtempSync(join(tmpdir(), "hooknostic plugin mcp env "));
 const project = join(scratch, "project");
 const home = join(scratch, "home");
@@ -16,7 +17,10 @@ mkdirSync(join(market, ".agents", "plugins"), { recursive: true });
 mkdirSync(join(plugin, ".codex-plugin"), { recursive: true });
 // The marker is set in Codex's own environment. Nothing here reads a real
 // credential: the probe asks only whether a named variable crosses the boundary.
-const env = pluginProbeEnvironment(process.env, home);
+// Every start (Codex, its plugin commands, git) runs in the project, in the
+// probe's launch (scripts/isolated-launch.mjs), checked here.
+const env = launchedEnvironment(pluginProbeLaunch(scratch, home), project, PROBE_SETTINGS);
+reportProfileLimit("codex", project);
 const requests = [];
 const server = createServer(async (req, res) => {
   let body = "";
@@ -45,7 +49,8 @@ const run = (args) =>
       stderr += chunk;
     });
     const timeout = setTimeout(() => {
-      if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+      if (process.platform === "win32")
+        spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment() });
       else child.kill("SIGKILL");
       reject(new Error("Synthetic session exceeded 40 seconds"));
     }, 40000);
@@ -133,8 +138,13 @@ const mcpDocument = (declare) => ({
 });
 const results = { version: null, cases: {} };
 try {
-  spawnSync("git", ["init"], { cwd: project, shell: process.platform === "win32" });
-  const version = spawnSync("codex", ["--version"], { env, shell: process.platform === "win32", encoding: "utf8" });
+  spawnSync("git", ["init"], { cwd: project, env, shell: process.platform === "win32" });
+  const version = spawnSync("codex", ["--version"], {
+    cwd: project,
+    env,
+    shell: process.platform === "win32",
+    encoding: "utf8",
+  });
   results.version = version.stdout.trim();
   writeFileSync(
     join(home, "config.toml"),

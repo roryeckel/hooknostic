@@ -1,12 +1,13 @@
-// The environments the onFailure, reply-acceptance and reply-surrogate capture
-// drivers give the harness they start (.capture/README.md, "Removing variables
-// from a harness's environment"). On Windows a child reads a name in any case,
-// so an inherited `Gh_Token` reaches Copilot as GH_TOKEN: a driver must remove
-// every spelling of what it filters, and of every name it sets, or the child
-// reads the inherited value or an arbitrary one of two spellings.
+// The environments the onFailure and reply-surrogate capture drivers give the
+// harness they start (.capture/README.md, "Removing variables from a
+// harness's environment"). On Windows a child reads a name in any case, so an
+// inherited `Gh_Token` reaches Copilot as GH_TOKEN: a driver must remove every
+// spelling of what it filters, and of every name it sets, or the child reads
+// the inherited value or an arbitrary one of two spellings. The
+// reply-acceptance driver starts Codex in a launch now
+// (scripts/codex-runner-launches.test.mjs).
 import { describe, expect, it } from "vitest";
 
-import { queryEnvironment as replyQuery, replyEnvironment } from "../.capture/codex-reply-acceptance/environment.mjs";
 import { onFailureEnvironment, queryEnvironment as onFailureQuery } from "../.capture/hook-on-failure/environment.mjs";
 import { surrogateEnvironment } from "../.capture/reply-surrogates/environment.mjs";
 
@@ -60,13 +61,6 @@ const drivers = [
     build: (base, platform) => onFailureEnvironment(base, { ...where, harness: "codex", baseUrl }, { platform }),
     removed: ["Claude_Code_Entrypoint", "ClaudeCode", "Ai_Agent", "Codex_Thread_Id", "Hkn_Capture_Dir", "Traceparent"],
     set: ["CODEX_HOME", "HKN_ONFAIL_LOG"],
-    locator: true,
-  },
-  {
-    name: "codex-reply-acceptance",
-    build: (base, platform) => replyEnvironment(base, where, { platform }),
-    removed: ["Claude_Code_Entrypoint", "ClaudeCode", "Ai_Agent", "Codex_Thread_Id", "Hkn_Capture_Dir", "Traceparent"],
-    set: ["CODEX_HOME", "HKN_REPLY_LOG", "HKN_REPLY_SPEC"],
     locator: true,
   },
 ];
@@ -125,10 +119,7 @@ describe.each(drivers)("the $name driver's environment", ({ build, removed, set,
 
 // The environment each driver's `--version` read starts its harness with: the
 // session filter of the case environment, without the case's own settings.
-describe.each([
-  { name: "hook-on-failure", query: onFailureQuery },
-  { name: "codex-reply-acceptance", query: replyQuery },
-])("the $name driver's version read", ({ query }) => {
+describe.each([{ name: "hook-on-failure", query: onFailureQuery }])("the $name driver's version read", ({ query }) => {
   const session = {
     ClaudeCode: "1",
     Ai_Agent: "placeholder",
