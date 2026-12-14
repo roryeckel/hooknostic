@@ -91,7 +91,8 @@ export function classifyCodexTool(
   reported?: { cwd?: string },
   toolCwd = false,
 ): ToolInvocation {
-  const cwd = toolCwd && TOOL_CWD_TOOLS.has(nativeName) ? reported?.cwd : undefined;
+  // An empty directory names nothing; the decoder never states one.
+  const cwd = toolCwd && TOOL_CWD_TOOLS.has(nativeName) && reported?.cwd !== "" ? reported?.cwd : undefined;
   const mcpMatch = /^mcp__(.+)__([^_].*)$/.exec(nativeName);
   if (mcpMatch) {
     return {

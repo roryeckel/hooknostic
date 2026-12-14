@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "event": "tool.after",
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "PostToolUse"
+  },
+  "session": {
+    "id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project\\sub"
+  },
+  "correlation": {
+    "turnId": "01a2598f-0a59-7bf2-ac39-91be7da67f85",
+    "toolCallId": "call_exec"
+  },
+  "tool": {
+    "kind": "shell",
+    "nativeName": "Bash",
+    "input": {
+      "command": "node -e \"setTimeout(() => require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd()), 15000)\""
+    },
+    "shell": {
+      "command": "node -e \"setTimeout(() => require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd()), 15000)\"",
+      "commandKey": "command"
+    },
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project\\sub"
+  },
+  "output": ""
+}

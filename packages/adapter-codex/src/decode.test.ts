@@ -205,8 +205,8 @@ describe("shell argument normalization", () => {
 // PreToolUse or PostToolUse, and on an intercepted apply_patch marked local.
 // The fixtures are fixtures/codex/0.175 (README there for provenance).
 const TOOL_CWD_CASES = [
-  "pre-tool-bash-workdir",
-  "post-tool-bash-workdir",
+  "pre-tool-bash",
+  "post-tool-bash-projected",
   "pre-tool-apply-patch-intercepted",
   "post-tool-apply-patch-intercepted",
 ] as const;
@@ -250,6 +250,10 @@ describe("tool.cwd (ADR-0045)", () => {
       codexHarness.recommendedRange,
       ">=0.175 <0.176",
       "0.176.0",
+      // A target naming a prerelease is resolved with prereleases included:
+      // neither a later patch's nor 0.175.0's own is the build the exception names.
+      "0.175.1-beta.1",
+      "0.175.0-beta.1",
     ];
     for (const version of others)
       for (const id of IDS) expect(fieldsAt(version)[id], `${id} at ${version}`).toBeUndefined();
@@ -283,15 +287,21 @@ describe("tool.cwd (ADR-0045)", () => {
       const rated = await decodeFor(input, CODEX_TOOL_CWD_RANGE);
       expect(rated.tool.cwd, name).toBe(input.cwd);
       expect(JSON.stringify(rated.raw), name).toBe(before);
-      for (const range of [undefined, codexHarness.recommendedRange, CODEX_MODEL_REQUEST_RANGE, "0.176.0"]) {
+      for (const range of [
+        undefined,
+        codexHarness.recommendedRange,
+        CODEX_MODEL_REQUEST_RANGE,
+        "0.176.0",
+        "0.175.1-beta.1",
+      ]) {
         expect((await decodeFor(input, range)).tool.cwd, `${name} for ${range}`).toBeUndefined();
       }
     }
   });
 
   it("takes none where the payload does not establish the call's directory", async () => {
-    const bash = loadFixture<Record<string, unknown>>("codex", "0.175", "pre-tool-bash-workdir.input.json");
-    const postBash = loadFixture<Record<string, unknown>>("codex", "0.175", "post-tool-bash-workdir.input.json");
+    const bash = loadFixture<Record<string, unknown>>("codex", "0.175", "pre-tool-bash.input.json");
+    const postBash = loadFixture<Record<string, unknown>>("codex", "0.175", "post-tool-bash-projected.input.json");
     const patch = loadFixture<Record<string, unknown>>("codex", "0.175", "pre-tool-apply-patch-intercepted.input.json");
     const { parent_tool_use_id: _parent, ...direct } = patch;
     const { tool_target_is_remote: _marker, ...unmarkedPatch } = patch;
@@ -328,6 +338,8 @@ describe("tool.cwd (ADR-0045)", () => {
     expect(adapter.classifyTool!("view_image", { path: "a.png" }, stated, CODEX_TOOL_CWD_RANGE).cwd).toBeUndefined();
     expect(adapter.classifyTool!("Bash", { command: "ls" }, stated, codexHarness.recommendedRange).cwd).toBeUndefined();
     expect(adapter.classifyTool!("Bash", { command: "ls" }, stated).cwd).toBeUndefined();
+    // An empty directory names nothing, and the decoder never states one.
+    expect(adapter.classifyTool!("Bash", { command: "ls" }, { cwd: "" }, CODEX_TOOL_CWD_RANGE).cwd).toBeUndefined();
     // Never from the input, even exec_command's workdir: the hook boundary drops it.
     expect(
       adapter.classifyTool!("exec_command", { cmd: "ls", workdir: "C:\\p" }, undefined, CODEX_TOOL_CWD_RANGE).cwd,

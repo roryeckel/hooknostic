@@ -1,4 +1,37 @@
-import type { CapabilityProfile } from "@hooknostic/core";
+import type { CapabilityProfile, ValidationRecord } from "@hooknostic/core";
+import { rangeCoversVersion } from "@hooknostic/core";
+
+/** Whether a record is the scheduled-playback region's rolling record (ADR-0009): it has no id. */
+function isRollingRecord(record: ValidationRecord): boolean {
+  return record.artifact === ".capture/harness-playback" && record.id === undefined;
+}
+
+/**
+ * The profiles with the rolling playback record moved to the profile whose
+ * range covers the build it records. Its marker region sits in one profile's
+ * records, where scripts/record-playback-validation.mjs rewrites it in place,
+ * but a watch may record any build of any profile: 0.175.0 has a profile of
+ * its own, and `inspect` for that range must show the record. A record no
+ * range covers stays where it is (the recorder refuses one).
+ */
+export function placeRollingRecord(profiles: readonly CapabilityProfile[]): CapabilityProfile[] {
+  // Each rolling record's home: the first profile covering its build, else the one holding it.
+  const home = new Map<ValidationRecord, CapabilityProfile>();
+  for (const holder of profiles) {
+    for (const record of holder.source.validatedOn.filter(isRollingRecord)) {
+      home.set(record, profiles.find((candidate) => rangeCoversVersion(candidate.range, record.version)) ?? holder);
+    }
+  }
+  return profiles.map((profile) => {
+    const own = profile.source.validatedOn.filter((record) => !isRollingRecord(record) || home.get(record) === profile);
+    const adopted = [...home]
+      .filter(([record, target]) => target === profile && !profile.source.validatedOn.includes(record))
+      .map(([record]) => record);
+    return own.length === profile.source.validatedOn.length && adopted.length === 0
+      ? profile
+      : { ...profile, source: { ...profile.source, validatedOn: [...own, ...adopted] } };
+  });
+}
 
 /**
  * The builds whose PreModelRequest runs before the sampling and
@@ -16,16 +49,18 @@ export const CODEX_LEGACY_RANGE = ">=0.140 <0.171";
  * `tool_target_is_remote` marks a remote call and the owner's exception to
  * ADR-0043 lets the source read of that marker stand. The exception names this
  * build and no other, so a later build gets the field only once its own
- * evidence extends this range. Written as bounds rather than the bare version
- * so that it meets its neighbours' bounds, which is how the repository's range
- * tooling rejoins split profiles.
+ * evidence extends this range. A singleton written as two bounds, which meet
+ * its neighbour's (how the repository's range tooling rejoins split profiles),
+ * and which no prerelease satisfies: a target that names one, such as
+ * 0.175.1-beta.1, is resolved with prereleases included, and an upper bound of
+ * 0.175.1 would admit it.
  */
-export const CODEX_TOOL_CWD_RANGE = ">=0.175.0 <0.175.1";
+export const CODEX_TOOL_CWD_RANGE = ">=0.175.0 <=0.175.0";
 /**
  * The builds of {@link CODEX_MODEL_REQUEST_RANGE} other than
  * {@link CODEX_TOOL_CWD_RANGE}: one profile on either side of it.
  */
-export const CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE = ">=0.171 <0.175.0 || >=0.175.1 <1";
+export const CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE = ">=0.171 <0.175.0 || >0.175.0 <1";
 
 /**
  * Shared by every context cell. Source-read, not live-probed: the spill is in
@@ -314,8 +349,11 @@ const CODEX_MODEL_REQUEST_MATRIX: CapabilityProfile["matrix"] = {
  * 0.153.2 -- an installed plugin's hook runs (`.capture/codex-plugin-hooks`) --
  * so do not restate that; the reason hooks still cannot ship in a projected
  * package is manifest precedence, recorded on the projector.
+ *
+ * The rolling playback record is placed in the profile covering its build
+ * ({@link placeRollingRecord}).
  */
-export const codexCapabilityProfiles: CapabilityProfile[] = [
+export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
   {
     range: CODEX_LEGACY_RANGE,
     source: {
@@ -863,7 +901,18 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           artifact: "fixtures/codex/0.175",
           what:
             "pre-tool-apply-patch-intercepted and post-tool-apply-patch-intercepted, the same payloads as fixtures/codex/0.148's, " +
-            "decoded for this build: tool.cwd is their cwd. The Bash pair beside them is constructed, as its README says.",
+            "decoded for this build: tool.cwd is their cwd. post-tool-bash-projected beside them is projected, not captured, as " +
+            "its README says.",
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-09",
+          method: "captured",
+          artifact: "fixtures/codex/0.175",
+          what:
+            "pre-tool-bash: an unmarked local Bash PreToolUse with no workdir, its cwd the project, byte for byte from the " +
+            "interactive interrupt capture (.capture/interrupt/observations-codex-0.175.0.json, tool-esc); decoded for this " +
+            "build, tool.cwd is that cwd.",
         },
       ],
       notes: [
@@ -896,4 +945,4 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
     },
     matrix: CODEX_MODEL_REQUEST_MATRIX,
   },
-];
+]);

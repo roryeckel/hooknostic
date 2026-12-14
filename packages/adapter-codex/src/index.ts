@@ -155,6 +155,8 @@ export function codexAdapter(): HarnessAdapter {
       ),
     toolCwd: {
       source: "envelope",
+      // Both come from stdin's cwd.
+      sameAsSessionCwd: true,
       rationale:
         "On 0.175.0 only: stdin's cwd on a Bash (exec_command) PreToolUse or PostToolUse not marked tool_target_is_remote or " +
         "review_only, and on an intercepted apply_patch's marked local (parent_tool_use_id with tool_target_is_remote: false). " +
