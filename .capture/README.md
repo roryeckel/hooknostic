@@ -52,7 +52,7 @@ somewhere else. A relative path read in the scratch folder, or by a child in
 the checkout, would name a different folder.
 
 The drift driver, the playback lanes, and the runners this convention has
-reached (`pi/run-capture.mjs`, `shell-dialects/drive.mjs`,
+reached (`pi/run-capture.mjs`, `pi/probe-features.mjs`, `shell-dialects/drive.mjs`,
 `mcp-child-path/probe.mjs`, `agent-plugin-mcp-placeholders/probe.mjs`,
 `opencode-v2/drive.mjs`, `codex-model-request/`, the Codex runners
 `scripts/codex-runner-launches.test.mjs` lists, and the Claude Code runners
