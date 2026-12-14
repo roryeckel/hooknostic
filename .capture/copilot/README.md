@@ -260,6 +260,15 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
   `cwd`, `disabledMcpjsonServers`, and Copilot's fence file.
 - `claude-tolerance-probe.mjs` — the other half: whether Claude Code still
   runs an entry carrying such a key and applies the rest of the settings file.
+
+  Since 2026-12-13 both Claude probes start Claude in a launch of their scratch
+  folder (`.capture/claude-launch.mjs`). It has its own home, application data,
+  temp, git and XDG folders. Its own `CLAUDE_CONFIG_DIR` is prepared as the
+  loopback runners' are: onboarding done, the placeholder key approved. None of
+  the host's credentials or session variables reach it. Before that, Claude ran
+  with the account's own Claude configuration, so user-level settings could
+  apply. The observations recorded on 2.1.238 and 2.1.306 below came from that
+  older form. They were not re-run; a re-run is a new capture.
 - `installed-plugin-probe.mjs` — installs one package three ways (a direct git
   URL, a git-hosted marketplace, `--plugin-dir`) from a loopback smart-HTTP git
   server and records the install tree, a dependency-install marker, and the
