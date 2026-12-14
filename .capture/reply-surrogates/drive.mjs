@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { launchedEnvironment } from "../../scripts/isolated-launch.mjs";
 import { claudeLaunch, claudeQuery } from "../claude-launch.mjs";
 import { copilotSurrogateEnvironment } from "./copilot-env.mjs";
-import { surrogateSettings } from "./environment.mjs";
+import { SURROGATE_DROP, surrogateSettings } from "./environment.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const REPO = resolve(HERE, "../..");
@@ -53,7 +53,7 @@ mkdirSync(SCRATCH, { recursive: true });
 // config folder made (claudeQuery). Both drop an enclosing session's AI_AGENT
 // and TRACEPARENT.
 function claudeVersion() {
-  return claudeQuery(BIN, ["--version"], { parent: SCRATCH, prefix: "hkn-surrogate-version-" });
+  return claudeQuery(BIN, ["--version"], { parent: SCRATCH, prefix: "hkn-surrogate-version-", drop: [...SURROGATE_DROP] });
 }
 const VERSION =
   /\d+\.\d+\.\d+/.exec(HARNESS === "copilot" ? copilotVersion(BIN, SCRATCH) : claudeVersion())?.[0] ?? "unknown";
@@ -109,7 +109,9 @@ function seenAs(requests, marker) {
 /**
  * The case's environment for a start in its project. A Claude case: its
  * Claude launch (claudeLaunch, in the case's root, CLAUDE_CONFIG_DIR its home),
- * checked for the project, with the case's settings over it. A Copilot case:
+ * checked for the project, with the case's settings over it, and none of the
+ * driver's own inherited families (SURROGATE_DROP: every GH_*, GITHUB_*,
+ * CODEX_* and COPILOT_* name), as its --version read. A Copilot case:
  * the builder every Copilot process uses, which gives it a scratch account home
  * in its root and no inherited XDG_* directory, and refuses a home or state
  * location outside the root (isolation.mjs).
@@ -117,7 +119,11 @@ function seenAs(requests, marker) {
 function environment(root, home, project, baseUrl) {
   return HARNESS === "copilot"
     ? copilotSurrogateEnvironment({ root, home, baseUrl })
-    : launchedEnvironment(claudeLaunch(root, home), project, surrogateSettings({ harness: HARNESS, root, home, baseUrl }));
+    : launchedEnvironment(
+        claudeLaunch(root, home, { drop: [...SURROGATE_DROP] }),
+        project,
+        surrogateSettings({ harness: HARNESS, root, home, baseUrl }),
+      );
 }
 
 const results = [];

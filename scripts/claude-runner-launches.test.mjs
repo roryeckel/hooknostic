@@ -19,9 +19,9 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { execFormSettings } from "../.capture/claude-exec-form/environment.mjs";
-import { claudeLaunch, claudeQuery } from "../.capture/claude-launch.mjs";
+import { ANTHROPIC_FAMILY, claudeLaunch, claudeQuery } from "../.capture/claude-launch.mjs";
 import { onFailureLaunch, onFailureSettings } from "../.capture/hook-on-failure/environment.mjs";
-import { surrogateSettings } from "../.capture/reply-surrogates/environment.mjs";
+import { SURROGATE_DROP, surrogateSettings } from "../.capture/reply-surrogates/environment.mjs";
 import { launchedEnvironment } from "./isolated-launch.mjs";
 
 const made = [];
@@ -56,51 +56,97 @@ const PLANTED = {
   OPENCODE_CONFIG: "/elsewhere/opencode.json",
 };
 const LOCATOR = "CLAUDE_CODE_GIT_BASH_PATH";
+/**
+ * Names that are no credential, which a runner's own filter removes beyond the
+ * shared launch's: the fence and tolerance probes' ANTHROPIC names without an
+ * underscore, and reply-surrogates' GH_* and GITHUB_* names.
+ */
+const RUNNER_FAMILIES = {
+  ANTHROPICHEADERS: "x-placeholder: 1",
+  AnthropicProxy: "http://placeholder",
+  GH_CONFIG_DIR: "/account/.config/gh",
+  Github_Workspace: "/account/work",
+  GITHUB_SERVER_URL: "https://placeholder",
+  Github_Api_Url: "https://placeholder/api",
+  Gh_Host: "placeholder",
+};
 const host = {
   Path: "C:\\Windows",
   HKN_SYNTHETIC: "kept",
   Claude_Code_Git_Bash_Path: "C:\\Git\\bin\\bash.exe",
   ...PLANTED,
+  ...RUNNER_FAMILIES,
 };
 const BASE_URL = "http://127.0.0.1:9";
+/** What every loopback Claude session must get, written out here, not taken from the builders under test. */
+const LOOPBACK = (key) => ({
+  ANTHROPIC_BASE_URL: BASE_URL,
+  ANTHROPIC_API_KEY: key,
+  CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
+  DISABLE_AUTOUPDATER: "1",
+  DISABLE_TELEMETRY: "1",
+});
+/** The fence and tolerance probes' unreachable endpoint and placeholder key, as their sources set them (pinned below). */
+const UNREACHABLE = { ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_API_KEY: "hooknostic-capture" };
 
 /**
- * Each runner's launch for a run folder `root`, the config-home name it sets
- * and the folder it names, and its settings over the launch. Names the runner sets itself come back
- * once, in its own spelling, with its own value.
+ * Each runner's launch for a run folder `root`: the config-home name it sets
+ * and the folder it names, its settings over the launch, what the session must
+ * get (`expected`, independent literals), and the runner's own further
+ * removals (`removed`). Names the runner sets itself come back once, in its
+ * own spelling, with its own value.
  */
 const BUILDERS = [
-  [
-    "claude-exec-form",
-    (root) => claudeLaunch(root, join(root, "config")),
-    "CLAUDE_CONFIG_DIR",
-    "config",
-    () => execFormSettings(BASE_URL),
-  ],
-  [
-    "hook-on-failure (claude)",
-    (root) => onFailureLaunch("claude", root, join(root, "home")),
-    "CLAUDE_CONFIG_DIR",
-    "home",
-    (root) => onFailureSettings({ harness: "claude", log: join(root, "probe.jsonl"), baseUrl: BASE_URL }),
-  ],
-  [
-    "hook-on-failure (codex)",
-    (root) => onFailureLaunch("codex", root, join(root, "home")),
-    "CODEX_HOME",
-    "home",
-    (root) => onFailureSettings({ harness: "codex", log: join(root, "probe.jsonl"), baseUrl: BASE_URL }),
-  ],
-  [
-    "reply-surrogates (claude)",
-    (root) => claudeLaunch(root, join(root, "home")),
-    "CLAUDE_CONFIG_DIR",
-    "home",
-    (root) => surrogateSettings({ harness: "claude", root, home: join(root, "home"), baseUrl: BASE_URL }),
-  ],
+  {
+    name: "claude-exec-form",
+    build: (root) => claudeLaunch(root, join(root, "config")),
+    home: "CLAUDE_CONFIG_DIR",
+    homeFolder: "config",
+    settingsOf: () => execFormSettings(BASE_URL),
+    expected: () => LOOPBACK("hkn-exec-form"),
+    removed: [],
+  },
+  {
+    name: "hook-on-failure (claude)",
+    build: (root) => onFailureLaunch("claude", root, join(root, "home")),
+    home: "CLAUDE_CONFIG_DIR",
+    homeFolder: "home",
+    settingsOf: (root) => onFailureSettings({ harness: "claude", log: join(root, "probe.jsonl"), baseUrl: BASE_URL }),
+    expected: (root) => ({ ...LOOPBACK("hkn-onfail"), HKN_ONFAIL_LOG: join(root, "probe.jsonl") }),
+    removed: [],
+  },
+  {
+    name: "hook-on-failure (codex)",
+    build: (root) => onFailureLaunch("codex", root, join(root, "home")),
+    home: "CODEX_HOME",
+    homeFolder: "home",
+    settingsOf: (root) => onFailureSettings({ harness: "codex", log: join(root, "probe.jsonl"), baseUrl: BASE_URL }),
+    expected: (root) => ({ HKN_ONFAIL_LOG: join(root, "probe.jsonl") }),
+    removed: [],
+  },
+  {
+    name: "reply-surrogates (claude)",
+    build: (root) => claudeLaunch(root, join(root, "home"), { drop: [...SURROGATE_DROP] }),
+    home: "CLAUDE_CONFIG_DIR",
+    homeFolder: "home",
+    settingsOf: (root) => surrogateSettings({ harness: "claude", root, home: join(root, "home"), baseUrl: BASE_URL }),
+    expected: (root) => ({ ...LOOPBACK("hkn-surrogate"), HKN_SURROGATE_LOG: join(root, "probe.log") }),
+    removed: ["GH_CONFIG_DIR", "Github_Workspace", "GITHUB_SERVER_URL", "Github_Api_Url", "Gh_Host"],
+  },
+  {
+    // As claude-mcp-fence-probe.mjs and claude-tolerance-probe.mjs build theirs (pinned below).
+    name: "copilot/claude fence and tolerance probes",
+    build: (root) => claudeLaunch(root, join(root, "claude-config"), { drop: [ANTHROPIC_FAMILY] }),
+    home: "CLAUDE_CONFIG_DIR",
+    homeFolder: "claude-config",
+    settingsOf: () => UNREACHABLE,
+    expected: () => ({ ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_API_KEY: "hooknostic-capture" }),
+    removed: ["ANTHROPICHEADERS", "AnthropicProxy"],
+  },
 ];
 
-describe.each(BUILDERS)("%s's launch", (_, build, home, homeFolder, settingsOf) => {
+describe.each(BUILDERS)("$name's launch", ({ build, home, homeFolder, settingsOf, expected, removed }) => {
   const root = tempDir("hkn-claude-runner-launch-");
   const project = join(root, "project");
   mkdirSync(project);
@@ -118,7 +164,20 @@ describe.each(BUILDERS)("%s's launch", (_, build, home, homeFolder, settingsOf) 
     expect(env[home]).toBe(join(root, homeFolder));
     for (const own of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "XDG_CONFIG_HOME"])
       expect(env[own]?.startsWith(root), own).toBe(true);
-    expect(env).toMatchObject({ Path: "C:\\Windows", HKN_SYNTHETIC: "kept", NODE_V8_COVERAGE: "", ...settings });
+    expect(env).toMatchObject({ Path: "C:\\Windows", HKN_SYNTHETIC: "kept", NODE_V8_COVERAGE: "" });
+  });
+
+  it("gives the session exactly the loopback settings the runner needs", () => {
+    expect(env).toMatchObject(expected(root));
+    // A Codex case gets none of Claude's.
+    if (home === "CODEX_HOME") {
+      expect(env["ANTHROPIC_BASE_URL"]).toBeUndefined();
+      expect(env["ANTHROPIC_API_KEY"]).toBeUndefined();
+    }
+  });
+
+  it("removes the runner's own further families, names that are no credential included", () => {
+    for (const name of removed) expect(spelled(name), name).toEqual([]);
   });
 
   it("keeps Claude Code's Git Bash locator, as these runners always have", () => {
@@ -129,6 +188,47 @@ describe.each(BUILDERS)("%s's launch", (_, build, home, homeFolder, settingsOf) 
   it("refuses a start outside the run folder", () => {
     const outside = tempDir("hkn-claude-runner-outside-");
     expect(() => launchedEnvironment(launch, outside, settings, host)).toThrow(/is not inside the scratch folder/);
+  });
+});
+
+describe("a version read's own filter (claudeQuery drop)", () => {
+  it("removes the runner's further families from the read's child, names that are no credential included", () => {
+    const parent = tempDir("hkn-claude-query-drop-");
+    const planted = {
+      ANTHROPICHEADERS: "x-placeholder: 1",
+      GH_CONFIG_DIR: "/account/.config/gh",
+      GITHUB_WORKSPACE: "/account/work",
+    };
+    const saved = Object.fromEntries(Object.keys(planted).map((name) => [name, process.env[name]]));
+    Object.assign(process.env, planted);
+    const seen = (drop) =>
+      JSON.parse(
+        claudeQuery("claude", ["--version"], {
+          parent,
+          prefix: "query-",
+          drop,
+          exec: (file, args, options) =>
+            execFileSync(
+              process.execPath,
+              [
+                "-e",
+                `process.stdout.write(JSON.stringify(${JSON.stringify(Object.keys(planted))}.filter((name) => process.env[name] !== undefined)))`,
+              ],
+              options,
+            ),
+        }),
+      );
+    try {
+      // Without a runner's own filter each reaches the child: the shared launch keeps them.
+      expect(seen([])).toEqual(Object.keys(planted));
+      expect(seen([ANTHROPIC_FAMILY])).toEqual(["GH_CONFIG_DIR", "GITHUB_WORKSPACE"]);
+      expect(seen([...SURROGATE_DROP])).toEqual(["ANTHROPICHEADERS"]);
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
   });
 });
 
@@ -255,25 +355,36 @@ const RUNNERS = [
     file: ".capture/copilot/claude-mcp-fence-probe.mjs",
     starts: 2,
     builds: [
-      "const LAUNCH = claudeLaunch(ROOT, CONFIG_DIR);",
+      'const ROOT = mkdtempSync(join(tmpdir(), "hooknostic-claude-mcp-fence-"));',
+      "const LAUNCH = claudeLaunch(ROOT, CONFIG_DIR, { drop: [ANTHROPIC_FAMILY] });",
+      'return claudeQuery(CLAUDE, ["--version"], { parent: ROOT, prefix: "version-", drop: [ANTHROPIC_FAMILY] }).trim();',
+      'const UNREACHABLE = { ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_API_KEY: "hooknostic-capture" };',
       "env: launchedEnvironment(LAUNCH, PROJECT, UNREACHABLE),",
     ],
+    // A fixed folder cleared at each start would let two runs delete each other's.
+    absent: ["rmSync("],
   },
   {
     file: ".capture/copilot/claude-tolerance-probe.mjs",
     starts: 2,
     builds: [
-      "const LAUNCH = claudeLaunch(ROOT, CONFIG_DIR);",
+      'const ROOT = mkdtempSync(join(tmpdir(), "hooknostic-claude-tolerance-"));',
+      "const LAUNCH = claudeLaunch(ROOT, CONFIG_DIR, { drop: [ANTHROPIC_FAMILY] });",
+      'return claudeQuery(CLAUDE, ["--version"], { parent: ROOT, prefix: "version-", drop: [ANTHROPIC_FAMILY] }).trim();',
+      'const UNREACHABLE = { ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_API_KEY: "hooknostic-capture" };',
       "env: launchedEnvironment(LAUNCH, project, UNREACHABLE),",
     ],
+    // A fixed folder cleared at each start would let two runs delete each other's.
+    absent: ["rmSync("],
   },
   {
     // The session; Claude's --version is claudeQuery's; git and Copilot's read are isolation.mjs's.
     file: ".capture/reply-surrogates/drive.mjs",
     starts: 1,
     builds: [
-      ": launchedEnvironment(claudeLaunch(root, home), project, surrogateSettings({ harness: HARNESS, root, home, baseUrl }));",
-      'return claudeQuery(BIN, ["--version"], { parent: SCRATCH, prefix: "hkn-surrogate-version-" });',
+      "claudeLaunch(root, home, { drop: [...SURROGATE_DROP] }),",
+      "surrogateSettings({ harness: HARNESS, root, home, baseUrl }),",
+      'return claudeQuery(BIN, ["--version"], { parent: SCRATCH, prefix: "hkn-surrogate-version-", drop: [...SURROGATE_DROP] });',
     ],
   },
   {
@@ -285,7 +396,7 @@ const RUNNERS = [
   },
 ];
 
-describe.each(RUNNERS)("$file's starts", ({ file, starts, builds, raw, other }) => {
+describe.each(RUNNERS)("$file's starts", ({ file, starts, builds, raw, other, absent = [] }) => {
   const source = readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
   const code = source.split("\n").filter((line) => !/^\s*(?:\/\/|\*|\/\*)/.test(line));
 
@@ -297,6 +408,7 @@ describe.each(RUNNERS)("$file's starts", ({ file, starts, builds, raw, other }) 
       expect(call.replaceAll(/launchedEnvironment\([^)]*\)/g, "")).not.toMatch(BARE);
     }
     for (const line of builds) expect(source).toContain(line);
+    for (const line of absent) expect(source).not.toContain(line);
   });
 
   it("build each start's environment at the start, never once for several", () => {

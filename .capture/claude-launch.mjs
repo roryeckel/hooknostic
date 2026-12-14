@@ -24,19 +24,29 @@ import { caseLaunch, launchedEnvironment, makeFolderInside } from "../scripts/is
  *
  * @param {string} root
  * @param {string} configDir
- * @param {{ set?: Record<string, string>, own?: Record<string, string>, caseRoot?: string }} [options]
+ * @param {{ set?: Record<string, string>, own?: Record<string, string>, caseRoot?: string, drop?: RegExp[] }} [options]
  *   `caseRoot`: the launch's own folders, inside `root` (`<root>/launch` by
- *   default), for a run with several sessions of their own.
+ *   default), for a run with several sessions of their own. `drop`: inherited
+ *   names a runner always removed beyond the shared launch's, such as
+ *   {@link ANTHROPIC_FAMILY}.
  */
-export function claudeLaunch(root, configDir, { set = {}, own = {}, caseRoot = join(root, "launch") } = {}) {
+export function claudeLaunch(root, configDir, { set = {}, own = {}, caseRoot = join(root, "launch"), drop = [] } = {}) {
   return caseLaunch({
     scratch: root,
     caseRoot,
     own,
     set: { CLAUDE_CONFIG_DIR: configDir, ...set },
     keep: [GIT_BASH_LOCATOR],
+    drop,
   });
 }
+
+/**
+ * Every inherited name that starts ANTHROPIC, with or without an underscore,
+ * in any case: the fence and tolerance probes' own filter, broader than the
+ * shared launch's ANTHROPIC_ prefix (an ANTHROPICHEADERS goes too).
+ */
+export const ANTHROPIC_FAMILY = /^ANTHROPIC/i;
 
 /**
  * What a session against the loopback model gets over its launch: the
@@ -67,13 +77,15 @@ export function loopbackSettings(baseUrl, apiKey) {
  *
  * @param {string} file
  * @param {string[]} args
- * @param {{ parent: string, prefix: string, shell?: boolean, exec?: typeof execFileSync }} options
+ * @param {{ parent: string, prefix: string, shell?: boolean, exec?: typeof execFileSync, drop?: RegExp[] }} options
+ *   `drop`: as for {@link claudeLaunch}, the runner's own further filter, so
+ *   its read gets exactly what its sessions get.
  */
-export function claudeQuery(file, args, { parent, prefix, shell = false, exec = execFileSync }) {
+export function claudeQuery(file, args, { parent, prefix, shell = false, exec = execFileSync, drop = [] }) {
   const root = mkdtempSync(join(parent, prefix));
   const work = join(root, "work");
   const configDir = join(root, "claude-config");
-  const launch = claudeLaunch(root, configDir);
+  const launch = claudeLaunch(root, configDir, { drop });
   launchedEnvironment(launch, work);
   makeFolderInside(work, root);
   makeFolderInside(configDir, root);

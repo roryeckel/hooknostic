@@ -269,6 +269,16 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
   with the account's own Claude configuration, so user-level settings could
   apply. The observations recorded on 2.1.238 and 2.1.306 below came from that
   older form. They were not re-run; a re-run is a new capture.
+
+  Neither probe needs the account's configuration, but each negative needs its
+  positive control to have worked in the same run:
+
+  - in the fence probe, the unfenced `plain` server must start;
+  - in the tolerance probe, the `control` variant's hook must run.
+
+  If a future capture shows the control failing, the fenced or keyed entries'
+  absence proves nothing about the fence or the key. The run is inconclusive,
+  not a negative.
 - `installed-plugin-probe.mjs` — installs one package three ways (a direct git
   URL, a git-hosted marketplace, `--plugin-dir`) from a loopback smart-HTTP git
   server and records the install tree, a dependency-install marker, and the

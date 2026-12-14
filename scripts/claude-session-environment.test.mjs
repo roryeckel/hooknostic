@@ -70,7 +70,8 @@ const DRIVES = [
     env: /^claudeQuery\(BIN, \["--version"\], \{ parent: SCRATCH,|^copilotVersion\(BIN, SCRATCH\)$|env: environment\(root, home, project, playback\.baseUrl\)/,
     builds: [
       "? copilotSurrogateEnvironment({ root, home, baseUrl })",
-      ": launchedEnvironment(claudeLaunch(root, home), project, surrogateSettings({ harness: HARNESS, root, home, baseUrl }));",
+      "claudeLaunch(root, home, { drop: [...SURROGATE_DROP] }),",
+      "surrogateSettings({ harness: HARNESS, root, home, baseUrl }),",
     ],
   },
 ];
