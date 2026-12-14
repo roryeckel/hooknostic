@@ -2436,34 +2436,109 @@ describe("v2 captured boundary", () => {
     expect(classifyOpenCodeV2Tool("execute", input).input).toBe(input);
   });
   describe("tool.cwd (ADR-0045)", () => {
-    it("takes the shell tool's workdir when it is absolute, and nothing else", () => {
-      const at = (workdir: unknown, name = "shell") => classifyOpenCodeV2Tool(name, { command: "dir", workdir }).cwd;
-      for (const absolute of [
+    const WINDOWS = "C:\\Users\\user\\project";
+    const POSIX = "/home/user/project";
+    const at = (workdir: unknown, eventDirectory?: string, name = "shell") =>
+      classifyOpenCodeV2Tool(
+        name,
+        { command: "dir", workdir },
+        eventDirectory === undefined ? undefined : { eventDirectory },
+        true,
+      ).cwd;
+
+    it("takes a workdir fully qualified by the convention of the machine OpenCode runs on", () => {
+      // The event's own directory shows that machine's convention.
+      for (const qualified of [
         "C:\\Users\\user\\project\\working directory",
         "d:/work",
         "\\\\server\\share\\dir",
-        "/home/user/p",
+        "//server/share",
       ])
-        expect(at(absolute), absolute).toBe(absolute);
-      for (const other of [".", "sub", "..\\up", "C:relative", "\\rooted", "", 42, undefined])
-        expect(at(other), String(other)).toBeUndefined();
+        expect(at(qualified, WINDOWS), `windows ${qualified}`).toBe(qualified);
+      for (const ambiguous of [
+        "/work", // from the root of the current drive
+        "\\work",
+        "C:relative", // drive-relative
+        "\\\\server", // UNC without a share
+        "//server",
+        "\\\\?\\C:\\work", // device paths
+        "\\\\.\\pipe\\x",
+        ".",
+        "sub",
+        "..\\up",
+        "",
+        42,
+        undefined,
+      ])
+        expect(at(ambiguous, WINDOWS), `windows ${String(ambiguous)}`).toBeUndefined();
+      for (const qualified of ["/home/user/p", "/"]) expect(at(qualified, POSIX), `posix ${qualified}`).toBe(qualified);
+      for (const relative of ["C:/work", "C:\\work", "\\\\server\\share", "sub", "./x", ""])
+        expect(at(relative, POSIX), `posix ${relative}`).toBeUndefined();
+      // No directory, or one of no known convention: nothing is established.
+      for (const directory of [undefined, "relative\\dir", "\\\\server\\share\\project"])
+        expect(at("C:\\work", directory), String(directory)).toBeUndefined();
       // Only the shell tool: a file tool's path is a target, not where it runs.
-      expect(at("C:\\work", "read")).toBeUndefined();
-      expect(classifyOpenCodeV2Tool("read", { path: "C:\\work\\a.txt" }).cwd).toBeUndefined();
+      expect(at("C:\\work", WINDOWS, "read")).toBeUndefined();
+      // And only where the target's range rates it.
+      expect(
+        classifyOpenCodeV2Tool("shell", { command: "dir", workdir: "C:\\w" }, { eventDirectory: WINDOWS }, false).cwd,
+      ).toBeUndefined();
     });
 
-    it("rates it on tool.before and tool.after, from the captured absolute workdir", () => {
-      const fields = adapter.capabilities(target).fields ?? {};
-      expect(fields["tool.before.tool.cwd"]?.level).toBe("exact");
-      expect(fields["tool.after.tool.cwd"]?.level).toBe("exact");
-      expect(fields["tool.error.tool.cwd"]).toBeUndefined();
-      expect(fields["permission.request.tool.cwd"]).toBeUndefined();
-      const workdir = (name: string) =>
-        (JSON.parse(readFileSync(fixtures + name, "utf8")) as { tool: { input: { workdir?: string }; cwd?: string } })
-          .tool;
-      for (const name of ["tool-shell-workdir-before.canonical.json", "tool-shell-workdir-after.canonical.json"]) {
-        expect(workdir(name).cwd, name).toBe(workdir(name).input.workdir);
+    it("rates it on the profiles with a capture of one, and not on >=2.0.29 <2.2.0", () => {
+      const fieldsAt = (version: string) =>
+        adapter.capabilities({ ...target, version }).fields ?? ({} as Record<string, { level: string } | undefined>);
+      const IDS = ["tool.before.tool.cwd", "tool.after.tool.cwd"] as const;
+      for (const version of [">=2.0.17 <2.0.29", "2.0.17", ">=2.2.0 <3", "2.4.5"])
+        for (const id of IDS) expect(fieldsAt(version)[id]?.level, `${id} at ${version}`).toBe("exact");
+      for (const version of [">=2.0.29 <2.2.0", "2.1.0", opencodeV2Harness.recommendedRange])
+        for (const id of IDS) expect(fieldsAt(version)[id], `${id} at ${version}`).toBeUndefined();
+      for (const id of ["tool.error.tool.cwd", "permission.request.tool.cwd"] as const)
+        expect(fieldsAt(">=2.2.0 <3")[id], id).toBeUndefined();
+    });
+
+    it("decodes the captured workdir calls to their tool.cwd canonicals where the range rates it", async () => {
+      for (const name of ["tool-shell-workdir-before", "tool-shell-workdir-after", "tool-shell-cwd-renamed-before"]) {
+        const raw = JSON.parse(readFileSync(`${fixtures}${name}.input.json`, "utf8"));
+        const canonical = JSON.parse(readFileSync(`${fixtures}tool-cwd/${name}.canonical.json`, "utf8"));
+        const original = structuredClone(raw);
+        const decoded = decodeOpenCodeV2(
+          raw,
+          { targetId: target.id, harnessVersion: opencodeV2Harness.referenceVersion },
+          {},
+          { toolCwd: true },
+        );
+        expect(decoded, name).toEqual({ ...canonical, raw });
+        expect(decoded.raw, name).toEqual(original);
+        // Through the adapter, by the target's range.
+        for (const [range, expected] of [
+          ["2.0.17", canonical.tool.cwd],
+          [">=2.2.0 <3", canonical.tool.cwd],
+          [opencodeV2Harness.recommendedRange, undefined],
+          [">=2.0.29 <2.2.0", undefined],
+        ] as const) {
+          const event = (await adapter.runtime.decode(structuredClone(raw), {
+            targetId: target.id,
+            targetRange: range,
+          })) as {
+            tool: { cwd?: string };
+          };
+          expect(event.tool.cwd, `${name} for ${range}`).toBe(expected);
+        }
       }
+    });
+
+    it("builds a shim that sets tool.cwd only for a range that rates it", () => {
+      const entry = (targetRange: string) =>
+        opencodeV2ShimEntrySource({
+          entryImportPath: "./hooks.ts",
+          capabilities: {},
+          minimumCapabilityLevel: "exact",
+          policy: { onHookError: "continue", timeoutMs: 10_000, contextCharLimit: 10_000, notifyCharLimit: 1_000 },
+          targetRange,
+        });
+      expect(entry(">=2.2.0 <3")).toContain('"toolCwd":true');
+      expect(entry(opencodeV2Harness.recommendedRange)).not.toContain("toolCwd");
     });
 
     it("leaves it off a tool.error, whose call may not have run", () => {
@@ -2471,9 +2546,9 @@ describe("v2 captured boundary", () => {
         event: Record<string, unknown>;
       };
       const failed = { ...input, event: { ...input.event, status: "error", error: { message: "denied" } } };
-      const decoded = decodeOpenCodeV2(failed, { targetId: target.id }, {});
+      const decoded = decodeOpenCodeV2(failed, { targetId: target.id }, {}, { toolCwd: true });
       expect(decoded.event).toBe("tool.error");
-      expect((decoded as { tool: { cwd?: string; shell?: { cwd?: string } } }).tool.cwd).toBeUndefined();
+      expect((decoded as { tool: { cwd?: string } }).tool.cwd).toBeUndefined();
       // The shell view still reports the input's workdir, as before.
       expect((decoded as { tool: { shell?: { cwd?: string } } }).tool.shell?.cwd).toBeDefined();
     });

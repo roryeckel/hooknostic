@@ -17,18 +17,6 @@ const opencodeV2Fields: CapabilityProfile["fields"] = {
     rationale: "the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId.",
   },
   "tool.error.error.message": { level: "exact" },
-  // ADR-0045: the shell tool's absolute workdir. Not on tool.error, where the
-  // call may not have run, and not from a relative workdir or none.
-  "tool.before.tool.cwd": {
-    level: "exact",
-    rationale:
-      "the shell tool's workdir, when it is an absolute path; absent for a relative workdir, for a call without one, and on file tools, where which directory OpenCode resolves against in nested checkouts is not established. One absolute workdir containing a space was captured on 2.0.17 and the command printed it as its working directory (fixtures/opencode/2.0/tool-shell-workdir-before); on 2.4.5 a model's cwd reached the hook renamed to an absolute workdir and the command ran there (tool-shell-cwd-renamed-before). Only Windows drive-letter paths were captured. Re-derived from the input after a rewrite.",
-  },
-  "tool.after.tool.cwd": {
-    level: "exact",
-    rationale:
-      "as tool.before.tool.cwd, from the completed call's input (fixtures/opencode/2.0/tool-shell-workdir-after, whose output is that directory).",
-  },
   "permission.request.correlation.toolCallId": {
     level: "exact",
     rationale:
@@ -96,6 +84,25 @@ const opencodeV2Fields: CapabilityProfile["fields"] = {
     level: "emulated",
     rationale:
       "the messageID of the prompt that started the execution, remembered from the prompt hook: the id prompt.before reports. Absent for an execution no prompt hook started, such as a stop-prevention continuation (session.synthetic), one a background shell command's result starts (see tool.after.observe), or one a background subagent's result starts in its idle parent (observed on 2.3.0, where every subagent runs in the background, and on 2.0.17 and 2.2.6 for a child given the tool's opt-in background argument; before 2.3.0 a subagent runs in the foreground by default), and when the instance that reports the stop neither took the prompt nor got the execution from the instance that did (after a plugin reload, a session the new instance knows only from its session.created, whose prompt the old instance took). An execution still running across a plugin reload keeps the id of the prompt that started it, whether the new instance takes it over at a steered prompt or from the handover; where the old instance's hooks read no turn id, it is missing. After a reload that adds the first subscribing hook, the old instance tracked no execution, and a prompt steered into one can lend its id to a later execution: wrong, as before #236 (see turn.stop.observe). A prompt admitted while an execution runs changes nothing and is handed to no later execution, which then reports none; that includes a prompt the new instance took while the old one still ran the execution, or after it handed that execution over. If a handed-over execution had in fact ended unheard (see turn.stop.observe on the order of disposal), the next prompt's execution reports no id: missing, never wrong.",
+  },
+};
+
+/**
+ * ADR-0045: the shell tool's fully qualified workdir, rated on the profiles
+ * with a capture of one: 2.0.17 (the first) and 2.4.5 (the last). Not on
+ * >=2.0.29 <2.2.0, where no build was driven with an explicit workdir; not on
+ * tool.error, where the call may not have run; not from a relative workdir or
+ * none.
+ */
+const TOOL_CWD_RATIONALE =
+  "the shell tool's workdir, when it is fully qualified in the path convention of the machine OpenCode runs on, which the event's own directory (session.cwd) shows: a drive-letter or UNC path on Windows, a root path on POSIX. Absent for a relative or ambiguous workdir, for a call without one, on file tools, where which directory OpenCode resolves against in nested checkouts is not established, and for a target range reaching 2.0.29 to 2.1.x, where no build was driven with an explicit workdir. One drive-letter workdir containing a space was captured on 2.0.17 and the command printed it as its working directory (fixtures/opencode/2.0/tool-shell-workdir-before); on 2.4.5 a model's cwd reached the hook renamed to a drive-letter workdir and the command ran there (tool-shell-cwd-renamed-before). Only Windows drive-letter paths were captured. Re-derived from the input after a rewrite.";
+
+const opencodeV2ToolCwdFields: CapabilityProfile["fields"] = {
+  ...opencodeV2Fields,
+  "tool.before.tool.cwd": { level: "exact", rationale: TOOL_CWD_RATIONALE },
+  "tool.after.tool.cwd": {
+    level: "exact",
+    rationale: `as tool.before.tool.cwd, from the completed call's input (fixtures/opencode/2.0/tool-shell-workdir-after, whose output is that directory): ${TOOL_CWD_RATIONALE}`,
   },
 };
 
@@ -478,7 +485,7 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
         },
       ],
     },
-    fields: opencodeV2Fields,
+    fields: opencodeV2ToolCwdFields,
     matrix: opencodeV2Matrix,
   },
   {
@@ -541,6 +548,7 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
         },
       ],
     },
+    // No tool.cwd: no build of this range was driven with an explicit workdir (ADR-0045).
     fields: opencodeV2Fields,
     matrix: {
       ...opencodeV2Matrix,
@@ -877,7 +885,7 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
         },
       ],
     },
-    fields: opencodeV2Fields,
+    fields: opencodeV2ToolCwdFields,
     matrix: {
       ...opencodeV2Matrix,
       ...approvalCells(

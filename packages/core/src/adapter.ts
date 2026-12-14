@@ -66,6 +66,12 @@ export interface ReportedToolFacts {
    * the version range it classifies for rates `tool.cwd`.
    */
   cwd?: string;
+  /**
+   * The directory the harness reported for the event, its `session.cwd`. An
+   * adapter whose input-backed `tool.cwd` depends on the executor's path
+   * convention reads that convention from it (ADR-0045).
+   */
+  eventDirectory?: string;
 }
 
 /**
@@ -87,7 +93,14 @@ export interface ToolCwdSupport {
    * For `input`: the derivation the shim hands `dispatch()` as `toolCwd`, so
    * `hooknostic dispatch` re-derives it after a rewrite as the shim does.
    */
-  readonly fromInput?: (nativeName: string, input: unknown) => string | undefined;
+  readonly fromInput?: (nativeName: string, input: unknown, eventDirectory: string) => string | undefined;
+  /**
+   * For `envelope`: the stated directory is read from the same payload field
+   * as `session.cwd`, so where the event carries it the two are equal.
+   * `hooknostic dispatch` refuses a test that states them differently, and
+   * gives one that omits `session.cwd` the stated directory there.
+   */
+  readonly sameAsSessionCwd?: boolean;
   /** When a hook gets it on this target, when it does not, and why. */
   readonly rationale: string;
   /** Repo-relative evidence path. */

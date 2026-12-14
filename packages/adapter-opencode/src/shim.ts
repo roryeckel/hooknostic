@@ -27,6 +27,11 @@ export interface OpenCodeShimOptions {
    * (ADR-0020). The generated entry resolves it from its own location.
    */
   pluginRoot?: string;
+  /**
+   * OpenCode 2.x: whether the build's target range rates `tool.cwd` (ADR-0045),
+   * settled at build time, as the shim bundles no semver library.
+   */
+  toolCwd?: boolean;
 }
 
 /** Long enough to read a toast; the duration the capture rendered. */

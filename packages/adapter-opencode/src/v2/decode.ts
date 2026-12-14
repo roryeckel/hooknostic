@@ -96,6 +96,11 @@ export function decodeOpenCodeV2(
   raw: unknown,
   invocation: InvocationContext,
   enrichment: OpenCodeV2Enrichment = {},
+  /**
+   * `toolCwd`: whether the target's range rates `tool.cwd` (ADR-0045), so a
+   * shell call's fully qualified `workdir` is set there. The caller settles it.
+   */
+  options: { toolCwd?: boolean } = {},
 ): HookEvent {
   const native = record(raw);
   if (typeof native.hook !== "string" || typeof native.directory !== "string" || !native.event)
@@ -125,7 +130,8 @@ export function decodeOpenCodeV2(
     const tool = classifyOpenCodeV2Tool(
       event.tool,
       clone(pinned !== undefined ? pinned.value : event.input),
-      shellDialect !== undefined ? { shellDialect } : undefined,
+      { ...(shellDialect !== undefined ? { shellDialect } : {}), eventDirectory: base.session.cwd },
+      options.toolCwd === true,
     );
     if (native.hook === "execute.before") return { ...base, event: "tool.before", tool };
     if (event.status === "error") {

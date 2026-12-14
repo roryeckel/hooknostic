@@ -269,6 +269,9 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
           ...(dialect === undefined ? {} : { shellDialect: dialect }),
           ...(stated === undefined ? {} : { mcp: stated }),
           ...(statedCwd === undefined ? {} : { cwd: statedCwd }),
+          // No eventDirectory: these canonicals are decoded with no target
+          // range, where an input-backed tool.cwd is off, and the obligation
+          // on the declared tool.cwd source below checks it range by range.
         };
         expect(
           adapter.classifyTool!(
@@ -365,22 +368,35 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
       const tools = fixtureNames
         .map((name) => ({
           name,
-          tool: loadFixtureFrom<{ tool?: ToolInvocation }>(join(options.fixturesDir, name)).tool,
+          ...loadFixtureFrom<{ event: HookEventName; tool?: ToolInvocation; session?: { cwd?: string } }>(
+            join(options.fixturesDir, name),
+          ),
         }))
-        .filter((entry): entry is { name: string; tool: ToolInvocation } => entry.tool !== undefined);
-      for (const { name, tool } of tools) {
-        const plain = adapter.classifyTool(tool.nativeName, tool.input, undefined, reference).cwd;
-        const told = adapter.classifyTool(tool.nativeName, tool.input, { cwd: probe }, reference).cwd;
-        if (declared!.source !== "input") expect(plain, `${name}: tool.cwd from the input`).toBeUndefined();
-        else {
-          expect(told, `${name}: an input source ignores a stated directory`).toBe(plain);
-          expect(plain, `${name}: fromInput is the classifier's derivation`).toBe(
-            declared!.fromInput!(tool.nativeName, tool.input),
-          );
-        }
-        if (declared!.source === "none") {
-          expect(told, `${name}: a none source takes no stated directory`).toBeUndefined();
-          expect(tool.cwd, `${name}: a fixture carries tool.cwd on a none source`).toBeUndefined();
+        .filter((entry): entry is typeof entry & { tool: ToolInvocation } => entry.tool !== undefined);
+      // At every range the adapter declares, as a shim built for it classifies.
+      for (const range of [reference, ...adapter.supportedHarnessVersions()]) {
+        const fields =
+          adapter.capabilities({ id: adapter.id, version: range, delivery: "project", output: "." }).fields ?? {};
+        for (const { name, event, tool, session } of tools) {
+          const facts = session?.cwd === undefined ? {} : { eventDirectory: session.cwd };
+          const label = `${name} at ${range}`;
+          const plain = adapter.classifyTool(tool.nativeName, tool.input, facts, range).cwd;
+          const told = adapter.classifyTool(tool.nativeName, tool.input, { ...facts, cwd: probe }, range).cwd;
+          if (declared!.source !== "input") expect(plain, `${label}: tool.cwd from the input`).toBeUndefined();
+          else {
+            expect(told, `${label}: an input source ignores a stated directory`).toBe(plain);
+            // fromInput is the classifier's derivation, where the range rates the field.
+            const rated = fields[`${event}.tool.cwd` as EventFieldId] !== undefined;
+            expect(plain, `${label}: fromInput where rated, nothing elsewhere`).toBe(
+              rated && session?.cwd !== undefined
+                ? declared!.fromInput!(tool.nativeName, tool.input, session.cwd)
+                : undefined,
+            );
+          }
+          if (declared!.source === "none") {
+            expect(told, `${label}: a none source takes no stated directory`).toBeUndefined();
+            expect(tool.cwd, `${name}: a fixture carries tool.cwd on a none source`).toBeUndefined();
+          }
         }
       }
     });

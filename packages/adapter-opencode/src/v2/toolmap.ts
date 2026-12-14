@@ -50,19 +50,39 @@ const kinds: Readonly<Record<string, ToolKind>> = {
 };
 
 /**
- * A path that names its directory without a working directory: a drive letter
- * with a separator, a UNC path, or a path from the root (`/dir`, drive-rooted
- * on Windows). A drive-relative path (`C:dir`), a backslash-rooted one (`\dir`,
- * a file name on POSIX) and any relative one are not. Only the drive-letter
- * form has been captured.
+ * The path convention of the machine OpenCode runs on, read from a directory
+ * it reported for the event (`session.cwd`: the event's location, else the
+ * plugin's). OpenCode reports those from its own process, so their form is
+ * that machine's: a drive-letter path with a backslash on Windows
+ * (fixtures/opencode/2.0, captured on Windows) and a root path on Linux
+ * (tool-before-watch-linux). Anything else, or no directory, is unknown.
  */
-function isAbsoluteDirectory(path: string): boolean {
-  return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]/.test(path) || /^\/(?!\/)/.test(path);
+function pathConvention(eventDirectory: string | undefined): "windows" | "posix" | undefined {
+  if (eventDirectory === undefined) return undefined;
+  if (/^[A-Za-z]:\\/.test(eventDirectory)) return "windows";
+  if (eventDirectory.startsWith("/")) return "posix";
+  return undefined;
+}
+
+/**
+ * Whether a path names its directory without a base, by the executor's own
+ * rules. POSIX: it starts at the root. Windows: a drive letter and a separator,
+ * or a UNC path naming a server and a share. A Windows path from the root of
+ * the current drive (`\dir`, `/dir`), a drive-relative one (`C:dir`), a UNC
+ * prefix with no share, and a device path (`\\?\`, `\\.\`) are not; nor, on
+ * POSIX, is anything starting with a drive letter. Only the Windows
+ * drive-letter form has been captured.
+ */
+function isFullyQualified(path: string, convention: "windows" | "posix"): boolean {
+  if (convention === "posix") return path.startsWith("/");
+  return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}(?![?.][\\/])[^\\/]+[\\/]+[^\\/]+/.test(path);
 }
 
 /**
  * `tool.cwd` from the input (ADR-0045): the `shell` tool's `workdir`, when it
- * is an absolute path. One with a space was captured and honoured on 2.0.17
+ * is fully qualified in the path convention of the machine OpenCode runs on,
+ * which `eventDirectory` (the event's `session.cwd`) tells. Without a
+ * convention, none. One with a space was captured and honoured on 2.0.17
  * (fixtures/opencode/2.0/tool-shell-workdir-before, the command printed it),
  * and a model's `cwd` reached the hook renamed to an absolute `workdir` and
  * ran there on 2.4.5 (tool-shell-cwd-renamed-before). A relative `workdir`,
@@ -70,15 +90,22 @@ function isAbsoluteDirectory(path: string): boolean {
  * against in nested checkouts needs a probe. The dispatcher calls this after
  * every rewrite, so the value always follows the input.
  */
-export function opencodeV2ToolCwd(nativeName: string, input: unknown): string | undefined {
+export function opencodeV2ToolCwd(nativeName: string, input: unknown, eventDirectory?: string): string | undefined {
+  const convention = pathConvention(eventDirectory);
   const cwd = opencodeV2ShellCodec.classify(nativeName, input)?.cwd;
-  return cwd !== undefined && isAbsoluteDirectory(cwd) ? cwd : undefined;
+  return cwd !== undefined && convention !== undefined && isFullyQualified(cwd, convention) ? cwd : undefined;
 }
 
+/**
+ * `toolCwd` says whether the target's range rates `tool.cwd` (settled by the
+ * caller: the shim bundles no semver library); `reported.eventDirectory` is
+ * the event's `session.cwd`.
+ */
 export function classifyOpenCodeV2Tool(
   nativeName: string,
   input: unknown,
   reported?: ReportedToolFacts,
+  toolCwd = false,
 ): ToolInvocation {
   const view = opencodeV2ShellCodec.classify(nativeName, input);
   const dialect = reported?.shellDialect;
@@ -89,7 +116,7 @@ export function classifyOpenCodeV2Tool(
   // custom tools (fixtures/opencode/2.0/mcp-identity). Preserve both names;
   // exact nativeName matching is the verified guard route until ownership is known.
   const kind = Object.hasOwn(kinds, nativeName) ? kinds[nativeName]! : "other";
-  const cwd = opencodeV2ToolCwd(nativeName, input);
+  const cwd = toolCwd ? opencodeV2ToolCwd(nativeName, input, reported?.eventDirectory) : undefined;
   return {
     nativeName,
     input,
