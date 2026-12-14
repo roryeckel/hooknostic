@@ -1039,7 +1039,11 @@ export function killProcessGroupSync(
  *   and must be empty. The streams are then waited for, at most `streamsMs`.
  *
  * `job` and `jobOptions` (more runInJob options, such as a held teardown)
- * are for tests.
+ * are for tests, and so is `timeoutFrom`: a promise after which the timeout
+ * is armed, instead of at once. A test whose stand-in must have printed before
+ * its run times out arms it from that, not from the start: on a loaded
+ * Windows runner the job launcher alone can take longer than the timeout
+ * before the stand-in exists (windows-latest).
  */
 export function startContained({
   file,
@@ -1053,7 +1057,22 @@ export function startContained({
   streamsMs = 5_000,
   job = runInJob,
   jobOptions = {},
+  timeoutFrom,
 }) {
+  // The run's timeout: armed at once, or once `timeoutFrom` settles; never after it is disarmed.
+  let timer;
+  let disarmed = false;
+  const arm = (fire) => {
+    const start = () => {
+      if (!disarmed) timer = setTimeout(fire, timeoutMs);
+    };
+    if (timeoutFrom === undefined) start();
+    else void Promise.resolve(timeoutFrom).then(start, start);
+  };
+  const disarm = () => {
+    disarmed = true;
+    clearTimeout(timer);
+  };
   let output = "";
   const keep = (chunk) => {
     if (output.length < OUTPUT_LIMIT) output += chunk;
@@ -1094,7 +1113,6 @@ export function startContained({
         return launcherGone ? "confirmed" : "unconfirmed";
       })());
     let settle;
-    let timer;
     const exited = new Promise((done) => {
       settle = done;
       const running = job({
@@ -1117,15 +1135,15 @@ export function startContained({
         onNotify: notice,
         ...jobOptions,
       });
-      timer = setTimeout(() => {
+      arm(() => {
         timedOut = true;
         void endJob().then((teardown) => done(result(null, null, teardown)));
-      }, timeoutMs);
+      });
       // runInJob also settles on a launcher error or its own watchdog, without
       // the launcher having exited: only the launcher's `exit` event (seen in
       // onLauncher) says it is gone and the job's handle with it.
       void running.then(async (code) => {
-        clearTimeout(timer);
+        disarm();
         jobSettled = true;
         if (ending !== undefined) done(result(code, null, await ending));
         else done(result(code, null, launcherGone && code !== 3 ? "confirmed" : "unconfirmed"));
@@ -1149,7 +1167,7 @@ export function startContained({
         // exited while its launcher still empties the job is left to that
         // teardown, which the launcher bounds (teardownMs) and reports.
         if (launcherGone || (!jobSettled && notified)) return exited;
-        clearTimeout(timer);
+        disarm();
         // A job settled without its launcher's exit is ended all the same.
         if (!jobSettled) stopped = true;
         settle(result(null, null, await endJob()));
@@ -1180,16 +1198,16 @@ export function startContained({
   child.once("exit", () => (leaderGone = true));
   child.once("error", () => (leaderGone = true));
   const exited = new Promise((done) => {
-    const timer = setTimeout(() => {
+    arm(() => {
       timedOut = true;
       void endGroup();
-    }, timeoutMs);
+    });
     child.once("error", () => {
-      clearTimeout(timer);
+      disarm();
       done(result(null, null, "confirmed"));
     });
     child.once("exit", async (code, signal) => {
-      clearTimeout(timer);
+      disarm();
       // The leader is gone; whatever it left in its group goes now, whether
       // or not it still holds the streams.
       const teardown = await endGroup();

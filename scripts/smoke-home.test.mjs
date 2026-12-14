@@ -24,7 +24,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
-import { setImmediate, setTimeout } from "node:timers";
+import { clearInterval, setImmediate, setInterval, setTimeout } from "node:timers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -735,12 +735,29 @@ describe("what a run reports", () => {
   });
 
   it("fails a smoke assertion when a harness prints every marker and then hangs", SLOW, async () => {
-    const home = make("codex", fakeAccount());
+    // The run's timeout is armed once the markers are in its output, not at its start: on a loaded Windows
+    // runner the job launcher alone outlasted a fixed 15 s timeout, so the stand-in never printed and the test
+    // raced its own timeout. The stand-in prints only 2 s after it starts, against a 1 s timeout, so a timeout
+    // counted from the start fails this test on any machine.
+    let printed;
+    const markersOut = new Promise((done) => (printed = done));
+    const home = make("codex", fakeAccount(), {
+      startProcess: (options) => {
+        // A stand-in that never prints still times out, 120 s on, and fails below.
+        const fallback = new Promise((done) => setTimeout(done, 120_000).unref());
+        const handle = startContained({ ...options, timeoutFrom: Promise.race([markersOut, fallback]) });
+        const watch = setInterval(() => {
+          if (handle.output().includes("hooknostic-context-7c4f1\n")) printed();
+        }, 20);
+        void handle.exited.then(() => clearInterval(watch));
+        return handle;
+      },
+    });
     const marking = script(
       "marking.mjs",
-      'process.stdout.write("hooknostic-rewritten hooknostic-context-7c4f1\\n"); setInterval(() => {}, 1000);',
+      'setTimeout(() => process.stdout.write("hooknostic-rewritten hooknostic-context-7c4f1\\n"), 2000); setInterval(() => {}, 1000);',
     );
-    const result = await home.run(marking, [], { timeoutMs: windows ? 15_000 : 3_000 });
+    const result = await home.run(marking, [], { timeoutMs: 1_000 });
     const seen = home.check(result, { rewritten: "hooknostic-rewritten", context: "hooknostic-context-7c4f1" });
     // The markers are there; the status is what the smoke tests' assertion fails on.
     expect(seen).toEqual({ status: "timed out", markers: { rewritten: true, context: true } });
@@ -1534,6 +1551,20 @@ describe("a Windows run's output", () => {
     });
     const result = await home.run(process.execPath, ["-e", ""], { timeoutMs: 60_000 });
     expect(home.check(result, { late: "late marker" })).toEqual({ status: "exit 4", markers: { late: true } });
+  });
+
+  it("is read after a timeout too: what arrives after the timeout's kill, before the streams close, is kept", async () => {
+    const home = make("codex", fakeAccount(), {
+      startProcess: (options) =>
+        startContained({
+          ...options,
+          platform: "win32",
+          // Runs until it is killed; its last output arrives 300 ms after that, then its streams close.
+          job: fakeJob({ tail: "late marker\n", tailAfterMs: 300 }),
+        }),
+    });
+    const result = await home.run(process.execPath, ["-e", ""], { timeoutMs: 100 });
+    expect(home.check(result, { late: "late marker" })).toEqual({ status: "timed out", markers: { late: true } });
   });
 
   it("is read after a bounded wait when the streams never close", async () => {
