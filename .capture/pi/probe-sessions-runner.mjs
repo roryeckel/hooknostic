@@ -611,6 +611,16 @@ export async function loadInFolder(folder, load) {
  */
 export function startPty(command, args, { cwd, env, hostCwd = cwd, root, startProcess }) {
   if (typeof root !== "string" || root === "") throw new Error("startPty needs the case's root folder");
+  // Absolute, all three: a relative folder would be checked against this
+  // process's folder and then used from the host's, which can differ.
+  for (const [what, folder] of [
+    ["root", root],
+    ["cwd", cwd],
+    ["hostCwd", hostCwd],
+  ]) {
+    if (typeof folder !== "string" || !isAbsolute(folder))
+      throw new Error(`startPty needs an absolute ${what}, not ${JSON.stringify(folder)}`);
+  }
   assertInside(root, {}, [cwd, hostCwd]);
   let onReady;
   let onFailure;
@@ -623,6 +633,8 @@ export function startPty(command, args, { cwd, env, hostCwd = cwd, root, startPr
   const hostGone = new Promise((done) => (onHostGone = done));
   let pid;
   let hostProcess;
+  let exitReported = false;
+  let hostExited = false;
   const term = startPtyHost(command, args, {
     cwd: hostCwd,
     programCwd: cwd,
@@ -643,15 +655,22 @@ export function startPty(command, args, { cwd, env, hostCwd = cwd, root, startPr
           pid = message.pid;
           onReady({ pid: message.pid });
         } else if (message?.type === "exit") {
+          exitReported = true;
           onExited({ exitCode: message.exitCode, signal: message.signal ?? null });
         }
       });
       const gone = (code) => {
+        hostExited = true;
         onFailure(new Error("pty host exited before the PTY started"));
         onHostGone({ code: code ?? null });
       };
       host.once("exit", gone);
-      host.once("error", () => gone(null));
+      // An `error` is the host's end only when it never started (no pid):
+      // after a start, it can be a failed send or signal, and the host may
+      // still be running.
+      host.on("error", () => {
+        if (host.pid === undefined && !hostExited) gone(null);
+      });
       return host;
     },
   });
@@ -667,7 +686,24 @@ export function startPty(command, args, { cwd, env, hostCwd = cwd, root, startPr
     exited,
     hostGone,
     ended,
+    /** Whether the host has reported the program's exit, as of now. */
+    get exitReported() {
+      return exitReported;
+    },
+    /** Whether the host process has exited (or never started), as of now. */
+    get hostExited() {
+      return hostExited;
+    },
     hostPid: term.hostPid,
+    /**
+     * Ends the host through the ChildProcess this wrapper holds, a handle it
+     * owns, never by a bare pid: on Windows, TerminateProcess on that handle.
+     */
+    terminateHost: () => {
+      try {
+        hostProcess?.kill();
+      } catch {}
+    },
     write: (data) => term.write(data),
     // The kill alone, on the host's channel, which stays open so the host can
     // report the program's exit: startPtyHost's own kill closes the channel
@@ -691,52 +727,57 @@ export function startPty(command, args, { cwd, env, hostCwd = cwd, root, startPr
 export const PI_COLUMNS = 120;
 export const PI_ROWS = 40;
 
-/** Whether process `pid` is still running. */
-function processAlive(pid) {
+/** Whether `promise` settles within `ms`; the timer is cleared either way. */
+async function settlesWithin(promise, ms) {
+  let timer;
   try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
+    return await Promise.race([promise.then(() => true), new Promise((done) => (timer = setTimeout(done, ms, false)))]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 /**
- * Stops a PTY from {@link startPty} and settles only once its program is
- * known to be gone. The kill is confirmed by the host's report of the
- * program's exit within `waitMs`. Without that report (the host exited, or the
- * wait ran out), the program is not taken to be gone. If it ever started,
- * `killTree(pid)` ends its process tree, and the program must be gone within
- * `settleMs`, or this throws. A PTY whose program never started (the host
- * failed to spawn, or refused) settles at once, and nothing is killed by pid.
+ * Stops a PTY from {@link startPty}, and settles only when both its program's
+ * exit and its host's exit are known.
+ *
+ * - The program: only the host's report of its exit, within `waitMs` of the
+ *   kill, confirms it. A pid that no longer answers proves nothing (it can be
+ *   reused), so nothing is ever signalled by pid. Without the report, this
+ *   throws: pi may still be running, and the capture must not be recorded.
+ * - The host: after a report it closes its channel and ends by itself;
+ *   without one it is let go (`release`). Either way it gets `cleanupMs`, its
+ *   own cleanup interval (6 s after a kill, scripts/pty-host.mjs) and a
+ *   margin, to exit. A host still running then is ended through the
+ *   ChildProcess handle this runner holds (`terminateHost`), and must exit
+ *   within `killWaitMs`, or this throws: the teardown is incomplete.
+ *
+ * A PTY whose program never started (the host failed to spawn, or refused)
+ * needs no report: only the host's exit is required.
  *
  * @returns {Promise<{ confirmed: boolean, pid: number | undefined }>}
  */
-export async function stopPty(child, { killTree, waitMs = 10_000, settleMs = 5_000, alive = processAlive }) {
+export async function stopPty(child, { waitMs = 10_000, cleanupMs = 8_000, killWaitMs = 2_000 } = {}) {
   child.kill();
-  let timer;
-  const confirmed = await Promise.race([
-    child.exited.then(() => true),
-    child.hostGone.then(() => false),
-    new Promise((done) => (timer = setTimeout(done, waitMs, false))),
-  ]);
-  clearTimeout(timer);
-  // The host is let go either way: it has reported (and closes the channel
-  // itself), or it never will.
-  child.release();
-  // The host may report the exit just after it goes: take it if it has come.
-  const reported = confirmed || (await Promise.race([child.exited.then(() => true), Promise.resolve(false)]));
+  await settlesWithin(Promise.race([child.exited, child.hostGone]), waitMs);
+  // Read as of now: a report that has arrived counts, whatever finished the wait.
+  const reported = child.exitReported;
+  if (!reported) child.release();
+  let hostGone = child.hostExited || (await settlesWithin(child.hostGone, cleanupMs));
+  if (!hostGone) {
+    child.terminateHost();
+    hostGone = await settlesWithin(child.hostGone, killWaitMs);
+  }
   const pid = child.pid;
-  if (reported || pid === undefined) return { confirmed: reported, pid };
-  if (alive(pid)) await killTree(pid);
-  const end = Date.now() + settleMs;
-  while (alive(pid) && Date.now() < end) await new Promise((done) => setTimeout(done, 100));
-  if (alive(pid)) {
-    throw new Error(
-      `the PTY's program (pid ${pid}) did not report its exit after the kill and was still running after its tree was ended`,
+  const problems = [];
+  if (pid !== undefined && !reported) {
+    problems.push(
+      `pi (pid ${pid}) did not report its exit after the kill: it may still be running, and nothing was signalled by its pid`,
     );
   }
-  return { confirmed: false, pid };
+  if (!hostGone) problems.push(`the PTY host (pid ${child.hostPid}) had not exited: the teardown is incomplete`);
+  if (problems.length > 0) throw new Error(`${problems.join("; ")}; nothing from this session is recorded`);
+  return { confirmed: reported, pid };
 }
 
 /**

@@ -29,7 +29,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   assertInside,
@@ -585,30 +585,55 @@ childProcess.fork = function (modulePath, args, options) {
 
 // startPty and stopPty against a stand-in host process: nothing starts. The
 // stand-in speaks the shared host's IPC (scripts/pty-host.mjs): `ready` with a
-// pid, then, on `kill`, whatever the case scripts.
+// pid, then, on the first `kill`, whatever the case scripts. Its `kill()`
+// method stands for the runner's ChildProcess handle.
 describe("startPty and stopPty with a stand-in host", () => {
   /**
-   * A host that reports `ready` for `pid` (unless `spawnError`), and on `kill`
-   * either reports the program's exit (`reportsExit`) or just exits itself,
-   * as a host does when node-pty never reports the exit before its timer.
+   * `onKill`: "report" (the program's exit is reported, then the host exits),
+   * "report-after-exit" (the host's exit event, then the report, in one turn),
+   * "exit" (the host exits with no report, as when node-pty never reports the
+   * exit before the host's timer), or "nothing" (the kill is accepted and
+   * nothing is ever reported, and the host never exits by itself).
+   * `exitsOnTerminate`: whether the handle's kill() ends it.
    */
-  const standInHost = ({ pid = 4242, reportsExit = false, spawnError = false } = {}) => {
+  const standInHost = ({ pid = 4242, onKill = "report", spawnError = false, exitsOnTerminate = true } = {}) => {
     const specs = [];
+    const terminated = [];
     let host;
+    let killed = false;
+    const exit = () => {
+      if (host.exited) return;
+      host.exited = true;
+      host.connected = false;
+      host.emit("exit", 0, null);
+    };
     const startProcess = (file, args) => {
       specs.push(JSON.parse(args[1]));
       host = new EventEmitter();
       host.connected = true;
+      host.exited = false;
       host.pid = spawnError ? undefined : 7777;
       host.unref = () => {};
       host.disconnect = () => (host.connected = false);
+      host.kill = () => {
+        terminated.push(host.pid);
+        if (exitsOnTerminate) process.nextTick(exit);
+        return true;
+      };
       host.send = (message, callback) => {
         process.nextTick(() => {
           callback?.(null);
-          if (message?.type !== "kill") return;
-          if (reportsExit) host.emit("message", { type: "exit", exitCode: 0, signal: null });
-          host.connected = false;
-          host.emit("exit", 0, null);
+          if (message?.type !== "kill" || killed) return;
+          killed = true;
+          if (onKill === "report") {
+            host.emit("message", { type: "exit", exitCode: 0, signal: null });
+            exit();
+          } else if (onKill === "report-after-exit") {
+            exit();
+            host.emit("message", { type: "exit", exitCode: 0, signal: null });
+          } else if (onKill === "exit") {
+            exit();
+          }
         });
         return true;
       };
@@ -619,7 +644,7 @@ describe("startPty and stopPty with a stand-in host", () => {
       );
       return host;
     };
-    return { startProcess, specs };
+    return { startProcess, specs, terminated, host: () => host };
   };
   const caseFolder = () => {
     const root = tempDir("hkn-pi-stand-in-case-");
@@ -634,66 +659,116 @@ describe("startPty and stopPty with a stand-in host", () => {
       env: {},
       startProcess: standIn.startProcess,
     });
+  // Short waits: a stand-in either answers at once or never does.
+  const QUICK = { waitMs: 300, cleanupMs: 300, killWaitMs: 300 };
+  const signalled = [];
+  afterEach(() => {
+    vi.restoreAllMocks();
+    signalled.length = 0;
+  });
+  /** Records every process.kill this process makes, and makes none of them. */
+  const watchSignals = () =>
+    vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+      signalled.push([pid, signal]);
+      return true;
+    });
 
   it("starts pi's terminal at 120 columns by 40 rows", async () => {
-    const standIn = standInHost({ reportsExit: true });
+    const standIn = standInHost();
     const child = start(standIn);
     await child.ready;
     expect([PI_COLUMNS, PI_ROWS]).toEqual([120, 40]);
     expect(standIn.specs.map(({ cols, rows }) => ({ cols, rows }))).toEqual([{ cols: 120, rows: 40 }]);
-    await stopPty(child, { killTree: async () => {} });
+    await stopPty(child, QUICK);
   });
 
-  it("confirms the kill only by the host's report of the program's exit", async () => {
-    const killed = [];
-    const child = start(standInHost({ reportsExit: true }));
+  it("confirms the kill by the host's report of the program's exit, and needs nothing else", async () => {
+    watchSignals();
+    const standIn = standInHost({ onKill: "report" });
+    const child = start(standIn);
     await child.ready;
-    await expect(stopPty(child, { killTree: async (pid) => killed.push(pid), alive: () => true })).resolves.toEqual({
-      confirmed: true,
-      pid: 4242,
-    });
-    expect(killed).toEqual([]);
+    await expect(stopPty(child, QUICK)).resolves.toEqual({ confirmed: true, pid: 4242 });
+    expect(standIn.terminated).toEqual([]);
+    expect(signalled).toEqual([]);
   });
 
-  it("does not take the host's exit for the program's, and ends the program's tree by its pid", async () => {
-    const killed = [];
-    let running = true;
-    const child = start(standInHost({ reportsExit: false }));
+  it("counts a report that arrives with the host's exit", async () => {
+    const child = start(standInHost({ onKill: "report-after-exit" }));
     await child.ready;
-    const stopped = await stopPty(child, {
-      killTree: async (pid) => {
-        killed.push(pid);
-        running = false;
-      },
-      alive: () => running,
-      waitMs: 2_000,
-    });
-    expect(stopped).toEqual({ confirmed: false, pid: 4242 });
-    expect(killed).toEqual([4242]);
-    // The host is gone, and no exit was reported for the program.
-    await child.hostGone;
-    expect(await Promise.race([child.exited.then(() => "reported"), delay(50).then(() => "not reported")])).toBe(
-      "not reported",
+    await expect(stopPty(child, QUICK)).resolves.toEqual({ confirmed: true, pid: 4242 });
+  });
+
+  it("fails without a report, and leaves an occupied, unverified pid alone", async () => {
+    watchSignals();
+    // pi's pid as the stand-in reports it is this process's own: a pid that
+    // answers, held by something that is not pi.
+    const standIn = standInHost({ pid: process.pid, onKill: "exit" });
+    const child = start(standIn);
+    await child.ready;
+    await expect(stopPty(child, QUICK)).rejects.toThrow(
+      new RegExp(
+        `pi \\(pid ${process.pid}\\) did not report its exit after the kill: .*nothing was signalled by its pid`,
+      ),
     );
-    expect((await child.ended).confirmed).toBe(false);
+    expect(signalled).toEqual([]);
+    expect(standIn.terminated).toEqual([]);
+    expect(child.hostExited).toBe(true);
+    expect(child.exitReported).toBe(false);
   });
 
-  it("fails when the program is still running after its tree was ended", async () => {
-    const child = start(standInHost({ reportsExit: false }));
+  it("ends a host that accepts the kill and never reports or exits, through its handle, and still fails", async () => {
+    watchSignals();
+    const standIn = standInHost({ onKill: "nothing", exitsOnTerminate: true });
+    const child = start(standIn);
     await child.ready;
-    await expect(
-      stopPty(child, { killTree: async () => {}, alive: () => true, waitMs: 1_000, settleMs: 300 }),
-    ).rejects.toThrow(/pid 4242\) did not report its exit after the kill and was still running/);
+    await expect(stopPty(child, QUICK)).rejects.toThrow(/did not report its exit after the kill/);
+    expect(standIn.terminated).toEqual([7777]);
+    expect(child.hostExited).toBe(true);
+    expect(signalled).toEqual([]);
   });
 
-  it("settles a host that failed to start without killing anything by pid", async () => {
-    const killed = [];
-    const child = start(standInHost({ spawnError: true }));
+  it("reports an incomplete teardown when the host outlives its handle's kill", async () => {
+    const standIn = standInHost({ onKill: "nothing", exitsOnTerminate: false });
+    const child = start(standIn);
+    await child.ready;
+    await expect(stopPty(child, QUICK)).rejects.toThrow(
+      /the PTY host \(pid 7777\) had not exited: the teardown is incomplete/,
+    );
+    expect(standIn.terminated).toEqual([7777]);
+  });
+
+  it("does not take a host's error after it started for its exit", async () => {
+    const standIn = standInHost({ onKill: "report" });
+    const child = start(standIn);
+    await child.ready;
+    standIn.host().emit("error", new Error("send failed"));
+    expect(child.hostExited).toBe(false);
+    await expect(stopPty(child, QUICK)).resolves.toEqual({ confirmed: true, pid: 4242 });
+  });
+
+  it("settles a host that failed to start, with nothing to confirm and nothing signalled", async () => {
+    watchSignals();
+    const standIn = standInHost({ spawnError: true });
+    const child = start(standIn);
     await expect(child.ready).rejects.toThrow();
-    await expect(
-      stopPty(child, { killTree: async (pid) => killed.push(pid), alive: () => true, waitMs: 2_000 }),
-    ).resolves.toEqual({ confirmed: false, pid: undefined });
-    expect(killed).toEqual([]);
+    await expect(stopPty(child, QUICK)).resolves.toEqual({ confirmed: false, pid: undefined });
+    expect(signalled).toEqual([]);
+    expect(standIn.terminated).toEqual([]);
+  });
+
+  it("refuses a relative folder before anything starts", () => {
+    const root = caseFolder();
+    const standIn = standInHost();
+    for (const options of [
+      { cwd: "project", hostCwd: root, root },
+      { cwd: join(root, "project"), hostCwd: ".", root },
+      { cwd: join(root, "project"), hostCwd: root, root: "relative-root" },
+    ]) {
+      expect(() => startPty("pi", [], { ...options, env: {}, startProcess: standIn.startProcess })).toThrow(
+        /startPty needs an absolute (?:cwd|hostCwd|root)/,
+      );
+    }
+    expect(standIn.specs).toEqual([]);
   });
 
   it("refuses a project that leads into another case's folder, before anything starts", (context) => {

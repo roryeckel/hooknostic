@@ -391,10 +391,12 @@ re-run:
   started detached, so a runner that dies is a disconnect the host sees, and
   it stops pi (`docs/testing.md`, "The shared PTY host"). Both folders are
   checked to lie inside the case's own folder, links followed, before the
-  host starts. The terminal is 120 columns by 40 rows. After the runner's
-  kill, only the host's report of pi's exit confirms it (`stopPty`). Without
-  that report, pi's tree is ended by its pid, and the session fails if pi is
-  still running.
+  host starts; all three folders must be absolute. The terminal is 120
+  columns by 40 rows. After the runner's kill, only the host's report of pi's
+  exit confirms it (`stopPty`). Without that report the session fails and
+  nothing is recorded, and pi's saved pid is never signalled. The host must
+  exit as well, ended through the runner's own handle on it if it outlives
+  its cleanup interval, or the session fails with an incomplete teardown.
 - Until 2026-12 the runner had a host of its own (`.capture/pi/pty-host.mjs`),
   and the committed stop-prevent evidence was recorded with it. It differed
   from the shared host in these ways:

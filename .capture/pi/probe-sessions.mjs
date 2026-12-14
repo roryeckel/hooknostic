@@ -447,31 +447,10 @@ async function runTui(args, options) {
   } finally {
     // node-pty's kill, in the host: on Windows it forks its console-list
     // helper there, with the host's environment and folder. Only the host's
-    // report of pi's exit confirms it; without one, pi's own tree is ended by
-    // its pid (taskkill isolated too), and the session fails if pi is still
-    // running after that (stopPty). A pi that never started is not killed.
+    // report of pi's exit confirms it, and the host must exit too; otherwise
+    // the session fails, and nothing is signalled by pid (stopPty).
     try {
-      const stopped = await stopPty(child, {
-        killTree: async (pid) => {
-          if (process.platform === "win32") {
-            await runProcess("taskkill", ["/pid", String(pid), "/T", "/F"], {
-              cwd: options.root,
-              env: childEnvironment(baseEnv, options.root),
-              timeoutMs: 5000,
-            }).catch(() => {});
-          } else {
-            // The PTY's program leads its own process group.
-            for (const target of [-pid, pid]) {
-              try {
-                process.kill(target, "SIGKILL");
-                break;
-              } catch {}
-            }
-          }
-        },
-      });
-      if (!stopped.confirmed && stopped.pid !== undefined)
-        console.error(`tui: pi's exit was not reported after the kill; its tree was ended and pid ${stopped.pid} is gone`);
+      await stopPty(child);
     } catch (error) {
       stderr = stderr === "" ? String(error) : `${stderr}\n${String(error)}`;
     }

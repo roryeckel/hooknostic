@@ -400,8 +400,12 @@ could outlive it. The runner now uses this host (`startPty` in
 - its readiness and error reporting: `ready` rejects with the host's report.
 
 After a kill, only the host's report of pi's exit confirms it (`stopPty`).
-The host process ending is not that report. Without the report, pi's tree is
-ended by its pid, and the session fails if pi is still running.
+The host process ending is not that report. Without the report the session
+fails and nothing is recorded. pi's saved pid is never signalled: a pid that
+answers can belong to another process by then. The host must exit too. It
+gets its cleanup interval, and is then ended through the ChildProcess handle
+the runner holds. If it is still running after that, the session fails with
+an incomplete teardown.
 
 ## Version pinning
 
