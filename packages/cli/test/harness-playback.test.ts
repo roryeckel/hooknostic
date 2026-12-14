@@ -73,6 +73,8 @@ import {
   initScratchRepository,
   launchEnvironment,
   type ListedProcess,
+  LISTING_FAILURES,
+  listingFromOutput,
   listWindowsProcesses,
   openCodeLaunch,
   openCodePlaybackHomeRoot,
@@ -487,15 +489,23 @@ describe("runProcess argument passing", () => {
 });
 
 describe("runProcess timeout report", () => {
-  // A fixture process that runs until `release` exists (or two minutes pass):
-  // the test ends it by writing the file, never by a pid it read earlier.
-  const lingerer = (release: string): string =>
+  // A fixture process that runs while `keepalive` exists (two minutes at
+  // most): removing the file, or the folder holding it, ends it, and stays
+  // true after cleanup. Never ended by a pid read earlier.
+  const lingerer = (keepalive: string): string =>
     `const { existsSync } = require("node:fs"); const end = Date.now() + 120000; ` +
-    `setInterval(() => { if (existsSync(${JSON.stringify(release)}) || Date.now() > end) process.exit(0); }, 100);`;
+    `setInterval(() => { if (!existsSync(${JSON.stringify(keepalive)}) || Date.now() > end) process.exit(0); }, 100);`;
 
-  async function fixtureDir(): Promise<{ dir: string; release: string }> {
+  async function fixtureDir(): Promise<{ dir: string; keepalive: string }> {
     const dir = await mkdtemp(join(tmpdir(), "hooknostic run process "));
-    return { dir, release: join(dir, "release") };
+    const keepalive = join(dir, "keepalive");
+    await writeFile(keepalive, "");
+    return { dir, keepalive };
+  }
+
+  async function release(dir: string, keepalive: string): Promise<void> {
+    await rm(keepalive, { force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
   }
 
   async function rejection(promise: Promise<unknown>): Promise<string> {
@@ -507,8 +517,8 @@ describe("runProcess timeout report", () => {
     return (outcome as Error).message;
   }
 
-  it("reports an observed exit whose stdio stayed open, with the holder among the candidates", async () => {
-    const { dir, release } = await fixtureDir();
+  it("reports an observed exit whose stdio stayed open, its likely child first among the candidates", async () => {
+    const { dir, keepalive } = await fixtureDir();
     const pidFile = join(dir, "holder.pid");
     try {
       // The child leaves a holder of its stdout and stderr and exits at once.
@@ -517,24 +527,28 @@ describe("runProcess timeout report", () => {
         [
           'import { spawn } from "node:child_process";',
           'import { writeFileSync } from "node:fs";',
-          `const held = spawn(process.execPath, ["-e", ${JSON.stringify(lingerer(release))}], { cwd: ${JSON.stringify(tmpdir())}, detached: true, stdio: ["ignore", "inherit", "inherit"], windowsHide: true });`,
+          `const held = spawn(process.execPath, ["-e", ${JSON.stringify(lingerer(keepalive))}], { cwd: ${JSON.stringify(tmpdir())}, detached: true, stdio: ["ignore", "inherit", "inherit"], windowsHide: true });`,
           `writeFileSync(${JSON.stringify(pidFile)}, String(held.pid));`,
           "held.unref();",
           "",
         ].join("\n"),
       );
+      let root = 0;
       const message = await rejection(
         runProcess("node", [join(dir, "leave-holder.mjs")], {
           cwd: dir,
           env: toolOptions().env,
           timeoutMs: 3_000,
+          onSpawn: (pid) => {
+            root = pid;
+          },
           // A deterministic listing: another candidate first, then the fixture's holder.
           listProcesses: async () => {
             const holder = Number(await readFile(pidFile, "utf8"));
             const now = Date.now();
             return [
               { pid: 999_999_1, ppid: 999_999_0, started: now, name: "node.exe", command: "node other.js" },
-              { pid: holder, ppid: 999_999_2, started: now, name: "node.exe", command: 'node -e "..."' },
+              { pid: holder, ppid: root, started: now, name: "node.exe", command: 'node -e "..."' },
             ];
           },
         }),
@@ -542,19 +556,21 @@ describe("runProcess timeout report", () => {
       const holder = Number(await readFile(pidFile, "utf8"));
       expect(message).toMatch(/exit observed of the started process after [\d.]+s; its stdio had not closed/);
       expect(message).toContain("its process tree: not listed (the started process had exited)");
-      expect(message).toContain(`node (eval) pid ${holder} parent 9999992 (gone)`);
+      expect(message).toContain(
+        `parent gone; any user's):\n  node (eval) pid ${holder} parent ${root} (gone; the started process's pid)`,
+      );
+      expect(message).toContain("node (other) pid 9999991 parent 9999990 (gone)");
     } finally {
-      await writeFile(release, "");
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+      await release(dir, keepalive);
     }
   });
 
   it("reports no exit observed and the started process's tree", async () => {
-    const { dir, release } = await fixtureDir();
+    const { dir, keepalive } = await fixtureDir();
     try {
       let root = 0;
       const message = await rejection(
-        runProcess("node", ["-e", lingerer(release)], {
+        runProcess("node", ["-e", lingerer(keepalive)], {
           cwd: dir,
           env: toolOptions().env,
           timeoutMs: 2_000,
@@ -576,17 +592,17 @@ describe("runProcess timeout report", () => {
       );
       expect(message).toContain(`codex.exe pid 424242 parent ${root}`);
     } finally {
-      await writeFile(release, "");
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+      await release(dir, keepalive);
     }
   });
 
-  it("keeps the exit state when the listing never answers or fails", async () => {
-    const { dir, release } = await fixtureDir();
+  it("keeps the exit state, and only a fixed failure text, when the listing never answers or fails", async () => {
+    const { dir, keepalive } = await fixtureDir();
+    const marker = "HKN-MARKER-7f3a";
     try {
       const started = Date.now();
       const silent = await rejection(
-        runProcess("node", ["-e", lingerer(release)], {
+        runProcess("node", ["-e", lingerer(keepalive)], {
           cwd: dir,
           env: toolOptions().env,
           timeoutMs: 1_000,
@@ -597,19 +613,37 @@ describe("runProcess timeout report", () => {
         /no exit observed of the started process in [\d.]+s\nprocess listing: no answer within 5s\n/,
       );
       expect(Date.now() - started).toBeLessThan(15_000);
-      const failed = await rejection(
-        runProcess("node", ["-e", lingerer(release)], {
+      const rejected = await rejection(
+        runProcess("node", ["-e", lingerer(keepalive)], {
           cwd: dir,
           env: toolOptions().env,
           timeoutMs: 1_000,
-          listProcesses: () => Promise.reject(new Error("refused")),
+          listProcesses: () => Promise.reject(new Error(`refused at C:\\Users\\${marker}\\x`)),
         }),
       );
-      expect(failed).toMatch(/no exit observed of the started process in [\d.]+s\nprocess listing failed: refused\n/);
+      expect(rejected).toMatch(/no exit observed of the started process in [\d.]+s\nprocess listing failed\n/);
+      expect(rejected).not.toContain(marker);
+      const free = await rejection(
+        runProcess("node", ["-e", lingerer(keepalive)], {
+          cwd: dir,
+          env: toolOptions().env,
+          timeoutMs: 1_000,
+          listProcesses: async () => `listing broke near ${marker}`,
+        }),
+      );
+      expect(free).toMatch(/\nprocess listing failed\n/);
+      expect(free).not.toContain(marker);
     } finally {
-      await writeFile(release, "");
-      await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+      await release(dir, keepalive);
     }
+  });
+
+  it("turns a failed or unreadable listing into a fixed category, never its output", () => {
+    const marker = "HKN-MARKER-7f3a";
+    expect(listingFromOutput(0, `[{"p": 1, "q": 0, "c": "node ${marker}"`)).toBe(LISTING_FAILURES.unreadable);
+    expect(listingFromOutput(0, `[{"p": "${marker}", "q": 0}]`)).toBe(LISTING_FAILURES.unreadable);
+    expect(listingFromOutput(1, marker)).toBe(LISTING_FAILURES.exit);
+    expect(listingFromOutput(0, `[{"p": 1, "q": 0, "s": "0", "n": "node.exe", "c": "${marker}"}]`)).toHaveLength(1);
   });
 
   it.skipIf(process.platform !== "win32")(
@@ -619,7 +653,7 @@ describe("runProcess timeout report", () => {
       const listing = await listWindowsProcesses();
       expect(Date.now() - started).toBeLessThan(PROCESS_LISTING_DEADLINE_MS + 5_000);
       if (typeof listing === "string") {
-        expect(listing).toMatch(/^process listing/);
+        expect(Object.values(LISTING_FAILURES) as string[]).toContain(listing);
       } else {
         expect(listing.some((entry) => entry.pid === process.pid)).toBe(true);
       }
@@ -694,6 +728,12 @@ describe("processLabel", () => {
     expect(node("")).toBe("node (other)");
     expect(processLabel({ name: "secret-name.exe", command: "" })).toBe("(other image)");
     expect(processLabel({ name: "Codex.EXE", command: "x" })).toBe("codex.exe");
+    // An unknown option may take the next argument: the script is then unknown.
+    expect(node(String.raw`node --unknown-option C:\x\hooknostic.mjs`)).toBe("node (other)");
+    expect(node(String.raw`node --experimental-strip-types C:\x\hooknostic.mjs`)).toBe("node (hook)");
+    // A known option's value is skipped, and the script after it is read.
+    expect(node(String.raw`node --import file:///C:/x/recorder.mjs C:\x\hooknostic.mjs`)).toBe("node (hook)");
+    expect(node(String.raw`node --max-old-space-size=4096 C:\x\codex.js exec`)).toBe("node (codex launcher)");
   });
 });
 

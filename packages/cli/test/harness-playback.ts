@@ -1563,21 +1563,35 @@ export function listWindowsProcesses(deadlineMs = PROCESS_LISTING_DEADLINE_MS): 
     });
     const deadline = setTimeout(() => {
       lister.kill();
-      finish(`process listing: no answer within ${(deadlineMs / 1000).toFixed(0)}s`);
+      finish(`process listing: no answer within ${Math.round(deadlineMs / 1000)}s`);
     }, deadlineMs);
     lister.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       out += chunk;
     });
-    lister.on("error", (error) => finish(`process listing failed: ${error.message}`));
-    lister.on("close", (code) => {
-      if (code !== 0) return finish(`process listing failed: exit ${code}`);
-      try {
-        finish(parseProcessListing(out));
-      } catch (error) {
-        finish(`process listing unreadable: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    });
+    // Fixed categories only: an error's own text can name a path, and a parse
+    // error can quote the listing, which holds every command line.
+    lister.on("error", () => finish(LISTING_FAILURES.start));
+    lister.on("close", (code) => finish(listingFromOutput(code, out)));
   });
+}
+
+/** The fixed failure texts a timeout report may carry for its listing; nothing else reaches it. */
+export const LISTING_FAILURES = {
+  start: "process listing failed: could not start",
+  exit: "process listing failed: nonzero exit",
+  unreadable: "process listing unreadable",
+  deadline: `process listing: no answer within ${(PROCESS_LISTING_DEADLINE_MS / 1000).toFixed(0)}s`,
+  other: "process listing failed",
+} as const;
+
+/** A finished listing's records, or a fixed failure category. Never echoes the output. */
+export function listingFromOutput(code: number | null, out: string): ListedProcess[] | string {
+  if (code !== 0) return LISTING_FAILURES.exit;
+  try {
+    return parseProcessListing(out);
+  } catch {
+    return LISTING_FAILURES.unreadable;
+  }
 }
 
 /** {@link listWindowsProcesses}'s JSON, parsed. Throws on anything else. */
@@ -1660,6 +1674,21 @@ const NODE_VALUE_OPTIONS = new Set([
   "--title",
 ]);
 
+/** Node options known to take no value. */
+const NODE_FLAG_OPTIONS = new Set([
+  "--experimental-strip-types",
+  "--no-warnings",
+  "--enable-source-maps",
+  "--no-deprecation",
+  "--trace-warnings",
+  "--trace-uncaught",
+  "--expose-gc",
+  "--experimental-vm-modules",
+  "--preserve-symlinks",
+  "--inspect",
+  "--inspect-brk",
+]);
+
 /**
  * A fixed label for a listed process, never any text from its command line: a
  * known image's name or "(other image)", and for Node what it runs, "node
@@ -1679,7 +1708,11 @@ export function processLabel(entry: Pick<ListedProcess, "name" | "command">): st
       i++;
       continue;
     }
-    if (arg.startsWith("-")) continue;
+    // An option with its value attached, or one known to take none.
+    if (arg.startsWith("-") && (arg.includes("=") || NODE_FLAG_OPTIONS.has(arg))) continue;
+    // Any other option may take the next argument as its value: which argument
+    // is the script is then unknown.
+    if (arg.startsWith("-")) return "node (other)";
     // The first argument that is not an option is the script.
     const base = arg.split(/[\\/]/).pop()!.toLowerCase();
     const known = KNOWN_SCRIPTS[base];
@@ -1710,7 +1743,10 @@ const REPORT_ROWS = 40;
  * - `candidates`: machine-wide, processes of {@link DRIVE_IMAGES} not in the
  *   tree that started from a second before `spawnedAt` and whose parent no
  *   longer runs as itself. Any user's process can be one; the window also
- *   admits processes started while the listing ran.
+ *   admits processes started while the listing ran. With `exitedRootPid`
+ *   (the started process's pid, once its exit was observed), candidates whose
+ *   parent pid is that number come first, marked so: likely its direct
+ *   children, though the pid alone does not prove it.
  *
  * Fixed labels only ({@link processLabel}), never command-line text. Each
  * section is cut at {@link REPORT_ROWS} lines, with the rest counted.
@@ -1719,6 +1755,7 @@ export function heldProcesses(
   listing: readonly ListedProcess[],
   rootPid: number | undefined,
   spawnedAt: number,
+  exitedRootPid?: number,
 ): { tree: string[]; candidates: string[] } {
   const byPid = new Map(listing.map((entry) => [entry.pid, entry]));
   const depth = new Map<number, number>();
@@ -1755,7 +1792,11 @@ export function heldProcesses(
       const parent = byPid.get(entry.ppid);
       return parent === undefined || (parent.started !== 0 && parent.started > entry.started);
     })
-    .map((entry) => `${processLabel(entry)} pid ${entry.pid} parent ${entry.ppid} (gone), ${age(entry)}`);
+    .sort((a, b) => Number(b.ppid === exitedRootPid) - Number(a.ppid === exitedRootPid))
+    .map(
+      (entry) =>
+        `${processLabel(entry)} pid ${entry.pid} parent ${entry.ppid} (gone${entry.ppid === exitedRootPid ? "; the started process's pid" : ""}), ${age(entry)}`,
+    );
   return { tree: cut(tree), candidates: cut(candidates) };
 }
 
@@ -1785,6 +1826,7 @@ export function describeTimeout(
       listing,
       state.exitedAt === undefined ? state.pid : undefined,
       state.spawnedAt,
+      state.exitedAt === undefined ? undefined : state.pid,
     );
     lines.push(
       state.exitedAt !== undefined
@@ -1863,20 +1905,18 @@ export function runProcess(
       let listing: ListedProcess[] | string | undefined;
       if (lister !== undefined) {
         let deadline: NodeJS.Timeout | undefined;
-        listing = await Promise.race([
-          lister().catch(
-            (error: unknown) => `process listing failed: ${error instanceof Error ? error.message : String(error)}`,
-          ),
+        const answer = await Promise.race([
+          // A rejection's own text is not carried: it can name a path.
+          lister().catch(() => LISTING_FAILURES.other),
           new Promise<string>((resolveDeadline) => {
-            deadline = setTimeout(
-              () =>
-                resolveDeadline(
-                  `process listing: no answer within ${(PROCESS_LISTING_DEADLINE_MS / 1000).toFixed(0)}s`,
-                ),
-              PROCESS_LISTING_DEADLINE_MS,
-            );
+            deadline = setTimeout(() => resolveDeadline(LISTING_FAILURES.deadline), PROCESS_LISTING_DEADLINE_MS);
           }),
         ]);
+        // Records, or one of the fixed failure texts; any other text is not carried.
+        listing =
+          typeof answer !== "string" || (Object.values(LISTING_FAILURES) as string[]).includes(answer)
+            ? answer
+            : LISTING_FAILURES.other;
         clearTimeout(deadline);
       }
       // Whether the exit is observed now, at the kill: while it is not, this

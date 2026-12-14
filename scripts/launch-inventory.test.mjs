@@ -197,14 +197,14 @@ const INVENTORY = {
       "excepted: tests runProcess's own timeout report with a Node fixture, with toolEnvironment()",
     ],
     [
-      'const held = spawn(process.execPath, ["-e", ${JSON.stringify(lingerer(release))}]',
+      'const held = spawn(process.execPath, ["-e", ${JSON.stringify(lingerer(keepalive))}]',
       1,
-      "excepted: the text of that fixture, a Node child that holds its parent's output until the test releases it; it starts no harness",
+      "excepted: the text of that fixture, a Node child that holds its parent's output until the test removes its keepalive file; it starts no harness",
     ],
     [
-      'runProcess("node", ["-e", lingerer(release)], {',
-      3,
-      "excepted: tests runProcess's own timeout report with a Node fixture the test releases, with toolEnvironment()",
+      'runProcess("node", ["-e", lingerer(keepalive)], {',
+      4,
+      "excepted: tests runProcess's own timeout report with a Node fixture that ends when the test removes its keepalive file, with toolEnvironment()",
     ],
     [
       'const result = await runProcess("echo-argv", ARGS',
