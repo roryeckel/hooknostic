@@ -389,10 +389,22 @@ re-run:
   `lib/windowsPtyAgent.js`), inherit the host's environment and folder, not
   the runner's. node-pty has no option to choose them. On Windows the host is
   started detached, so a runner that dies is a disconnect the host sees, and
-  it stops pi (`docs/testing.md`, "The shared PTY host"). Until 2026-12 the
-  runner had a host of its own (`.capture/pi/pty-host.mjs`), started with a
-  non-detached `fork` and otherwise the same; the committed stop-prevent
-  evidence was recorded with it.
+  it stops pi (`docs/testing.md`, "The shared PTY host"). Both folders are
+  checked to lie inside the case's own folder, links followed, before the
+  host starts. The terminal is 120 columns by 40 rows. After the runner's
+  kill, only the host's report of pi's exit confirms it (`stopPty`). Without
+  that report, pi's tree is ended by its pid, and the session fails if pi is
+  still running.
+- Until 2026-12 the runner had a host of its own (`.capture/pi/pty-host.mjs`),
+  and the committed stop-prevent evidence was recorded with it. It differed
+  from the shared host in these ways:
+  - it was started with a non-detached `fork`;
+  - after a kill it waited up to 10 s for the host's report of pi's exit,
+    then, on Windows only, ended pi's tree by its pid without checking that pi
+    was gone;
+  - it checked the PTY's folder only against the `--scratch` folder.
+
+  The terminal was also 120 by 40.
 - On macOS, node-pty 1.1.0 starts every terminal through its `spawn-helper`,
   which it publishes without the execute bit. The host checks the helper
   first (`scripts/pty-helper.mjs`) and refuses with its path, its mode and the

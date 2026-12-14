@@ -228,7 +228,11 @@ the case folder and pi in its project with `programCwd`), the OpenCode v2 TUI
 probe (`.capture/opencode-v2-routes/tui-probe.mjs`), and the Copilot terminal
 runners (`.capture/copilot`'s surface, session-start, approval, compact and
 skill probes, and `.capture/interrupt/copilot-pty.mjs`).
-`scripts/launch-inventory.test.mjs` fails if another PTY host appears.
+Other runners still open their terminal with node-pty in their own process.
+`scripts/launch-inventory.test.mjs` lists each of them with its reason. It
+fails when any other tracked source file opens one (`pty.spawn(`, whatever
+the file is named), so a new host or a new in-process terminal must be added
+there and justified.
 
 The tests that open a real terminal through it (`scripts/pty-process.test.mjs`,
 `scripts/pi-probe-sessions-runner.test.mjs`, and the coverage test in
@@ -388,9 +392,16 @@ The pi sessions runner had a PTY host of its own, `.capture/pi/pty-host.mjs`,
 started with a non-detached `fork`, so on Windows it had the same exposure:
 it was ended with its caller, and a terminal program it had just started
 could outlive it. The runner now uses this host (`startPty` in
-`.capture/pi/probe-sessions-runner.mjs`). It keeps its separate host and
-program folders (`programCwd`), and its readiness and error reporting
-(`ready` rejects with the host's report), and its own host is gone.
+`.capture/pi/probe-sessions-runner.mjs`), and its own host is gone. It keeps:
+
+- its separate host and program folders (`programCwd`), each checked to lie
+  inside the case's own folder, links followed, before anything starts;
+- pi's 120 by 40 terminal;
+- its readiness and error reporting: `ready` rejects with the host's report.
+
+After a kill, only the host's report of pi's exit confirms it (`stopPty`).
+The host process ending is not that report. Without the report, pi's tree is
+ended by its pid, and the session fails if pi is still running.
 
 ## Version pinning
 

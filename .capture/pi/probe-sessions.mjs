@@ -86,6 +86,7 @@ const {
   runnerBaseEnvironment,
   sessionEnvironment,
   startPty,
+  stopPty,
   uncoveredLoads,
   verifyDist,
   withProcessEnvironment,
@@ -412,10 +413,12 @@ async function runRpc(args, options) {
  * settle cannot be recorded as "no continuation".
  */
 async function runTui(args, options) {
+  // Both folders are checked against this case's own root before the host starts.
   const child = startPty(pi.command, [...pi.args, ...args], {
     cwd: options.cwd,
     env: options.env,
     hostCwd: options.root,
+    root: options.root,
   });
   let stderr = "";
   /** `delay(ms)` that fails as soon as the PTY's process has exited. */
@@ -443,18 +446,34 @@ async function runTui(args, options) {
     stderr = String(error);
   } finally {
     // node-pty's kill, in the host: on Windows it forks its console-list
-    // helper there, with the host's environment and folder. The host then
-    // ends by itself.
-    child.kill();
-    const exited = await Promise.race([child.exited.then(() => true), delay(10000).then(() => false)]);
-    if (!exited && process.platform === "win32") {
-      // The host did not report the PTY's exit: end its tree, isolated too.
-      const { pid } = await child.ready.catch(() => ({ pid: child.hostPid }));
-      await runProcess("taskkill", ["/pid", String(pid), "/T", "/F"], {
-        cwd: options.root,
-        env: childEnvironment(baseEnv, options.root),
-        timeoutMs: 5000,
-      }).catch(() => {});
+    // helper there, with the host's environment and folder. Only the host's
+    // report of pi's exit confirms it; without one, pi's own tree is ended by
+    // its pid (taskkill isolated too), and the session fails if pi is still
+    // running after that (stopPty). A pi that never started is not killed.
+    try {
+      const stopped = await stopPty(child, {
+        killTree: async (pid) => {
+          if (process.platform === "win32") {
+            await runProcess("taskkill", ["/pid", String(pid), "/T", "/F"], {
+              cwd: options.root,
+              env: childEnvironment(baseEnv, options.root),
+              timeoutMs: 5000,
+            }).catch(() => {});
+          } else {
+            // The PTY's program leads its own process group.
+            for (const target of [-pid, pid]) {
+              try {
+                process.kill(target, "SIGKILL");
+                break;
+              } catch {}
+            }
+          }
+        },
+      });
+      if (!stopped.confirmed && stopped.pid !== undefined)
+        console.error(`tui: pi's exit was not reported after the kill; its tree was ended and pid ${stopped.pid} is gone`);
+    } catch (error) {
+      stderr = stderr === "" ? String(error) : `${stderr}\n${String(error)}`;
     }
   }
   if (stderr !== "") throw new Error(stderr);
@@ -508,7 +527,9 @@ for (const [label, config] of selected) {
           ? {}
           : { HOOKNOSTIC_PLAYBACK_TRACE: tracePath, HOOKNOSTIC_PLAYBACK_EFFECTS: config.hook.join(",") }),
       });
-      assertInside(scratch ?? root, env, [project]);
+      // Against this case's own root, not the whole --scratch folder: a
+      // project that leads into another case's folder is refused.
+      assertInside(root, env, [project]);
       const server = await startModelPlayback("openai-chat", "rewrite", config.turns);
       let result;
       try {

@@ -9,6 +9,7 @@
 // PTY host's isolated folder and environment.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -42,12 +43,15 @@ import {
   loadInFolder,
   observePty,
   parseSessionArguments,
+  PI_COLUMNS,
+  PI_ROWS,
   piVersion,
   printModeExitProblem,
   recordedLoads,
   runnerBaseEnvironment,
   sessionEnvironment,
   startPty,
+  stopPty,
   strayManifests,
   uncoveredLoads,
   withProcessEnvironment,
@@ -109,7 +113,9 @@ const hostStarter = (execArgv = []) => {
 const endPty = async (child, { hosts }) => {
   child.kill();
   await Promise.race([child.exited, delay(5000)]);
-  // The host stays a moment for node-pty's helper, in its scratch folder.
+  // Reported or not, the host is let go; it stays a moment for node-pty's
+  // helper, in its scratch folder.
+  child.release();
   for (const host of hosts) {
     const gone = new Promise((done) =>
       host.exitCode !== null || host.signalCode !== null ? done() : host.once("exit", done),
@@ -537,6 +543,7 @@ childProcess.fork = function (modulePath, args, options) {
       cwd: project,
       env,
       hostCwd: host,
+      root: scratch,
       startProcess: starter.startProcess,
     });
     try {
@@ -573,6 +580,151 @@ childProcess.fork = function (modulePath, args, options) {
     } finally {
       await endPty(child, starter);
     }
+  });
+});
+
+// startPty and stopPty against a stand-in host process: nothing starts. The
+// stand-in speaks the shared host's IPC (scripts/pty-host.mjs): `ready` with a
+// pid, then, on `kill`, whatever the case scripts.
+describe("startPty and stopPty with a stand-in host", () => {
+  /**
+   * A host that reports `ready` for `pid` (unless `spawnError`), and on `kill`
+   * either reports the program's exit (`reportsExit`) or just exits itself,
+   * as a host does when node-pty never reports the exit before its timer.
+   */
+  const standInHost = ({ pid = 4242, reportsExit = false, spawnError = false } = {}) => {
+    const specs = [];
+    let host;
+    const startProcess = (file, args) => {
+      specs.push(JSON.parse(args[1]));
+      host = new EventEmitter();
+      host.connected = true;
+      host.pid = spawnError ? undefined : 7777;
+      host.unref = () => {};
+      host.disconnect = () => (host.connected = false);
+      host.send = (message, callback) => {
+        process.nextTick(() => {
+          callback?.(null);
+          if (message?.type !== "kill") return;
+          if (reportsExit) host.emit("message", { type: "exit", exitCode: 0, signal: null });
+          host.connected = false;
+          host.emit("exit", 0, null);
+        });
+        return true;
+      };
+      process.nextTick(() =>
+        spawnError
+          ? host.emit("error", Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }))
+          : host.emit("message", { type: "ready", pid }),
+      );
+      return host;
+    };
+    return { startProcess, specs };
+  };
+  const caseFolder = () => {
+    const root = tempDir("hkn-pi-stand-in-case-");
+    mkdirSync(join(root, "project"));
+    return root;
+  };
+  const start = (standIn, root = caseFolder()) =>
+    startPty("pi", [], {
+      cwd: join(root, "project"),
+      hostCwd: root,
+      root,
+      env: {},
+      startProcess: standIn.startProcess,
+    });
+
+  it("starts pi's terminal at 120 columns by 40 rows", async () => {
+    const standIn = standInHost({ reportsExit: true });
+    const child = start(standIn);
+    await child.ready;
+    expect([PI_COLUMNS, PI_ROWS]).toEqual([120, 40]);
+    expect(standIn.specs.map(({ cols, rows }) => ({ cols, rows }))).toEqual([{ cols: 120, rows: 40 }]);
+    await stopPty(child, { killTree: async () => {} });
+  });
+
+  it("confirms the kill only by the host's report of the program's exit", async () => {
+    const killed = [];
+    const child = start(standInHost({ reportsExit: true }));
+    await child.ready;
+    await expect(stopPty(child, { killTree: async (pid) => killed.push(pid), alive: () => true })).resolves.toEqual({
+      confirmed: true,
+      pid: 4242,
+    });
+    expect(killed).toEqual([]);
+  });
+
+  it("does not take the host's exit for the program's, and ends the program's tree by its pid", async () => {
+    const killed = [];
+    let running = true;
+    const child = start(standInHost({ reportsExit: false }));
+    await child.ready;
+    const stopped = await stopPty(child, {
+      killTree: async (pid) => {
+        killed.push(pid);
+        running = false;
+      },
+      alive: () => running,
+      waitMs: 2_000,
+    });
+    expect(stopped).toEqual({ confirmed: false, pid: 4242 });
+    expect(killed).toEqual([4242]);
+    // The host is gone, and no exit was reported for the program.
+    await child.hostGone;
+    expect(await Promise.race([child.exited.then(() => "reported"), delay(50).then(() => "not reported")])).toBe(
+      "not reported",
+    );
+    expect((await child.ended).confirmed).toBe(false);
+  });
+
+  it("fails when the program is still running after its tree was ended", async () => {
+    const child = start(standInHost({ reportsExit: false }));
+    await child.ready;
+    await expect(
+      stopPty(child, { killTree: async () => {}, alive: () => true, waitMs: 1_000, settleMs: 300 }),
+    ).rejects.toThrow(/pid 4242\) did not report its exit after the kill and was still running/);
+  });
+
+  it("settles a host that failed to start without killing anything by pid", async () => {
+    const killed = [];
+    const child = start(standInHost({ spawnError: true }));
+    await expect(child.ready).rejects.toThrow();
+    await expect(
+      stopPty(child, { killTree: async (pid) => killed.push(pid), alive: () => true, waitMs: 2_000 }),
+    ).resolves.toEqual({ confirmed: false, pid: undefined });
+    expect(killed).toEqual([]);
+  });
+
+  it("refuses a project that leads into another case's folder, before anything starts", (context) => {
+    const scratch = tempDir("hkn-pi-sibling-");
+    const own = join(scratch, "stop-prevent-tui-a");
+    const sibling = join(scratch, "stop-prevent-tui-b");
+    mkdirSync(own);
+    mkdirSync(join(sibling, "project"), { recursive: true });
+    try {
+      symlinkSync(join(sibling, "project"), join(own, "project"), process.platform === "win32" ? "junction" : "dir");
+    } catch (error) {
+      if (!["EPERM", "EACCES", "ENOTSUP", "ENOSYS"].includes(error?.code)) throw error;
+      context.skip(`this host cannot create a link: ${error.code}`);
+    }
+    const standIn = standInHost();
+    expect(() => start(standIn, own)).toThrow(/working folder .* is outside/);
+    expect(standIn.specs).toEqual([]);
+    // A host folder outside the case is refused the same way.
+    expect(() =>
+      startPty("pi", [], {
+        cwd: join(sibling, "project"),
+        hostCwd: sibling,
+        root: own,
+        env: {},
+        startProcess: standIn.startProcess,
+      }),
+    ).toThrow(/is outside/);
+    expect(() => startPty("pi", [], { cwd: own, env: {}, startProcess: standIn.startProcess })).toThrow(
+      "startPty needs the case's root folder",
+    );
+    expect(standIn.specs).toEqual([]);
   });
 });
 
@@ -617,7 +769,12 @@ describe("Node's own variables", () => {
       `require("node:fs").writeFileSync(${JSON.stringify(started)}, "1");\nsetInterval(() => {}, 1000);\n`,
     );
     const starter = hostStarter();
-    const child = startPty(process.execPath, [target], { cwd: host, env, startProcess: starter.startProcess });
+    const child = startPty(process.execPath, [target], {
+      cwd: host,
+      env,
+      root: scratch,
+      startProcess: starter.startProcess,
+    });
     try {
       await child.ready;
       const deadline = Date.now() + 20_000;
@@ -972,6 +1129,7 @@ describe("observePty", () => {
     const child = startPty(process.execPath, [script], {
       cwd: host,
       env: sessionEnvironment(process.env, host, {}),
+      root: scratch,
       startProcess: starter.startProcess,
     });
     try {
@@ -992,6 +1150,7 @@ describe("observePty", () => {
     const child = startPty(process.execPath, [script], {
       cwd: host,
       env: sessionEnvironment(process.env, host, {}),
+      root: scratch,
       startProcess: starter.startProcess,
     });
     try {
@@ -1237,6 +1396,7 @@ createRequire(${JSON.stringify(pathToFileURL(join(process.cwd(), "packages", "cl
       cwd: missing,
       env,
       hostCwd: host,
+      root: scratch,
       startProcess: starter.startProcess,
     });
     let message;

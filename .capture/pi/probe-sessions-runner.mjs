@@ -594,52 +594,149 @@ export async function loadInFolder(folder, load) {
  * conpty_console_list_agent fork (WindowsPtyAgent.kill:
  * `child_process.fork(path, [pid])`, no options). So both inherit the host's
  * isolated environment and scratch folder, not the runner's. `startProcess`
- * is for tests (a fork recorder).
+ * is for tests (a fork recorder, a stand-in host).
+ *
+ * Both folders must resolve, links and junctions followed, at or inside
+ * `root`, the case's own folder: a project that is a junction into another
+ * case is refused before anything starts. The terminal is 120 columns by 40
+ * rows, as pi's sessions have always been observed.
  *
  * Returns `ready` (the PTY's pid, once the host has started it; rejected if
- * it cannot), `write`, `kill`, `hostPid`, and `exited` (the PTY's exit code
- * and signal).
+ * it cannot), `pid` (that pid, or undefined until then), `write`, `kill` (the
+ * kill alone, the channel left open for the exit report), `release` (the
+ * channel closed), `hostPid`, `exited` (the PTY's exit code and signal, as the host reported
+ * them: resolved only by that report), `hostGone` (the host process exited or
+ * failed to start) and `ended` (whichever of those two comes first, with
+ * `confirmed` saying which).
  */
-export function startPty(command, args, { cwd, env, hostCwd = cwd, startProcess }) {
+export function startPty(command, args, { cwd, env, hostCwd = cwd, root, startProcess }) {
+  if (typeof root !== "string" || root === "") throw new Error("startPty needs the case's root folder");
+  assertInside(root, {}, [cwd, hostCwd]);
   let onReady;
   let onFailure;
   const ready = new Promise((done, fail) => ((onReady = done), (onFailure = fail)));
   // A rejection nobody awaits yet is still handled: the caller reads it later.
   ready.catch(() => {});
-  let started = false;
+  let onExited;
+  const exited = new Promise((done) => (onExited = done));
+  let onHostGone;
+  const hostGone = new Promise((done) => (onHostGone = done));
+  let pid;
+  let hostProcess;
   const term = startPtyHost(command, args, {
     cwd: hostCwd,
     programCwd: cwd,
     env,
+    cols: PI_COLUMNS,
+    rows: PI_ROWS,
     // Before the terminal starts, a refusal or failure is why it did not;
     // after, it is reported as startPtyHost's default reports it.
-    onError: (message) => (started ? process.stderr.write(`${message}\n`) : onFailure(new Error(message))),
-    // The host reports its terminal's pid in its `ready` message; listen for
-    // it on the host process itself, beside startPtyHost's own listener.
+    onError: (message) => (pid !== undefined ? process.stderr.write(`${message}\n`) : onFailure(new Error(message))),
+    // The host's own reports, read on the host process beside startPtyHost's
+    // listener: `ready` with the terminal's pid, and `exit` only when node-pty
+    // reported the program's exit. The host process going is not that.
     startProcess: (file, hostArgs, options) => {
       const host = (startProcess ?? spawn)(file, hostArgs, options);
+      hostProcess = host;
       host.on("message", (message) => {
         if (message?.type === "ready") {
-          started = true;
+          pid = message.pid;
           onReady({ pid: message.pid });
+        } else if (message?.type === "exit") {
+          onExited({ exitCode: message.exitCode, signal: message.signal ?? null });
         }
       });
+      const gone = (code) => {
+        onFailure(new Error("pty host exited before the PTY started"));
+        onHostGone({ code: code ?? null });
+      };
+      host.once("exit", gone);
+      host.once("error", () => gone(null));
       return host;
     },
   });
-  const exited = new Promise((done) =>
-    term.onExit(({ exitCode, signal }) => {
-      if (!started) onFailure(new Error("pty host exited before the PTY started"));
-      done({ exitCode, signal: signal ?? null });
-    }),
-  );
+  const ended = Promise.race([
+    exited.then((exit) => ({ ...exit, confirmed: true })),
+    hostGone.then(({ code }) => ({ exitCode: null, signal: null, hostCode: code, confirmed: false })),
+  ]);
   return {
     ready,
+    get pid() {
+      return pid;
+    },
     exited,
+    hostGone,
+    ended,
     hostPid: term.hostPid,
     write: (data) => term.write(data),
-    kill: () => term.kill(),
+    // The kill alone, on the host's channel, which stays open so the host can
+    // report the program's exit: startPtyHost's own kill closes the channel
+    // as soon as the kill is sent (scripts/pty-process.mjs), and a host then
+    // has no way left to report it. The host closes the channel itself once
+    // it has reported the exit.
+    kill: () => {
+      if (hostProcess?.connected) {
+        try {
+          hostProcess.send({ type: "kill" }, () => {});
+        } catch {}
+      }
+    },
+    // Lets the host go without a report: the kill again, and the channel
+    // closed, after which the host ends on its own timer.
+    release: () => term.kill(),
   };
+}
+
+/** pi's terminal: the size every pi TUI session has been observed at. */
+export const PI_COLUMNS = 120;
+export const PI_ROWS = 40;
+
+/** Whether process `pid` is still running. */
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+/**
+ * Stops a PTY from {@link startPty} and settles only once its program is
+ * known to be gone. The kill is confirmed by the host's report of the
+ * program's exit within `waitMs`. Without that report (the host exited, or the
+ * wait ran out), the program is not taken to be gone. If it ever started,
+ * `killTree(pid)` ends its process tree, and the program must be gone within
+ * `settleMs`, or this throws. A PTY whose program never started (the host
+ * failed to spawn, or refused) settles at once, and nothing is killed by pid.
+ *
+ * @returns {Promise<{ confirmed: boolean, pid: number | undefined }>}
+ */
+export async function stopPty(child, { killTree, waitMs = 10_000, settleMs = 5_000, alive = processAlive }) {
+  child.kill();
+  let timer;
+  const confirmed = await Promise.race([
+    child.exited.then(() => true),
+    child.hostGone.then(() => false),
+    new Promise((done) => (timer = setTimeout(done, waitMs, false))),
+  ]);
+  clearTimeout(timer);
+  // The host is let go either way: it has reported (and closes the channel
+  // itself), or it never will.
+  child.release();
+  // The host may report the exit just after it goes: take it if it has come.
+  const reported = confirmed || (await Promise.race([child.exited.then(() => true), Promise.resolve(false)]));
+  const pid = child.pid;
+  if (reported || pid === undefined) return { confirmed: reported, pid };
+  if (alive(pid)) await killTree(pid);
+  const end = Date.now() + settleMs;
+  while (alive(pid) && Date.now() < end) await new Promise((done) => setTimeout(done, 100));
+  if (alive(pid)) {
+    throw new Error(
+      `the PTY's program (pid ${pid}) did not report its exit after the kill and was still running after its tree was ended`,
+    );
+  }
+  return { confirmed: false, pid };
 }
 
 /**
@@ -682,13 +779,16 @@ export function printModeExitProblem({ code, signal = null, stdout }, { turns, s
 export async function observePty(child, observe) {
   let tearingDown = false;
   let early;
-  child.exited.then((exit) => {
+  // Its program's reported exit, or its host going, which ends the terminal too.
+  child.ended.then((exit) => {
     if (!tearingDown) early = exit;
   });
   const check = () => {
     if (early !== undefined) {
       throw new Error(
-        `the PTY's process exited during the observation (exit code ${early.exitCode ?? "none"}, signal ${early.signal ?? "none"}); nothing was recorded`,
+        early.confirmed
+          ? `the PTY's process exited during the observation (exit code ${early.exitCode ?? "none"}, signal ${early.signal ?? "none"}); nothing was recorded`
+          : `the PTY's host exited during the observation (exit code ${early.hostCode ?? "none"}); nothing was recorded`,
       );
     }
   };

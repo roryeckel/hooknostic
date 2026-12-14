@@ -13,12 +13,16 @@
 // file those import by a relative path. A runner a suite starts is therefore
 // pinned as soon as a suite names it.
 //
-// The pin reads source text only; it starts nothing.
+// The pin reads source text only. It starts nothing but `git ls-files`, to
+// list the tracked files whose terminals it checks.
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
+
+import { toolEnvironment, toolFolder } from "./isolated-launch.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 
@@ -412,7 +416,7 @@ const INVENTORY = {
     [
       "term = pty.spawn(spec.file, spec.args ?? [], {",
       1,
-      "checked: the host's own env and cwd, which pty-process.mjs's caller chose (#348), plus, only when the caller opts in, the caller's privateEnv received over IPC (#364); the one PTY host every runner that drives a terminal from a separate process uses",
+      "checked: the host's own env, which pty-process.mjs's caller chose (#348), plus, only when the caller opts in, the caller's privateEnv received over IPC (#364); the program runs in the host's cwd, or in the programCwd its caller checked and named; the PTY host every runner that drives a terminal from a separate process uses",
     ],
   ],
   "scripts/harness-surface.mjs": [
@@ -1007,6 +1011,29 @@ const WHOLE_ENV_ALLOWED = {
   ],
 };
 
+/**
+ * Tracked files that open a terminal with node-pty in their own process, not
+ * through the shared PTY host, and why each still does. Each moves to the host
+ * in its own change, with its dimensions, input and readiness sequence and
+ * what counts as its program's exit pinned first.
+ */
+const NOT_YET = "not yet on the shared host: ";
+const IN_PROCESS_TERMINALS = {
+  ".capture/claude-hook-surface/permission-context-pty.mjs": `${NOT_YET}Claude's permission-context TUI, in its checked launch`,
+  ".capture/claude-output/session-start-pty.mjs": `${NOT_YET}Claude's SessionStart TUI`,
+  ".capture/claude-permission-mode/probe.test.ts": `${NOT_YET}a Vitest probe of Claude's permission modes`,
+  ".capture/codex-hook-ask/drive.mjs": `${NOT_YET}Codex's ask TUI, in its checked launch`,
+  ".capture/codex-session-start/drive.mjs": `${NOT_YET}Codex's SessionStart TUI`,
+  ".capture/codex-stop-notice/drive.mjs": `${NOT_YET}Codex's Stop-notice TUI`,
+  ".capture/interrupt/claude-pty.mjs": `${NOT_YET}Claude's interrupt TUI`,
+  ".capture/interrupt/codex-pty.mjs": `${NOT_YET}Codex's interrupt TUI`,
+  ".capture/opencode-notice/drive.mjs": `${NOT_YET}OpenCode's notice TUI, in its checked launch`,
+  ".capture/pi/probe-abort-prevent.mjs": `${NOT_YET}pi's abort-prevent TUI, in its checked launch`,
+  ".capture/pi/probe-console-close.mjs": `${NOT_YET}pi's console-close probe`,
+  ".capture/pi/probe-session-start-notice.mjs": `${NOT_YET}pi's session-start notice TUI`,
+  "packages/cli/test/harness-playback.test.ts": `${NOT_YET}the Claude playback lane's TUI drives (spawnClaudePty), in their checked launch`,
+};
+
 /** Every file the pin reads: the derived scope and the files pinned before it. */
 const PINNED = [...new Set([...SCOPE, ...ALSO_PINNED])].sort();
 
@@ -1119,25 +1146,39 @@ describe("the launch inventory", () => {
     expect(found).toEqual([]);
   });
 
-  // One PTY host (scripts/pty-host.mjs, started by pty-process.mjs's
-  // startPtyHost): a runner that drives a terminal from a separate process
-  // uses it, so its isolation and teardown are pinned in one place
-  // (docs/testing.md, "The shared PTY host"). The pi sessions runner's own
-  // host was the last other one.
-  it("has one PTY host", () => {
-    const hosts = [];
-    const walk = (folder) => {
-      for (const entry of readdirSync(join(repo, folder), { withFileTypes: true })) {
-        const path = `${folder}/${entry.name}`;
-        if (entry.isDirectory()) {
-          if (entry.name !== "node_modules") walk(path);
-        } else if (/pty[-_]?host/i.test(entry.name) && /\.(?:mjs|cjs|js|ts)$/.test(entry.name)) {
-          if (!/\.test\.(?:mjs|ts)$/.test(entry.name)) hosts.push(path);
-        }
+  // Every tracked source file that opens a terminal with node-pty itself
+  // (`pty.spawn(`), comment lines aside: the shared PTY host
+  // (scripts/pty-host.mjs, started by pty-process.mjs's startPtyHost), whose
+  // isolation and teardown are pinned in one place (docs/testing.md, "The
+  // shared PTY host"), and the runners below that still open their terminal in
+  // their own process, each until it moves to the host. Any other file that
+  // starts one fails here, whatever it is named. The pi sessions runner's own
+  // host was the last other host. Tracked files only (git ls-files), so a run's
+  // scratch copy under .capture/ is not read.
+  it("opens terminals only in the shared PTY host and the listed in-process runners", () => {
+    const tracked = String(
+      execFileSync("git", ["-C", repo, "ls-files", "-z", "--", ".capture", "scripts", "packages"], {
+        cwd: toolFolder(),
+        env: toolEnvironment(),
+        encoding: "utf8",
+      }),
+    )
+      .split("\0")
+      .filter((path) => /\.(?:mjs|cjs|js|mts|ts)$/.test(path) && path !== "scripts/launch-inventory.test.mjs");
+    const opens = tracked.filter((path) => {
+      let text;
+      try {
+        text = readFileSync(join(repo, path), "utf8");
+      } catch (error) {
+        if (error.code === "ENOENT") return false;
+        throw error;
       }
-    };
-    for (const folder of [".capture", "scripts", "packages/cli/test"]) walk(folder);
-    expect(hosts).toEqual(["scripts/pty-host.mjs"]);
+      return text
+        .split("\n")
+        .some((line) => !/^\s*(?:\/\/|\*|\/\*)/.test(line) && /\b(?:pty|ptyModule)!?\.spawn\s*\(/.test(line));
+    });
+    expect(opens.sort()).toEqual(["scripts/pty-host.mjs", ...Object.keys(IN_PROCESS_TERMINALS)].sort());
+    for (const reason of Object.values(IN_PROCESS_TERMINALS)) expect(reason).toMatch(/^not yet on the shared host: /);
   });
 
   it("names a route for every entry", () => {
