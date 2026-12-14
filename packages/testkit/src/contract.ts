@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import type { HarnessAdapter, McpIdentityEvent } from "@hooknostic/core";
+import type { HarnessAdapter, McpIdentityEvent, ReportedToolFacts } from "@hooknostic/core";
 import { buildPluginIR, mcpIdentityApplies, rangeCoversVersion, statedMcpEvents } from "@hooknostic/core";
 import type { EventFieldId, HookEventName, ToolInvocation } from "@hooknostic/sdk";
 import {
@@ -20,6 +20,7 @@ import {
 
 import { assertCapabilityEvidence } from "./capability-evidence.js";
 import { assertComponentShortfalls } from "./component-shortfalls.js";
+import { producesField } from "./field-rating.js";
 import { loadFixtureFrom } from "./fixtures.js";
 
 export interface AdapterContractOptions {
@@ -89,6 +90,36 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
     const coveredEvents = new Set<HookEventName>(
       fixtureNames.map((name) => loadFixtureFrom<{ event: HookEventName }>(join(options.fixturesDir, name)).event),
     );
+
+    /**
+     * What the decoder heard beside a fixture's call, handed back to the
+     * classifier as `hooknostic dispatch` hands it: a dialect the harness
+     * stated (ADR-0029), an MCP split on an event the harness states one on
+     * (ADR-0032), a directory the harness stated for the call on an adapter
+     * that takes it from there (ADR-0045), and the directory it reported for
+     * the event.
+     */
+    const reportedFacts = (fixture: {
+      event?: string;
+      tool: ToolInvocation;
+      session?: { cwd?: string };
+    }): ReportedToolFacts => {
+      const { tool } = fixture;
+      const dialect = tool.shell?.dialect;
+      const stated =
+        tool.mcp?.server !== undefined &&
+        tool.mcp.tool !== undefined &&
+        statedEvents.includes(fixture.event as (typeof statedEvents)[number])
+          ? { server: tool.mcp.server, tool: tool.mcp.tool }
+          : undefined;
+      const statedCwd = adapter.toolCwd?.source === "envelope" ? tool.cwd : undefined;
+      return {
+        ...(dialect === undefined ? {} : { shellDialect: dialect }),
+        ...(stated === undefined ? {} : { mcp: stated }),
+        ...(statedCwd === undefined ? {} : { cwd: statedCwd }),
+        ...(fixture.session?.cwd === undefined ? {} : { eventDirectory: fixture.session.cwd }),
+      };
+    };
 
     it("declares project integration and independently evidenced component support", () => {
       if (!adapter.supportedDeliveries().includes("project")) return;
@@ -266,23 +297,7 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
         const tool = fixture.tool;
         if (tool === undefined) continue;
         expect(adapter.classifyTool, `${name} has a tool but adapter has no classifyTool`).toBeDefined();
-        const dialect = tool.shell?.dialect;
-        const stated =
-          tool.mcp?.server !== undefined &&
-          tool.mcp.tool !== undefined &&
-          statedEvents.includes(fixture.event as (typeof statedEvents)[number])
-            ? { server: tool.mcp.server, tool: tool.mcp.tool }
-            : undefined;
-        // A directory the harness stated beside the call is handed back too,
-        // on an adapter that takes it from there (ADR-0045).
-        const statedCwd = adapter.toolCwd?.source === "envelope" ? tool.cwd : undefined;
-        const reported = {
-          ...(dialect === undefined ? {} : { shellDialect: dialect }),
-          ...(stated === undefined ? {} : { mcp: stated }),
-          ...(statedCwd === undefined ? {} : { cwd: statedCwd }),
-          // The directory the harness reported for the event, as the decoder had it.
-          ...(fixture.session?.cwd === undefined ? {} : { eventDirectory: fixture.session.cwd }),
-        };
+        const reported = reportedFacts({ ...fixture, tool });
         // These canonicals are decoded with no target range, so they are
         // classified with none: a range is what turns on a field the decoder
         // sets only where the target rates it (ADR-0045), and the obligation on
@@ -376,8 +391,9 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
       const ranges = [reference, ...adapter.supportedHarnessVersions()];
       const fieldsAt = (range: string) =>
         adapter.capabilities({ id: adapter.id, version: range, delivery: "project", output: "." }).fields ?? {};
+      // Rated means produced: an absent entry and an explicitly unsupported one alike are not.
       const rates = (range: string, event: HookEventName) =>
-        fieldsAt(range)[`${event}.tool.cwd` as EventFieldId] !== undefined;
+        producesField(fieldsAt(range), `${event}.tool.cwd` as EventFieldId);
 
       const probe = "/hooknostic-contract-probe";
       const tools = fixtureNames
@@ -445,6 +461,7 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
         for (const name of canonicals) {
           const stem = name.slice(0, -".canonical.json".length);
           const canonical = loadFixtureFrom<{
+            event: HookEventName;
             harness: { version?: string };
             tool?: ToolInvocation;
             session: { cwd: string };
@@ -460,17 +477,20 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
               ? { ...event, harness: { ...event.harness, version: undefined } }
               : event;
           expect(JSON.parse(JSON.stringify(compared)), `${name} decoded for ${expected.range}`).toEqual(canonical);
-          // And dispatch's classification of the same call, for the same range.
+          // And dispatch's classification of the same call, for the same range,
+          // handed what the decoder heard beside it.
           const tool = canonical.tool!;
           expect(
-            adapter.classifyTool(
-              tool.nativeName,
-              tool.input,
-              { eventDirectory: canonical.session.cwd },
-              expected.range,
-            ),
+            adapter.classifyTool(tool.nativeName, tool.input, reportedFacts({ ...canonical, tool }), expected.range),
             `${name} classified for ${expected.range}`,
           ).toEqual(tool);
+          // An input source's rewrite derivation gives what the canonical carries.
+          if (declared!.source === "input") {
+            expect(
+              declared!.fromInput!(tool.nativeName, tool.input, canonical.session.cwd),
+              `${name}: fromInput for ${expected.range}`,
+            ).toBe(tool.cwd);
+          }
         }
       }
     });

@@ -54,6 +54,7 @@ describe("loading the profile as the playback recorder does", () => {
       "0.175.0-alpha.28",
       "0.175.0-alpha.28.1",
       "0.175.0",
+      "0.175.0+build.1",
       "0.175.1-beta.1",
       "0.175.1",
       "0.177.4",

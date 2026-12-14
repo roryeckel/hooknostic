@@ -15,6 +15,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { CODEX_TOOL_CWD_RANGE } from "@hooknostic/adapter-codex";
 import { COPILOT_NATIVE_EVENT } from "@hooknostic/adapter-copilot";
 import { SHELL_DIALECTS } from "@hooknostic/sdk";
 import {
@@ -136,8 +137,26 @@ const HANDLER_ERROR_DRIVERS: Record<string, HandlerErrorDriver> = {
   },
 };
 
+/**
+ * Canonicals an adapter keeps for a range that rates tool.cwd (ADR-0045),
+ * outside its reference fixture directory. OpenCode 2.x passes its own in its
+ * family's suite (v2/adapter.test.ts).
+ */
+const TOOL_CWD_CANONICALS: Record<string, { dir: string; range: string; harnessVersion: string }[]> = {
+  codex: [
+    {
+      dir: resolve(import.meta.dirname, "../../../fixtures/codex/0.175"),
+      range: CODEX_TOOL_CWD_RANGE,
+      harnessVersion: "0.175.0",
+    },
+  ],
+};
+
 for (const adapter of adapters) {
-  describeAdapterContract(adapter, { fixturesDir: adapterFixturesDir(adapter) });
+  describeAdapterContract(adapter, {
+    fixturesDir: adapterFixturesDir(adapter),
+    ...(Object.hasOwn(TOOL_CWD_CANONICALS, adapter.id) ? { toolCwdCanonicals: TOOL_CWD_CANONICALS[adapter.id] } : {}),
+  });
   describeScenarioCoverage(adapter);
   const driver = HANDLER_ERROR_DRIVERS[adapter.harness.displayName];
   if (driver !== undefined)
