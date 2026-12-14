@@ -432,6 +432,32 @@ describe("the private root", () => {
     expect(() => privateRoot({ base })).toThrow(/link, a junction/);
   });
 
+  it.skipIf(!windows)("reads and sets the ACL with no PowerShell command, so no module is loaded", () => {
+    // Get-Acl, Set-Acl, New-Object and ConvertTo-Json made each start take about 22 s on windows-latest in
+    // toolEnvironment(): their modules are found and loaded on first use. The script is parsed, not run.
+    const probe = [
+      "$tokens = $null; $errors = $null",
+      "$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:HKN_ACL_SCRIPT, [ref]$tokens, [ref]$errors)",
+      "$found = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true)",
+      "$names = foreach ($command in $found) { $command.Extent.Text }",
+      "[Console]::Out.Write(('{0}|{1}' -f $errors.Count, ($names -join ';')))",
+    ].join("\n");
+    const root = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows";
+    const parsed = spawnSync(
+      join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+      ["-NoProfile", "-NonInteractive", "-Command", probe],
+      {
+        cwd: toolFolder(),
+        env: { ...toolEnvironment(), HKN_ACL_SCRIPT: join(import.meta.dirname, "smoke-home-acl.ps1") },
+        encoding: "utf8",
+        windowsHide: true,
+      },
+    );
+    expect(parsed.status).toBe(0);
+    // No parse error, and no command: only .NET calls and the language.
+    expect(parsed.stdout).toBe("0|");
+  });
+
   it("reads a Windows ACL as private only with the user's inheritable full-control rule and nothing else", () => {
     const user = "S-1-5-21-1-2-3-1001";
     // FullControl, ContainerInherit | ObjectInherit, no propagation flag.

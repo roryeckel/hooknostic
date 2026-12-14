@@ -1336,6 +1336,16 @@ the owner starts them: they spend model credits.
     user's full-control rule that every folder and file made inside inherits
     (container and object inheritance, no propagation flag), which
     `scripts/smoke-home-acl.ps1` reports with its rights and flags.
+  - On Windows a root this run makes is given the user as its owner
+    explicitly. An elevated administrator's new folders are owned by the
+    Administrators group (seen on windows-latest), so the owner rule holds
+    for a standard user and an administrator alike, and stays strict.
+  - `scripts/smoke-home-acl.ps1` runs no PowerShell command, only .NET and
+    the language. With `Get-Acl`, `Set-Acl`, `New-Object` and
+    `ConvertTo-Json`, each start took about 22 s on windows-latest in the
+    tool environment, while those commands' modules were found and loaded.
+    Without them it takes a quarter of a second. A test parses the script and
+    requires that it holds no command.
   - A root that fails is refused, and nothing is written.
 - **Its own folders.** The launch gives the harness its own home,
   application data, temp, git config, XDG folders and state folder

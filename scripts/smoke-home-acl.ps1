@@ -5,35 +5,37 @@
 # { user, owner, protected, rules: [{ sid, type, inherited, rights,
 # inheritance, propagation }] }, every account by SID and each rule's
 # FileSystemRights, InheritanceFlags and PropagationFlags as numbers.
-# Windows PowerShell 5.1; started from a tool folder with
-# toolEnvironment(), and it starts nothing.
+#
+# Windows PowerShell 5.1; started from a tool folder with toolEnvironment(),
+# and it starts nothing. It runs no command at all, only .NET and the
+# language: a cmdlet's module is found and loaded on its first use, and in
+# toolEnvironment() that took about 22 s a start on windows-latest (Get-Acl,
+# Set-Acl, New-Object, ConvertTo-Json; LOCALAPPDATA put back did not help),
+# where this takes a quarter of a second. smoke-home.test.mjs checks that the
+# script holds no command.
 param([Parameter(Mandatory = $true)][string]$Path, [switch]$Set)
 $ErrorActionPreference = "Stop"
+$sid = [System.Security.Principal.SecurityIdentifier]
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
 if ($Set) {
-  $acl = New-Object System.Security.AccessControl.DirectorySecurity
+  $acl = [System.Security.AccessControl.DirectorySecurity]::new()
   $acl.SetOwner($user)
   $acl.SetAccessRuleProtection($true, $false)
-  $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-    $user, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")
-  $acl.AddAccessRule($rule)
-  Set-Acl -LiteralPath $Path -AclObject $acl
+  $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+      $user,
+      [System.Security.AccessControl.FileSystemRights]::FullControl,
+      [System.Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit",
+      [System.Security.AccessControl.PropagationFlags]::None,
+      [System.Security.AccessControl.AccessControlType]::Allow))
+  [System.IO.Directory]::SetAccessControl($Path, $acl)
 }
-$acl = Get-Acl -LiteralPath $Path
-$sid = [System.Security.Principal.SecurityIdentifier]
-$rules = @($acl.GetAccessRules($true, $true, $sid) | ForEach-Object {
-    [pscustomobject]@{
-      sid         = $_.IdentityReference.Value
-      type        = "$($_.AccessControlType)"
-      inherited   = $_.IsInherited
-      rights      = [int]$_.FileSystemRights
-      inheritance = [int]$_.InheritanceFlags
-      propagation = [int]$_.PropagationFlags
-    }
-  })
-[pscustomobject]@{
-  user      = $user.Value
-  owner     = $acl.GetOwner($sid).Value
-  protected = $acl.AreAccessRulesProtected
-  rules     = $rules
-} | ConvertTo-Json -Compress -Depth 4
+$acl = [System.IO.Directory]::GetAccessControl($Path)
+# Every value is a SID, a fixed word, a number or a boolean: nothing to escape.
+$rules = foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) {
+  '{{"sid":"{0}","type":"{1}","inherited":{2},"rights":{3},"inheritance":{4},"propagation":{5}}}' -f
+  $rule.IdentityReference.Value, $rule.AccessControlType, "$($rule.IsInherited)".ToLowerInvariant(),
+  [int]$rule.FileSystemRights, [int]$rule.InheritanceFlags, [int]$rule.PropagationFlags
+}
+[Console]::Out.Write(('{{"user":"{0}","owner":"{1}","protected":{2},"rules":[{3}]}}' -f
+    $user.Value, $acl.GetOwner($sid).Value, "$($acl.AreAccessRulesProtected)".ToLowerInvariant(),
+    ($rules -join ",")))
