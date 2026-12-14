@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -131,7 +131,17 @@ it.each([[""], ["codexx"], ["opencode-v3"], ["CLAUDE"], ["toString"], ["__proto_
 // The guard in harness-playback.test.ts runs only without network, which no
 // ordinary gate sets. Run just that test the way the namespaced lane would,
 // with no lane selected: it must fail, so deleting the guard fails here.
-it("fails, rather than skips, an offline playback run that selects no lane", () => {
+// The run has a temporary folder of its own, which it must leave as it found
+// it: a filtered run collects every describe block of the file but runs the
+// hooks of none it filtered out, so a folder made at collection stayed.
+it("fails, rather than skips, an offline playback run that selects no lane, and leaves no temporary folder", () => {
+  const temp = mkdtempSync(join(tmpdir(), "hooknostic-filtered-run-"));
+  // The build lock's machine identity (scripts/dist-output.mjs) is the one
+  // file a run keeps in the temporary folder, by design: the nested run gets
+  // this machine's, so it judges a lock held here as this run does.
+  const identity = join(tmpdir(), "hooknostic-dist-lock-machine");
+  if (existsSync(identity)) cpSync(identity, join(temp, "hooknostic-dist-lock-machine"));
+  const before = readdirSync(temp);
   const env = withoutNames(process.env, [
     /^VITEST/,
     // Nor may it depend on how this run was invoked.
@@ -144,23 +154,36 @@ it("fails, rather than skips, an offline playback run that selects no lane", () 
     // its summary. Neither belongs to the run under test.
     "GITHUB_ACTIONS",
     "FORCE_COLOR",
+    // Replaced by the run's own temporary folder, in one spelling each.
+    "TEMP",
+    "TMP",
+    "TMPDIR",
   ]);
   env["NO_COLOR"] = "1";
-  const result = spawnSync(
-    process.execPath,
-    [
-      fileURLToPath(new URL("../node_modules/vitest/vitest.mjs", import.meta.url)),
-      "run",
-      "packages/cli/test/harness-playback.test.ts",
-      "-t",
-      "selects a known playback lane when run without network",
-    ],
-    { cwd: repoRoot, encoding: "utf8", env: { ...env, HOOKNOSTIC_PLAYBACK_NETWORK: "none" } },
-  );
-  // eslint-disable-next-line no-control-regex -- strips ANSI colour codes
-  const output = `${result.stdout}${result.stderr}`.replace(/\x1b\[[0-9;]*m/g, "");
-  expect(output).not.toContain("::error");
-  expect(result.status, output).not.toBe(0);
-  expect(output).toContain("HOOKNOSTIC_PLAYBACK names no known lane");
-  expect(output).toMatch(/Tests\s+\S*1 failed/);
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("../node_modules/vitest/vitest.mjs", import.meta.url)),
+        "run",
+        "packages/cli/test/harness-playback.test.ts",
+        "-t",
+        "selects a known playback lane when run without network",
+      ],
+      {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: { ...env, HOOKNOSTIC_PLAYBACK_NETWORK: "none", TEMP: temp, TMP: temp, TMPDIR: temp },
+      },
+    );
+    // eslint-disable-next-line no-control-regex -- strips ANSI colour codes
+    const output = `${result.stdout}${result.stderr}`.replace(/\x1b\[[0-9;]*m/g, "");
+    expect(output).not.toContain("::error");
+    expect(result.status, output).not.toBe(0);
+    expect(output).toContain("HOOKNOSTIC_PLAYBACK names no known lane");
+    expect(output).toMatch(/Tests\s+\S*1 failed/);
+    expect(readdirSync(temp).filter((name) => !before.includes(name))).toEqual([]);
+  } finally {
+    rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 }, 120_000);

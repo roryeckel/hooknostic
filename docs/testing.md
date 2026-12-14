@@ -281,6 +281,36 @@ pid that has gone, throws and exits, and five seconds later node-pty kills
 the shell pid it already had (its own retry by pid). An explicit kill ended
 the program within about 20 ms every time, agent error or not.
 
+So an `AttachConsole failed` can follow any kill of a running terminal, and
+the host cannot avoid it while it kills through node-pty: node-pty 1.1.0
+forks the agent and closes the pseudo-console in one call
+(`lib/windowsPtyAgent.js`, `kill`). The agent failed in 3 of 3 probes that
+killed a running program. Forking before closing does not mean the agent
+always loses the race, so a kill can also go without the line. Suppressing
+the agent's stderr would hide it, but also any other agent failure, so the
+host does not.
+
+The host does avoid the case it caused itself, under ConPTY: a kill after
+the program had exited but before node-pty reported it. node-pty reports a
+program's exit only once the console has been quiet for 1 s
+(`FLUSH_DATA_INTERVAL`). A kill in that time printed the line as well (3 of
+3), and five seconds later killed by number a pid that had already gone. So,
+on Windows with ConPTY (node-pty's default from build 18309,
+`killListsConsoleByProgramPid` in `scripts/pty-helper.mjs`), the host first
+probes the program's pid. Only a probe that fails with `ESRCH` counts as the
+program being gone, and the host then remembers it: the caller's kill is a
+`kill` message followed by a disconnect, and a second probe could find the
+number already reused. A child the program left in the console is ended when
+the host exits, 250 ms after the caller disconnects, and the pseudo-console
+closes. The kill closed it about 250 ms sooner, and its agent could not list
+that child either: it attaches through the program's pid, which had gone.
+Under winpty, node-pty lists the console through winpty's own agent pid, so
+the host kills there as before, as it does on Linux and macOS.
+
+A probe that finds the pid running does not prove it is still the program's
+process: the host compares no start time and holds no handle, and node-pty
+can defer its own kill. In that case the host kills as it always has.
+
 node-pty does not keep a handle to the program open for the host. Once the
 program exits, its exit thread waits on the process handle, reads the exit
 code and closes the handle, and only then calls JavaScript (node-pty 1.1.0,
@@ -305,11 +335,15 @@ kill by pid of its own; node-pty keeps its retry by pid after five seconds.
   values does so only after that check, and a caller that goes before
   answering is a `disconnect` like any other, so the host starts nothing and
   ends itself. On
-  `disconnect` it calls node-pty's kill once (a terminal that has already
-  exited is left alone), then exits 6 s after that kill, or 250 ms after the
+  `disconnect` it calls node-pty's kill once, then exits 6 s after that
+  kill, or 250 ms after the
   `disconnect` if there was nothing to kill. 6 s is node-pty's 5 s
   console-list timeout plus a margin, so node-pty's own kill of the listed
-  processes still runs from a live host.
+  processes still runs from a live host. A terminal that has exited is left
+  alone: one node-pty has reported, and under ConPTY one whose pid a probe
+  has found gone (`ESRCH`) before the report. That probe shows the
+  program's death; a probe that finds the pid running does not show the
+  program is still alive (see above).
 - That exit is a timer started in the host's `disconnect` handling, and it
   does not wait for node-pty to report the program's exit. It is not an
   operating-system deadline: a wedged host is no longer ended with its
@@ -322,6 +356,30 @@ kill by pid of its own; node-pty keeps its retry by pid after five seconds.
     gone within 10 s, and the host within 15 s. With the detachment
     reverted, this failed 10 of 10, with the program outliving the host
     every time.
+  - The same caller, with the host kept from ending: the preload keeps a timer
+    pending and makes `process.exit` return. The host's exit closes the
+    pseudo-terminal, which stops the program too, so with the kill in the
+    `disconnect` handling removed, every other test still passed. Here the
+    program must be gone within 30 s while the host still runs. With that
+    kill removed, it failed and was the only test in the file that did.
+  - On Windows with ConPTY, a program that has exited after a child it left
+    in the console has said it is writing, and a caller that kills it while
+    the child's output keeps node-pty from reporting the exit. The preload
+    records, in the host, when the kill arrives and when the exit is
+    reported. A run in which the report came first never reached the host's
+    check; it is retried, at most three times, and never counted as a pass.
+    The preload also answers "running" to any probe of a pid after one has
+    found it gone, as a reused number would. node-pty's console-list agent
+    must not be forked, the host must probe once and find the pid gone, and
+    the child and the host must still end. With the probe removed, the agent
+    was forked and printed `AttachConsole failed`. With the observation not
+    remembered, the second chance to kill (the disconnect) probed again and
+    the agent was forked. The preload now records such a fork and hands
+    node-pty a stand-in agent that lists nothing, so a failing run kills no
+    pid by number. A kill message that never reaches the host fails the
+    test; only a run whose exit report came first is retried.
+  - Unit tests pin the probe's scope (Windows ConPTY only) and that only
+    `ESRCH` counts as gone.
   - A caller that exits as soon as the host process exists: the host is gone
     within 15 s, and so is any program it started. It passed with the
     detachment reverted, because the job then ends the host before it starts

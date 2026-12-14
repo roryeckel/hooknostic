@@ -45,7 +45,6 @@ import {
   openSync,
   readFileSync,
   realpathSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -54,6 +53,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { toolEnvironment, toolFolder } from "./isolated-launch.mjs";
+import { removeHeldFolderSync } from "./remove-held-folder.mjs";
 
 /** The variable naming the current run's folder. */
 export const STAND_IN_RUN = "HKN_STAND_IN_RUN";
@@ -475,9 +475,12 @@ export function startStandInRun(
   env[STAND_IN_RUN] = folder;
   process.on("exit", () => {
     try {
-      rmSync(folder, { recursive: true, force: true });
-    } catch {
-      // Held open (Windows can, briefly): it stays, as a killed run's would.
+      // Held open (Windows can, briefly): retried, waiting, for about five
+      // seconds (removeHeldFolderSync).
+      removeHeldFolderSync(folder, { attempts: 25 });
+    } catch (error) {
+      // Still held: it stays, as a killed run's would, and is named.
+      process.stderr.write(`hooknostic: ${error.message}; this run's stand-in folder is left there\n`);
     }
   });
   return folder;

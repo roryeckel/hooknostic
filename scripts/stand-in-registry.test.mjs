@@ -20,13 +20,14 @@ import {
 } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+import { deleteNames } from "./environment-names.mjs";
 import { checkHarnessLaunch, launchHarness, resolveExecutable } from "./harness-launch.mjs";
 import { withRealHarness } from "./harness-stand-ins.mjs";
 import {
@@ -236,7 +237,11 @@ describe("the stand-in registry", () => {
     }
   });
 
-  /** A child process that starts a run in `base`, and either exits or waits to be killed. */
+  /**
+   * A child process that starts a run in `base`, and either exits or waits to
+   * be killed. It prints the run's folder, then its tool folder (toolFolder,
+   * the one its start-time probe ran from where the probe needs one).
+   */
   const runChild = (base, then) =>
     spawn(
       process.execPath,
@@ -244,24 +249,36 @@ describe("the stand-in registry", () => {
         "--input-type=module",
         "-e",
         `const { startStandInRun } = await import(${JSON.stringify(pathToFileURL(join(REPO, "scripts", "stand-in-run.mjs")).href)});
+const { toolFolder } = await import(${JSON.stringify(pathToFileURL(join(REPO, "scripts", "isolated-launch.mjs")).href)});
 const env = {};
 const folder = startStandInRun(env, { base: ${JSON.stringify(base)} });
-process.stdout.write(folder + "\\n");
+process.stdout.write(folder + "\\n" + toolFolder() + "\\n");
 ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
       ],
       // Its temp folder (and so its toolFolder) inside `base`, under this file's
       // root: a child this test kills cannot remove its own, and the root is
-      // removed when the file ends.
-      { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, TEMP: base, TMP: base } },
+      // removed when the file ends. All three names: vitest.config.ts sets
+      // TMPDIR, which os.tmpdir() reads first on POSIX.
+      {
+        stdio: ["ignore", "pipe", "inherit"],
+        env: { ...deleteNames({ ...process.env }, ["TEMP", "TMP", "TMPDIR"]), TEMP: base, TMP: base, TMPDIR: base },
+      },
     );
-  const folderOf = (child) =>
+  /** The child's run folder and tool folder, as it printed them. */
+  const foldersOf = (child) =>
     new Promise((done) => {
       let out = "";
       child.stdout.on("data", (chunk) => {
         out += chunk;
-        if (out.includes("\n")) done(out.trim());
+        const lines = out.split("\n");
+        if (lines.length > 2) done({ folder: lines[0].trim(), tool: lines[1].trim() });
       });
     });
+  const folderOf = async (child) => (await foldersOf(child)).folder;
+  const insideBase = (base, path) => {
+    const rest = relative(realpathSync.native(base), realpathSync.native(path));
+    return rest !== "" && !rest.startsWith("..") && !isAbsolute(rest);
+  };
   const ended = (child) => new Promise((done) => child.on("exit", done));
   const runFolders = (base) => readdirSync(base).filter((name) => name.startsWith("hooknostic-stand-in-run-"));
 
@@ -273,6 +290,8 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     await ended(child);
     expect(existsSync(folder), folder).toBe(false);
     expect(runFolders(base)).toEqual([]);
+    // Its tool folder too.
+    expect(readdirSync(base)).toEqual([]);
   }, 60_000);
 
   it("removes nothing but its own folder: a dead run's, a live run's and an unrelated folder all stay", async () => {
@@ -280,28 +299,41 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     mkdirSync(base);
     // A killed run's folder, which the identity check refuses but no run removes.
     const killed = runChild(base, "wait");
-    const dead = await folderOf(killed);
-    killed.kill("SIGKILL");
-    await ended(killed);
+    // Its exit awaited from the start, so it is seen however soon it comes.
+    const killedExit = ended(killed);
+    let dead;
+    let deadTool;
+    try {
+      ({ folder: dead, tool: deadTool } = await foldersOf(killed));
+    } finally {
+      killed.kill("SIGKILL");
+      await killedExit;
+    }
     // A live run's folder (another worktree's, a container's, another session's).
     const live = runChild(base, "wait");
-    const liveFolder = await folderOf(live);
-    // An unrelated folder that happens to share the prefix.
-    const unrelated = join(base, "hooknostic-stand-in-run-unrelated");
-    mkdirSync(unrelated);
-    writeFileSync(join(unrelated, "run.json"), '{"pid":1}');
-    writeFileSync(join(unrelated, "notes.txt"), "not a run\n");
-    const snapshot = (folder) =>
-      Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(join(folder, name), "utf8")]));
-    const before = [dead, liveFolder, unrelated].map(snapshot);
+    const liveExit = ended(live);
+    // Everything from here on is inside the try, so a failed check still ends it.
     try {
+      const { folder: liveFolder, tool: liveTool } = await foldersOf(live);
+      // Neither child removes its tool folder once killed: both must be in this
+      // file's tree, which is removed with it, never in the temp folder outside.
+      expect(insideBase(base, deadTool), deadTool).toBe(true);
+      expect(insideBase(base, liveTool), liveTool).toBe(true);
+      // An unrelated folder that happens to share the prefix.
+      const unrelated = join(base, "hooknostic-stand-in-run-unrelated");
+      mkdirSync(unrelated);
+      writeFileSync(join(unrelated, "run.json"), '{"pid":1}');
+      writeFileSync(join(unrelated, "notes.txt"), "not a run\n");
+      const snapshot = (folder) =>
+        Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(join(folder, name), "utf8")]));
+      const before = [dead, liveFolder, unrelated].map(snapshot);
       const env = {};
       const fresh = startStandInRun(env, { base });
       expect([dead, liveFolder, unrelated].map(snapshot)).toEqual(before);
       expect(existsSync(fresh)).toBe(true);
     } finally {
       live.kill();
-      await ended(live);
+      await liveExit;
     }
   }, 60_000);
 

@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -183,7 +183,9 @@ if (name === "opencode") {
   process.exit(tee.status ?? 1);
 }
 `;
-  const DRIVE = `const [driver, repo, harness, scratch] = process.argv.slice(2);
+  const DRIVE = `const [driver, repo, harness, scratch, tempRecord] = process.argv.slice(2);
+// The temporary folder this driver process sees, where its tool folder goes.
+(await import("node:fs")).writeFileSync(tempRecord, (await import("node:os")).tmpdir());
 const { driveClaude, driveCodex, driveCopilot, driveOpencode, prepareScratch } = await import(driver);
 prepareScratch(repo, harness, scratch);
 const result =
@@ -248,9 +250,16 @@ process.exit(result.code ?? 1);
     // `bin` is the whole PATH: a stand-in for every harness the driver can
     // start, and the `git init` before a drive (scripts/harness-stand-ins.mjs).
     writeStandIns(bin, standIn, { names: [...DRIFT_HARNESS_BINARIES, "git"], withName: true });
+    // The driver's temporary folder in `root` too: its start-time probe makes a
+    // tool folder there (hkn-tool-*), which a driver ended at the timeout below
+    // cannot remove itself, and `root` goes with the run's folder.
+    const temp = join(root, "temp");
+    mkdirSync(temp, { recursive: true });
+    const temps = { TEMP: temp, TMP: temp, TMPDIR: temp };
     const env = withCommandLookupIn(bin, {
-      ...withoutNames(withoutCaptureDir(), Object.keys(accountHomes)),
+      ...withoutNames(withoutCaptureDir(), [...Object.keys(accountHomes), ...Object.keys(temps)]),
       ...accountHomes,
+      ...temps,
       ...inherited,
     });
     assertHarnessesShadowed(env);
@@ -264,7 +273,7 @@ process.exit(result.code ?? 1);
           scratch,
           ...extra,
         ]
-      : ["--experimental-strip-types", drive, driver, repo, harness, scratch];
+      : ["--experimental-strip-types", drive, driver, repo, harness, scratch, join(root, "driver-temp.txt")];
     const result = spawnSync(process.execPath, args, {
       cwd: root,
       encoding: "utf8",
@@ -289,8 +298,13 @@ process.exit(result.code ?? 1);
     "starts a Codex drive on Windows as whichever account runs it, and refuses nothing",
     () => {
       // driveStandIn requires the drive to exit 0.
-      const { result, scratch } = driveStandIn("codex", {});
+      const { result, scratch, root } = driveStandIn("codex", {});
       expect(result.stdout + result.stderr).not.toMatch(/Refusing to start Codex/);
+      // The driver's temporary folder, and so its tool folder, is in the case
+      // root: a driver ended at the spawn timeout leaves nothing outside it.
+      const temp = readFileSync(join(root, "driver-temp.txt"), "utf8");
+      const rest = relative(realpathSync.native(root), realpathSync.native(temp));
+      expect(rest !== "" && !rest.startsWith("..") && !isAbsolute(rest), temp).toBe(true);
       // The stand-in ran: its tee recorded the session.
       expect(readdirSync(join(scratch, "captured")).filter((file) => file.endsWith(".jsonl")).length).toBeGreaterThan(
         0,

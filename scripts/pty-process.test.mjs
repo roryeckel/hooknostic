@@ -16,7 +16,13 @@ import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { hideForkedConsoles, spawnHelperCheck, spawnHelperProblem } from "./pty-helper.mjs";
+import {
+  confirmedGone,
+  hideForkedConsoles,
+  killListsConsoleByProgramPid,
+  spawnHelperCheck,
+  spawnHelperProblem,
+} from "./pty-helper.mjs";
 import { startPtyHost } from "./pty-process.mjs";
 import { removeHeldFolder } from "./remove-held-folder.mjs";
 
@@ -65,6 +71,10 @@ if (terminalSkip !== undefined)
 
 const made = [];
 const started = [];
+/** Drop `pid` from cleanup once a test has seen it gone, so a reused number is never killed. */
+const retire = (pid) => {
+  for (let index = started.indexOf(pid); index !== -1; index = started.indexOf(pid)) started.splice(index, 1);
+};
 /** Whether process `pid` is still running. */
 const alive = (pid) => {
   try {
@@ -211,6 +221,32 @@ describe("hideForkedConsoles", () => {
   });
 });
 
+describe("the host's check that a program has exited before it kills", () => {
+  it("applies to Windows ConPTY alone: from build 18309, never under winpty, Linux or macOS", () => {
+    expect(killListsConsoleByProgramPid({ platform: "win32", release: "10.0.26300" })).toBe(true);
+    expect(killListsConsoleByProgramPid({ platform: "win32", release: "10.0.18309" })).toBe(true);
+    expect(killListsConsoleByProgramPid({ platform: "win32", release: "10.0.18308" })).toBe(false);
+    expect(killListsConsoleByProgramPid({ platform: "win32", release: "6.1.7601" })).toBe(false);
+    expect(killListsConsoleByProgramPid({ platform: "win32", release: "unknown" })).toBe(false);
+    // A build number no other platform has, so only the platform decides.
+    for (const platform of ["linux", "darwin"])
+      expect(killListsConsoleByProgramPid({ platform, release: "10.0.26300" }), platform).toBe(false);
+  });
+
+  it("counts a program gone on ESRCH alone, never on success, EPERM or another error", () => {
+    const failing = (code) => () => {
+      throw Object.assign(new Error(code ?? "no code"), code === undefined ? {} : { code });
+    };
+    expect(confirmedGone(1, failing("ESRCH"))).toBe(true);
+    expect(confirmedGone(1, failing("EPERM"))).toBe(false);
+    expect(confirmedGone(1, failing("EINVAL"))).toBe(false);
+    expect(confirmedGone(1, failing(undefined))).toBe(false);
+    expect(confirmedGone(1, () => true)).toBe(false);
+    // The default probe: this process is running.
+    expect(confirmedGone(process.pid)).toBe(false);
+  });
+});
+
 describe.runIf(terminalSkip === undefined)("startPtyHost", () => {
   it("runs the host, the terminal's program and node-pty's own children in the caller's environment and folder", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-host-"));
@@ -346,8 +382,9 @@ describe.runIf(terminalSkip === undefined)("startPtyHost", () => {
   // never answer, and report how the host ended. With `busy`, the preload keeps a timer pending
   // in the host: a host with no terminal and a closed channel otherwise exits
   // as soon as its event loop is empty, which would hide a wait that does not
-  // end itself.
-  const orphan = async (when, check, { hold = false, privateEnv = false, busy = false } = {}) => {
+  // end itself. With `holdExit`, the preload makes the host's process.exit
+  // record "exit held" and return, so the host does not end itself.
+  const orphan = async (when, check, { hold = false, privateEnv = false, busy = false, holdExit = false } = {}) => {
     const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-orphan-"));
     made.push(scratch);
     const log = join(scratch, "processes.jsonl");
@@ -368,6 +405,9 @@ if (${JSON.stringify(hold)} && isMainThread && /pty-host\\.mjs$/.test(script ?? 
 // A pending handle in the host for its whole life, so the host ends only by
 // ending itself, never because its event loop ran out of work.
 if (${JSON.stringify(busy)} && isMainThread && /pty-host\\.mjs$/.test(script ?? "")) setInterval(() => {}, 1000);
+// The host never ends itself: its exit closes the pseudo-terminal, which stops
+// the program too, so a test of the host's own kill must take that away.
+if (${JSON.stringify(holdExit)} && isMainThread && /pty-host\\.mjs$/.test(script ?? "")) process.exit = () => record("exit held");
 `,
     );
     const caller = join(scratch, "caller.mjs");
@@ -458,6 +498,162 @@ if (${JSON.stringify(when)} === "start") say({ host: term.hostPid });
       await until(() => !alive(pids.host), 15_000, "the host to end");
     });
   }, 60_000);
+
+  it("stops the terminal's program itself when the caller dies, while the host still runs", async () => {
+    // Follow-up from PR #376: with the kill in the host's `disconnect`
+    // handling removed, no test failed. The host's own exit, 250 ms later,
+    // closes the pseudo-terminal, and that stops the program as well. With
+    // that exit held back here, only the host's kill can stop the program:
+    // a pending timer keeps the host running, and process.exit returns.
+    // Without the kill, the program runs on beside the live host.
+    await orphan(
+      "ready",
+      async ({ pids }) => {
+        await until(() => !alive(pids.program), 30_000, "the terminal's program to be stopped by the host's kill");
+        // The program was stopped while the host still ran, not by its end.
+        expect(alive(pids.host), "the host, kept running by the preload").toBe(true);
+      },
+      { holdExit: true, busy: true },
+    );
+  }, 90_000);
+
+  it.runIf(process.platform === "win32" && killListsConsoleByProgramPid())(
+    "does not kill a terminal whose program has exited but is not yet reported, nor a reused pid after (ConPTY)",
+    async () => {
+      // On Windows (ConPTY) node-pty reports a program's exit only once the
+      // console has been quiet for 1 s. A kill in that time forked node-pty's
+      // console-list agent for a pid that had gone, which printed
+      // "AttachConsole failed", and killed that pid by number 5 s later. Here
+      // a child of the program keeps writing to the console, so the exit
+      // stays unreported. The child must still end with the host.
+      //
+      // A preload, in every Node process the environment reaches, records
+      // the agent's fork. In the host it also records when the kill message
+      // arrives and when the exit is reported, which shows whether the kill
+      // was handled before the host knew of the exit, and so whether the
+      // host's check was reached at all. It also stands in for a reused pid:
+      // once a probe of a pid has failed with ESRCH, later probes of that pid
+      // say it is running. The caller's kill is a kill message and then a
+      // disconnect, two chances to kill: only the first may probe.
+      const attempt = async () => {
+        const scratch = mkdtempSync(join(tmpdir(), "hkn-pty-exited-"));
+        made.push(scratch);
+        const log = join(scratch, "events.jsonl");
+        const ready = join(scratch, "writer-ready");
+        const probe = join(scratch, "probe.cjs");
+        writeFileSync(
+          probe,
+          `const fs = require("node:fs");
+const record = (event) => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: process.pid, event }) + "\\n");
+const cp = require("node:child_process");
+const fork = cp.fork;
+cp.fork = function (modulePath) {
+  record("fork " + String(modulePath));
+  // A console-list agent here is a failure already recorded. It is not
+  // started: node-pty gets an agent that lists nothing, so it kills no
+  // process by number, as it would 5 s after a real agent failed or was
+  // stopped (lib/windowsPtyAgent.js, _getConsoleProcessList).
+  if (/conpty_console_list_agent/.test(String(modulePath))) {
+    const agent = new (require("node:events").EventEmitter)();
+    agent.kill = () => true;
+    process.nextTick(() => agent.emit("message", { consoleProcessList: [] }));
+    return agent;
+  }
+  return fork.apply(this, arguments);
+};
+if (require("node:worker_threads").isMainThread && /pty-host\\.mjs$/.test(process.argv[1] ?? "")) {
+  process.on("message", (message) => {
+    if (message?.type === "kill") record("kill received");
+  });
+  const send = process.send;
+  if (typeof send === "function")
+    process.send = function (message, ...rest) {
+      if (message?.type === "exit") record("exit reported");
+      return send.call(this, message, ...rest);
+    };
+  const kill = process.kill;
+  let gone;
+  process.kill = function (pid, signal) {
+    if (signal === 0 && pid === gone) {
+      record("probe after gone");
+      return true;
+    }
+    try {
+      return kill.call(process, pid, signal);
+    } catch (error) {
+      if (signal === 0 && error?.code === "ESRCH") {
+        gone = pid;
+        record("probe gone");
+      }
+      throw error;
+    }
+  };
+}
+`,
+        );
+        // The child is started through cmd's `start /b`, sharing the console. A
+        // child Node starts directly is put in Node's kill-on-close job and ends
+        // with the program; cmd's child leaves that job (silent breakaway). The
+        // program exits only once the child says it is writing.
+        const child = join(scratch, "child.cjs");
+        writeFileSync(
+          child,
+          `process.stdout.write("hkn-child " + process.pid + " ");
+let signalled = false;
+setInterval(() => {
+  process.stdout.write(".");
+  if (!signalled) (signalled = true), require("node:fs").writeFileSync(${JSON.stringify(ready)}, "");
+}, 50);
+`,
+        );
+        const program = `require("node:child_process").spawn(process.env.ComSpec || "cmd.exe", ["/d", "/c", "start", "", "/b", process.execPath, ${JSON.stringify(child)}], { stdio: "inherit" }); setInterval(() => { if (require("node:fs").existsSync(${JSON.stringify(ready)})) process.exit(0); }, 20);`;
+        const term = startPtyHost(process.execPath, ["-e", program], {
+          env: { ...process.env, NODE_OPTIONS: `--require=${probe}` },
+          cwd: scratch,
+        });
+        started.push(term.hostPid);
+        let screen = "";
+        term.onData((data) => (screen += data));
+        // ConPTY can draw the space after the pid as a cursor move.
+        await until(() => /hkn-child (\d+)\D/.test(screen), 30_000, "the program's child");
+        const childPid = Number(/hkn-child (\d+)\D/.exec(screen)[1]);
+        started.push(childPid);
+        await until(() => term.pid !== undefined && !alive(term.pid), 30_000, "the program to exit");
+        term.kill();
+        // Each pid stays registered for cleanup only until it is seen gone: a
+        // number Windows reuses afterwards, perhaps during a later attempt, is
+        // not this test's to kill.
+        await until(() => !alive(term.hostPid), 30_000, "the host to end");
+        retire(term.hostPid);
+        await until(() => !alive(childPid), 30_000, "the program's child to end with the host");
+        retire(childPid);
+        const events = readFileSync(log, "utf8")
+          .split("\n")
+          .filter((line) => line !== "")
+          .map((line) => JSON.parse(line));
+        const host = events.filter((record) => record.pid === term.hostPid).map((record) => record.event);
+        const killAt = host.indexOf("kill received");
+        const exitAt = host.indexOf("exit reported");
+        // Retried only when the host is seen reporting the exit before any
+        // kill arrived: it never had a kill to decide on, so the run shows
+        // nothing. A kill message that never arrived, with no exit report, is
+        // a failure, not a miss.
+        if (exitAt !== -1 && (killAt === -1 || exitAt < killAt)) return { missed: host };
+        return { events, host, killAt };
+      };
+      let result;
+      for (let tries = 0; tries < 3 && (result === undefined || result.missed); tries += 1) result = await attempt();
+      expect(result.missed, "a run in which the kill reached the host before the exit").toBeUndefined();
+      expect(result.killAt, `the kill message reached the host (host events: ${JSON.stringify(result.host)})`).not.toBe(
+        -1,
+      );
+      const agentForks = result.events.filter((record) => /conpty_console_list_agent/.test(record.event));
+      expect(agentForks, "console-list agent forks").toEqual([]);
+      // The check was reached, found the program gone, and was not repeated.
+      expect(result.host.filter((event) => /^probe/.test(event))).toEqual(["probe gone"]);
+    },
+    180_000,
+  );
 
   it("ends the terminal's program and the host when the caller dies before ready", async () => {
     await orphan("start", async ({ pids, programs }) => {
