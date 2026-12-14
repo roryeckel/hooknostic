@@ -1082,7 +1082,9 @@ They ran on 2026-12-13
   profiles share states no guard count, since the 1.0.111 and later profile's
   evidence (the 1.0.123 playback) observed the top-level continuation and the
   ignored subagent block, but not a count; 1.0.101's profile states its own
-  from the effect probe.
+  from the effect probe. From 2026-12-14 the 1.0.111 and later profile states
+  its own too, from the stop probe on 1.0.111 and 1.0.123
+  ([Runs without a stored login](#runs-without-a-stored-login-2026-12-14)).
 - `tool.before.requestApproval` stays `exact`, citing the 2026-12-11 records
   and the clean ones, `copilot-interactive-approval-clean-1.0.106` and
   `-1.0.110`, which repeat Yes and Esc. No is still not established on these
@@ -1151,7 +1153,9 @@ process exits while No settles is recorded as `exited`, never read from its
 last frame. `final.json` is written inside the run's job; once the probe has
 returned, after the job has ended and drained, `approval-reconcile.mjs
 <probe folder> <out file>` reads the same session folder again, without
-following links, so a batch can compare the two.
+following links, so a batch can compare the two. These plans ran on
+2026-12-14 ([Runs without a stored login](#runs-without-a-stored-login-2026-12-14)):
+inconclusive on both builds under their fixed rules, with a lead recorded there.
 
 **The lanes.** `HOOKNOSTIC_PLAYBACK=copilot` at 1.0.106, 1.0.110 and 1.0.123,
 with `HOOKNOSTIC_PLAYBACK_VERSION` naming the build: the call-id test ("carries
@@ -1163,9 +1167,80 @@ not a citable record (ADR-0043), and only harness-watch automation writes the
 rolling playback record (ADR-0009), so the lanes are reported here and
 nowhere else. They corroborate the call-id ratings and the stop probe.
 
+### Runs without a stored login (2026-12-14)
+
+Two questions, run as one batch on this branch's reviewed probe code, with
+decision rules fixed and reviewed before the run:
+- **A.** `turn.stop.prevent` from 1.0.111 had no citation (ADR-0043): the stop
+  probe on that profile's floor, 1.0.111, and its newest validated build,
+  1.0.123.
+- **B.** What takes No on the 1.0.106 and 1.0.110 dialog, where Enter on No
+  did nothing: four key plans on each build (`--no-plan`, above), after a
+  control on 1.0.123 that must take No with Down and Enter.
+
+How they were isolated:
+- **A separate local Windows user with no stored GitHub login**, started once
+  by the owner. Its first checks refused to go on unless it was that account,
+  not elevated, with no stored GitHub, Copilot or Git credential, no login or
+  token file, no variable that could carry a credential, and Git and npm
+  unauthenticated. It ran only staged, hash-pinned scripts, from a folder only
+  the owner could change, and the probe code from a bundle of the reviewed
+  commit.
+- **The loopback playback model only.** No Copilot model credit was spent.
+- **Every Copilot launch recorded before it started**, its whole folder kept
+  after it and account-checked (the stop probe's sessions each in their own
+  home), and the check recorded; any failure there would have stopped the
+  batch. 11 launches, 19 Copilot process logs, each checked during the run and
+  again by the owner after collection: none with `Signed in to`, an account
+  self-fetch or a policy fetch, and no Copilot home without a log.
+- Temporary folders, the npm cache and the pnpm store private to the batch;
+  each build a native executable in its own scratch npm prefix, selected with
+  `COPILOT_BINARY`.
+
+| Step | Build | Exit | Result | Record |
+| --- | --- | --- | --- | --- |
+| `stop-prevent-probe.mjs` | 1.0.111, 1.0.123 | probe 0 | no problem; guard verified ([Stop prevention](#stop-prevention-stop-prevent-probemjs)) | `copilot-stop-prevent-<build>` |
+| `interactive-approval-probe.mjs no --loopback` (control, `down-enter`) | 1.0.123 | probe 0 | taken: `denied-interactively-by-user`, `decisionSource` `human_response`, in the log at settle and after the job drained; one more model request | none |
+| the same, `--no-plan digit`, `down-lf`, `down-pause-enter` | 1.0.106, 1.0.110 | probe 1 | not taken: the dialog unchanged 15 s after the last key, the cursor on No; the log held the request and no completion, at settle and after the drain; no model request after the dialog | none |
+| the same, `--no-plan down-note-enter` | 1.0.106, 1.0.110 | probe 4 | classed `reason-input` (below) | none |
+
+**B, by the rules fixed before the run:** on 1.0.106 and 1.0.110 three plans
+were not taken and one was classed `reason-input`, so both builds are
+inconclusive. No stays not established on these builds, and
+`tool.before.requestApproval` stays `exact` there (Yes and Esc are cited): no
+record, and no rating or rationale change.
+
+**What `down-note-enter` showed: an observation, not a result.** On both
+builds, after Down, the note `HKNNOTE` typed onto the selected No row, and
+Enter:
+- the dialog closed;
+- at settle, the session log already held the completion of the dialog's
+  request (the same request and call ids): `denied-interactively-by-user`,
+  `decisionSource` `human_response`, with the note as its feedback;
+- the tool did not run (it reported a denial, and the marker file was never
+  written), and the agent made one more model request, which carried the note;
+- the reconcile after the job drained matched.
+
+The probe classed this `reason-input` (exit 4) because its reason-line check
+(`reasonPrompt`) matched the word "feedback" in the timeline line that reports
+the denial, which reads "Denied by user via preToolUse hook prompt: approval
+probe. The user provided the following feedback: HKNNOTE". No reason field
+opened. Under the fixed rules that class is not taken, and the verdict stays
+inconclusive.
+
+Read with the three plans that were not taken, and with the caret drawn on the
+No row (above), it suggests that on these builds the No row is a text input,
+and No is taken only with a typed reason: Enter, a line feed, the choice's
+number, or Enter after a pause, on the empty row, did nothing. That is a lead
+for a future probe whose rules are fixed before it runs (for instance, one that
+ranks a closed dialog with a matching human denial at settle ahead of any new
+line, or whose reason-line check ignores the timeline's denial line), not a
+result of this one.
+
 ### Stop prevention (`stop-prevent-probe.mjs`)
 
-**Run on 1.0.106 and 1.0.110 on 2026-12-13** (results below). It runs only as
+**Run on 1.0.106 and 1.0.110 on 2026-12-13, and on 1.0.111 and 1.0.123 on
+2026-12-14** (results below). It runs only as
 a Windows user with no stored GitHub login.
 The Copilot binary can consult the account's stored Windows credentials
 whatever model the run points it at: a loopback model keeps model credit
@@ -1245,6 +1320,20 @@ Results, 2026-12-13, as a Windows user with no stored login
 Each build kept five Copilot process logs, none with a sign-in or an account
 or policy fetch. Records `copilot-stop-prevent-1.0.106` and `-1.0.110`
 (`live-probe`, this README) report these runs, and the 1.0.106 to 1.0.110
+profile's `turn.stop.prevent` cites them at `approximate`, and states this
+count in its own rationale.
+
+Results, 2026-12-14, as a Windows user with no stored login
+([Runs without a stored login](#runs-without-a-stored-login-2026-12-14)), on
+the 1.0.111 and later profile's floor and its newest validated build:
+
+| Build | Probe exit | Top-level block | Subagent block | Guard | Problems |
+| --- | --- | --- | --- | --- | --- |
+| 1.0.111, 1.0.123 | 0 | holds: exactly one agent request more than `top-baseline`, and only it carries the reason | ignored: exactly `sub-baseline`'s agent requests, none carrying the reason | verified: nine calls and nine blocks, eight continuations, each correlated to its block, then the turn ended; `stop_hook_active` on calls 2 to 9; no playback error | none |
+
+Each session's own Copilot home kept a process log, none with a sign-in or an
+account or policy fetch. Records `copilot-stop-prevent-1.0.111` and `-1.0.123`
+(`live-probe`, this README) report these runs, and the 1.0.111 and later
 profile's `turn.stop.prevent` cites them at `approximate`, and states this
 count in its own rationale.
 
@@ -1334,7 +1423,10 @@ policy that was not:
   not run for it as a `-p` subagent; prompt hooks on a message steered into a
   running turn (changelog 1.0.115); progress lines, the sandbox and the
   Claude-settings exclusion on Linux; and enterprise managed settings.
-- On 1.0.106 to 1.0.110: No on the hook permission dialog, and stop
-  prevention (`turn.stop.prevent`), both to be run before #356 merges.
+- On 1.0.106 to 1.0.110: No on the hook permission dialog. Four key plans
+  were inconclusive under their fixed rules on 2026-12-14; the lead they left
+  (No taken only with a typed reason) is in
+  [Runs without a stored login](#runs-without-a-stored-login-2026-12-14).
+  Stop prevention there ran on 2026-12-13 and is cited.
 - Whether any `permissionRequest` other than 1.0.123's captured writes
   carries a tool call id.
