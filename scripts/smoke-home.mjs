@@ -36,6 +36,7 @@
 // Plain JavaScript with no side effects at import, so the tests in
 // scripts/smoke-home.test.mjs load it without a build step.
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -310,7 +311,10 @@ export const SMOKE_HARNESSES = Object.freeze({
           "auth.json",
         );
       },
-      missing: "connect the provider with `opencode auth login`, which writes it",
+      // `opencode auth login [url]` takes a well-known URL as its positional
+      // argument and the provider id in --provider
+      // (packages/opencode/src/cli/cmd/providers.ts, v1.18.18).
+      missing: `connect the provider with \`opencode auth login --provider ${OPENCODE_PROVIDER}\`, which writes it`,
       // Only the smoke model's provider's API-key entry. auth.json is a map
       // from provider to login (Auth.Info in packages/opencode/src/auth/index.ts,
       // v1.18.18: `api` {key}, `oauth` {refresh, access, expires} or
@@ -329,7 +333,7 @@ export const SMOKE_HARNESSES = Object.freeze({
             skip:
               `OpenCode's auth.json holds no API-key login for ${OPENCODE_PROVIDER}, the smoke model's provider; only ` +
               "that entry is used, never another provider's or an OAuth login. Connect it with " +
-              `\`opencode auth login ${OPENCODE_PROVIDER}\` and an API key`,
+              `\`opencode auth login --provider ${OPENCODE_PROVIDER}\` and an API key`,
           };
         }
         return { contents: `${JSON.stringify({ [OPENCODE_PROVIDER]: { type: "api", key: entry.key } })}\n` };
@@ -357,9 +361,13 @@ function pick(env, matches, platform) {
  * credential's documented location, never a resolved path.
  *
  * @param {keyof typeof SMOKE_HARNESSES} harness
- * @param {{ env?: Record<string, string | undefined>, platform?: string, home?: string }} [options]
+ * @param {{ env?: Record<string, string | undefined>, platform?: string, home?: string,
+ *   readFile?: typeof readFileSync }} [options] `readFile` is for tests.
  */
-export function smokeAvailability(harness, { env = process.env, platform = process.platform, home = homedir() } = {}) {
+export function smokeAvailability(
+  harness,
+  { env = process.env, platform = process.platform, home = homedir(), readFile = readFileSync } = {},
+) {
   const plan = SMOKE_HARNESSES[harness];
   if (plan === undefined) throw new Error(`no smoke plan for ${harness}`);
   if (plan.byok !== undefined && readSetting(env, "COPILOT_PROVIDER_BASE_URL", platform)) {
@@ -381,8 +389,19 @@ export function smokeAvailability(harness, { env = process.env, platform = proce
     return { run: false, reason: `no login file at ${plan.credential.describe}: ${plan.credential.missing}` };
   }
   // The text is read only to decide; what the scratch home gets is derived
-  // again when it is written (withCredential).
-  const selected = plan.credential.select(readFileSync(source, "utf8"));
+  // again when it is written (withCredential). A file that cannot be read, or
+  // is gone by now, is a skip: only its documented location and the error's
+  // code are said, never the resolved path Node's message holds.
+  let text;
+  try {
+    text = readFile(source, "utf8");
+  } catch (error) {
+    return {
+      run: false,
+      reason: `could not read the login file at ${plan.credential.describe} (${error?.code ?? "error"})`,
+    };
+  }
+  const selected = plan.credential.select(text);
   if (selected.skip !== undefined) return { run: false, reason: selected.skip };
   return { run: true, source, pass: {} };
 }
@@ -646,7 +665,13 @@ export function startContained({
   if (platform === "win32") {
     let launcher;
     let launcherGone = false;
+    let jobSettled = false;
     let ending;
+    // Where the launcher says the process itself has exited, before it
+    // empties the job (job-launch.ps1 -ExitFile): in this runner's tool
+    // folder, outside the child's environment. A file put there by anything
+    // else can only make the run look over, which fails closed.
+    const exitFile = join(toolFolder(), `hkn-smoke-exit-${randomBytes(8).toString("hex")}`);
     // Ends the launcher, and with its handle the job, and waits to see it go.
     const endJob = () =>
       (ending ??= (async () => {
@@ -674,26 +699,39 @@ export function startContained({
         onOutput: keep,
         // The launcher's own notes are never printed.
         log: () => {},
+        exitFile,
       });
       timer = setTimeout(() => {
         timedOut = true;
         void endJob().then((teardown) => done(result(null, null, teardown)));
       }, timeoutMs);
+      // runInJob also settles on a launcher error or its own watchdog, without
+      // the launcher having exited: only the launcher's `exit` event (seen in
+      // onLauncher) says it is gone and the job's handle with it.
       void running.then(async (code) => {
         clearTimeout(timer);
-        launcherGone = true;
+        jobSettled = true;
+        rmSync(exitFile, { force: true });
         if (ending !== undefined) done(result(code, null, await ending));
-        else done(result(code, null, code === 3 ? "unconfirmed" : "confirmed"));
+        else done(result(code, null, launcherGone && code !== 3 ? "confirmed" : "unconfirmed"));
       });
     });
     return {
       output: () => output,
       exited,
+      // The process's own exit, as the launcher writes it, not the end of the
+      // job's teardown; or the launcher being gone or settled.
+      running: () => !launcherGone && !jobSettled && !existsSync(exitFile),
       // Settles the run with what ending the launcher showed, whether or not
       // the launcher's own promise ever settles.
       stop: async () => {
+        // Already over: the run keeps its own result. A process that has
+        // exited while its launcher still empties the job is left to that
+        // teardown, which the launcher bounds (teardownMs) and reports.
+        if (launcherGone || (!jobSettled && existsSync(exitFile))) return exited;
         clearTimeout(timer);
-        stopped = true;
+        // A job settled without its launcher's exit is ended all the same.
+        if (!jobSettled) stopped = true;
         settle(result(null, null, await endJob()));
         return exited;
       },
@@ -733,6 +771,11 @@ export function startContained({
       return "unconfirmed";
     })());
   const streamsClosed = new Promise((done) => child.once("close", done));
+  // Whether the leader itself is still running, apart from its group's
+  // cleanup and its streams: a descendant can delay both well past its exit.
+  let leaderGone = false;
+  child.once("exit", () => (leaderGone = true));
+  child.once("error", () => (leaderGone = true));
   const exited = new Promise((done) => {
     const timer = setTimeout(() => {
       timedOut = true;
@@ -758,8 +801,10 @@ export function startContained({
   return {
     output: () => output,
     exited,
+    running: () => !leaderGone,
     stop: async () => {
-      stopped = true;
+      // A leader that has already exited keeps its own exit status.
+      if (!leaderGone) stopped = true;
       await endGroup();
       return exited;
     },
@@ -1001,7 +1046,9 @@ export function smokeHome(
    * newline), so a line still being written, such as a port cut between two
    * writes, never matches. A child that has exited is refused before its
    * output is looked at, and one that reports ready must still be running
-   * `settleMs` later.
+   * `settleMs` later. Whether it is running is the program's own exit
+   * (`handle.running()`), not the end of its teardown, which a descendant
+   * can delay past the settle.
    */
   async function start(
     command,
@@ -1010,19 +1057,19 @@ export function smokeHome(
   ) {
     const handle = contained(command, args, { cwd, timeoutMs, extra });
     const deadline = Date.now() + readyMs;
-    let ended = false;
-    void handle.exited.then(() => (ended = true));
     const refuse = async (why) => {
       const result = await handle.stop();
       throw new Error(`${command} ${why(result)}`);
     };
     for (;;) {
-      if (ended) return refuse((result) => `exited (${statusOf(result)}) before it reported ready`);
+      if (!handle.running()) return refuse((result) => `exited (${statusOf(result)}) before it reported ready`);
       const output = handle.output();
       const match = ready.exec(output.slice(0, output.lastIndexOf("\n") + 1));
       if (match !== null) {
         await wait(settleMs);
-        if (ended) return refuse((result) => `exited (${statusOf(result)}) just after it reported ready`);
+        if (!handle.running()) {
+          return refuse((result) => `exited (${statusOf(result)}) just after it reported ready`);
+        }
         return { match, stop: () => handle.stop() };
       }
       if (Date.now() > deadline) return refuse(() => `was not ready within ${readyMs} ms`);

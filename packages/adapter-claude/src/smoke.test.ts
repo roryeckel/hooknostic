@@ -4,15 +4,18 @@
  * command-hook protocol a plugin artifact uses).
  *
  * Opt-in: set HOOKNOSTIC_SMOKE=1 (or "claude"). Requires the `claude` CLI on
- * PATH and a login kept in a file (~/.claude/.credentials.json on Linux and
- * Windows); skipped, with the reason, otherwise (macOS keeps it in the
- * Keychain). Takes ~1 minute of real model time (sonnet).
+ * PATH. Takes ~1 minute of real model time (sonnet).
  *
- * Claude Code runs in a scratch home (scripts/smoke-home.mjs) whose
- * CLAUDE_CONFIG_DIR holds only a copy of that file, present while Claude Code
- * runs; nothing is written to the real ~/.claude. Every process runs
- * contained, and the test reports only marker booleans and a status, never
- * what Claude Code printed.
+ * Skipped today, on every platform, with the reason: Claude Code's stored
+ * login (~/.claude/.credentials.json, or the macOS Keychain) is a claude.ai
+ * OAuth login that refreshes, with a single-use refresh token, and a smoke
+ * run never gets a refreshing login (scripts/smoke-home.mjs, LOGIN_POLICY).
+ * It would run with an access-only (API-key) credential file, once one is
+ * established for the installed Claude Code. Then Claude Code would run in a
+ * scratch home whose CLAUDE_CONFIG_DIR holds only that login, present while
+ * Claude Code runs; nothing is written to the real ~/.claude. Every process
+ * runs contained, and the test reports only marker booleans and a status,
+ * never what Claude Code printed.
  */
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";

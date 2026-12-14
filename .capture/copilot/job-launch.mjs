@@ -37,7 +37,9 @@ function helperEnvironment() {
  * when the run exits and confirms it empty within `teardownMs` (else 3). If the
  * launcher itself has not finished within `timeoutMs`, it is ended, which
  * closes the job's only handle and so ends the tree, and the result is 3,
- * labelled; the wait for it to go is bounded too.
+ * labelled; the wait for it to go is bounded too. With `exitFile`, the
+ * launcher writes the process's exit code there as soon as the process exits,
+ * before it empties the job.
  */
 export function runInJob({
   file,
@@ -50,6 +52,7 @@ export function runInJob({
   noTerminateForTest = false,
   noKillOnCloseForTest = false,
   jobName,
+  exitFile,
   onLauncher,
   spawn = childSpawn,
   log = (line) => console.error(line),
@@ -67,6 +70,7 @@ export function runInJob({
       ...(jobName ? ["-JobName", jobName] : []),
       ...(noTerminateForTest ? ["-NoTerminateForTest"] : []),
       ...(noKillOnCloseForTest ? ["-NoKillOnCloseForTest"] : []),
+      ...(exitFile ? ["-ExitFile", exitFile] : []),
     ],
     {
       cwd: toolFolder(),

@@ -37,8 +37,9 @@ installed harness binaries and no model credentials.
 3. **Opt-in live smoke tests** remain available through
    `HOOKNOSTIC_SMOKE=<harness> pnpm test`. They use a real model and are for
    deliberate recapture or behavioral validation only, never normal CI. Each
-   runs in a scratch home holding only a copy of the harness's credential
-   file, and writes nothing to the real home (see "Live smoke tests" below).
+   runs in a scratch home holding only an access-only login (an API key)
+   taken from the harness's credential file, never one that refreshes, and
+   writes nothing to the real home (see "Live smoke tests" below).
 
 The first layer is exhaustive over recorded hook payloads. The second proves
 that the pinned harness still discovers the generated artifact, honors rewrite
@@ -1334,6 +1335,9 @@ the owner starts them: they spend model credits.
       closed.
     - On the timeout or a stop, the launcher is ended, which closes the job.
       That counts as confirmed only once the launcher is seen to exit.
+    - Only the launcher's own `exit` event counts. `runInJob` also settles on
+      a launcher error or on its own watchdog without that exit; then the
+      teardown is unconfirmed.
     - Nothing is read from the child's output to decide.
   - Elsewhere it leads a process group of its own. When the leader exits, the
     group gets `SIGTERM`, then `SIGKILL`, and must be empty. This happens on
@@ -1368,6 +1372,9 @@ skips the harness with the reason.
 - It is removed only after every process of the home is confirmed gone.
 - Nothing else is read from the home: no settings, sessions or npm
   configuration.
+- A credential file that cannot be read, or is gone by the time it is read,
+  skips the harness. The reason gives only the file's documented location and
+  the error's code, never the resolved path.
 
 **Decision (owner, 2026-12-13):** a refresh-capable personal login is always
 skipped. That covers Claude Code's claude.ai OAuth login and Codex's ChatGPT
@@ -1424,7 +1431,11 @@ into the scratch home:
   http://...`, `packages/opencode/src/cli/cmd/serve.ts`). That address is
   taken only from a complete, newline-terminated line, so a port cut between
   two writes is never read short. The server must still be running a moment
-  after it reports. If it exits or reports nothing first, nothing is posted.
+  after it reports. That is judged by the server process's own exit, not by
+  the end of its teardown, which a descendant can delay. On Windows the job
+  launcher writes that exit to a file in the runner's tool folder
+  (`job-launch.ps1 -ExitFile`) before it empties the job. If it exits or
+  reports nothing first, nothing is posted.
 
 Nothing is ever written to the real home: not `~/.codex/config.toml` (the
 Codex smoke test used to append a trust entry there), and not `~/.claude`,
@@ -1490,7 +1501,9 @@ starts nothing.
     applies: run it only under a user with no stored login.
 - **OpenCode**, unless its `auth.json` holds an API-key login for
   `ollama-cloud`, the smoke model's provider. Connect it with
-  `opencode auth login ollama-cloud` and an API key. OpenCode 2.x keeps its
+  `opencode auth login --provider ollama-cloud` and an API key. In 1.18.18
+  the positional argument of `auth login` is a URL, and the provider goes in
+  `--provider` (`packages/opencode/src/cli/cmd/providers.ts`). OpenCode 2.x keeps its
   logins in a SQLite database (`opencode.ai/docs/cli/providers`, "Storage").
   It is refused by the version check, and not covered by this smoke test.
 

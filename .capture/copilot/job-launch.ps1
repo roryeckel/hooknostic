@@ -19,11 +19,15 @@
 # "TEARDOWN TIMED OUT" on stderr. If this process dies first, closing the job
 # handle ends the whole tree.
 #
+# -ExitFile, when given, names a file the process's exit code is written to as
+# soon as the process exits, before the job's teardown: a caller can tell the
+# process has ended while the launcher is still emptying the job.
+#
 # -NoTerminateForTest skips the termination, so a test can see the bounded
 # emptiness check fail on a tree that is still running. -NoKillOnCloseForTest
 # makes a job that is not kill-on-close, so a test can see the inner run's
 # check refuse it.
-param([string]$JobName, [switch]$NoTerminateForTest, [switch]$NoKillOnCloseForTest)
+param([string]$JobName, [switch]$NoTerminateForTest, [switch]$NoKillOnCloseForTest, [string]$ExitFile)
 $ErrorActionPreference = "Stop"
 Add-Type -TypeDefinition @'
 using System;
@@ -98,7 +102,7 @@ public static class HknJobLaunch {
     } finally { Marshal.FreeHGlobal(info); }
   }
 
-  public static int Run(string file, string[] args, string cwd, IDictionary<string, string> env, int teardownMs, bool terminate, string jobName, bool killOnClose) {
+  public static int Run(string file, string[] args, string cwd, IDictionary<string, string> env, int teardownMs, bool terminate, string jobName, bool killOnClose, string exitFile) {
     IntPtr job = CreateJobObject(IntPtr.Zero, string.IsNullOrEmpty(jobName) ? null : jobName);
     // Read at once: CreateJobObject returns an existing job of the same name
     // with ERROR_ALREADY_EXISTS, and its members are not this run's.
@@ -159,6 +163,9 @@ public static class HknJobLaunch {
     uint code;
     GetExitCodeProcess(pi.hProcess, out code);
     CloseHandle(pi.hProcess);
+    // The process itself has exited: said at once, before the job's teardown,
+    // which can take up to teardownMs.
+    if (!string.IsNullOrEmpty(exitFile)) System.IO.File.WriteAllText(exitFile, code.ToString());
 
     if (terminate) TerminateJobObject(job, 1);
     DateTime deadline = DateTime.UtcNow.AddMilliseconds(teardownMs);
@@ -180,7 +187,7 @@ $spec = $reader.ReadToEnd() | ConvertFrom-Json
 $vars = New-Object 'System.Collections.Generic.Dictionary[string,string]'
 foreach ($p in $spec.env.PSObject.Properties) { $vars[$p.Name] = [string]$p.Value }
 try {
-  $code = [HknJobLaunch]::Run([string]$spec.file, [string[]]@($spec.args), [string]$spec.cwd, $vars, [int]$spec.teardownMs, -not $NoTerminateForTest, $JobName, -not $NoKillOnCloseForTest)
+  $code = [HknJobLaunch]::Run([string]$spec.file, [string[]]@($spec.args), [string]$spec.cwd, $vars, [int]$spec.teardownMs, -not $NoTerminateForTest, $JobName, -not $NoKillOnCloseForTest, $ExitFile)
 } catch {
   [Console]::Error.WriteLine("job launch failed: $($_.Exception.Message)")
   $code = 1

@@ -332,6 +332,33 @@ describe("the login a disposable run gets (LOGIN_POLICY)", () => {
     }
   });
 
+  it("skips a login file that cannot be read, saying only where it is documented and the code", () => {
+    const { home } = fakeAccount();
+    for (const code of ["EACCES", "ENOENT", "EISDIR"]) {
+      const readFile = (path) => {
+        throw Object.assign(new Error(`${code}: cannot open '${path}'`), { code, path });
+      };
+      for (const harness of FILE_HARNESSES) {
+        const skipped = smokeAvailability(harness, { env: toolEnvironment(process.env), home, readFile });
+        expect(skipped.run, `${harness} ${code}`).toBe(false);
+        expect(skipped.reason).toBe(
+          `could not read the login file at ${SMOKE_HARNESSES[harness].credential.describe} (${code})`,
+        );
+        expect(skipped.reason).not.toContain(home);
+      }
+    }
+  });
+
+  it("names OpenCode 1.x's own login command, with the provider in --provider", () => {
+    const { home } = fakeAccount();
+    writeFileSync(join(home, ".local", "share", "opencode", "auth.json"), "{}");
+    const skipped = smokeAvailability("opencode", { env: toolEnvironment(process.env), home });
+    expect(skipped.reason).toContain("`opencode auth login --provider ollama-cloud`");
+    const empty = temp("hkn-smoke-empty-");
+    const missing = smokeAvailability("opencode", { env: toolEnvironment(process.env), home: empty });
+    expect(missing.reason).toContain("`opencode auth login --provider ollama-cloud`");
+  });
+
   it("skips a harness whose file holds only a refreshing login, before anything is made", () => {
     const { home, env } = fakeAccount();
     writeFileSync(join(home, ".codex", "auth.json"), JSON.stringify({ OPENAI_API_KEY: null, tokens }));
@@ -707,14 +734,36 @@ describe("what a run reports", () => {
     expect(refused).toBeInstanceOf(Error);
     expect(refused.message).toMatch(/exited \(exit 0\) (?:just after|before) it reported ready/);
   });
+
+  it("refuses a server that exits after reporting ready while a descendant delays its teardown", SLOW, async () => {
+    const home = make("codex", fakeAccount());
+    const ready = /^listening on (http:\/\/127\.0\.0\.1:\d+)\r?$/m;
+    // The descendant ignores SIGTERM, so on Linux and macOS the group's
+    // cleanup takes the SIGKILL step, seconds past the 1.5 s settle.
+    const lingering = script(
+      "lingering.mjs",
+      `import { spawn } from "node:child_process";
+spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"], { stdio: "ignore" });
+process.stdout.write("listening on http://127.0.0.1:41234\\n");
+setTimeout(() => process.exit(0), 200);`,
+    );
+    const refused = await home.start(lingering, [], { ready, readyMs: 120_000 }).catch((error) => error);
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused.message).toMatch(/exited \(exit 0\) (?:just after|before) it reported ready/);
+  });
 });
 
-/** A fake job launcher (runInJob's `onLauncher` child): `kill` ends it unless `stuck`. */
-function fakeJob({ code, stuck = false, exitsAfterMs } = {}) {
+/**
+ * A fake job launcher (runInJob's `onLauncher` child): `kill` ends it unless
+ * `stuck`. With `settlesOnKill`, a kill settles the job's promise without the
+ * launcher exiting, as runInJob does on a launcher error or its watchdog.
+ */
+function fakeJob({ code, stuck = false, settlesOnKill = false, settlesAfterMs, exitsAfterMs } = {}) {
   let resolveRun;
   const launcher = new EventEmitter();
   launcher.kill = () => {
-    if (!stuck) setImmediate(() => finish(1));
+    if (settlesOnKill) setImmediate(() => resolveRun(3));
+    else if (!stuck) setImmediate(() => finish(1));
     return true;
   };
   const finish = (exit) => {
@@ -725,6 +774,7 @@ function fakeJob({ code, stuck = false, exitsAfterMs } = {}) {
     const running = new Promise((done) => (resolveRun = done));
     onLauncher(launcher);
     if (exitsAfterMs !== undefined) setTimeout(() => finish(code), exitsAfterMs);
+    if (settlesAfterMs !== undefined) setTimeout(() => resolveRun(code), settlesAfterMs);
     return running;
   };
   return job;
@@ -763,6 +813,17 @@ describe("a Windows run's teardown, from the launcher alone", () => {
   it("reports a stop the same way", async () => {
     const stopped = start(fakeJob({ stuck: true }), { timeoutMs: 60_000 });
     expect(await stopped.stop()).toMatchObject({ stopped: true, teardown: "unconfirmed" });
+  });
+
+  it("is unconfirmed when the job's promise settles without the launcher's exit", async () => {
+    // A kill whose launcher never exits, though runInJob settles (its error or watchdog path).
+    const stopped = start(fakeJob({ settlesOnKill: true }), { timeoutMs: 60_000 });
+    expect(await stopped.stop()).toMatchObject({ teardown: "unconfirmed" });
+    const timedOut = start(fakeJob({ settlesOnKill: true }));
+    expect(await timedOut.exited).toMatchObject({ teardown: "unconfirmed" });
+    // Settled with exit code 0, but no exit was ever seen.
+    const settled = start(fakeJob({ code: 0, settlesAfterMs: 10 }), { timeoutMs: 60_000 });
+    expect(await settled.exited).toMatchObject({ teardown: "unconfirmed" });
   });
 });
 

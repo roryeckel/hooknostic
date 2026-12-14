@@ -1,14 +1,16 @@
 /**
  * Real-harness smoke test for OpenCode 1.x. Opt-in: HOOKNOSTIC_SMOKE=1 or
  * HOOKNOSTIC_SMOKE=opencode. Requires the `opencode` CLI on PATH and the
- * ollama-cloud provider connected with `opencode auth login`, which keeps the
- * key in ~/.local/share/opencode/auth.json; skipped, with the reason, without
- * that file.
+ * ollama-cloud provider connected with an API key
+ * (`opencode auth login --provider ollama-cloud`), which OpenCode keeps in
+ * ~/.local/share/opencode/auth.json; skipped, with the reason, without that
+ * entry.
  *
  * Each test runs OpenCode in a scratch home of its own (scripts/smoke-home.mjs)
- * whose XDG data folder holds only a copy of that auth.json, present while
- * OpenCode runs; nothing is written to the real home. Before the login is
- * copied, the project must be its own verified Git root, every folder OpenCode
+ * whose XDG data folder holds an auth.json with only that ollama-cloud
+ * API-key entry, present while OpenCode runs; no other provider's entry and no
+ * OAuth login is written, and nothing is written to the real home. Before the
+ * login is written, the project must be its own verified Git root, every folder OpenCode
  * 1.x discovers configuration in must be in the scratch home, and the
  * `opencode` that runs must report a 1.x version (prepareOpenCodeV1). Every
  * process runs contained, and the tests report only booleans and a status,

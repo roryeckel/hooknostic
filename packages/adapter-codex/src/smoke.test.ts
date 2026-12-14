@@ -1,10 +1,12 @@
 /**
  * Real-harness smoke test for Codex. Opt-in: HOOKNOSTIC_SMOKE=1 or
- * HOOKNOSTIC_SMOKE=codex. Requires the `codex` CLI on PATH and a login kept in
- * a file (~/.codex/auth.json); skipped, with the reason, otherwise.
+ * HOOKNOSTIC_SMOKE=codex. Requires the `codex` CLI on PATH and an API-key
+ * login in ~/.codex/auth.json; skipped, with the reason, otherwise, a ChatGPT
+ * login included (it refreshes, and a smoke run never gets a refreshing
+ * login: scripts/smoke-home.mjs, LOGIN_POLICY).
  *
- * Codex runs in a scratch home (scripts/smoke-home.mjs) holding only a copy
- * of that auth.json. Repo-level hooks only load for *trusted* projects, so
+ * Codex runs in a scratch home (scripts/smoke-home.mjs) whose auth.json holds
+ * only that API key. Repo-level hooks only load for *trusted* projects, so
  * the scratch CODEX_HOME's config.toml trusts the scratch project; nothing is
  * written to the real ~/.codex. Hook trust itself is bypassed per-invocation
  * with --dangerously-bypass-hook-trust, since the hook under test is
