@@ -841,19 +841,38 @@ describe.skipIf(!windows)("the Windows launcher's notification of the run's exit
  * `stuck`. With `settlesOnKill`, a kill settles the job's promise without the
  * launcher exiting, as runInJob does on a launcher error or its watchdog.
  */
-function fakeJob({ code, stuck = false, settlesOnKill = false, settlesAfterMs, exitsAfterMs } = {}) {
+function fakeJob({
+  code,
+  stuck = false,
+  settlesOnKill = false,
+  settlesAfterMs,
+  exitsAfterMs,
+  tail,
+  tailAfterMs = 0,
+} = {}) {
   let resolveRun;
+  let onOutput;
   const launcher = new EventEmitter();
   launcher.kill = () => {
     if (settlesOnKill) setImmediate(() => resolveRun(3));
     else if (!stuck) setImmediate(() => finish(1));
     return true;
   };
+  // A launcher exits, and its job settles, before the last of what its pipes
+  // hold is read: `tail` arrives `tailAfterMs` later, then its streams close.
   const finish = (exit) => {
     launcher.emit("exit", exit);
     resolveRun(exit);
+    if (tail !== undefined) {
+      setTimeout(() => {
+        onOutput(tail);
+        launcher.emit("close", exit);
+      }, tailAfterMs).unref();
+    } else setImmediate(() => launcher.emit("close", exit));
   };
-  const job = ({ onLauncher }) => {
+  const job = (options) => {
+    onOutput = options.onOutput;
+    const { onLauncher } = options;
     const running = new Promise((done) => (resolveRun = done));
     onLauncher(launcher);
     if (exitsAfterMs !== undefined) setTimeout(() => finish(code), exitsAfterMs);
@@ -862,6 +881,42 @@ function fakeJob({ code, stuck = false, settlesOnKill = false, settlesAfterMs, e
   };
   return job;
 }
+
+describe("a Windows run's output", () => {
+  it("is read once the launcher's streams close, not when it exits (exit, then the last data, then close)", async () => {
+    const account = fakeAccount();
+    // The production Windows path, with a launcher whose final chunk arrives
+    // 300 ms after its exit and before its close.
+    const home = make("codex", account, {
+      startProcess: (options) =>
+        startContained({
+          ...options,
+          platform: "win32",
+          job: fakeJob({ code: 4, exitsAfterMs: 20, tail: "late marker\n", tailAfterMs: 300 }),
+        }),
+    });
+    const result = await home.run(process.execPath, ["-e", ""], { timeoutMs: 60_000 });
+    expect(home.check(result, { late: "late marker" })).toEqual({ status: "exit 4", markers: { late: true } });
+  });
+
+  it("is read after a bounded wait when the streams never close", async () => {
+    const run = startContained({
+      file: "harness.exe",
+      prefix: [],
+      args: [],
+      cwd: tmpdir(),
+      env: {},
+      timeoutMs: 60_000,
+      platform: "win32",
+      streamsMs: 200,
+      job: fakeJob({ code: 0, exitsAfterMs: 10, tail: "never", tailAfterMs: 60_000 }),
+    });
+    await run.exited;
+    const began = Date.now();
+    await run.drained();
+    expect(Date.now() - began).toBeLessThan(5_000);
+  });
+});
 
 describe("a Windows run's teardown, from the launcher alone", () => {
   const start = (job, more = {}) =>

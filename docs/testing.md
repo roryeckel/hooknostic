@@ -1361,7 +1361,9 @@ the owner starts them: they spend model credits.
 - **Contained processes.** Every process a smoke test starts, `git` included,
   is started by the smoke home's `run` or `start`, and runs contained. A run
   resolves with a structured teardown result: `confirmed` only once its whole
-  tree is known to be gone.
+  tree is known to be gone. Its output is read only once the streams it came
+  through have closed, at most 5 s after it settles. On Windows the job
+  launcher can exit before the last of its pipes is read.
   - On Windows it is created inside a kill-on-close Job Object that allows no
     breakaway (`.capture/copilot/job-launch.mjs`). The launcher holds the
     job's one handle, ends the job when the process exits, and exits itself

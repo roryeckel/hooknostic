@@ -674,6 +674,8 @@ export function startContained({
     // output, which reaches `keep` through the launcher's stderr.
     let notified = false;
     let notes = "";
+    let markStreamsClosed;
+    const streamsClosed = new Promise((done) => (markStreamsClosed = done));
     const notice = (chunk) => {
       notes += chunk;
       if (/^exited -?\d+\r?$/m.test(notes)) notified = true;
@@ -701,6 +703,9 @@ export function startContained({
         onLauncher: (spawned) => {
           launcher = spawned;
           spawned.once("exit", () => (launcherGone = true));
+          // `close`: every stream of the launcher has ended, so all the run's
+          // output has reached `keep`. Its `exit` can come before that.
+          spawned.once("close", () => markStreamsClosed());
         },
         onOutput: keep,
         // The launcher's own notes are never printed.
@@ -722,9 +727,14 @@ export function startContained({
         else done(result(code, null, launcherGone && code !== 3 ? "confirmed" : "unconfirmed"));
       });
     });
+    // Output still in the launcher's pipes when it exits arrives after its
+    // `exit`: wait for its streams to close, at most `streamsMs` after the run
+    // settles, before the output is read. Teardown stays the launcher's exit.
+    const drain = exited.then(() => Promise.race([streamsClosed, wait(streamsMs)]));
     return {
       output: () => output,
       exited,
+      drained: () => drain,
       // The process's own exit, as the launcher writes it, not the end of the
       // job's teardown; or the launcher being gone or settled.
       running: () => !launcherGone && !jobSettled && !notified,
@@ -808,6 +818,8 @@ export function startContained({
     output: () => output,
     exited,
     running: () => !leaderGone,
+    // The exit handler already waits for the streams, bounded, before it settles.
+    drained: () => exited,
     stop: async () => {
       // A leader that has already exited keeps its own exit status.
       if (!leaderGone) stopped = true;
@@ -1044,6 +1056,9 @@ export function smokeHome(
   async function run(command, args, { cwd, timeoutMs = 280_000, extra } = {}) {
     const handle = contained(command, args, { cwd, timeoutMs, extra });
     const result = await handle.exited;
+    // The last of the output can arrive after the run has settled: read it
+    // once the streams have closed (bounded), never at the settle itself.
+    await handle.drained?.();
     return { ...result, output: handle.output() };
   }
 
