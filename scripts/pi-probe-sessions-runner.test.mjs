@@ -7,8 +7,9 @@
 // reaches a child, each child starts in its own scratch folder, git reads no
 // outside configuration and writes nothing, and a PTY's helpers start in the
 // PTY host's isolated folder and environment.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -28,7 +29,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   assertInside,
@@ -42,30 +43,35 @@ import {
   loadInFolder,
   observePty,
   parseSessionArguments,
+  PI_COLUMNS,
+  PI_ROWS,
   piVersion,
   printModeExitProblem,
   recordedLoads,
   runnerBaseEnvironment,
   sessionEnvironment,
   startPty,
+  stopPty,
   strayManifests,
   uncoveredLoads,
   withProcessEnvironment,
   writeNewRecord,
 } from "../.capture/pi/probe-sessions-runner.mjs";
+import { CREDENTIAL_NAMES, CREDENTIAL_SELECTORS, withoutSecrets } from "./environment-names.mjs";
 import {
   nodePtyRoot,
   spawnFailureDetails,
   spawnHelperCheck,
   spawnHelperPath,
   spawnHelperProblem,
-} from "../.capture/pi/pty-helper.mjs";
-import { CREDENTIAL_NAMES, CREDENTIAL_SELECTORS, withoutSecrets } from "./environment-names.mjs";
+} from "./pty-helper.mjs";
+import { PTY_HOST } from "./pty-process.mjs";
 import { removeHeldFolder } from "./remove-held-folder.mjs";
 
 // Why this install's node-pty cannot open a terminal, or undefined. Only on
 // macOS, where node-pty 1.1.0's published spawn-helper is not executable
-// (.capture/pi/pty-helper.mjs); a test that needs a real terminal skips with it.
+// (scripts/pty-helper.mjs, which the shared PTY host the runner uses checks);
+// a test that needs a real terminal skips with it.
 const ptyUnavailable = spawnHelperCheck();
 // Once in the log, whatever the reporter shows of a skip's note.
 if (ptyUnavailable !== undefined) console.warn(`Skipping the PTY host tests: ${ptyUnavailable}`);
@@ -83,6 +89,40 @@ const tempDir = (prefix) => {
 afterEach(async () => {
   for (const dir of tempDirs.splice(0)) await removeHeldFolder(dir);
 }, 30_000);
+
+/**
+ * A startProcess for startPty that starts the shared PTY host with Node
+ * options `execArgv` in front of its script (a fork recorder, a failing
+ * node-pty), and keeps each host process so a test can wait for it to go.
+ */
+const hostStarter = (execArgv = []) => {
+  const hosts = [];
+  const folders = [];
+  return {
+    hosts,
+    folders,
+    startProcess: (file, args, options) => {
+      const host = spawn(file, [...execArgv, ...args], options);
+      hosts.push(host);
+      folders.push(options.cwd);
+      return host;
+    },
+  };
+};
+/** Kills `child` and waits, each wait bounded, for its terminal and then its host to go. */
+const endPty = async (child, { hosts }) => {
+  child.kill();
+  await Promise.race([child.exited, delay(5000)]);
+  // Reported or not, the host is let go; it stays a moment for node-pty's
+  // helper, in its scratch folder.
+  child.release();
+  for (const host of hosts) {
+    const gone = new Promise((done) =>
+      host.exitCode !== null || host.signalCode !== null ? done() : host.once("exit", done),
+    );
+    await Promise.race([gone, delay(10_000)]);
+  }
+};
 
 const SESSIONS = {
   basic: {},
@@ -485,7 +525,7 @@ childProcess.fork = function (modulePath, args, options) {
     throw new Error(`Timed out: ${label}`);
   };
 
-  it("runs the PTY from a host in the scratch folder, and node-pty's teardown helper starts there, isolated", async (ctx) => {
+  it("runs the PTY in its project from the shared host in its own scratch folder, and node-pty's teardown helper starts there, isolated", async (ctx) => {
     if (ptyUnavailable !== undefined) ctx.skip(ptyUnavailable);
     const scratch = tempDir("hkn-pi-pty-test-");
     const host = join(scratch, "host");
@@ -498,15 +538,21 @@ childProcess.fork = function (modulePath, args, options) {
       HKN_TEST_MARKER: "isolated",
       HKN_FORK_LOG: forks,
     });
+    const starter = hostStarter(["--import", forkRecorder(scratch)]);
     const child = startPty(process.execPath, [target(scratch), seen], {
       cwd: project,
       env,
       hostCwd: host,
-      execArgv: ["--import", forkRecorder(scratch)],
+      root: scratch,
+      startProcess: starter.startProcess,
     });
     try {
-      const { hostCwd } = await child.ready;
-      expect(realpathSync.native(hostCwd)).toBe(realpathSync.native(host));
+      const { pid } = await child.ready;
+      expect(pid).toEqual(expect.any(Number));
+      // The shared host, started in its own scratch folder.
+      expect(starter.hosts).toHaveLength(1);
+      expect(starter.hosts[0].spawnargs).toContain(PTY_HOST);
+      expect(starter.folders).toEqual([host]);
       await until(() => existsSync(seen), "the PTY's process");
       expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual({
         cwd: expect.any(String),
@@ -517,26 +563,243 @@ childProcess.fork = function (modulePath, args, options) {
       child.kill();
       await child.exited;
       if (process.platform === "win32") {
-        // ConPTY's kill forks conpty_console_list_agent, with no options.
+        // ConPTY's kill forks conpty_console_list_agent with no folder or
+        // environment of its own (the host only hides its console).
         await until(() => existsSync(forks), "node-pty's fork");
         const [helper] = readFileSync(forks, "utf8")
           .trim()
           .split("\n")
           .map((line) => JSON.parse(line));
         expect(helper.module).toMatch(/conpty_console_list_agent/);
-        expect(helper.options).toBeNull();
+        expect(helper.options?.cwd).toBeUndefined();
+        expect(helper.options?.env).toBeUndefined();
         expect(realpathSync.native(helper.cwd)).toBe(realpathSync.native(host));
         expect(helper.marker).toBe("isolated");
         expect(helper.secret).toBeNull();
       }
     } finally {
-      child.kill();
-      await Promise.race([child.exited, delay(5000)]);
-      // The host stays a moment for node-pty's helper, in its scratch folder.
-      const gone = new Promise((done) => (child.host.exitCode !== null ? done() : child.host.once("exit", done)));
-      if (child.host.connected) child.host.disconnect();
-      await Promise.race([gone, delay(10_000)]);
+      await endPty(child, starter);
     }
+  });
+});
+
+// startPty and stopPty against a stand-in host process: nothing starts. The
+// stand-in speaks the shared host's IPC (scripts/pty-host.mjs): `ready` with a
+// pid, then, on the first `kill`, whatever the case scripts. Its `kill()`
+// method stands for the runner's ChildProcess handle.
+describe("startPty and stopPty with a stand-in host", () => {
+  /**
+   * `onKill`: "report" (the program's exit is reported, then the host exits),
+   * "report-after-exit" (the host's exit event, then the report, in one turn),
+   * "exit" (the host exits with no report, as when node-pty never reports the
+   * exit before the host's timer), or "nothing" (the kill is accepted and
+   * nothing is ever reported, and the host never exits by itself).
+   * `exitsOnTerminate`: whether the handle's kill() ends it.
+   */
+  const standInHost = ({ pid = 4242, onKill = "report", spawnError = false, exitsOnTerminate = true } = {}) => {
+    const specs = [];
+    const terminated = [];
+    let host;
+    let killed = false;
+    const exit = () => {
+      if (host.exited) return;
+      host.exited = true;
+      host.connected = false;
+      host.emit("exit", 0, null);
+    };
+    const startProcess = (file, args) => {
+      specs.push(JSON.parse(args[1]));
+      host = new EventEmitter();
+      host.connected = true;
+      host.exited = false;
+      host.pid = spawnError ? undefined : 7777;
+      host.unref = () => {};
+      host.disconnect = () => (host.connected = false);
+      host.kill = () => {
+        terminated.push(host.pid);
+        if (exitsOnTerminate) process.nextTick(exit);
+        return true;
+      };
+      host.send = (message, callback) => {
+        process.nextTick(() => {
+          callback?.(null);
+          if (message?.type !== "kill" || killed) return;
+          killed = true;
+          if (onKill === "report") {
+            host.emit("message", { type: "exit", exitCode: 0, signal: null });
+            exit();
+          } else if (onKill === "report-after-exit") {
+            exit();
+            host.emit("message", { type: "exit", exitCode: 0, signal: null });
+          } else if (onKill === "exit") {
+            exit();
+          }
+        });
+        return true;
+      };
+      process.nextTick(() =>
+        spawnError
+          ? host.emit("error", Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" }))
+          : host.emit("message", { type: "ready", pid }),
+      );
+      return host;
+    };
+    return { startProcess, specs, terminated, host: () => host };
+  };
+  const caseFolder = () => {
+    const root = tempDir("hkn-pi-stand-in-case-");
+    mkdirSync(join(root, "project"));
+    return root;
+  };
+  const start = (standIn, root = caseFolder()) =>
+    startPty("pi", [], {
+      cwd: join(root, "project"),
+      hostCwd: root,
+      root,
+      env: {},
+      startProcess: standIn.startProcess,
+    });
+  // Short waits: a stand-in either answers at once or never does.
+  const QUICK = { waitMs: 300, cleanupMs: 300, killWaitMs: 300 };
+  const signalled = [];
+  afterEach(() => {
+    vi.restoreAllMocks();
+    signalled.length = 0;
+  });
+  /** Records every process.kill this process makes, and makes none of them. */
+  const watchSignals = () =>
+    vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+      signalled.push([pid, signal]);
+      return true;
+    });
+
+  it("starts pi's terminal at 120 columns by 40 rows", async () => {
+    const standIn = standInHost();
+    const child = start(standIn);
+    await child.ready;
+    expect([PI_COLUMNS, PI_ROWS]).toEqual([120, 40]);
+    expect(standIn.specs.map(({ cols, rows }) => ({ cols, rows }))).toEqual([{ cols: 120, rows: 40 }]);
+    await stopPty(child, QUICK);
+  });
+
+  it("confirms the kill by the host's report of the program's exit, and needs nothing else", async () => {
+    watchSignals();
+    const standIn = standInHost({ onKill: "report" });
+    const child = start(standIn);
+    await child.ready;
+    await expect(stopPty(child, QUICK)).resolves.toEqual({ confirmed: true, pid: 4242 });
+    expect(standIn.terminated).toEqual([]);
+    expect(signalled).toEqual([]);
+  });
+
+  it("counts a report that arrives with the host's exit", async () => {
+    const child = start(standInHost({ onKill: "report-after-exit" }));
+    await child.ready;
+    await expect(stopPty(child, QUICK)).resolves.toEqual({ confirmed: true, pid: 4242 });
+  });
+
+  it("fails without a report, and leaves an occupied, unverified pid alone", async () => {
+    watchSignals();
+    // pi's pid as the stand-in reports it is this process's own: a pid that
+    // answers, held by something that is not pi.
+    const standIn = standInHost({ pid: process.pid, onKill: "exit" });
+    const child = start(standIn);
+    await child.ready;
+    await expect(stopPty(child, QUICK)).rejects.toThrow(
+      new RegExp(
+        `pi \\(pid ${process.pid}\\) did not report its exit after the kill: .*nothing was signalled by its pid`,
+      ),
+    );
+    expect(signalled).toEqual([]);
+    expect(standIn.terminated).toEqual([]);
+    expect(child.hostExited).toBe(true);
+    expect(child.exitReported).toBe(false);
+  });
+
+  it("ends a host that accepts the kill and never reports or exits, through its handle, and still fails", async () => {
+    watchSignals();
+    const standIn = standInHost({ onKill: "nothing", exitsOnTerminate: true });
+    const child = start(standIn);
+    await child.ready;
+    await expect(stopPty(child, QUICK)).rejects.toThrow(/did not report its exit after the kill/);
+    expect(standIn.terminated).toEqual([7777]);
+    expect(child.hostExited).toBe(true);
+    expect(signalled).toEqual([]);
+  });
+
+  it("reports an incomplete teardown when the host outlives its handle's kill", async () => {
+    const standIn = standInHost({ onKill: "nothing", exitsOnTerminate: false });
+    const child = start(standIn);
+    await child.ready;
+    await expect(stopPty(child, QUICK)).rejects.toThrow(
+      /the PTY host \(pid 7777\) had not exited: the teardown is incomplete/,
+    );
+    expect(standIn.terminated).toEqual([7777]);
+  });
+
+  it("does not take a host's error after it started for its exit", async () => {
+    const standIn = standInHost({ onKill: "report" });
+    const child = start(standIn);
+    await child.ready;
+    standIn.host().emit("error", new Error("send failed"));
+    expect(child.hostExited).toBe(false);
+    await expect(stopPty(child, QUICK)).resolves.toEqual({ confirmed: true, pid: 4242 });
+  });
+
+  it("settles a host that failed to start, with nothing to confirm and nothing signalled", async () => {
+    watchSignals();
+    const standIn = standInHost({ spawnError: true });
+    const child = start(standIn);
+    await expect(child.ready).rejects.toThrow();
+    await expect(stopPty(child, QUICK)).resolves.toEqual({ confirmed: false, pid: undefined });
+    expect(signalled).toEqual([]);
+    expect(standIn.terminated).toEqual([]);
+  });
+
+  it("refuses a relative folder before anything starts", () => {
+    const root = caseFolder();
+    const standIn = standInHost();
+    for (const options of [
+      { cwd: "project", hostCwd: root, root },
+      { cwd: join(root, "project"), hostCwd: ".", root },
+      { cwd: join(root, "project"), hostCwd: root, root: "relative-root" },
+    ]) {
+      expect(() => startPty("pi", [], { ...options, env: {}, startProcess: standIn.startProcess })).toThrow(
+        /startPty needs an absolute (?:cwd|hostCwd|root)/,
+      );
+    }
+    expect(standIn.specs).toEqual([]);
+  });
+
+  it("refuses a project that leads into another case's folder, before anything starts", (context) => {
+    const scratch = tempDir("hkn-pi-sibling-");
+    const own = join(scratch, "stop-prevent-tui-a");
+    const sibling = join(scratch, "stop-prevent-tui-b");
+    mkdirSync(own);
+    mkdirSync(join(sibling, "project"), { recursive: true });
+    try {
+      symlinkSync(join(sibling, "project"), join(own, "project"), process.platform === "win32" ? "junction" : "dir");
+    } catch (error) {
+      if (!["EPERM", "EACCES", "ENOTSUP", "ENOSYS"].includes(error?.code)) throw error;
+      context.skip(`this host cannot create a link: ${error.code}`);
+    }
+    const standIn = standInHost();
+    expect(() => start(standIn, own)).toThrow(/working folder .* is outside/);
+    expect(standIn.specs).toEqual([]);
+    // A host folder outside the case is refused the same way.
+    expect(() =>
+      startPty("pi", [], {
+        cwd: join(sibling, "project"),
+        hostCwd: sibling,
+        root: own,
+        env: {},
+        startProcess: standIn.startProcess,
+      }),
+    ).toThrow(/is outside/);
+    expect(() => startPty("pi", [], { cwd: own, env: {}, startProcess: standIn.startProcess })).toThrow(
+      "startPty needs the case's root folder",
+    );
+    expect(standIn.specs).toEqual([]);
   });
 });
 
@@ -580,7 +843,13 @@ describe("Node's own variables", () => {
       target,
       `require("node:fs").writeFileSync(${JSON.stringify(started)}, "1");\nsetInterval(() => {}, 1000);\n`,
     );
-    const child = startPty(process.execPath, [target], { cwd: host, env, hostCwd: host });
+    const starter = hostStarter();
+    const child = startPty(process.execPath, [target], {
+      cwd: host,
+      env,
+      root: scratch,
+      startProcess: starter.startProcess,
+    });
     try {
       await child.ready;
       const deadline = Date.now() + 20_000;
@@ -590,11 +859,7 @@ describe("Node's own variables", () => {
       await Promise.race([child.exited, delay(5000)]);
       expect(existsSync(marker)).toBe(false);
     } finally {
-      child.kill();
-      await Promise.race([child.exited, delay(5000)]);
-      const gone = new Promise((done) => (child.host.exitCode !== null ? done() : child.host.once("exit", done)));
-      if (child.host.connected) child.host.disconnect();
-      await Promise.race([gone, delay(10_000)]);
+      await endPty(child, starter);
     }
   });
 });
@@ -859,7 +1124,8 @@ describe("evidence sources", () => {
       "pnpm-lock.yaml",
       "scripts/ts-resolve-hook.mjs",
       ".capture/pi/hooknostic-capture.ts",
-      ".capture/pi/pty-host.mjs",
+      "scripts/pty-host.mjs",
+      "scripts/pty-process.mjs",
       ".capture/shell-dialects/redaction.mjs",
     ]) {
       expect(isEvidenceSource(path), path).toBe(true);
@@ -919,13 +1185,6 @@ describe("observePty", () => {
     writeFileSync(script, body);
     return script;
   };
-  const end = async (child) => {
-    child.kill();
-    await Promise.race([child.exited, delay(5000)]);
-    const gone = new Promise((done) => (child.host.exitCode !== null ? done() : child.host.once("exit", done)));
-    if (child.host.connected) child.host.disconnect();
-    await Promise.race([gone, delay(10_000)]);
-  };
   const watch = async (ms, check) => {
     const stop = Date.now() + ms;
     while (Date.now() < stop) {
@@ -941,16 +1200,18 @@ describe("observePty", () => {
     mkdirSync(host);
     // Exits 3 shortly after starting, as a crash after the first settle would.
     const script = standIn(scratch, "setTimeout(() => process.exit(3), 300);\n");
+    const starter = hostStarter();
     const child = startPty(process.execPath, [script], {
       cwd: host,
       env: sessionEnvironment(process.env, host, {}),
-      hostCwd: host,
+      root: scratch,
+      startProcess: starter.startProcess,
     });
     try {
       await child.ready;
       await expect(observePty(child, (check) => watch(4000, check))).rejects.toThrow(/exit code 3/);
     } finally {
-      await end(child);
+      await endPty(child, starter);
     }
   });
 
@@ -960,16 +1221,18 @@ describe("observePty", () => {
     const host = join(scratch, "host");
     mkdirSync(host);
     const script = standIn(scratch, "setInterval(() => {}, 1000);\n");
+    const starter = hostStarter();
     const child = startPty(process.execPath, [script], {
       cwd: host,
       env: sessionEnvironment(process.env, host, {}),
-      hostCwd: host,
+      root: scratch,
+      startProcess: starter.startProcess,
     });
     try {
       await child.ready;
       await expect(observePty(child, (check) => watch(1500, check))).resolves.toBeUndefined();
     } finally {
-      await end(child);
+      await endPty(child, starter);
     }
   });
 });
@@ -1203,24 +1466,30 @@ createRequire(${JSON.stringify(pathToFileURL(join(process.cwd(), "packages", "cl
     );
     const missing = join(scratch, "no-such-folder");
     const env = sessionEnvironment(process.env, host, { HKN_TEST_MARKER: "hkn-marker-value-7f3" });
+    const starter = hostStarter(["--import", pathToFileURL(failing).href]);
     const child = startPty(process.execPath, [], {
       cwd: missing,
       env,
       hostCwd: host,
-      execArgv: ["--import", pathToFileURL(failing).href],
+      root: scratch,
+      startProcess: starter.startProcess,
     });
     let message;
     try {
       await child.ready.catch((error) => (message = error.message));
     } finally {
-      if (child.host.connected) child.host.disconnect();
-      await Promise.race([child.exited, delay(10_000)]);
+      await endPty(child, starter);
     }
     expect(message).toBeDefined();
     // On a Mac whose helper cannot run, the host refuses before node-pty fails.
     expect(message).toMatch(ptyUnavailable === undefined ? /posix_spawnp failed\./ : /spawn-helper/);
-    expect(message).toContain(`file: ${process.execPath} (exists, a file`);
-    expect(message).toContain(`working folder: ${missing} (does not exist)`);
+    // node-pty's own failure is described with the PTY's folder, not the
+    // host's. The shared host's spawn-helper refusal on a Mac is the reason
+    // alone (scripts/pty-process.test.mjs).
+    if (ptyUnavailable === undefined) {
+      expect(message).toContain(`file: ${process.execPath} (exists, a file`);
+      expect(message).toContain(`working folder: ${missing} (does not exist)`);
+    }
     expect(message).not.toContain("hkn-marker-value-7f3");
   });
 });
