@@ -222,7 +222,7 @@ process.exit(result.code ?? 1);
   const driveStandIn = (
     harness,
     inherited,
-    { expectFailure = false, root: reused, cli = false, anyStatus = false, args: extra = [] } = {},
+    { expectFailure = false, root: reused, cli = false, anyStatus = false, args: extra = [], failedStarts = 0 } = {},
   ) => {
     // A reused root runs the drive again in the same scratch folder. A new one
     // is inside the live run's folder, where the stand-ins written here are
@@ -274,12 +274,7 @@ process.exit(result.code ?? 1);
           ...extra,
         ]
       : ["--experimental-strip-types", drive, driver, repo, harness, scratch, join(root, "driver-temp.txt")];
-    const result = spawnSync(process.execPath, args, {
-      cwd: root,
-      encoding: "utf8",
-      timeout: 60_000,
-      env,
-    });
+    const { result, attempts } = startDriver(root, args, env, { failedStarts });
     if (anyStatus) {
       // The caller checks what the run left, whatever its verdict.
     } else if (cli) {
@@ -287,7 +282,55 @@ process.exit(result.code ?? 1);
       expect([0, 4, 5], result.stdout + result.stderr).toContain(result.status);
     } else if (expectFailure) expect(result.status, result.stdout + result.stderr).not.toBe(0);
     else expect(result.status, result.stdout + result.stderr).toBe(0);
-    return { root, scratch, account, result };
+    return { root, scratch, account, result, attempts };
+  };
+
+  /** How many times a driver that never started is started again, in all. */
+  const START_ATTEMPTS = 3;
+  /** A start's outcome, in words: its exit status or signal, and any spawn error. */
+  const startOutcome = (result) =>
+    [
+      result.error ? `spawn error ${result.error.code ?? result.error.message}` : undefined,
+      result.signal ? `signal ${result.signal}` : undefined,
+      result.status !== null && result.status !== undefined ? `exit ${result.status}` : undefined,
+    ]
+      .filter(Boolean)
+      .join(", ") || "no status";
+  /**
+   * Runs the driver (`node <args>`) in `root` with `env`, and returns its
+   * result once it has started: a preload, the first code the process runs,
+   * marks the start. A process that exited before that, printing nothing, ran
+   * none of the driver (on Windows CI one such process exited non-zero, with
+   * no output, faster than Node can load the driver): its status says nothing
+   * about the drive, so it is started again, up to START_ATTEMPTS in all,
+   * and then this throws, with each attempt's outcome. A process that printed
+   * anything, or got as far as the marker, is the driver's result, kept as it
+   * is. `failedStarts`, for a test, replaces the first starts with a process
+   * that exits 3 before any of the driver runs.
+   */
+  const startDriver = (root, args, env, { failedStarts = 0 } = {}) => {
+    const marker = join(root, "driver-started.txt");
+    const preload = join(root, "driver-started.mjs");
+    writeFileSync(
+      preload,
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, String(process.pid));\n`,
+    );
+    const failed = [];
+    for (let attempt = 1; ; attempt += 1) {
+      rmSync(marker, { force: true });
+      const command =
+        attempt <= failedStarts ? ["-e", "process.exit(3)"] : ["--import", pathToFileURL(preload).href, ...args];
+      const result = spawnSync(process.execPath, command, { cwd: root, encoding: "utf8", timeout: 60_000, env });
+      const printed = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+      if (existsSync(marker) || printed !== "") return { result, attempts: attempt };
+      failed.push(startOutcome(result));
+      if (attempt === START_ATTEMPTS) {
+        throw new Error(
+          `The drift driver never started in ${START_ATTEMPTS} attempts (${failed.join("; ")}): ` +
+            "each process exited before any of its code ran, printing nothing.",
+        );
+      }
+    }
   };
 
   // The owner's rule for the real Windows profile: a run whose harness still
@@ -436,6 +479,26 @@ process.exit(result.code ?? 1);
   )("fail a %s drive whose own home holds only a %s session", (harness, mode) => {
     const { result } = driveStandIn(harness, { HKN_STAND_IN_MODE: mode }, { expectFailure: true });
     expect(result.stderr).toMatch(/this run|holds no session|left it empty|kept nothing|no session store/);
+  });
+
+  // A driver process that exits before any of its code runs (CI saw one exit
+  // non-zero, printing nothing, in 78 ms) is no failed drive: it is started
+  // again, and the drive's own verdict is what the case checks.
+  it("starts again a driver that never started, and judges the drive it then runs", () => {
+    const { result, attempts } = driveStandIn(
+      "opencode",
+      { HKN_STAND_IN_MODE: "empty" },
+      { expectFailure: true, failedStarts: 1 },
+    );
+    // The drive's own verdict, first: without the restart this is CI's failure.
+    expect(result.stderr).toMatch(/this run|holds no session|left it empty|kept nothing|no session store/);
+    expect(attempts).toBe(2);
+  });
+
+  it("fails, saying so, a driver that never starts", () => {
+    expect(() =>
+      driveStandIn("opencode", { HKN_STAND_IN_MODE: "empty" }, { expectFailure: true, failedStarts: START_ATTEMPTS }),
+    ).toThrow(/never started in 3 attempts \(exit 3; exit 3; exit 3\)/);
   });
 
   // A reused scratch still holds the earlier run's records, and OpenCode's
