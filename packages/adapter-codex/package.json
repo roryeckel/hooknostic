@@ -21,9 +21,11 @@
     "@hooknostic/agent-plugin": "workspace:*",
     "@hooknostic/core": "workspace:*",
     "@hooknostic/runtime": "workspace:*",
-    "@hooknostic/sdk": "workspace:*"
+    "@hooknostic/sdk": "workspace:*",
+    "semver": "catalog:semver-runtime"
   },
   "devDependencies": {
-    "@hooknostic/testkit": "workspace:*"
+    "@hooknostic/testkit": "workspace:*",
+    "@types/semver": "catalog:"
   }
 }

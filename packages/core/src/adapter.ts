@@ -59,6 +59,52 @@ export interface ReportedToolFacts {
    * `mcpIdentity` source is `statement` applies it, and only to an MCP tool.
    */
   mcp?: { server: string; tool: string };
+  /**
+   * The directory the harness stated the call executes in, outside the call's
+   * input (ADR-0045), where the adapter established that it is the call's. Only
+   * an adapter whose `toolCwd` source is `envelope` applies it, and only where
+   * the version range it classifies for rates `tool.cwd`.
+   */
+  cwd?: string;
+  /**
+   * The directory the harness reported for the event, its `session.cwd`. An
+   * adapter whose input-backed `tool.cwd` depends on the executor's path
+   * convention reads that convention from it (ADR-0045).
+   */
+  eventDirectory?: string;
+}
+
+/**
+ * Where an adapter's `tool.cwd` comes from, or why it is absent (ADR-0045).
+ * Whether one call carries it is per call; whether a target can produce it at
+ * all is its field rating (`tool.before.tool.cwd` and the others, ADR-0027).
+ * `inspect` and the generated support page print this, and the contract suite
+ * and `hooknostic dispatch` hold the classifier to it.
+ */
+export interface ToolCwdSupport {
+  /**
+   * `input`: derived from the tool's own input, so re-derived after a
+   * rewrite. `envelope`: the harness states it beside the call, so a test
+   * may state it where the target rates it, and a rewrite drops it.
+   * `none`: never set.
+   */
+  readonly source: "input" | "envelope" | "none";
+  /**
+   * For `input`: the derivation the shim hands `dispatch()` as `toolCwd`, so
+   * `hooknostic dispatch` re-derives it after a rewrite as the shim does.
+   */
+  readonly fromInput?: (nativeName: string, input: unknown, eventDirectory: string) => string | undefined;
+  /**
+   * For `envelope`: the stated directory is read from the same payload field
+   * as `session.cwd`, so where the event carries it the two are equal.
+   * `hooknostic dispatch` refuses a test that states them differently, and
+   * gives one that omits `session.cwd` the stated directory there.
+   */
+  readonly sameAsSessionCwd?: boolean;
+  /** When a hook gets it on this target, when it does not, and why. */
+  readonly rationale: string;
+  /** Repo-relative evidence path. */
+  readonly evidence: string;
 }
 
 /** The tool-scoped events a harness can state an MCP identity on. */
@@ -597,6 +643,13 @@ export interface HarnessAdapter {
    * classifier alone decides, from the name and input.
    */
   readonly mcpIdentity?: McpIdentitySupport;
+
+  /**
+   * Where this adapter's `tool.cwd` comes from (ADR-0045). Required in
+   * practice for any adapter that classifies tools: the contract suite asks
+   * for it.
+   */
+  readonly toolCwd?: ToolCwdSupport;
 
   /**
    * Resolve the capability matrix for a target's requested version range.

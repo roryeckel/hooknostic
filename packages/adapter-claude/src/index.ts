@@ -150,6 +150,14 @@ export function claudeAdapter(): HarnessAdapter {
     fileCodec: claudeFileCodec,
     fileShapes: CLAUDE_FILE_SHAPES,
     classifyTool: classifyClaudeTool,
+    toolCwd: {
+      source: "none",
+      rationale:
+        "Bash takes no directory, and the payload's cwd follows Claude, moving after a cd or into a worktree (vendor " +
+        "documentation). That a call runs in it is inferred, not captured, so no tool event carries tool.cwd; read " +
+        "session.cwd, the directory the harness reports for the event.",
+      evidence: "fixtures/claude/2.1",
+    },
     shellDialect: {
       source: "tool",
       rationale:

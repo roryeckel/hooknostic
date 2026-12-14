@@ -20,13 +20,27 @@ import {
   OPENCODE_V2_SHELL_SHAPES,
   opencodeV2FileCodec,
   opencodeV2ShellCodec,
+  opencodeV2ToolCwd,
 } from "./toolmap.js";
+
+/**
+ * Whether the decoder sets `tool.cwd` for a target range: where the range's
+ * resolved ratings claim it on both tool events, through the same resolution a
+ * build uses (ADR-0045). A range reaching a build no capture establishes it on
+ * resolves it absent. Without a range (the reference build's classification),
+ * no.
+ */
+function toolCwdFor(range: string | undefined): boolean {
+  if (range === undefined) return false;
+  const fields = resolveCapabilityMatrix("opencode", opencodeV2CapabilityProfiles, range).fields ?? {};
+  return (["tool.before.tool.cwd", "tool.after.tool.cwd"] as const).every((id) => fields[id]?.level === "exact");
+}
 
 export function opencodeV2ShimEntrySource(options: ShimEntryOptions): string {
   return [
     `import plugin from ${JSON.stringify(options.entryImportPath)};`,
     `import { setupOpenCodeV2${options.pluginRootOffset !== undefined ? ", pluginRootFrom" : ""} } from "@hooknostic/adapter-opencode/shim";`,
-    `const options = ${JSON.stringify({ targetId: options.targetId, capabilities: options.capabilities, policy: options.policy, minimumCapabilityLevel: options.minimumCapabilityLevel, harnessVersion: options.harnessVersion })};`,
+    `const options = ${JSON.stringify({ targetId: options.targetId, capabilities: options.capabilities, policy: options.policy, minimumCapabilityLevel: options.minimumCapabilityLevel, harnessVersion: options.harnessVersion, ...(toolCwdFor(options.targetRange) ? { toolCwd: true } : {}) })};`,
     ...(options.pluginRootOffset !== undefined
       ? [`options.pluginRoot = pluginRootFrom(import.meta.url, ${JSON.stringify(options.pluginRootOffset)});`]
       : []),
@@ -65,7 +79,21 @@ export function opencodeV2Adapter(
     shellShapes: OPENCODE_V2_SHELL_SHAPES,
     fileCodec: opencodeV2FileCodec,
     fileShapes: OPENCODE_V2_FILE_SHAPES,
-    classifyTool: classifyOpenCodeV2Tool,
+    // For the target's range, as its shim decodes (ADR-0045).
+    classifyTool: (nativeName, input, reported, range) =>
+      classifyOpenCodeV2Tool(nativeName, input, reported, toolCwdFor(range)),
+    toolCwd: {
+      source: "input",
+      fromInput: opencodeV2ToolCwd,
+      rationale:
+        "The shell tool's workdir, when it is fully qualified in the path convention of the machine OpenCode runs on, " +
+        "which the event's directory shows (a drive-letter path on Windows, a root path on POSIX): one was captured, and " +
+        "the command ran there. A relative or ambiguous workdir and a call without one get none: which directory OpenCode " +
+        "resolves them against in nested checkouts is not established. File tools get none either, and so does a target " +
+        "range reaching 2.0.29 to 2.1.x, where no hook input showing the workdir was kept. It follows the input through a " +
+        "rewrite.",
+      evidence: "fixtures/opencode/2.0",
+    },
     shellDialect: {
       source: "statement",
       rationale:
@@ -86,7 +114,8 @@ export function opencodeV2Adapter(
       return artifacts;
     },
     runtime: {
-      decode: async (raw, invocation) => decodeOpenCodeV2(raw, invocation),
+      decode: async (raw, invocation) =>
+        decodeOpenCodeV2(raw, invocation, {}, { toolCwd: toolCwdFor(invocation.targetRange) }),
       apply: async (result) => ({ body: planOpenCodeV2Application(result) }),
       validateEffect: validateOpenCodeDispatchEffect,
     },

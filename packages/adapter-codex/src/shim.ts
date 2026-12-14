@@ -31,6 +31,11 @@ export interface CodexShimOptions {
    * (ADR-0020). The generated entry resolves it from its own location.
    */
   pluginRoot?: string;
+  /**
+   * Whether the build's target range rates `tool.cwd`, so the decoder sets it
+   * (ADR-0045; settled at build time, as the shim bundles no semver library).
+   */
+  toolCwd?: boolean;
 }
 
 async function readStdin(): Promise<string> {
@@ -75,7 +80,9 @@ export async function runCodexCommandShim(source: CommandPluginSource, options: 
       targetId: "codex",
       ...(options.harnessVersion !== undefined ? { harnessVersion: options.harnessVersion } : {}),
     };
-    const event = decodeCodex(nativeEvent, invocation);
+    // No toolCwd deriver goes to dispatch: Codex states the directory beside
+    // the call, so a rewrite drops it (ADR-0045).
+    const event = decodeCodex(nativeEvent, invocation, { toolCwd: options.toolCwd === true });
     trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "codex",

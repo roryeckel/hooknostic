@@ -134,6 +134,14 @@ export function opencodeV1Adapter(): HarnessAdapter {
     fileCodec: opencodeFileCodec,
     fileShapes: OPENCODE_FILE_SHAPES,
     classifyTool: classifyOpenCodeTool,
+    toolCwd: {
+      source: "none",
+      rationale:
+        "bash advertises a workdir argument, but no captured hook payload carries one, so whether a call's workdir " +
+        "reaches the hook is not established and no tool event carries tool.cwd; read session.cwd, the plugin's " +
+        "directory.",
+      evidence: ".capture/shell-dialects",
+    },
     shellDialect: {
       source: "statement",
       rationale:

@@ -64,6 +64,23 @@ export interface ToolInvocation {
    * through a shell command is a shell call and never appears here.
    */
   file?: ToolFile;
+
+  /**
+   * The directory the call executes in, in the path namespace of whatever runs
+   * it (ADR-0045): the base for the call's relative targets, such as a relative
+   * path in `file.paths`. Never resolved against anything, and never a policy
+   * root: which directory a hook confines targets to is the hook's choice.
+   *
+   * An optional field rated per target (`tool.before.tool.cwd` and the other
+   * tool-scoped events, ADR-0027): set only where the adapter has established
+   * both the directory and that the call runs where a hook can name it. Absent
+   * means "not established", not "the session's directory", so a hook that
+   * needs a base decides per call what to do without one; failing closed is
+   * the safe default. Removed by any input rewrite that does not restate it
+   * from the new input. `session.cwd` is a different field: the directory the
+   * harness reports for the event.
+   */
+  cwd?: string;
 }
 
 /**

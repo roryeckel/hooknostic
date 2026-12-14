@@ -196,7 +196,7 @@ interface BaseHookEvent {
 
   session: {
     id?: string;
-    cwd: string;
+    cwd: string; // the directory the harness reports for this event (ADR-0045)
   };
 
   correlation: {
@@ -264,6 +264,14 @@ interface ToolInvocation {
     pathKey?: string; // the native argument naming one file
     patchKey?: string; // the native argument holding patch text
   };
+
+  // The directory the call executes in, in the executor's path namespace
+  // (ADR-0045): the base for its relative targets. An optional field rated
+  // per target (tool.before.tool.cwd and the other tool-scoped events). Each
+  // adapter declares its source: `input` (re-derived after a rewrite),
+  // `envelope` (stated beside the call; a rewrite drops it) or `none`.
+  // Absent means not established, never "the session's directory".
+  cwd?: string;
 }
 ```
 
