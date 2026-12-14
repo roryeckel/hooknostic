@@ -8,10 +8,12 @@
 // go in, as a new folder of their own with one per case inside it; without it
 // that folder is made in the temporary folder (.capture/README.md).
 //
-// Every case runs under a disposable profile inside that folder: HOME,
-// USERPROFILE, APPDATA, LOCALAPPDATA and CODEX_HOME are scratch directories of
-// its own, no inherited XDG_* directory or credential reaches Codex, and the
-// runner checks all of that before it starts Codex (assertScratchEnv). The
+// Every case runs under a disposable profile inside that folder, in a launch
+// of its own (scripts/isolated-launch.mjs): HOME, USERPROFILE, APPDATA,
+// LOCALAPPDATA and CODEX_HOME are scratch directories of its own, temp, git
+// and XDG folders are the launch's, no credential or other inherited setting a
+// launch removes reaches Codex, and launchedEnvironment checks all of that
+// before each start, git init included. The
 // account's skills are synthetic ones planted in the disposable profile's
 // ~/.agents/skills. The account's own home is never read or written.
 //
@@ -38,22 +40,12 @@ import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { caseLaunch, launchedEnvironment, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const {
-  assertScratchEnv,
-  assertScratchFolder,
-  codexSkillDocuments,
-  helperProcessEnv,
-  runProcess,
-  scratchHomeEnv,
-  startModelPlayback,
-  withOwnSettings,
-  withoutCredentials,
-  writeCodexAccountSkillRules,
-} = await import("../../packages/cli/test/harness-playback.ts");
-const { withoutNames } = await import("../../scripts/environment-names.mjs");
+const { codexSkillDocuments, runProcess, startModelPlayback, writeCodexAccountSkillRules } = await import(
+  "../../packages/cli/test/harness-playback.ts"
+);
 
 const args = process.argv.slice(2);
 const scratchAt = args.indexOf("--scratch");
@@ -75,42 +67,46 @@ const rule = (path) => `[[skills.config]]\npath = ${JSON.stringify(path)}\nenabl
 const accountSkills = ["account-probe-one", "account-probe-two"];
 
 /**
- * A case's disposable profile: home, application data and CODEX_HOME, all
- * inside `caseRoot`, with the account skills planted in its ~/.agents/skills.
+ * A case's disposable profile: a launch of `caseRoot` (scripts/isolated-launch.mjs)
+ * whose home, application data and CODEX_HOME are the profile's, all inside
+ * `caseRoot`, with the account skills planted in its ~/.agents/skills. Temp,
+ * git and XDG folders are the launch's own, in `<caseRoot>/launch`. Every
+ * location is checked where it is on disk before any folder is made.
  */
 function disposableProfile(caseRoot) {
   const profile = join(caseRoot, "profile");
   const codexHome = join(caseRoot, "codex-home");
-  const env = withOwnSettings(
-    withoutNames(withoutCredentials(), [/^XDG_/]),
-    scratchHomeEnv(profile, { create: false }),
-    {
+  mkdirSync(caseRoot, { recursive: true });
+  const launch = caseLaunch({
+    scratch: caseRoot,
+    caseRoot: join(caseRoot, "launch"),
+    set: {
+      HOME: profile,
+      USERPROFILE: profile,
       APPDATA: join(profile, "AppData", "Roaming"),
       LOCALAPPDATA: join(profile, "AppData", "Local"),
       CODEX_HOME: codexHome,
     },
-  );
-  // Checked where each location is on disk before any folder is made.
-  mkdirSync(caseRoot, { recursive: true });
-  assertScratchEnv(env, caseRoot, { required: ["CODEX_HOME", "APPDATA", "LOCALAPPDATA"] });
-  for (const name of ["HOME", "APPDATA", "LOCALAPPDATA", "CODEX_HOME"]) mkdirSync(env[name], { recursive: true });
+  });
+  // The check, before the profile's folders are made.
+  launchedEnvironment(launch, join(caseRoot, "project"));
+  for (const name of ["HOME", "APPDATA", "LOCALAPPDATA", "CODEX_HOME"]) mkdirSync(launch.values[name], { recursive: true });
   for (const name of accountSkills) skill(join(profile, ".agents", "skills", name), name);
-  return { profile, codexHome, env };
+  return { profile, codexHome, launch };
 }
 
 async function drive(name, { prepare = () => {}, check = () => "" } = {}) {
   const slug = name.replaceAll(/\W+/g, "-");
   const caseRoot = join(root, slug);
   const project = join(caseRoot, "project");
-  const { profile, codexHome, env } = disposableProfile(caseRoot);
+  const { profile, codexHome, launch } = disposableProfile(caseRoot);
   skill(join(project, ".agents", "skills", "project-probe"), "project-probe");
   prepare({ project, codexHome, profile, caseRoot });
-  assertScratchFolder(project, caseRoot);
-  await runProcess("git", ["init", "-q"], { cwd: project, env: helperProcessEnv({ scratch: caseRoot }), timeoutMs: 30_000 });
+  await runProcess("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project), timeoutMs: 30_000 });
   const server = await startModelPlayback("openai-responses", "rewrite", [{ kind: "text", text: "ready" }]);
   try {
     // Checked again as it starts: every home and state location in the case.
-    assertScratchEnv(env, caseRoot, { required: ["CODEX_HOME", "APPDATA", "LOCALAPPDATA"] });
+    const env = launchedEnvironment(launch, project);
     // What this launch cannot redirect, said in the run's own output.
     reportProfileLimit("codex", project);
     const result = await runProcess(

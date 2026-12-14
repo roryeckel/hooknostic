@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
-import { projectProbeEnvironment } from "./environment.mjs";
+import { launchedEnvironment, reportProfileLimit, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
+import { projectProbeLaunch } from "./environment.mjs";
 import { answer } from "./mcp-answer.mjs";
 const scratch = mkdtempSync(join(tmpdir(), "hooknostic project startup "));
 const project = join(scratch, "project");
@@ -12,8 +13,12 @@ const home = join(scratch, "home");
 mkdirSync(join(project, ".codex"), { recursive: true });
 mkdirSync(join(project, "nested"));
 mkdirSync(home);
-const env = projectProbeEnvironment(process.env);
-Object.assign(env, { CODEX_HOME: home, SYNTHETIC_VALUE: "synthetic-value", SYNTHETIC_HEADER: "synthetic-header" });
+// Codex runs in project/nested and git in the project, each in the probe's
+// launch (scripts/isolated-launch.mjs), its environment built and checked for
+// that start's folder, never reused from an earlier one.
+const launch = projectProbeLaunch(scratch, home);
+const SETTINGS = { SYNTHETIC_VALUE: "synthetic-value", SYNTHETIC_HEADER: "synthetic-header" };
+reportProfileLimit("codex", join(project, "nested"));
 const requests = [];
 const server = createServer(async (req, res) => {
   let body = "";
@@ -29,12 +34,14 @@ const server = createServer(async (req, res) => {
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 const run = args => new Promise((resolve, reject) => {
-  const child = spawn("codex", args, { cwd: join(project, "nested"), env, shell: process.platform === "win32", stdio: ["pipe", "pipe", "pipe"] });
+  const nested = join(project, "nested");
+  const child = spawn("codex", args, { cwd: nested, env: launchedEnvironment(launch, nested, SETTINGS), shell: process.platform === "win32", stdio: ["pipe", "pipe", "pipe"] });
   let stderr = "";
   child.stdout.resume();
   child.stderr.on("data", chunk => { stderr += chunk; });
   const timeout = setTimeout(() => {
-    if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+    if (process.platform === "win32")
+      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment() });
     else child.kill("SIGKILL");
     reject(new Error("Synthetic session exceeded 30 seconds"));
   }, 30000);
@@ -46,7 +53,7 @@ const marker = join(scratch, "marker.json");
 const fixture = join(scratch, "server.mjs");
 const original = readFileSync(new URL("../../packages/cli/test/plugin-mcp-env-fixture.mjs", import.meta.url), "utf8");
 writeFileSync(fixture, original.replace("cwd: process.cwd(),", "cwd: process.cwd(), ref: process.env.REF, forwarded: process.env.SYNTHETIC_VALUE,"));
-spawnSync("git", ["init"], { cwd: project, shell: process.platform === "win32" });
+spawnSync("git", ["init"], { cwd: project, env: launchedEnvironment(launch, project), shell: process.platform === "win32" });
 const results = { cases: {} };
 try {
   writeFileSync(join(home, "config.toml"), `model = "synthetic"\nmodel_provider = "synthetic"\n[model_providers.synthetic]\nname = "Synthetic loopback"\nbase_url = "${base}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\n[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n`);

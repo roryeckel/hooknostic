@@ -694,14 +694,14 @@ const INVENTORY = {
   ],
   ".capture/harness-playback/codex-account-skills.mjs": [
     [
-      'await runProcess("git", ["init", "-q"], {',
+      'await runProcess("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project), timeoutMs: 30_000 });',
       1,
-      "excepted: git init in a scratch project under helperProcessEnv (no account Git configuration); it starts no harness",
+      "checked: git init in the case's project (its disposable profile's launch), with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       /^const result = await runProcess\($/,
       1,
-      "excepted: the Codex account-skills control, in its disposable profile (assertScratchEnv); refused on Windows; not yet on isolated-launch.mjs",
+      "checked: the Codex account-skills case, env: its disposable profile's launch, checked again as it starts, with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/interrupt/copilot-pty.mjs": [
@@ -715,19 +715,14 @@ const INVENTORY = {
   // runners to carry an environment without AI_AGENT or TRACEPARENT (INLINE).
   ".capture/codex-hook-ask/exec-approval.mjs": [
     [
-      'const version = execFileSync(bin, ["--version"], { encoding: "utf8", env: approvalVersionEnvironment(process.env) })',
+      'execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project) });',
       1,
-      "excepted: Codex's --version, with approvalVersionEnvironment (approval-environment.mjs): this process's environment less AI_AGENT and TRACEPARENT",
-    ],
-    [
-      'execFileSync("git", ["init", "-q"], { cwd: project });',
-      1,
-      "excepted: git init in the case's scratch project, with this process's environment; it starts no harness",
+      "checked: git init in the case's project (approvalLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       "const result = await runProcess(",
       1,
-      "excepted: a codex exec case, with approvalCaseEnvironment (approval-environment.mjs): withoutCredentials() less CODEX_*, AI_AGENT and TRACEPARENT, in its own CODEX_HOME; not yet on isolated-launch.mjs",
+      "checked: a codex exec case, in the case's project (approvalLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/claude-output/session-start-pty.mjs": [
@@ -751,79 +746,74 @@ const INVENTORY = {
     [
       /^(?:const (?:child|version|install) = )?spawn(?:Sync)?\("codex", /,
       5,
-      "excepted: Codex's session, --version and plugin commands, with env: this process's environment less credential-shaped names, ANTHROPIC*, OPENAI*, CODEX_HOME, AI_AGENT and TRACEPARENT; not yet on isolated-launch.mjs",
+      "checked: Codex's session, --version and plugin commands in the project, env: probeEnvironment(project) (pluginProbeLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
-      'if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);',
+      'spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment() });',
       1,
-      "excepted: taskkill stops Codex's process tree; it starts no harness",
+      "excepted: taskkill stops Codex's process tree, from toolFolder() with toolEnvironment(); it starts nothing",
     ],
     [
-      'spawnSync("git", ["init"], { cwd: project, shell: process.platform === "win32" });',
+      'spawnSync("git", ["init"], { cwd: project, env: probeEnvironment(project), shell: process.platform === "win32" });',
       1,
-      "excepted: git init in the probe's project, with this process's environment; it starts no harness",
+      "checked: git init in the probe's project, env: probeEnvironment(project), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/codex-project-mcp/probe.mjs": [
     [
       'const result = spawnSync(command, args, { cwd, env, shell: process.platform === "win32", encoding: "utf8", timeout: 20000 });',
       1,
-      "excepted: run() starts Codex and git with env: this process's environment less credential-shaped names, ANTHROPIC*, OPENAI*, CODEX_HOME, AI_AGENT and TRACEPARENT; not yet on isolated-launch.mjs",
+      "checked: run() starts Codex and git, env: the probe's launch for each start's folder (projectProbeLaunch), with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/codex-project-mcp/startup.mjs": [
     [
-      'const child = spawn("codex", args, { cwd: join(project, "nested"), env,',
+      'const child = spawn("codex", args, { cwd: nested, env: launchedEnvironment(launch, nested, SETTINGS),',
       1,
-      "excepted: Codex's session, with env: this process's environment less credential-shaped names, ANTHROPIC*, OPENAI*, CODEX_HOME, AI_AGENT and TRACEPARENT; not yet on isolated-launch.mjs",
+      "checked: Codex's session in project/nested (projectProbeLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
-      'if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);',
+      'spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment() });',
       1,
-      "excepted: taskkill stops Codex's process tree; it starts no harness",
+      "excepted: taskkill stops Codex's process tree, from toolFolder() with toolEnvironment(); it starts nothing",
     ],
     [
-      'spawnSync("git", ["init"], { cwd: project, shell: process.platform === "win32" });',
+      'spawnSync("git", ["init"], { cwd: project, env: launchedEnvironment(launch, project), shell: process.platform === "win32" });',
       1,
-      "excepted: git init in the probe's project, with this process's environment; it starts no harness",
+      "checked: git init in the probe's project, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/skill-directory/compare-codex-paths.mjs": [
     [
-      'const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });',
+      "const child = spawn(command, args, { cwd, env: launchedEnvironment(launch, cwd, settings),",
       1,
-      "excepted: run() starts Codex, git and bash with baseEnv or a case's env built on it: this process's environment less credential-shaped names, OPENAI_*, CODEX_*, HKN_*, AI_AGENT and TRACEPARENT; not yet on isolated-launch.mjs",
+      "checked: run() starts Codex, git and bash, each call with its own arm's launch (compareLaunch, bounded by the arm's folder; no inherited HKN_*) and the probe's PATH and npm-managed package, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/skill-directory/control-codex-execution.mjs": [
     [
-      'const child = spawn(binary, args, { cwd: project, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });',
+      "const child = spawn(binary, args, { cwd: project, env: launchedEnvironment(launch, project, SETTINGS), stdio:",
       1,
-      "excepted: Codex, with env: this process's environment less credential-shaped names, OPENAI_*, CODEX_*, AI_AGENT and TRACEPARENT; not yet on isolated-launch.mjs",
+      "checked: Codex in the project, with launchedEnvironment at the start: the run folder's launch (controlLaunch) and the npm-managed package (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   // scripts/session-markers.test.mjs requires these four runners' version and
   // help reads to carry the runner's deleteClaudeNames environment.
   ".capture/codex-session-start/drive.mjs": [
     [
-      'const found = execSync(process.platform === "win32" ? "where codex" : "which codex", { encoding: "utf8" })',
+      'const found = execSync(process.platform === "win32" ? "where codex" : "which codex", {',
       1,
-      "excepted: a PATH lookup for codex, with this process's environment; it starts no harness",
+      "excepted: a PATH lookup for codex, from toolFolder() with toolEnvironment(); it starts no harness",
     ],
     [
-      /^const (?:VERSION|HELP) = execFileSync\(BIN, \["--(?:version|help)"\], \{/,
-      2,
-      "excepted: Codex's --version and --help, with withoutSession(): deleteClaudeNames over withoutCredentials()",
-    ],
-    [
-      'execFileSync("git", ["init", "-q"], { cwd: project });',
+      'execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project) });',
       1,
-      "excepted: git init in the case's scratch project, with this process's environment; it starts no harness",
+      "checked: git init in the case's project, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       "const result = await runProcess(",
       1,
-      "excepted: a codex exec case, with environment(): withoutSession() and the case's own CODEX_HOME; not yet on isolated-launch.mjs",
+      "checked: a codex exec case, environment(): the case's launch for its project, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       /^(?:if \(\w+\) )?runs\.push\(await exec\(scratch, variant, playback, /,
@@ -833,24 +823,19 @@ const INVENTORY = {
     [
       /^[?:] pty\.spawn\(/,
       2,
-      "excepted: a Codex TUI case, with environment() (withoutSession() and its own CODEX_HOME), directly or through cmd for a .cmd shim; not yet on isolated-launch.mjs",
+      "checked: a Codex TUI case, environment(): the case's launch for its project; in this process's own terminal, not yet on the shared host, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/interrupt/codex-pty.mjs": [
     [
-      /^const (?:VERSION|HELP) = execFileSync\(BIN, \["--(?:version|help)"\], \{ encoding: "utf8", env: withoutSession\(\) \}\)/,
-      2,
-      "excepted: Codex's --version and --help, with withoutSession(): deleteClaudeNames over withoutCredentials()",
-    ],
-    [
-      'execFileSync("git", ["init", "-q"], { cwd: project });',
+      'execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project, {}, process.env, WORK_ROOT) });',
       1,
-      "excepted: git init in the case's scratch project, with this process's environment; it starts no harness",
+      "checked: git init in the project: the run folder's, or the folder --scratch named (WORK_ROOT), never the start's own folder, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       'const term = pty.spawn(BIN, ["--dangerously-bypass-hook-trust", ...extra], {',
       1,
-      "excepted: the Codex TUI, with environment(): withoutSession() and the case's own CODEX_HOME; not yet on isolated-launch.mjs",
+      "checked: the Codex TUI, environment(): the run's launch for its project; in this process's own terminal, not yet on the shared host, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/interrupt/claude-pty.mjs": [
@@ -897,21 +882,23 @@ const INVENTORY = {
   // scripts/claude-session-environment.test.mjs also requires each start of a
   // harness in these three drivers to carry the driver's session filter
   // (environment.mjs).
+  ".capture/codex-query.mjs": [
+    [
+      'return String(exec(bin, args, { cwd: work, env: launchedEnvironment(launch, work), encoding: "utf8", shell }));',
+      1,
+      "checked: Codex's --version or --help in a run folder of its own, after its work folder and CODEX_HOME are made inside it, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
+    ],
+  ],
   ".capture/codex-reply-acceptance/drive.mjs": [
     [
-      'const VERSION = execFileSync(BIN, ["--version"], { encoding: "utf8", env: queryEnvironment(withoutCredentials()) })',
+      'execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project) });',
       1,
-      "excepted: Codex's --version, with queryEnvironment (environment.mjs): no credentials or session variables",
-    ],
-    [
-      'execFileSync("git", ["init", "-q"], { cwd: project });',
-      1,
-      "excepted: git init in the case's scratch project, with this process's environment; it starts no harness",
+      "checked: git init in the case's project (replyLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       "result = await runProcess(BIN, [",
       1,
-      "excepted: a reply case, with replyEnvironment (environment.mjs) in its own CODEX_HOME, over the loopback model; not yet on isolated-launch.mjs",
+      "checked: a reply case, environment(): the case's launch for its project and its probe files (replyLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/hook-on-failure/drive.mjs": [
