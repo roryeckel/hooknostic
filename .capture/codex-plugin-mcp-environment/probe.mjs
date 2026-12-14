@@ -18,8 +18,10 @@ mkdirSync(join(plugin, ".codex-plugin"), { recursive: true });
 // The marker is set in Codex's own environment. Nothing here reads a real
 // credential: the probe asks only whether a named variable crosses the boundary.
 // Every start (Codex, its plugin commands, git) runs in the project, in the
-// probe's launch (scripts/isolated-launch.mjs), checked here.
-const env = launchedEnvironment(pluginProbeLaunch(scratch, home), project, PROBE_SETTINGS);
+// probe's launch (scripts/isolated-launch.mjs), its environment built and
+// checked for that start (probeEnvironment), never reused from an earlier one.
+const launch = pluginProbeLaunch(scratch, home);
+const probeEnvironment = (cwd) => launchedEnvironment(launch, cwd, PROBE_SETTINGS);
 reportProfileLimit("codex", project);
 const requests = [];
 const server = createServer(async (req, res) => {
@@ -39,7 +41,7 @@ const run = (args) =>
   new Promise((resolve, reject) => {
     const child = spawn("codex", args, {
       cwd: project,
-      env,
+      env: probeEnvironment(project),
       shell: process.platform === "win32",
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -138,10 +140,10 @@ const mcpDocument = (declare) => ({
 });
 const results = { version: null, cases: {} };
 try {
-  spawnSync("git", ["init"], { cwd: project, env, shell: process.platform === "win32" });
+  spawnSync("git", ["init"], { cwd: project, env: probeEnvironment(project), shell: process.platform === "win32" });
   const version = spawnSync("codex", ["--version"], {
     cwd: project,
-    env,
+    env: probeEnvironment(project),
     shell: process.platform === "win32",
     encoding: "utf8",
   });
@@ -153,16 +155,20 @@ try {
   for (const declare of [false, true]) {
     writeFileSync(join(plugin, ".mcp.json"), JSON.stringify(mcpDocument(declare), null, 2));
     // Reinstall so the cache copy carries the case under test.
-    spawnSync("codex", ["plugin", "remove", "probe-plugin"], { cwd: project, env, shell: process.platform === "win32" });
+    spawnSync("codex", ["plugin", "remove", "probe-plugin"], {
+      cwd: project,
+      env: probeEnvironment(project),
+      shell: process.platform === "win32",
+    });
     // Quoted: the scratch path contains spaces and `shell` concatenates argv.
     spawnSync("codex", ["plugin", "marketplace", "add", JSON.stringify(market)], {
       cwd: project,
-      env,
+      env: probeEnvironment(project),
       shell: process.platform === "win32",
     });
     const install = spawnSync("codex", ["plugin", "add", "probe-plugin@probe-market"], {
       cwd: project,
-      env,
+      env: probeEnvironment(project),
       shell: process.platform === "win32",
       encoding: "utf8",
     });

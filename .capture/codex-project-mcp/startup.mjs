@@ -14,10 +14,10 @@ mkdirSync(join(project, ".codex"), { recursive: true });
 mkdirSync(join(project, "nested"));
 mkdirSync(home);
 // Codex runs in project/nested and git in the project, each in the probe's
-// launch (scripts/isolated-launch.mjs), checked for its folder.
+// launch (scripts/isolated-launch.mjs), its environment built and checked for
+// that start's folder, never reused from an earlier one.
 const launch = projectProbeLaunch(scratch, home);
 const SETTINGS = { SYNTHETIC_VALUE: "synthetic-value", SYNTHETIC_HEADER: "synthetic-header" };
-const env = launchedEnvironment(launch, join(project, "nested"), SETTINGS);
 reportProfileLimit("codex", join(project, "nested"));
 const requests = [];
 const server = createServer(async (req, res) => {
@@ -34,7 +34,8 @@ const server = createServer(async (req, res) => {
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 const run = args => new Promise((resolve, reject) => {
-  const child = spawn("codex", args, { cwd: join(project, "nested"), env, shell: process.platform === "win32", stdio: ["pipe", "pipe", "pipe"] });
+  const nested = join(project, "nested");
+  const child = spawn("codex", args, { cwd: nested, env: launchedEnvironment(launch, nested, SETTINGS), shell: process.platform === "win32", stdio: ["pipe", "pipe", "pipe"] });
   let stderr = "";
   child.stdout.resume();
   child.stderr.on("data", chunk => { stderr += chunk; });

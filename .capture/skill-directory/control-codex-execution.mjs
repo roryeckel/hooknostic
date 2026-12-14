@@ -27,12 +27,10 @@ const packageJson = join(process.env.APPDATA, "npm/node_modules/@openai/codex/pa
 const require = createRequire(packageJson);
 const binary = join(dirname(require.resolve("@openai/codex-win32-x64/package.json")), "vendor/x86_64-pc-windows-msvc/bin/codex.exe");
 // Codex runs in the project, in the run folder's launch (controlLaunch,
-// scripts/isolated-launch.mjs), checked before it starts; the npm-managed
-// package is named over it.
-const env = launchedEnvironment(controlLaunch(root, home), project, {
-  CODEX_MANAGED_PACKAGE_ROOT: dirname(packageJson),
-  CODEX_MANAGED_BY_NPM: "1",
-});
+// scripts/isolated-launch.mjs), built and checked as it starts; the
+// npm-managed package is named over it.
+const launch = controlLaunch(root, home);
+const SETTINGS = { CODEX_MANAGED_PACKAGE_ROOT: dirname(packageJson), CODEX_MANAGED_BY_NPM: "1" };
 reportProfileLimit("codex", project);
 const q = value => `'${String(value).replaceAll("'", "''")}'`;
 const sandbox = process.argv.includes("--unsandboxed") ? "danger-full-access" : "workspace-write";
@@ -40,7 +38,7 @@ const args = ["exec", "--json", "--skip-git-repo-check", "--sandbox", sandbox, "
 console.log(JSON.stringify({ root, phase: "started", model: "loopback", sandbox }));
 try {
   const result = await new Promise((resolvePromise, reject) => {
-    const child = spawn(binary, args, { cwd: project, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const child = spawn(binary, args, { cwd: project, env: launchedEnvironment(launch, project, SETTINGS), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });
     child.stderr.on("data", chunk => { stderr += chunk; });

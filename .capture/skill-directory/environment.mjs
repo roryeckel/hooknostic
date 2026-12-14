@@ -8,19 +8,21 @@ import { withoutSessionMarkers } from "../../scripts/environment-names.mjs";
 import { caseLaunch } from "../../scripts/isolated-launch.mjs";
 
 /**
- * compare-codex-paths.mjs's launch for one run folder `state` inside `root`
- * (scripts/isolated-launch.mjs): a home, application data, temp, git and XDG
- * folders in `<state>/launch`, CODEX_HOME = `home`, no inherited credential
- * (by name, shape or selector), OPENAI_*, CODEX_* setting or enclosing
- * session's AI_AGENT and TRACEPARENT, and, as this runner always dropped them,
- * no inherited HKN_* name. The runner adds its own settings to each start.
+ * compare-codex-paths.mjs's launch for one arm's run folder `state`
+ * (scripts/isolated-launch.mjs), bounded by that folder alone: a home,
+ * application data, temp, git and XDG folders in `<state>/launch`,
+ * CODEX_HOME = `home` (inside `state`), no inherited credential (by name,
+ * shape or selector), OPENAI_*, CODEX_* setting or enclosing session's
+ * AI_AGENT and TRACEPARENT, and, as this runner always dropped them, no
+ * inherited HKN_* name. A start in another arm's folder, or a CODEX_HOME
+ * there, is refused: the paid comparison copies a login into each arm's home.
+ * The runner adds its own settings to each start.
  *
- * @param {string} root
  * @param {string} state
  * @param {string} home
  */
-export function compareLaunch(root, state, home) {
-  return caseLaunch({ scratch: root, caseRoot: join(state, "launch"), set: { CODEX_HOME: home }, drop: [/^HKN_/i] });
+export function compareLaunch(state, home) {
+  return caseLaunch({ scratch: state, caseRoot: join(state, "launch"), set: { CODEX_HOME: home }, drop: [/^HKN_/i] });
 }
 
 /**

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { projectSkillText, RELATIVE_SKILL_TEXT } from "../../packages/agent-plugin/dist/index.js";
 import { codexSkillDirectoryValidation } from "../../packages/adapter-codex/src/skill-text.ts";
-import { launchedEnvironment, readSetting, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { assertInside, launchedEnvironment, makeFolderInside, readSetting, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 import { compareLaunch } from "./environment.mjs";
 
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -47,11 +47,19 @@ const SETTINGS = {
   CODEX_MANAGED_BY_NPM: "1",
   PATH: `${bashDirectory};${readSetting(process.env, "PATH") ?? ""}`,
 };
+/** copyFileSync, refused unless `destination` resolves inside `boundary` first. */
+const copyInside = (source, destination, boundary) => {
+  assertInside(destination, boundary);
+  copyFileSync(source, destination);
+};
 const q = value => `'${String(value).replaceAll("'", "''")}'`;
 
-function run(command, args, cwd, env, input = "", timeoutMs = 180000) {
+// Every start: its environment built from `launch` for `cwd` at the start
+// itself (launchedEnvironment), so a folder changed since an earlier start is
+// refused, never reused.
+function run(command, args, cwd, launch, settings = SETTINGS, input = "", timeoutMs = 180000) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const child = spawn(command, args, { cwd, env: launchedEnvironment(launch, cwd, settings), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     let stdout = "", stderr = "", timedOut = false;
     child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
     child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
@@ -64,12 +72,13 @@ function run(command, args, cwd, env, input = "", timeoutMs = 180000) {
   });
 }
 
-// In a run folder and launch of its own, never the checkout.
+// In a run folder and launch of its own, never the checkout, with its CODEX_HOME made.
 const versionState = join(root, "version");
 const versionWork = join(versionState, "work");
-mkdirSync(versionWork, { recursive: true });
-const versionEnv = launchedEnvironment(compareLaunch(root, versionState, join(versionState, "codex-home")), versionWork, SETTINGS);
-const versionResult = await run(binary, ["--version"], versionWork, versionEnv);
+const versionLaunch = compareLaunch(versionState, join(versionState, "codex-home"));
+makeFolderInside(versionWork, versionState);
+makeFolderInside(versionLaunch.values.CODEX_HOME, versionState);
+const versionResult = await run(binary, ["--version"], versionWork, versionLaunch);
 const version = /\d+\.\d+\.\d+/.exec(versionResult.stdout)?.[0];
 if (version !== codexSkillDirectoryValidation.version) throw new Error(`Expected ${codexSkillDirectoryValidation.version}, got ${version}`);
 const metadata = { version, model, runsPerCell: runs, bodies, windowsSandbox, sandbox, bashDirectory, placeholder, root, output, startedAt: new Date().toISOString(), reconstructedFrontmatter: { "allowed-tools": "Bash", "metadata.argument-hint": "[args]" } };
@@ -90,12 +99,11 @@ for (let round = 1; round <= runs; round++) {
       const skill = join(plugin, "skills/where");
       const record = join(output, label);
       for (const dir of [project, home, record, join(marketplace, ".agents/plugins"), join(plugin, ".codex-plugin"), join(plugin, "scripts"), join(skill, "scripts")]) mkdirSync(dir, { recursive: true });
-      const launch = compareLaunch(root, state, home);
-      let env = launchedEnvironment(launch, project, SETTINGS);
+      const launch = compareLaunch(state, home);
       reportProfileLimit("codex", project);
       // Keep the bundled model catalog stable without inheriting user config or skills.
       const catalog = join(dirname(authSource), "models_cache.json");
-      if (existsSync(catalog)) copyFileSync(catalog, join(home, "models_cache.json"));
+      if (existsSync(catalog)) copyInside(catalog, join(home, "models_cache.json"), state);
       writeFileSync(join(plugin, ".codex-plugin/plugin.json"), JSON.stringify({ name: "skilldir-probe", version: "0.0.2", description: "Skill-directory probe", skills: "./skills/" }));
       writeFileSync(join(plugin, "scripts/.keep"), "");
       const source = body === "F" ? bodyF : bodyE;
@@ -105,23 +113,20 @@ for (let round = 1; round <= runs; round++) {
       writeFileSync(join(record, "SKILL.md"), contents);
       writeFileSync(join(skill, "scripts/where.sh"), '#!/usr/bin/env bash\necho "where.sh ran; working directory: $(pwd); arguments: $*"\nprintf \'%s\\t%s\\t%s\\n\' "$(pwd)" "$0" "$*" >> "${HKN_EXECUTION_TRACE:?}"\n');
       writeFileSync(join(marketplace, ".agents/plugins/marketplace.json"), JSON.stringify({ name: "skilldir-probe-market", owner: { name: "Hooknostic contributors" }, plugins: [{ name: "skilldir-probe", version: "0.0.2", source: { source: "local", path: "./plugins/skilldir-probe" } }] }));
-      const git = await run("git", ["init"], project, env);
+      const git = await run("git", ["init"], project, launch);
       if (git.code !== 0) throw new Error(`git init failed: ${git.stderr}`);
       for (const args of [["plugin", "marketplace", "add", marketplace], ["plugin", "add", "skilldir-probe@skilldir-probe-market"]]) {
-        const installed = await run(binary, args, project, env);
+        const installed = await run(binary, args, project, launch);
         if (installed.code !== 0) throw new Error(`Installation failed: ${installed.stdout}\n${installed.stderr}`);
       }
       const installedSkill = join(home, "plugins/cache/skilldir-probe-market/skilldir-probe/0.0.2/skills/where");
       if (!existsSync(join(installedSkill, "SKILL.md"))) throw new Error("Expected installed skill is missing.");
       const executions = join(project, "executions.tsv");
-      const bashPwd = await run("bash", ["-c", "pwd -P"], project, env);
+      const bashPwd = await run("bash", ["-c", "pwd -P"], project, launch);
       if (bashPwd.code !== 0) throw new Error(`Cannot identify bash's working directory: ${bashPwd.stderr}`);
-      env = launchedEnvironment(launch, project, {
-        ...SETTINGS,
-        HKN_EXECUTION_TRACE: posix.join(bashPwd.stdout.trim(), "executions.tsv"),
-      });
+      const traced = { ...SETTINGS, HKN_EXECUTION_TRACE: posix.join(bashPwd.stdout.trim(), "executions.tsv") };
       const bashLauncher = posix.resolve(bashPwd.stdout.trim(), relative(project, join(installedSkill, "scripts/where.sh")).replaceAll("\\", "/"));
-      const control = await run("bash", [bashLauncher, "--project", project], project, env);
+      const control = await run("bash", [bashLauncher, "--project", project], project, launch, traced);
       if (control.code !== 0 || !existsSync(executions)) throw new Error(`Launcher control failed: ${control.stdout}\n${control.stderr}`);
       writeFileSync(join(record, "control.json"), JSON.stringify({ bashWorkingDirectory: bashPwd.stdout.trim(), bashLauncher, ...control }, null, 2));
       unlinkSync(executions);
@@ -129,8 +134,9 @@ for (let round = 1; round <= runs; round++) {
       console.log(JSON.stringify({ phase: "running", label, round, body, projection }));
       let session;
       try {
-        copyFileSync(authSource, join(home, "auth.json"));
-        session = await run(binary, args, project, env);
+        // The login goes only into this arm's own home, checked where it is on disk first.
+        copyInside(authSource, join(home, "auth.json"), state);
+        session = await run(binary, args, project, launch, traced);
       } finally {
         const temporaryAuth = join(home, "auth.json");
         if (existsSync(temporaryAuth)) unlinkSync(temporaryAuth);

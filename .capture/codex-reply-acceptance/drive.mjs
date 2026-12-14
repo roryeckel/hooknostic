@@ -17,6 +17,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { launchedEnvironment, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { codexQuery } from "../codex-query.mjs";
 import { replyLaunch, replySettings } from "./environment.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -43,15 +44,8 @@ if (argv.includes("--scratch") && !option("--scratch")) {
 const SCRATCH = option("--scratch") ? resolve(option("--scratch")) : tmpdir();
 mkdirSync(SCRATCH, { recursive: true });
 // In a run folder and launch of its own (replyLaunch), like a case: no host
-// credential or enclosing session's variable.
-const QUERY_ROOT = mkdtempSync(join(SCRATCH, "hkn-reply-version-"));
-const QUERY_WORK = join(QUERY_ROOT, "work");
-mkdirSync(QUERY_WORK);
-const VERSION = execFileSync(BIN, ["--version"], {
-  cwd: QUERY_WORK,
-  encoding: "utf8",
-  env: launchedEnvironment(replyLaunch(QUERY_ROOT, join(QUERY_ROOT, "home")), QUERY_WORK),
-})
+// credential or enclosing session's variable, and its CODEX_HOME made (codexQuery).
+const VERSION = codexQuery(BIN, ["--version"], { parent: SCRATCH, prefix: "hkn-reply-version-", launchOf: replyLaunch })
   .trim()
   .replace(/^codex-cli\s+/, "");
 const OUT = join(REPO, ".capture/codex-reply-acceptance/captured", VERSION);

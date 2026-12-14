@@ -32,6 +32,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
+import { GIT_BASH_LOCATOR } from "../../scripts/environment-names.mjs";
 import {
   caseLaunch,
   launchedEnvironment,
@@ -39,6 +40,7 @@ import {
   toolEnvironment,
   toolFolder,
 } from "../../scripts/isolated-launch.mjs";
+import { codexQuery } from "../codex-query.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -73,28 +75,23 @@ function codexBinary() {
  * The launch of the run folder `root` (scripts/isolated-launch.mjs): a home,
  * application data, temp, git and XDG folders in `<root>/launch`, CODEX_HOME
  * = `home`, and no inherited credential, other harness's or enclosing
- * session's setting.
+ * session's setting. Claude Code's Git Bash locator stays, as this runner
+ * always kept it: host configuration, not session state.
  */
-const codexLaunch = (root, home) => caseLaunch({ scratch: root, caseRoot: join(root, "launch"), set: { CODEX_HOME: home } });
+const codexLaunch = (root, home) =>
+  caseLaunch({ scratch: root, caseRoot: join(root, "launch"), set: { CODEX_HOME: home }, keep: [GIT_BASH_LOCATOR] });
 
 const BIN = codexBinary();
-// The version and help reads, in a run folder and launch of their own.
-const QUERY_ROOT = mkdtempSync(join(tmpdir(), "hkn-codex-session-start-query-"));
-const QUERY_WORK = join(QUERY_ROOT, "work");
-mkdirSync(QUERY_WORK);
-const QUERY_LAUNCH = codexLaunch(QUERY_ROOT, join(QUERY_ROOT, "codex-home"));
-const VERSION = execFileSync(BIN, ["--version"], {
-  cwd: QUERY_WORK,
-  encoding: "utf8",
-  shell: /\.cmd$/i.test(BIN),
-  env: launchedEnvironment(QUERY_LAUNCH, QUERY_WORK),
-}).trim();
-const HELP = execFileSync(BIN, ["--help"], {
-  cwd: QUERY_WORK,
-  encoding: "utf8",
-  shell: /\.cmd$/i.test(BIN),
-  env: launchedEnvironment(QUERY_LAUNCH, QUERY_WORK),
-});
+// The version and help reads, each in a run folder and launch of its own, with its CODEX_HOME made (codexQuery).
+const query = (args) =>
+  codexQuery(BIN, args, {
+    parent: tmpdir(),
+    prefix: "hkn-codex-session-start-query-",
+    launchOf: codexLaunch,
+    shell: /\.cmd$/i.test(BIN),
+  });
+const VERSION = query(["--version"]).trim();
+const HELP = query(["--help"]);
 const OUT = join(REPO, ".capture/codex-session-start/captured", VERSION.replace(/^codex-cli\s+/, ""));
 /** The variant's output directory; TUI snapshots write into it as they are taken. */
 let DEST = OUT;

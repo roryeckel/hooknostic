@@ -21,6 +21,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { launchedEnvironment, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { codexQuery } from "../codex-query.mjs";
 import { approvalLaunch } from "./approval-environment.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -47,15 +48,11 @@ const VARIANTS = {
 const outPath = join(HERE, "exec-approval.json");
 const results = existsSync(outPath) ? JSON.parse(readFileSync(outPath, "utf8")) : {};
 for (const bin of bins) {
-  // In a run folder and launch of its own, like a case.
-  const versionRoot = mkdtempSync(join(tmpdir(), "hkn-exec-approval-version-"));
-  const versionWork = join(versionRoot, "work");
-  mkdirSync(versionWork);
-  const versionLaunch = approvalLaunch(versionRoot, join(versionRoot, "home"));
-  const version = execFileSync(bin, ["--version"], {
-    cwd: versionWork,
-    encoding: "utf8",
-    env: launchedEnvironment(versionLaunch, versionWork),
+  // In a run folder and launch of its own, like a case, with its CODEX_HOME made (codexQuery).
+  const version = codexQuery(bin, ["--version"], {
+    parent: tmpdir(),
+    prefix: "hkn-exec-approval-version-",
+    launchOf: approvalLaunch,
   })
     .trim()
     .replace(/^codex-cli\s+/, "");

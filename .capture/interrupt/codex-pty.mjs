@@ -31,7 +31,9 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
+import { GIT_BASH_LOCATOR } from "../../scripts/environment-names.mjs";
 import { caseLaunch, launchedEnvironment, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { codexQuery } from "../codex-query.mjs";
 import { NONCE, PROBE, SLOW_COMMAND, scratchOption, shellToolOf, sleep, startHoldProxy, until } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -54,26 +56,24 @@ if (BIN === undefined) {
  * application data, temp, git and XDG folders in `<root>/launch`, CODEX_HOME
  * = `home`, and no inherited credential, other harness's or enclosing
  * session's setting: a drive started from inside one must not look like a
- * child of it.
+ * child of it. Claude Code's Git Bash locator stays, as this runner always
+ * kept it: host configuration, not session state.
  */
-const codexLaunch = (root, home) => caseLaunch({ scratch: root, caseRoot: join(root, "launch"), set: { CODEX_HOME: home } });
-// The version and help reads, in a run folder and launch of their own.
-const QUERY_ROOT = mkdtempSync(join(tmpdir(), "hkn-interrupt-codex-query-"));
-const QUERY_WORK = join(QUERY_ROOT, "work");
-mkdirSync(QUERY_WORK);
-const QUERY_LAUNCH = codexLaunch(QUERY_ROOT, join(QUERY_ROOT, "codex-home"));
-const VERSION = execFileSync(BIN, ["--version"], {
-  cwd: QUERY_WORK,
-  encoding: "utf8",
-  env: launchedEnvironment(QUERY_LAUNCH, QUERY_WORK),
-})
+const codexLaunch = (root, home) =>
+  caseLaunch({ scratch: root, caseRoot: join(root, "launch"), set: { CODEX_HOME: home }, keep: [GIT_BASH_LOCATOR] });
+// The version and help reads, each in a run folder and launch of its own, with its CODEX_HOME made (codexQuery).
+const query = (args) =>
+  codexQuery(BIN, args, { parent: tmpdir(), prefix: "hkn-interrupt-codex-query-", launchOf: codexLaunch });
+const VERSION = query(["--version"])
   .trim()
   .replace(/^codex-cli\s+/, "");
-const HELP = execFileSync(BIN, ["--help"], {
-  cwd: QUERY_WORK,
-  encoding: "utf8",
-  env: launchedEnvironment(QUERY_LAUNCH, QUERY_WORK),
-});
+const HELP = query(["--help"]);
+/**
+ * Where a start in the project may be: the run folder's own project, inside
+ * the launch's scratch folder, or the folder the caller named with --scratch,
+ * parsed apart from any start (scratchOption). Never the start's own folder.
+ */
+const WORK_ROOT = SCRATCH;
 const OUT = join(REPO, ".capture/interrupt/captured/codex", VERSION);
 const NOTICE = `HKN-INTERRUPT-NOTICE-${NONCE}`;
 const COLS = 160;
@@ -97,8 +97,8 @@ function prepare() {
   );
   writeFileSync(join(project, ".codex", "hooks.json"), JSON.stringify({ hooks }, null, 2));
   const launch = codexLaunch(root, home);
-  // The project is the run folder's, or the caller's --scratch folder.
-  execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project, {}, process.env, project) });
+  // The project is the run folder's, or the caller's --scratch folder (WORK_ROOT).
+  execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project, {}, process.env, WORK_ROOT) });
   reportProfileLimit("codex", project);
   return { root, project, home, captureDir, launch };
 }
@@ -136,7 +136,7 @@ function writeConfig(scratch, baseUrl) {
 
 /** The TUI's environment: the run's launch, for a start in the project, and the probe's record folder. */
 function environment(scratch) {
-  return launchedEnvironment(scratch.launch, scratch.project, { HKN_CAPTURE_DIR: scratch.captureDir }, process.env, scratch.project);
+  return launchedEnvironment(scratch.launch, scratch.project, { HKN_CAPTURE_DIR: scratch.captureDir }, process.env, WORK_ROOT);
 }
 
 function screenReader() {

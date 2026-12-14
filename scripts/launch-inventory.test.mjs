@@ -695,19 +695,14 @@ const INVENTORY = {
   // runners to carry an environment without AI_AGENT or TRACEPARENT (INLINE).
   ".capture/codex-hook-ask/exec-approval.mjs": [
     [
-      'const version = execFileSync(bin, ["--version"], {',
-      1,
-      "checked: Codex's --version, in a run folder of its own (approvalLaunch), with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
-    ],
-    [
       'execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project) });',
       1,
-      "checked: git init in the case's project (approvalLaunch), with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: git init in the case's project (approvalLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       "const result = await runProcess(",
       1,
-      "checked: a codex exec case, in the case's project (approvalLaunch), with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: a codex exec case, in the case's project (approvalLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/claude-output/session-start-pty.mjs": [
@@ -731,7 +726,7 @@ const INVENTORY = {
     [
       /^(?:const (?:child|version|install) = )?spawn(?:Sync)?\("codex", /,
       5,
-      "checked: Codex's session, --version and plugin commands, env: the probe's launch for the project (pluginProbeLaunch), with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: Codex's session, --version and plugin commands in the project, env: probeEnvironment(project) (pluginProbeLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       'spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment() });',
@@ -739,9 +734,9 @@ const INVENTORY = {
       "excepted: taskkill stops Codex's process tree, from toolFolder() with toolEnvironment(); it starts nothing",
     ],
     [
-      'spawnSync("git", ["init"], { cwd: project, env, shell: process.platform === "win32" });',
+      'spawnSync("git", ["init"], { cwd: project, env: probeEnvironment(project), shell: process.platform === "win32" });',
       1,
-      "checked: git init in the probe's project, env: the probe's launch, with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: git init in the probe's project, env: probeEnvironment(project), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/codex-project-mcp/probe.mjs": [
@@ -753,9 +748,9 @@ const INVENTORY = {
   ],
   ".capture/codex-project-mcp/startup.mjs": [
     [
-      'const child = spawn("codex", args, { cwd: join(project, "nested"), env,',
+      'const child = spawn("codex", args, { cwd: nested, env: launchedEnvironment(launch, nested, SETTINGS),',
       1,
-      "checked: Codex's session in project/nested, env: the probe's launch (projectProbeLaunch), with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: Codex's session in project/nested (projectProbeLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       'spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment() });',
@@ -765,21 +760,21 @@ const INVENTORY = {
     [
       'spawnSync("git", ["init"], { cwd: project, env: launchedEnvironment(launch, project), shell: process.platform === "win32" });',
       1,
-      "checked: git init in the probe's project, with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: git init in the probe's project, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/skill-directory/compare-codex-paths.mjs": [
     [
-      'const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });',
+      "const child = spawn(command, args, { cwd, env: launchedEnvironment(launch, cwd, settings),",
       1,
-      "checked: run() starts Codex, git and bash, each call with a run folder's launch (compareLaunch, no inherited HKN_*) and the probe's PATH and npm-managed package, with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: run() starts Codex, git and bash, each call with its own arm's launch (compareLaunch, bounded by the arm's folder; no inherited HKN_*) and the probe's PATH and npm-managed package, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/skill-directory/control-codex-execution.mjs": [
     [
-      'const child = spawn(binary, args, { cwd: project, env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });',
+      "const child = spawn(binary, args, { cwd: project, env: launchedEnvironment(launch, project, SETTINGS), stdio:",
       1,
-      "checked: Codex in the project, env: the run folder's launch (controlLaunch) and the npm-managed package, with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: Codex in the project, with launchedEnvironment at the start: the run folder's launch (controlLaunch) and the npm-managed package (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   // scripts/session-markers.test.mjs requires these four runners' version and
@@ -791,19 +786,14 @@ const INVENTORY = {
       "excepted: a PATH lookup for codex, from toolFolder() with toolEnvironment(); it starts no harness",
     ],
     [
-      /^const (?:VERSION|HELP) = execFileSync\(BIN, \["--(?:version|help)"\], \{$/,
-      2,
-      "checked: Codex's --version and --help, in a run folder of their own, with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
-    ],
-    [
       'execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project) });',
       1,
-      "checked: git init in the case's project, with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: git init in the case's project, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       "const result = await runProcess(",
       1,
-      "checked: a codex exec case, environment(): the case's launch for its project, with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: a codex exec case, environment(): the case's launch for its project, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       /^(?:if \(\w+\) )?runs\.push\(await exec\(scratch, variant, playback, /,
@@ -813,24 +803,19 @@ const INVENTORY = {
     [
       /^[?:] pty\.spawn\(/,
       2,
-      "checked: a Codex TUI case, environment(): the case's launch for its project; in this process's own terminal, not yet on the shared host, with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: a Codex TUI case, environment(): the case's launch for its project; in this process's own terminal, not yet on the shared host, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/interrupt/codex-pty.mjs": [
     [
-      /^const (?:VERSION|HELP) = execFileSync\(BIN, \["--(?:version|help)"\], \{$/,
-      2,
-      "checked: Codex's --version and --help, in a run folder of their own, with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
-    ],
-    [
-      'execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project, {}, process.env, project) });',
+      'execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project, {}, process.env, WORK_ROOT) });',
       1,
-      "checked: git init in the project (the run folder's, or the caller's --scratch, named as the work root), with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: git init in the project: the run folder's, or the folder --scratch named (WORK_ROOT), never the start's own folder, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       'const term = pty.spawn(BIN, ["--dangerously-bypass-hook-trust", ...extra], {',
       1,
-      "checked: the Codex TUI, environment(): the run's launch for its project; in this process's own terminal, not yet on the shared host, with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: the Codex TUI, environment(): the run's launch for its project; in this process's own terminal, not yet on the shared host, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/interrupt/claude-pty.mjs": [
@@ -877,21 +862,23 @@ const INVENTORY = {
   // scripts/claude-session-environment.test.mjs also requires each start of a
   // harness in these three drivers to carry the driver's session filter
   // (environment.mjs).
-  ".capture/codex-reply-acceptance/drive.mjs": [
+  ".capture/codex-query.mjs": [
     [
-      'const VERSION = execFileSync(BIN, ["--version"], {',
+      'return String(exec(bin, args, { cwd: work, env: launchedEnvironment(launch, work), encoding: "utf8", shell }));',
       1,
-      "checked: Codex's --version, in a run folder of its own (replyLaunch), with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: Codex's --version or --help in a run folder of its own, after its work folder and CODEX_HOME are made inside it, with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
+  ],
+  ".capture/codex-reply-acceptance/drive.mjs": [
     [
       'execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project) });',
       1,
-      "checked: git init in the case's project (replyLaunch), with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: git init in the case's project (replyLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
     [
       "result = await runProcess(BIN, [",
       1,
-      "checked: a reply case, environment(): the case's launch for its project and its probe files (replyLaunch), with launchedEnvironment: its run folder's launch, checked for the start's folder (scripts/codex-runner-launches.test.mjs)",
+      "checked: a reply case, environment(): the case's launch for its project and its probe files (replyLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
   ".capture/hook-on-failure/drive.mjs": [

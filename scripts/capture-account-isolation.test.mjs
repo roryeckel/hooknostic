@@ -6,7 +6,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -303,19 +303,39 @@ describe("the Codex account-skills control", () => {
         .map((line) => JSON.parse(line));
       expect(starts.length).toBeGreaterThan(0);
       for (const env of starts) {
-        for (const name of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "CODEX_HOME"]) {
-          expect(env[name]?.startsWith(scratch), `${name}=${env[name]}`).toBe(true);
-        }
-        // The launch's own XDG folders (scripts/isolated-launch.mjs), inside
-        // the scratch folder; never the account's planted one.
-        const xdg = Object.entries(env).filter(([name]) => name.toUpperCase().startsWith("XDG_"));
-        expect(xdg.map(([name]) => name).sort()).toEqual([
-          "XDG_CACHE_HOME",
-          "XDG_CONFIG_HOME",
-          "XDG_DATA_HOME",
-          "XDG_STATE_HOME",
-        ]);
-        for (const [name, value] of xdg) expect(value.startsWith(scratch), `${name}=${value}`).toBe(true);
+        // Exact folders: the run folder the probe made directly in the
+        // scratch folder (hooknostic-codex-account-skills-XXXXXX), one case
+        // folder in it, and every home and state location where the probe
+        // puts it there. A sibling of the scratch folder that merely starts
+        // with its name does not pass.
+        const caseRoot = dirname(env.HOME ?? "");
+        const runRoot = dirname(caseRoot);
+        expect(dirname(runRoot), `HOME=${env.HOME}`).toBe(scratch);
+        expect(basename(runRoot)).toMatch(/^hooknostic-codex-account-skills-/);
+        const profile = join(caseRoot, "profile");
+        const launch = join(caseRoot, "launch");
+        expect({
+          HOME: env.HOME,
+          USERPROFILE: env.USERPROFILE,
+          APPDATA: env.APPDATA,
+          LOCALAPPDATA: env.LOCALAPPDATA,
+          CODEX_HOME: env.CODEX_HOME,
+        }).toEqual({
+          HOME: profile,
+          USERPROFILE: profile,
+          APPDATA: join(profile, "AppData", "Roaming"),
+          LOCALAPPDATA: join(profile, "AppData", "Local"),
+          CODEX_HOME: join(caseRoot, "codex-home"),
+        });
+        // The launch's own XDG folders (scripts/isolated-launch.mjs), never
+        // the account's planted one.
+        const xdg = Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase().startsWith("XDG_")));
+        expect(xdg).toEqual({
+          XDG_CACHE_HOME: join(launch, "xdg", "cache"),
+          XDG_CONFIG_HOME: join(launch, "xdg", "config"),
+          XDG_DATA_HOME: join(launch, "xdg", "data"),
+          XDG_STATE_HOME: join(launch, "xdg", "state"),
+        });
       }
     }
   }, 300_000);

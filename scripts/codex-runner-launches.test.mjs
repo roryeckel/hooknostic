@@ -1,22 +1,31 @@
 // The Codex capture runners that start Codex in a launch of their own run
 // folder (scripts/isolated-launch.mjs), each start checked by
-// launchedEnvironment before it starts. First, each runner's launch builder,
+// launchedEnvironment as it starts. First, each runner's launch builder,
 // called on a planted host environment: what a launch removes is gone, in
 // every spelling on Windows, CODEX_HOME is the runner's, and a start outside
-// the run folder is refused. Then each runner's source: every start of Codex,
-// git or a system tool carries an environment from a checked launch, or the
-// tool environment, never this process's. Every value here is a placeholder;
-// no harness runs.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+// the run folder (or, for the paid comparison, outside its own arm) is
+// refused. Then the version and help reads (codex-query.mjs), at a real child
+// boundary: the CODEX_HOME they name exists when Codex starts. Then a folder
+// swapped for a junction between two starts. Last, each runner's source: every
+// start of Codex, git or a system tool builds its environment from a checked
+// launch for that start, or the tool environment, never this process's. Every
+// value here is a placeholder; no harness runs.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
 import { approvalLaunch } from "../.capture/codex-hook-ask/approval-environment.mjs";
-import { pluginProbeLaunch, PROBE_SETTINGS } from "../.capture/codex-plugin-mcp-environment/environment.mjs";
-import { projectProbeLaunch } from "../.capture/codex-project-mcp/environment.mjs";
+import {
+  MCP_PROBE_DROP as PLUGIN_DROP,
+  pluginProbeLaunch,
+  PROBE_SETTINGS,
+} from "../.capture/codex-plugin-mcp-environment/environment.mjs";
+import { MCP_PROBE_DROP as PROJECT_DROP, projectProbeLaunch } from "../.capture/codex-project-mcp/environment.mjs";
+import { codexQuery } from "../.capture/codex-query.mjs";
 import { replyLaunch, replySettings } from "../.capture/codex-reply-acceptance/environment.mjs";
 import { compareLaunch, controlLaunch } from "../.capture/skill-directory/environment.mjs";
 import { launchedEnvironment } from "./isolated-launch.mjs";
@@ -49,33 +58,77 @@ const PLANTED = {
   Xdg_Config_Home: "/elsewhere/config",
   OPENCODE_CONFIG: "/elsewhere/opencode.json",
 };
-const host = { Path: "C:\\Windows", HKN_SYNTHETIC: "kept", ...PLANTED };
+/** Names that merely contain ANTHROPIC, OPENAI or CODEX_HOME: the MCP probes' older filter removed them, the shared prefixes do not. */
+const CONTAINING = {
+  Custom_OpenAI_Headers: "placeholder",
+  my_anthropic_proxy: "http://placeholder",
+  Old_Codex_Home_Backup: "/account/.codex-old",
+};
+const LOCATOR = "CLAUDE_CODE_GIT_BASH_PATH";
+const host = {
+  Path: "C:\\Windows",
+  HKN_SYNTHETIC: "kept",
+  [LOCATOR]: "C:\\Git\\bin\\bash.exe",
+  ...PLANTED,
+  ...CONTAINING,
+};
 
 /** Names a launch sets itself, once, in place of every inherited spelling. */
 const SET_BY_LAUNCH = ["CODEX_HOME", "XDG_CONFIG_HOME"];
 
-/** Each runner's launch, its work folder inside the run folder, and what it sets over the launch. */
+/**
+ * Each runner's launch for a run folder `root`, the folder its starts run in,
+ * what it sets over the launch, and what it keeps of the planted host.
+ */
 const BUILDERS = [
-  ["exec-approval", (root) => approvalLaunch(root, join(root, "home")), {}],
-  ["codex-plugin-mcp-environment", (root) => pluginProbeLaunch(root, join(root, "home")), PROBE_SETTINGS],
-  ["codex-project-mcp", (root) => projectProbeLaunch(root, join(root, "home")), {}],
+  [
+    "exec-approval",
+    (root) => approvalLaunch(root, join(root, "home")),
+    (root) => join(root, "project"),
+    {},
+    { locator: false },
+  ],
+  [
+    "codex-plugin-mcp-environment",
+    (root) => pluginProbeLaunch(root, join(root, "home")),
+    (root) => join(root, "project"),
+    PROBE_SETTINGS,
+    { locator: false, containing: false },
+  ],
+  [
+    "codex-project-mcp",
+    (root) => projectProbeLaunch(root, join(root, "home")),
+    (root) => join(root, "project", "nested"),
+    {},
+    { locator: false, containing: false },
+  ],
   [
     "codex-reply-acceptance",
     (root) => replyLaunch(root, join(root, "home")),
+    (root) => join(root, "project"),
     replySettings({ log: "/scratch/probe.jsonl", spec: "/scratch/spec.json" }),
+    { locator: true },
   ],
   [
     "skill-directory compare",
-    (root) => compareLaunch(root, join(root, "run-01"), join(root, "run-01", "codex-home")),
+    (root) => compareLaunch(join(root, "run-01"), join(root, "run-01", "codex-home")),
+    (root) => join(root, "run-01", "project"),
     {},
+    { locator: false, hkn: false },
   ],
-  ["skill-directory control", (root) => controlLaunch(root, join(root, "home")), {}],
+  [
+    "skill-directory control",
+    (root) => controlLaunch(root, join(root, "home")),
+    (root) => join(root, "project"),
+    {},
+    { locator: false },
+  ],
 ];
 
-describe.each(BUILDERS)("%s's launch", (name, build, settings) => {
+describe.each(BUILDERS)("%s's launch", (name, build, projectOf, settings, keeps) => {
   const root = tempDir("hkn-codex-runner-launch-");
-  const project = join(root, "project");
-  mkdirSync(project);
+  const project = projectOf(root);
+  mkdirSync(project, { recursive: true });
   const launch = build(root);
   const env = launchedEnvironment(launch, project, settings, host);
   const spelled = (wanted) => Object.keys(env).filter((key) => key.toUpperCase() === wanted.toUpperCase());
@@ -92,12 +145,95 @@ describe.each(BUILDERS)("%s's launch", (name, build, settings) => {
   });
 
   it("keeps or drops the repository's own HKN_* names as the runner always has", () => {
-    expect(env["HKN_SYNTHETIC"]).toBe(name === "skill-directory compare" ? undefined : "kept");
+    expect(env["HKN_SYNTHETIC"]).toBe(keeps.hkn === false ? undefined : "kept");
   });
+
+  it("keeps Claude Code's Git Bash locator where the runner always kept it", () => {
+    expect(env[LOCATOR]).toBe(keeps.locator ? "C:\\Git\\bin\\bash.exe" : undefined);
+  });
+
+  if (keeps.containing === false)
+    it("drops any name that contains ANTHROPIC, OPENAI or CODEX_HOME, in any case, as the probe always did", () => {
+      for (const planted of Object.keys(CONTAINING)) expect(spelled(planted), planted).toEqual([]);
+    });
 
   it("refuses a start outside the run folder", () => {
     const outside = tempDir("hkn-codex-runner-outside-");
     expect(() => launchedEnvironment(launch, outside, settings, host)).toThrow(/is not inside the scratch folder/);
+  });
+});
+
+describe("the MCP probes' own filter", () => {
+  it("is the same in both probes, and matches by containment in any case", () => {
+    expect(PLUGIN_DROP.source).toBe(PROJECT_DROP.source);
+    for (const name of Object.keys(CONTAINING)) expect(PLUGIN_DROP.test(name), name).toBe(true);
+  });
+});
+
+describe("the paid comparison's arms", () => {
+  // The comparison copies a Codex login into each arm's CODEX_HOME: one arm's
+  // launch never reaches another arm's folders.
+  it("refuse a start in another arm's folder, and a CODEX_HOME there", () => {
+    const root = tempDir("hkn-codex-compare-arms-");
+    for (const arm of ["run-01", "run-02"]) mkdirSync(join(root, arm, "project"), { recursive: true });
+    const first = compareLaunch(join(root, "run-01"), join(root, "run-01", "codex-home"));
+    expect(() => launchedEnvironment(first, join(root, "run-01", "project"), {}, host)).not.toThrow();
+    expect(() => launchedEnvironment(first, join(root, "run-02", "project"), {}, host)).toThrow(
+      /is not inside the scratch folder/,
+    );
+    expect(() => launchedEnvironment(first, join(root, "project"), {}, host)).toThrow(
+      /is not inside the scratch folder/,
+    );
+    const crossed = compareLaunch(join(root, "run-01"), join(root, "run-02", "codex-home"));
+    expect(() => launchedEnvironment(crossed, join(root, "run-01", "project"), {}, host)).toThrow(
+      /CODEX_HOME=.* is not inside the scratch folder/,
+    );
+  });
+});
+
+describe("a version or help read (codexQuery)", () => {
+  it("starts Codex with its CODEX_HOME already made, in its own work folder", () => {
+    const parent = tempDir("hkn-codex-query-");
+    // A stand-in at the child boundary: a real process that reports what it
+    // finds on disk as it starts.
+    const seen = JSON.parse(
+      codexQuery("codex", ["--version"], {
+        parent,
+        prefix: "query-",
+        launchOf: approvalLaunch,
+        exec: (bin, args, options) =>
+          execFileSync(
+            process.execPath,
+            [
+              "-e",
+              'const fs = require("node:fs"); process.stdout.write(JSON.stringify({ home: process.env.CODEX_HOME, homeIsFolder: fs.existsSync(process.env.CODEX_HOME) && fs.statSync(process.env.CODEX_HOME).isDirectory(), cwd: process.cwd() }))',
+            ],
+            options,
+          ),
+      }),
+    );
+    const root = dirname(seen.home);
+    expect(dirname(root)).toBe(parent);
+    expect(seen).toEqual({ home: join(root, "codex-home"), homeIsFolder: true, cwd: join(root, "work") });
+  });
+});
+
+describe("a case folder changed between two starts", () => {
+  it("is refused at the second start: each start checks its own launch", (context) => {
+    const root = tempDir("hkn-codex-swapped-");
+    const outside = tempDir("hkn-codex-swapped-outside-");
+    const project = join(root, "project");
+    mkdirSync(project);
+    const launch = projectProbeLaunch(root, join(root, "home"));
+    expect(() => launchedEnvironment(launch, project, {}, host)).not.toThrow();
+    rmSync(project, { recursive: true });
+    try {
+      symlinkSync(outside, project, process.platform === "win32" ? "junction" : "dir");
+    } catch (error) {
+      if (!["EPERM", "EACCES", "ENOTSUP", "ENOSYS"].includes(error?.code)) throw error;
+      context.skip(`this host cannot create a link: ${error.code}`);
+    }
+    expect(() => launchedEnvironment(launch, project, {}, host)).toThrow(/is not inside the scratch folder/);
   });
 });
 
@@ -118,12 +254,14 @@ function balanced(code, open) {
  * options are a name (`pty.spawn(BIN, args, options)`) carries that name's
  * nearest earlier `const` definition, so the options it passes are checked.
  */
-function rawStarts(source) {
+function rawStarts(
+  source,
+  RAW = /(?:(?<![\w.$])(?:spawn|spawnSync|execFileSync|execFile|execSync|runProcess)|\bpty\.spawn)\s*\(/g,
+) {
   const code = source
     .split("\n")
     .filter((line) => !/^\s*(?:\/\/|\*|\/\*)/.test(line))
     .join("\n");
-  const RAW = /(?:(?<![\w.$])(?:spawn|spawnSync|execFileSync|execFile|execSync|runProcess)|\bpty\.spawn)\s*\(/g;
   return [...code.matchAll(RAW)].map((match) => {
     const call = balanced(code, match.index + match[0].length - 1);
     const text = code.slice(match.index, match.index + match[0].length - 1) + call;
@@ -134,39 +272,44 @@ function rawStarts(source) {
   });
 }
 
-/** An environment a start may carry: from a checked launch, a name bound to one, or the tool environment. */
-const CHECKED_ENV = /env: (?:launchedEnvironment\(|toolEnvironment\(\)|environment\(|versionEnv\b)|[{,] env ?[,}]/;
+/** An environment a start may carry: built for it from a checked launch, a name bound to one in the start's own function, or the tool environment. */
+const CHECKED_ENV =
+  /env: (?:launchedEnvironment\(|toolEnvironment\(\)|environment\(|probeEnvironment\()|[{,] env ?[,}]/;
 /** This process's environment itself, not one of its variables. */
 const BARE = /process\.env(?![\w$.[])/;
 
 /**
- * Each runner: how many raw starts it has, and the lines that bind every
- * environment name its starts use (`env`, `versionEnv`, `environment()`) to
- * launchedEnvironment. A start with any other environment, or none, fails.
+ * Each runner: how many raw starts it has, and the lines that build each
+ * start's environment from launchedEnvironment at that start. A start with any
+ * other environment, or none, fails; so does an environment bound once at the
+ * top of the file and reused across starts.
  */
 const RUNNERS = [
   {
+    // git init and the exec case; the --version read is codexQuery's.
     file: ".capture/codex-hook-ask/exec-approval.mjs",
-    starts: 3,
-    builds: [],
+    starts: 2,
+    builds: ['const version = codexQuery(bin, ["--version"], {'],
   },
   {
+    // where, git init, the exec session, two pty.spawn branches; --version and --help are codexQuery's.
     file: ".capture/codex-session-start/drive.mjs",
-    // where, --version, --help, git init, the exec session, two pty.spawn branches.
-    starts: 7,
-    builds: ["return launchedEnvironment(scratch.launch, scratch.project, {"],
+    starts: 5,
+    builds: ["return launchedEnvironment(scratch.launch, scratch.project, {", "keep: [GIT_BASH_LOCATOR]"],
   },
   {
     file: ".capture/interrupt/codex-pty.mjs",
-    starts: 4,
+    starts: 2,
     builds: [
-      "return launchedEnvironment(scratch.launch, scratch.project, { HKN_CAPTURE_DIR: scratch.captureDir }, process.env, scratch.project);",
+      "return launchedEnvironment(scratch.launch, scratch.project, { HKN_CAPTURE_DIR: scratch.captureDir }, process.env, WORK_ROOT);",
+      "const WORK_ROOT = SCRATCH;",
+      "keep: [GIT_BASH_LOCATOR]",
     ],
   },
   {
     file: ".capture/codex-plugin-mcp-environment/probe.mjs",
     starts: 7,
-    builds: ["const env = launchedEnvironment(pluginProbeLaunch(scratch, home), project, PROBE_SETTINGS);"],
+    builds: ["const probeEnvironment = (cwd) => launchedEnvironment(launch, cwd, PROBE_SETTINGS);"],
     // The MCP server's own script, which records the names it was given.
     exempt: ["names: Object.keys(process.env).sort(),"],
   },
@@ -178,25 +321,24 @@ const RUNNERS = [
   {
     file: ".capture/codex-project-mcp/startup.mjs",
     starts: 3,
-    builds: ['const env = launchedEnvironment(launch, join(project, "nested"), SETTINGS);'],
+    builds: ["env: launchedEnvironment(launch, nested, SETTINGS)", "env: launchedEnvironment(launch, project)"],
   },
   {
     file: ".capture/skill-directory/compare-codex-paths.mjs",
     starts: 1,
-    // run(command, args, cwd, env) starts Codex, git and bash: every call passes one of these.
+    // run(command, args, cwd, launch, settings) starts Codex, git and bash, building the environment there.
     builds: [
-      "const versionEnv = launchedEnvironment(",
-      "let env = launchedEnvironment(launch, project, SETTINGS);",
-      "env = launchedEnvironment(launch, project, {",
+      "env: launchedEnvironment(launch, cwd, settings)",
+      'copyInside(authSource, join(home, "auth.json"), state);',
     ],
-    helper: /^run\([^,]+, [^)]*, (?:versionEnv|env)(?:, |\))/,
+    helper: /^run\([^,]+, .*, (?:versionLaunch|launch)(?:, traced)?\)$/,
     // A read of PATH alone, which the probe puts Git Bash in front of.
     exempt: ['PATH: `${bashDirectory};${readSetting(process.env, "PATH") ?? ""}`,'],
   },
   {
     file: ".capture/skill-directory/control-codex-execution.mjs",
     starts: 1,
-    builds: ["const env = launchedEnvironment(controlLaunch(root, home), project, {"],
+    builds: ["env: launchedEnvironment(launch, project, SETTINGS)"],
   },
   {
     file: ".capture/harness-playback/codex-account-skills.mjs",
@@ -204,18 +346,28 @@ const RUNNERS = [
     builds: ["const env = launchedEnvironment(launch, project);"],
   },
   {
+    // git init and the reply case; the --version read is codexQuery's.
     file: ".capture/codex-reply-acceptance/drive.mjs",
-    starts: 3,
+    starts: 2,
     builds: ["return launchedEnvironment(scratch.launch, scratch.project, replySettings(scratch));"],
+  },
+  {
+    // The version and help reads' one start, in the query's own launch.
+    file: ".capture/codex-query.mjs",
+    starts: 1,
+    builds: ["env: launchedEnvironment(launch, work)"],
+    reports: false,
+    // Its start is the injected `exec` (execFileSync unless a test stands in).
+    raw: /(?<![\w.$])exec\s*\(/g,
   },
 ];
 
-describe.each(RUNNERS)("$file's starts", ({ file, starts, builds, helper, exempt }) => {
+describe.each(RUNNERS)("$file's starts", ({ file, starts, builds, helper, exempt, reports = true, raw }) => {
   const source = readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
   const code = source.split("\n").filter((line) => !/^\s*(?:\/\/|\*|\/\*)/.test(line));
 
   it("each carry an environment from a checked launch or the tool environment", () => {
-    const found = rawStarts(source);
+    const found = rawStarts(source, raw);
     expect(found).toHaveLength(starts);
     for (const call of found) {
       expect(call).toMatch(CHECKED_ENV);
@@ -224,9 +376,13 @@ describe.each(RUNNERS)("$file's starts", ({ file, starts, builds, helper, exempt
     for (const line of builds) expect(source).toContain(line);
   });
 
-  it("bind every environment name its starts use to launchedEnvironment", () => {
+  it("build each start's environment at the start, never once for several", () => {
     const bindings = code.filter((line) => /^\s*(?:(?:const|let) )?(?:env|versionEnv) = /.test(line));
-    for (const line of bindings) expect(line, line.trim()).toMatch(/= launchedEnvironment\(/);
+    for (const line of bindings) {
+      expect(line, line.trim()).toMatch(/= launchedEnvironment\(/);
+      // Bound inside the function that starts the child, not at the top of the file.
+      expect(line, line.trim()).toMatch(/^\s+/);
+    }
     const environment = source.indexOf("function environment(");
     if (environment !== -1)
       expect(balanced(source, source.indexOf("{", environment))).toMatch(/return launchedEnvironment\(/);
@@ -243,12 +399,13 @@ describe.each(RUNNERS)("$file's starts", ({ file, starts, builds, helper, exempt
     ).toEqual([]);
   });
 
-  it("report what the launch cannot redirect", () => {
-    expect(source).toMatch(/reportProfileLimit\("codex", /);
-  });
+  if (reports)
+    it("report what the launch cannot redirect", () => {
+      expect(source).toMatch(/reportProfileLimit\("codex", /);
+    });
 
   if (helper !== undefined)
-    it("pass a checked environment to every call of the runner's own start helper", () => {
+    it("pass a launch to every call of the runner's own start helper", () => {
       const calls = [...source.matchAll(/(?<![\w.$])run\(/g)].map((match) =>
         source.slice(match.index, match.index + balanced(source, match.index + 3).length + 3).replace(/\s+/g, " "),
       );
