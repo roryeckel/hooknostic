@@ -551,6 +551,21 @@ pnpm run bundle
 HOOKNOSTIC_PLAYBACK=codex pnpm exec vitest run packages/cli/test/harness-playback.test.ts
 ```
 
+### The local Windows Codex lane can hang
+
+On one developer's Windows machine, the Codex lane (codex-cli 0.148.0) hung
+after `SessionEnd` in about 1 run in 3: Codex's output never closed and the
+drive hit its 90 s timeout. CI's Windows runners have not shown it in 12 runs
+of the lane, 6 offline (run 49176105151, as the CI lane runs) and 6 with the
+network allowed (run 49188872813). The cause is not established.
+
+A drive that times out says which kind of hang it was: either no exit of the
+started process was observed, with its process tree still running, or its exit
+was observed but its stdio had not closed, with the machine-wide candidates
+that could hold it. Processes are named by fixed labels such as `codex.exe` or
+`node (hook)`, never by command line. If you hit it, paste that report into an
+issue.
+
 ### Which harness a test may start
 
 Every harness launch in the drift driver's drives, in OpenCode v2's drive and
@@ -994,7 +1009,7 @@ limitations are what something outside them does on its behalf:
 | Job | Block |
 | --- | --- |
 | ci.yml `harness-playback`, Linux (claude, codex, copilot, pi, opencode-v1, opencode-v2) | a loopback-only network namespace ("Network isolation on Linux") |
-| ci.yml `harness-playback`, Windows (copilot, pi, opencode-v2), and `code-mode` | a dedicated user whose outbound traffic a firewall rule blocks ("Network isolation on Windows") |
+| ci.yml `harness-playback`, Windows (codex, copilot, pi, opencode-v2), and `code-mode` | a dedicated user whose outbound traffic a firewall rule blocks ("Network isolation on Windows") |
 | ci.yml `marketplace` (claude, codex), harness-watch `verify` | the Linux namespace |
 | harness-watch `drift`, playback transport | the drive's container runs with `--network none` (`docs/harness-watch.md`) |
 | harness-watch `drift`, llm transport | none: online by design, through the LiteLLM sidecar |
@@ -1201,7 +1216,7 @@ scripts/without-network.sh --as "$(id -u user):$(id -g user)" --path "$PATH" --h
 
 ## Network isolation on Windows
 
-The Windows playback lanes (copilot, pi, opencode-v2) and the Code Mode gate
+The Windows playback lanes (codex, copilot, pi, opencode-v2) and the Code Mode gate
 run in CI as a dedicated standard user, whose outbound traffic one Windows
 Firewall rule blocks. There is no network namespace on Windows; the block is
 per user.
