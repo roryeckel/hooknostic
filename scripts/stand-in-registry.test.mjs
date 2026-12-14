@@ -294,32 +294,41 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
     mkdirSync(base);
     // A killed run's folder, which the identity check refuses but no run removes.
     const killed = runChild(base, "wait");
-    const { folder: dead, tool: deadTool } = await foldersOf(killed);
-    killed.kill("SIGKILL");
-    await ended(killed);
+    // Its exit awaited from the start, so it is seen however soon it comes.
+    const killedExit = ended(killed);
+    let dead;
+    let deadTool;
+    try {
+      ({ folder: dead, tool: deadTool } = await foldersOf(killed));
+    } finally {
+      killed.kill("SIGKILL");
+      await killedExit;
+    }
     // A live run's folder (another worktree's, a container's, another session's).
     const live = runChild(base, "wait");
-    const { folder: liveFolder, tool: liveTool } = await foldersOf(live);
-    // Neither child removes its tool folder once killed: both must be in this
-    // file's tree, which is removed with it, never in the temp folder outside.
-    expect(insideBase(base, deadTool), deadTool).toBe(true);
-    expect(insideBase(base, liveTool), liveTool).toBe(true);
-    // An unrelated folder that happens to share the prefix.
-    const unrelated = join(base, "hooknostic-stand-in-run-unrelated");
-    mkdirSync(unrelated);
-    writeFileSync(join(unrelated, "run.json"), '{"pid":1}');
-    writeFileSync(join(unrelated, "notes.txt"), "not a run\n");
-    const snapshot = (folder) =>
-      Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(join(folder, name), "utf8")]));
-    const before = [dead, liveFolder, unrelated].map(snapshot);
+    const liveExit = ended(live);
+    // Everything from here on is inside the try, so a failed check still ends it.
     try {
+      const { folder: liveFolder, tool: liveTool } = await foldersOf(live);
+      // Neither child removes its tool folder once killed: both must be in this
+      // file's tree, which is removed with it, never in the temp folder outside.
+      expect(insideBase(base, deadTool), deadTool).toBe(true);
+      expect(insideBase(base, liveTool), liveTool).toBe(true);
+      // An unrelated folder that happens to share the prefix.
+      const unrelated = join(base, "hooknostic-stand-in-run-unrelated");
+      mkdirSync(unrelated);
+      writeFileSync(join(unrelated, "run.json"), '{"pid":1}');
+      writeFileSync(join(unrelated, "notes.txt"), "not a run\n");
+      const snapshot = (folder) =>
+        Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(join(folder, name), "utf8")]));
+      const before = [dead, liveFolder, unrelated].map(snapshot);
       const env = {};
       const fresh = startStandInRun(env, { base });
       expect([dead, liveFolder, unrelated].map(snapshot)).toEqual(before);
       expect(existsSync(fresh)).toBe(true);
     } finally {
       live.kill();
-      await ended(live);
+      await liveExit;
     }
   }, 60_000);
 
