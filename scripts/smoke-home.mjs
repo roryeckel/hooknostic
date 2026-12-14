@@ -602,42 +602,88 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/** A state that cannot run again: a zombie (Z) or a dead task (X). */
+const ENDED = /^[ZX]/;
+
+/** Read errors that mean the process or thread went while it was read: passed over. Any other counts as unknown. */
+const GONE = new Set(["ENOENT", "ESRCH"]);
+
+/** The fields of a /proc stat line after the command, which is in parentheses and may hold spaces or parentheses itself. */
+function statFields(stat) {
+  return stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+}
+
 /**
  * The states of the members of process group `pgid`, from Linux's /proc:
  * each /proc/<pid>/stat whose pgrp (field 5) is `pgid` gives its state (field
- * 3). The command (field 2) is in parentheses and may hold spaces or
- * parentheses itself, so the fields are read after its last `)`. A process
- * that goes while it is read is passed over. Undefined when /proc cannot be
- * listed, so the caller fails closed.
+ * 3), read after the command's last `)`.
+ *
+ * - That state is the thread-group leader's. A leader whose thread has exited
+ *   shows Z while another thread of the process still runs (seen under WSL:
+ *   stat Z, tasks Z and S, the group signal still delivered). So a member in
+ *   Z or X counts as ended only when every task in /proc/<pid>/task is Z or X;
+ *   otherwise a live task's state is given for it.
+ * - A process or task that goes while it is read (ENOENT, ESRCH) is passed
+ *   over. Any other read error, or a task list that cannot be read or is
+ *   empty, gives "?": unknown, which counts as live.
+ * - Undefined when /proc cannot be listed, so the caller fails closed.
  *
  * @param {number} pgid
- * @param {{ list?: () => string[], read?: (pid: string) => string }} [io] for tests
+ * @param {{ list?: (path: string) => string[], read?: (path: string) => string }} [io] for tests: paths under /proc
  * @returns {string[] | undefined}
  */
 export function procGroupStates(
   pgid,
-  { list = () => readdirSync("/proc"), read = (pid) => readFileSync(`/proc/${pid}/stat`, "utf8") } = {},
+  { list = (path) => readdirSync(`/proc/${path}`), read = (path) => readFileSync(`/proc/${path}`, "utf8") } = {},
 ) {
   let names;
   try {
-    names = list();
+    names = list("");
   } catch {
     return undefined;
   }
   const states = [];
   for (const name of names) {
     if (!/^\d+$/.test(name)) continue;
-    let stat;
+    let fields;
     try {
-      stat = read(name);
-    } catch {
+      fields = statFields(read(`${name}/stat`));
+    } catch (error) {
+      // Not known to have gone: whether it is in the group is not known either.
+      if (!GONE.has(error?.code)) states.push("?");
       continue;
     }
-    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
     // After the command: state, ppid, pgrp.
-    if (Number(fields[2]) === pgid) states.push(fields[0]);
+    if (Number(fields[2]) !== pgid) continue;
+    states.push(ENDED.test(fields[0]) ? taskState(name, { list, read }) : fields[0]);
   }
   return states;
+}
+
+/**
+ * For a process whose leader is Z or X: Z when every task is Z or X (or went
+ * while read), else the first live task's state, or "?" when the tasks cannot
+ * be read.
+ */
+function taskState(pid, { list, read }) {
+  let tasks;
+  try {
+    tasks = list(`${pid}/task`).filter((tid) => /^\d+$/.test(tid));
+  } catch (error) {
+    return GONE.has(error?.code) ? "Z" : "?";
+  }
+  if (tasks.length === 0) return "?";
+  for (const tid of tasks) {
+    let state;
+    try {
+      state = statFields(read(`${pid}/task/${tid}/stat`))[0];
+    } catch (error) {
+      if (GONE.has(error?.code)) continue;
+      return "?";
+    }
+    if (!ENDED.test(state)) return state;
+  }
+  return "Z";
 }
 
 /**

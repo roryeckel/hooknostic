@@ -201,6 +201,7 @@ function make(harness, account, options = {}) {
   return home;
 }
 
+/** Whether a process with `pid` exists, a zombie included: the signal alone. */
 function alive(pid) {
   try {
     process.kill(pid, 0);
@@ -208,6 +209,50 @@ function alive(pid) {
   } catch (error) {
     return error.code === "EPERM";
   }
+}
+
+/** The state of a /proc stat file, read after the command's last parenthesis, or undefined when it is gone. */
+function procState(path) {
+  try {
+    const text = readFileSync(path, "utf8");
+    return text.slice(text.lastIndexOf(")") + 2).split(" ")[0];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether `pid` can still run: it exists and is not a zombie. Where PID 1
+ * does not reap orphans, an ended descendant stays a zombie, so existence
+ * alone would say a tree the teardown ended is still there. On Linux a
+ * process whose leader thread is Z still runs while any of its threads is
+ * not Z or X; on macOS ps gives the state; elsewhere existence is all there is.
+ */
+function executing(pid) {
+  if (!alive(pid)) return false;
+  if (process.platform === "linux") {
+    const state = procState(`/proc/${pid}/stat`);
+    if (state === undefined) return false;
+    if (!/^[ZX]/.test(state)) return true;
+    try {
+      return readdirSync(`/proc/${pid}/task`).some((tid) => {
+        const task = procState(`/proc/${pid}/task/${tid}/stat`);
+        return task !== undefined && !/^[ZX]/.test(task);
+      });
+    } catch {
+      return false;
+    }
+  }
+  if (process.platform === "darwin") {
+    const listed = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], {
+      cwd: toolFolder(),
+      env: toolEnvironment(),
+      encoding: "utf8",
+    });
+    const state = listed.stdout.trim();
+    return state !== "" && !state.startsWith("Z");
+  }
+  return true;
 }
 
 async function until(condition, ms, what) {
@@ -797,7 +842,7 @@ describe.skipIf(!windows)("the Windows launcher's notification of the run's exit
     expect(settledAt - notifiedAt).toBeGreaterThan(3_000);
     // The job still held the sleeper when teardownMs ran out: unconfirmed.
     expect(result.teardown).toBe("unconfirmed");
-    await until(() => !alive(Number(readFileSync(pidFile, "utf8"))), 15_000, "the sleeper to end with the job");
+    await until(() => !executing(Number(readFileSync(pidFile, "utf8"))), 15_000, "the sleeper to end with the job");
   });
 
   it("cannot be given by the run: what it prints is its output, never the notification", async () => {
@@ -835,7 +880,7 @@ describe.skipIf(!windows)("the Windows launcher's notification of the run's exit
     });
     expect(code).toBe(3);
     expect(output).toContain("NOTIFY FAILED");
-    await until(() => !alive(Number(readFileSync(pidFile, "utf8"))), 15_000, "the sleeper to end with the job");
+    await until(() => !executing(Number(readFileSync(pidFile, "utf8"))), 15_000, "the sleeper to end with the job");
   });
 });
 
@@ -888,11 +933,30 @@ function fakeJob({
 describe("a POSIX group's live members", () => {
   // /proc/<pid>/stat: pid (comm) state ppid pgrp ...; comm may hold spaces and parentheses.
   const stat = (pid, comm, state, pgrp) => `${pid} (${comm}) ${state} 1 ${pgrp} ${pgrp} 0 -1 4194560`;
+  const failing = (code) => {
+    throw Object.assign(new Error(code), { code });
+  };
+  /**
+   * A fake /proc: each pid has `stat` (or `error`, a read error's code) and
+   * `tasks`, a map from tid to state (or `tasksError`).
+   */
   const proc = (entries) => ({
-    list: () => ["self", "cpuinfo", ...Object.keys(entries)],
-    read: (pid) => {
-      if (entries[pid] === undefined) throw Object.assign(new Error("gone"), { code: "ENOENT" });
-      return entries[pid];
+    list: (path) => {
+      if (path === "") return ["self", "cpuinfo", ...Object.keys(entries)];
+      const pid = path.split("/")[0];
+      const entry = entries[pid];
+      if (entry?.tasksError) failing(entry.tasksError);
+      return Object.keys(entry?.tasks ?? {});
+    },
+    read: (path) => {
+      const [pid, , tid] = path.split("/");
+      const entry = entries[pid];
+      if (entry === undefined) failing("ENOENT");
+      if (tid === undefined) return entry.error ? failing(entry.error) : entry.stat;
+      const state = entry.tasks?.[tid];
+      if (state === undefined) failing("ENOENT");
+      if (state.startsWith("!")) failing(state.slice(1));
+      return stat(tid, "worker", state, pid);
     },
   });
 
@@ -900,29 +964,52 @@ describe("a POSIX group's live members", () => {
     const states = procGroupStates(
       700,
       proc({
-        700: stat(700, "node", "Z", 700),
-        701: stat(701, "a) b (c", "Z", 700),
-        702: stat(702, "other", "S", 999),
-        703: undefined,
+        700: { stat: stat(700, "node", "Z", 700), tasks: { 700: "Z" } },
+        701: { stat: stat(701, "a) b (c", "Z", 700), tasks: { 701: "Z" } },
+        702: { stat: stat(702, "other", "S", 999) },
+        703: { error: "ENOENT" },
       }),
     );
     expect(states).toEqual(["Z", "Z"]);
+    expect(liveMembers(states)).toBe(false);
+  });
+
+  it("counts a zombie leader with a live thread as live: the leader's state is not the process's", () => {
+    // As seen under WSL: the main thread exited (stat Z), a worker thread sleeps.
+    const states = procGroupStates(
+      700,
+      proc({ 700: { stat: stat(700, "python3", "Z", 700), tasks: { 700: "Z", 702: "S" } } }),
+    );
+    expect(states).toEqual(["S"]);
+    expect(liveMembers(states)).toBe(true);
+  });
+
+  it("never confirms on a partial read: only a process or thread that went is passed over", () => {
+    // One visible zombie, and a process whose stat cannot be read for another reason.
+    const mixed = procGroupStates(
+      700,
+      proc({ 700: { stat: stat(700, "node", "Z", 700), tasks: { 700: "Z" } }, 701: { error: "EACCES" } }),
+    );
+    expect(mixed).toEqual(["Z", "?"]);
+    expect(liveMembers(mixed)).toBe(true);
+    const io = (zombie) => proc({ 700: { stat: stat(700, "node", "Z", 700), ...zombie } });
+    expect(procGroupStates(700, io({ tasksError: "EACCES" }))).toEqual(["?"]);
+    expect(procGroupStates(700, io({ tasks: {} }))).toEqual(["?"]);
+    expect(procGroupStates(700, io({ tasks: { 700: "Z", 702: "!EIO" } }))).toEqual(["?"]);
+    // A thread or process that went while read is passed over.
+    expect(procGroupStates(700, io({ tasks: { 700: "Z", 702: "!ESRCH" } }))).toEqual(["Z"]);
+    expect(procGroupStates(700, io({ tasksError: "ENOENT" }))).toEqual(["Z"]);
   });
 
   it("counts a group of zombies only as gone, and any live member, or not knowing, as live", () => {
     expect(liveMembers(["Z", "Z"])).toBe(false);
     expect(liveMembers(["Z", "S"])).toBe(true);
     expect(liveMembers(["R"])).toBe(true);
+    expect(liveMembers(["?"])).toBe(true);
     // The signal reached a member the listing does not show, or the listing failed: never gone on a guess.
     expect(liveMembers([])).toBe(true);
     expect(liveMembers(undefined)).toBe(true);
-    expect(
-      procGroupStates(700, {
-        list: () => {
-          throw Object.assign(new Error("no /proc"), { code: "ENOENT" });
-        },
-      }),
-    ).toBeUndefined();
+    expect(procGroupStates(700, { list: () => failing("ENOENT") })).toBeUndefined();
   });
 
   it("reads the same from ps on macOS", () => {
@@ -933,20 +1020,36 @@ describe("a POSIX group's live members", () => {
   });
 });
 
+/** "p z group" from a fixture's report, each a pid above 1, or undefined: nothing to signal on a guess. */
+function readPids(file) {
+  let text;
+  try {
+    text = readFileSync(file, "utf8").trim();
+  } catch {
+    return undefined;
+  }
+  if (!/^\d+ \d+ \d+$/.test(text)) return undefined;
+  const pids = text.split(" ").map(Number);
+  return pids.every((pid) => Number.isSafeInteger(pid) && pid > 1) ? pids : undefined;
+}
+
 /**
  * A leader whose group, once it exits, holds a zombie only, whatever PID 1
  * does: the leader forks P, which moves to a group of its own (same session)
  * and never reaps; P forks Z, which joins the leader's group, says so, and
  * exits. P stays alive, so Z stays a zombie in the leader's group. The
- * leader records P's and Z's pids and its group, then exits 0.
+ * leader records P's and Z's pids and its group, then exits 0. P ends itself
+ * after 60 s (SIGALRM's default action), whatever happens, waiting included.
  */
 const ZOMBIE_LEADER = `
-import os, sys, time
+import os, signal, sys, time
 leader_group = os.getpgrp()
 joined_r, joined_w = os.pipe()
 report_r, report_w = os.pipe()
 p = os.fork()
 if p == 0:
+    signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.alarm(60)
     os.setpgid(0, 0)
     # P outlives the leader: it keeps none of the leader's output open.
     null = os.open(os.devnull, os.O_RDWR)
@@ -959,7 +1062,7 @@ if p == 0:
         os._exit(0)
     os.read(joined_r, 1)
     os.write(report_w, f"{os.getpid()} {z} {leader_group}\\n".encode())
-    time.sleep(600)
+    time.sleep(60)
     os._exit(0)
 line = os.read(report_r, 100).decode()
 with open(sys.argv[1], "w") as out:
@@ -983,17 +1086,79 @@ describe.skipIf(windows)("a POSIX group left with a zombie only", () => {
       timeoutMs: 60_000,
       platform: process.platform,
     });
-    const result = await run.exited;
-    const [p, z, group] = readFileSync(report, "utf8").trim().split(" ").map(Number);
     try {
-      // The case is the one meant: Z is still a zombie in the leader's group.
+      const result = await run.exited;
+      const pids = readPids(report);
+      expect(pids, "the fixture's report").toBeDefined();
+      const [, z, group] = pids;
+      // The case is the one meant: Z still exists, as a zombie in the leader's group.
       const states = process.platform === "linux" ? procGroupStates(group) : psGroupStates(group);
       expect(states).toEqual([expect.stringMatching(/^Z/)]);
       expect(alive(z)).toBe(true);
       expect(result).toMatchObject({ code: 0, teardown: "confirmed" });
       expect(Date.now() - began).toBeLessThan(5_000);
     } finally {
-      process.kill(p, "SIGKILL");
+      // P, outside the contained group, is ended here; it would end itself within 60 s.
+      const pids = readPids(report);
+      if (pids !== undefined) {
+        try {
+          process.kill(pids[0], "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+    }
+  });
+});
+
+/**
+ * A process whose main thread exits (pthread_exit, through ctypes) while a
+ * worker thread lives on: its /proc/<pid>/stat says Z, its tasks Z and S.
+ * SIGALRM's default action ends it within 60 s whatever happens.
+ */
+const MAIN_THREAD_EXITS = `
+import ctypes, signal, threading, time
+signal.signal(signal.SIGALRM, signal.SIG_DFL)
+signal.alarm(60)
+threading.Thread(target=lambda: time.sleep(60), daemon=True).start()
+time.sleep(0.2)
+ctypes.CDLL(None).pthread_exit(None)
+`;
+
+describe.skipIf(process.platform !== "linux")("a Linux process whose main thread has exited", () => {
+  it("is a live member of its group while another of its threads runs", SLOW, async () => {
+    const dir = temp("hkn-smoke-threads-");
+    const script = join(dir, "threads.py");
+    writeFileSync(script, MAIN_THREAD_EXITS);
+    // A group of its own, so the group it leads holds only it.
+    const child = spawn("python3", [script], {
+      cwd: dir,
+      env: toolEnvironment(process.env),
+      detached: true,
+      stdio: "ignore",
+    });
+    const pid = child.pid;
+    try {
+      expect(pid).toBeGreaterThan(1);
+      const leaderState = () => {
+        try {
+          const text = readFileSync(`/proc/${pid}/stat`, "utf8");
+          return text.slice(text.lastIndexOf(")") + 2).split(" ")[0];
+        } catch {
+          return undefined;
+        }
+      };
+      await until(() => leaderState() === "Z", 20_000, "the main thread to exit");
+      // The case is the one meant: the leader is Z, the process is not.
+      expect(readdirSync(`/proc/${pid}/task`).length).toBeGreaterThan(1);
+      expect(executing(pid)).toBe(true);
+      expect(liveMembers(procGroupStates(pid))).toBe(true);
+    } finally {
+      try {
+        process.kill(-pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
     }
   });
 });
@@ -1110,7 +1275,7 @@ describe("no process outlives its run", () => {
     );
     expect(home.check(result, {}).status).toBe("exit 0");
     const grandchild = Number(readFileSync(pidFile, "utf8"));
-    expect(alive(grandchild)).toBe(false);
+    expect(executing(grandchild)).toBe(false);
     await sleep(500);
     expect(existsSync(home.credentialTarget)).toBe(false);
   });
@@ -1126,7 +1291,7 @@ describe("no process outlives its run", () => {
     // Long before the timeout: the end of the leader, not of its streams, ends the run.
     expect(Date.now() - began).toBeLessThan(60_000);
     expect(home.check(result, {}).status).toBe("exit 0");
-    expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+    expect(executing(Number(readFileSync(pidFile, "utf8")))).toBe(false);
     await sleep(500);
     expect(existsSync(home.credentialTarget)).toBe(false);
   });
@@ -1140,7 +1305,7 @@ describe("no process outlives its run", () => {
       pending = home.run(parent, [pidFile, home.credentialTarget, "hang"], { timeoutMs: 600_000 });
       await until(() => existsSync(pidFile), 120_000, "the grandchild to start");
     });
-    expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+    expect(executing(Number(readFileSync(pidFile, "utf8")))).toBe(false);
     await sleep(500);
     expect(existsSync(home.credentialTarget)).toBe(false);
     expect((await pending).teardown).toBe("confirmed");
@@ -1154,7 +1319,7 @@ describe("no process outlives its run", () => {
       home.run(parent, [pidFile, home.credentialTarget, "hang"], { timeoutMs: windows ? 20_000 : 4_000 }),
     );
     expect(home.check(result, {}).status).toBe("timed out");
-    expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+    expect(executing(Number(readFileSync(pidFile, "utf8")))).toBe(false);
     await sleep(500);
     expect(existsSync(home.credentialTarget)).toBe(false);
   });
@@ -1206,7 +1371,7 @@ describe("removing the smoke home", () => {
     const owner = startOwner(fakeAccount(), base, pidFile, script("parent.mjs", PARENT), "process.exit(3);");
     const scratch = await firstLine(owner);
     expect(await closed(owner)).toBe(3);
-    await until(() => !alive(Number(readFileSync(pidFile, "utf8"))), 15_000, "the grandchild to end");
+    await until(() => !executing(Number(readFileSync(pidFile, "utf8"))), 15_000, "the grandchild to end");
     expect(existsSync(scratch)).toBe(false);
   });
 
@@ -1223,7 +1388,7 @@ describe("removing the smoke home", () => {
     );
     const scratch = await firstLine(owner);
     expect(await closed(owner)).not.toBe(0);
-    await until(() => !alive(Number(readFileSync(pidFile, "utf8"))), 15_000, "the grandchild to end");
+    await until(() => !executing(Number(readFileSync(pidFile, "utf8"))), 15_000, "the grandchild to end");
     expect(existsSync(scratch)).toBe(false);
   });
 
@@ -1236,7 +1401,11 @@ describe("removing the smoke home", () => {
       expect(existsSync(scratch)).toBe(true);
       owner.kill(signal);
       await closed(owner);
-      await until(() => !alive(Number(readFileSync(pidFile, "utf8"))), 15_000, `the grandchild to end on ${signal}`);
+      await until(
+        () => !executing(Number(readFileSync(pidFile, "utf8"))),
+        15_000,
+        `the grandchild to end on ${signal}`,
+      );
       expect(existsSync(scratch), signal).toBe(false);
     }
   });

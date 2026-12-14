@@ -1387,7 +1387,15 @@ the owner starts them: they spend model credits.
     its members' states are read: Linux from `/proc/*/stat`, macOS from
     `ps -A -o stat=,pgid=` (from the tool folder with `toolEnvironment()`). A
     group of zombies only counts as gone. A listing that fails, or does not
-    show a member the signal reaches, counts as live. Making the runner a
+    show a member the signal reaches, counts as live.
+    - On Linux, `/proc/<pid>/stat` gives the leader thread's state. A process
+      whose main thread has exited shows `Z` there while another of its
+      threads still runs (seen under WSL: stat `Z`, tasks `Z` and `S`). So a
+      `Z` or `X` member counts as ended only when every task in
+      `/proc/<pid>/task` is `Z` or `X`.
+    - Only a process or thread that went while it was read (`ENOENT`,
+      `ESRCH`) is passed over. Any other read error, or a task list that
+      cannot be read or is empty, counts as live. Making the runner a
     subreaper (`prctl(PR_SET_CHILD_SUBREAPER)`) would need a native addon, and
     would not help on macOS.
   - A process of the login's scope whose tree is not confirmed gone, finished
