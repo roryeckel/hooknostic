@@ -305,24 +305,29 @@ process.exit(result.code ?? 1);
    * about the drive, so it is started again, up to START_ATTEMPTS in all,
    * and then this throws, with each attempt's outcome. A process that printed
    * anything, or got as far as the marker, is the driver's result, kept as it
-   * is. `failedStarts`, for a test, replaces the first starts with a process
-   * that exits 3 before any of the driver runs.
+   * is. For a test: `failedStarts` replaces the first starts with a process
+   * that exits 3 before any of the driver runs, and `start(attempt)` replaces
+   * each start outright with the `{ result, marked }` it returns.
    */
-  const startDriver = (root, args, env, { failedStarts = 0 } = {}) => {
+  const startDriver = (root, args, env, { failedStarts = 0, start } = {}) => {
     const marker = join(root, "driver-started.txt");
     const preload = join(root, "driver-started.mjs");
     writeFileSync(
       preload,
       `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, String(process.pid));\n`,
     );
-    const failed = [];
-    for (let attempt = 1; ; attempt += 1) {
+    const spawnStart = (attempt) => {
       rmSync(marker, { force: true });
       const command =
         attempt <= failedStarts ? ["-e", "process.exit(3)"] : ["--import", pathToFileURL(preload).href, ...args];
       const result = spawnSync(process.execPath, command, { cwd: root, encoding: "utf8", timeout: 60_000, env });
+      return { result, marked: existsSync(marker) };
+    };
+    const failed = [];
+    for (let attempt = 1; ; attempt += 1) {
+      const { result, marked } = (start ?? spawnStart)(attempt);
       const printed = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-      if (existsSync(marker) || printed !== "") return { result, attempts: attempt };
+      if (marked || printed !== "") return { result, attempts: attempt };
       failed.push(startOutcome(result));
       if (attempt === START_ATTEMPTS) {
         throw new Error(
@@ -485,6 +490,8 @@ process.exit(result.code ?? 1);
   // non-zero, printing nothing, in 78 ms) is no failed drive: it is started
   // again, and the drive's own verdict is what the case checks.
   it("starts again a driver that never started, and judges the drive it then runs", () => {
+    // One start that runs nothing, then real ones: a real start may itself
+    // fail to start, so the drive may run on either of the two left.
     const { result, attempts } = driveStandIn(
       "opencode",
       { HKN_STAND_IN_MODE: "empty" },
@@ -492,13 +499,65 @@ process.exit(result.code ?? 1);
     );
     // The drive's own verdict, first: without the restart this is CI's failure.
     expect(result.stderr).toMatch(/this run|holds no session|left it empty|kept nothing|no session store/);
-    expect(attempts).toBe(2);
+    expect(attempts).toBeGreaterThanOrEqual(2);
+    expect(attempts).toBeLessThanOrEqual(START_ATTEMPTS);
   });
 
-  it("fails, saying so, a driver that never starts", () => {
-    expect(() =>
-      driveStandIn("opencode", { HKN_STAND_IN_MODE: "empty" }, { expectFailure: true, failedStarts: START_ATTEMPTS }),
-    ).toThrow(/never started in 3 attempts \(exit 3; exit 3; exit 3\)/);
+  // The restart's rule, against starts whose outcomes the case sets.
+  describe("a driver's start", () => {
+    const outcome = (fields) => ({ status: null, signal: null, stdout: "", stderr: "", ...fields });
+    const controlled = (outcomes) => {
+      const asked = [];
+      const start = (attempt) => {
+        asked.push(attempt);
+        return outcomes[attempt - 1];
+      };
+      return { asked, run: () => startDriver(standInTemp("drift-start-"), [], {}, { start }) };
+    };
+    const unstarted = (fields) => ({ result: outcome(fields), marked: false });
+
+    it("is made again after one that ran nothing, and the first that ran is the result", () => {
+      const ran = { result: outcome({ status: 0, stdout: "drove\n" }), marked: true };
+      const { asked, run } = controlled([unstarted({ status: 3 }), ran]);
+      const { result, attempts } = run();
+      expect(attempts).toBe(2);
+      expect(asked).toEqual([1, 2]);
+      expect(result).toBe(ran.result);
+    });
+
+    it("fails after three that ran nothing, naming each one's outcome", () => {
+      const { asked, run } = controlled([
+        unstarted({ status: 3221225794 }),
+        unstarted({ signal: "SIGKILL" }),
+        unstarted({
+          error: Object.assign(new Error("spawn failed"), { code: "EPERM" }),
+          stdout: undefined,
+          stderr: undefined,
+        }),
+      ]);
+      expect(run).toThrow(
+        "The drift driver never started in 3 attempts (exit 3221225794; signal SIGKILL; spawn error EPERM)",
+      );
+      expect(asked).toEqual([1, 2, 3]);
+    });
+
+    // A driver that started and then failed silently is the driver's own
+    // failure: restarting it could hide a defect in it.
+    it("is not made again after one that started and failed printing nothing", () => {
+      const silent = { result: outcome({ status: 1 }), marked: true };
+      const { asked, run } = controlled([silent, unstarted({ status: 3 })]);
+      const { result, attempts } = run();
+      expect(attempts).toBe(1);
+      expect(asked).toEqual([1]);
+      expect(result).toBe(silent.result);
+    });
+
+    it("is not made again after one that printed anything, marked or not", () => {
+      const printed = { result: outcome({ status: 1, stderr: "node: bad option\n" }), marked: false };
+      const { asked, run } = controlled([printed, unstarted({ status: 3 })]);
+      expect(run().attempts).toBe(1);
+      expect(asked).toEqual([1]);
+    });
   });
 
   // A reused scratch still holds the earlier run's records, and OpenCode's
