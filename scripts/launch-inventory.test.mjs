@@ -281,11 +281,6 @@ const INVENTORY = {
   // Claude here to carry an environment from environment.mjs.
   ".capture/claude-exec-form/drive.mjs": [
     [
-      'execFileSync(...invoke(args), { encoding: "utf8", env: queryEnvironment(withoutCredentials()) });',
-      1,
-      "excepted: Claude's --version and --help, with queryEnvironment (environment.mjs): no credentials or session variables",
-    ],
-    [
       'execFileSync(process.execPath, [join(REPO, "packages/cli/bin/hooknostic.mjs"), "build", "--config", config], {',
       1,
       "excepted: the CLI build of examples/context-injection for --generated; it starts no harness",
@@ -293,7 +288,7 @@ const INVENTORY = {
     [
       "result = await runProcess(",
       1,
-      "excepted: the session, with execFormEnvironment (environment.mjs) in its own CLAUDE_CONFIG_DIR, over the loopback model",
+      "checked: the session in the route's project, over the loopback model (execFormSettings); --version and --help are claudeQuery's, with launchedEnvironment: its run folder's Claude launch (claudeLaunch, the Git Bash locator kept), built and checked at the start for the start's folder (scripts/claude-runner-launches.test.mjs)",
     ],
   ],
   ".capture/claude-hook-surface/common.mjs": [
@@ -725,21 +720,23 @@ const INVENTORY = {
       "checked: a codex exec case, in the case's project (approvalLaunch), with launchedEnvironment: its run folder's launch, built and checked at the start for the start's folder (scripts/codex-runner-launches.test.mjs)",
     ],
   ],
+  ".capture/claude-launch.mjs": [
+    [
+      'return String(exec(file, args, { cwd: work, env: launchedEnvironment(launch, work), encoding: "utf8", shell }));',
+      1,
+      "checked: Claude's --version or --help in a run folder of its own, after its work folder and config folder are made inside it, with launchedEnvironment: its run folder's Claude launch (claudeLaunch, the Git Bash locator kept), built and checked at the start for the start's folder (scripts/claude-runner-launches.test.mjs)",
+    ],
+  ],
   ".capture/claude-output/session-start-pty.mjs": [
     [
-      'const found = execSync(process.platform === "win32" ? "where claude" : "which claude", { encoding: "utf8" })',
+      'const found = execSync(process.platform === "win32" ? "where claude" : "which claude", {',
       1,
-      "excepted: a PATH lookup for claude, with this process's environment; it starts no harness",
+      "excepted: a PATH lookup for claude, from toolFolder() with toolEnvironment(); it starts no harness",
     ],
     [
       /^[?:] pty\.spawn\(/,
       2,
-      "excepted: a Claude TUI session, with environment(): withoutClaudeSession(driveEnvironment()) and its own CLAUDE_CONFIG_DIR, directly or through cmd for a .cmd shim; not yet on isolated-launch.mjs",
-    ],
-    [
-      'const version = execSync(`"${binary}" --version`, { encoding: "utf8", env: withoutSessionMarkers(process.env) }).trim();',
-      1,
-      "excepted: Claude Code's --version, with this process's environment less AI_AGENT and TRACEPARENT; the Git Bash locator stays",
+      "checked: a Claude TUI session, environment(): the run's launch for its project, directly or through cmd for a .cmd shim; in this process's own terminal, not yet on the shared host; --version is claudeQuery's, with launchedEnvironment: its run folder's Claude launch (claudeLaunch, the Git Bash locator kept), built and checked at the start for the start's folder (scripts/claude-runner-launches.test.mjs)",
     ],
   ],
   ".capture/codex-plugin-mcp-environment/probe.mjs": [
@@ -840,14 +837,9 @@ const INVENTORY = {
   ],
   ".capture/interrupt/claude-pty.mjs": [
     [
-      'const version = execFileSync(binary, ["--version"], {',
-      1,
-      "excepted: Claude Code's --version, with withoutClaudeSession(withoutCredentials())",
-    ],
-    [
       "const term = pty.spawn(binary, argv, options);",
       1,
-      "excepted: the Claude TUI, with environment(): withoutClaudeSession(withoutCredentials()) and its own CLAUDE_CONFIG_DIR; not yet on isolated-launch.mjs",
+      "checked: the Claude TUI, environment(): the process's own launch for the project (the run folder's, or --scratch's, WORK_ROOT); in this process's own terminal, not yet on the shared host; --version is claudeQuery's, with launchedEnvironment: its run folder's Claude launch (claudeLaunch, the Git Bash locator kept), built and checked at the start for the start's folder (scripts/claude-runner-launches.test.mjs)",
     ],
     [
       /^const [ab] = await runProcess\(root, "[AB]", /,
@@ -857,26 +849,26 @@ const INVENTORY = {
   ],
   ".capture/copilot/claude-mcp-fence-probe.mjs": [
     [
-      'spawnSync("git", ["init", "-q"], { cwd: PROJECT });',
+      'spawnSync("git", ["init", "-q"], { cwd: PROJECT, env: launchedEnvironment(LAUNCH, PROJECT) });',
       1,
-      "excepted: git init in the probe's project, with this process's environment; it starts no harness",
+      "checked: git init in the probe's project, with launchedEnvironment: its run folder's Claude launch (claudeLaunch, the Git Bash locator kept), built and checked at the start for the start's folder (scripts/claude-runner-launches.test.mjs)",
     ],
     [
-      /^const (?:run|version) = spawnSync\(CLAUDE, /,
-      2,
-      "excepted: Claude Code's run and --version, with deleteClaudeNames over this process's environment; not yet on isolated-launch.mjs",
+      'const run = spawnSync(CLAUDE, ["-p", "Reply OK.", "--max-turns", "1"], {',
+      1,
+      "checked: Claude's run in the project, its config prepared, against an unreachable endpoint; --version is claudeQuery's, with launchedEnvironment: its run folder's Claude launch (claudeLaunch, the Git Bash locator kept), built and checked at the start for the start's folder (scripts/claude-runner-launches.test.mjs)",
     ],
   ],
   ".capture/copilot/claude-tolerance-probe.mjs": [
     [
-      'spawnSync("git", ["init", "-q"], { cwd: project });',
+      'spawnSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(LAUNCH, project) });',
       1,
-      "excepted: git init in a variant's project, with this process's environment; it starts no harness",
+      "checked: git init in a variant's project, with launchedEnvironment: its run folder's Claude launch (claudeLaunch, the Git Bash locator kept), built and checked at the start for the start's folder (scripts/claude-runner-launches.test.mjs)",
     ],
     [
-      /^const (?:run|version) = spawnSync\(CLAUDE, /,
-      2,
-      "excepted: Claude Code's runs and --version, with deleteClaudeNames over this process's environment; not yet on isolated-launch.mjs",
+      'const run = spawnSync(CLAUDE, ["-p", "Reply OK.", "--max-turns", "1"], {',
+      1,
+      "checked: Claude's run in a variant's project, its config prepared, against an unreachable endpoint; --version is claudeQuery's, with launchedEnvironment: its run folder's Claude launch (claudeLaunch, the Git Bash locator kept), built and checked at the start for the start's folder (scripts/claude-runner-launches.test.mjs)",
     ],
   ],
   // scripts/claude-session-environment.test.mjs also requires each start of a
@@ -903,26 +895,21 @@ const INVENTORY = {
   ],
   ".capture/hook-on-failure/drive.mjs": [
     [
-      'const VERSION = execFileSync(...invoke(["--version"]), { encoding: "utf8", env: queryEnvironment(withoutCredentials()) })',
+      'execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project) });',
       1,
-      "excepted: the harness's --version, with queryEnvironment (environment.mjs): no credentials or session variables",
-    ],
-    [
-      'execFileSync("git", ["init", "-q"], { cwd: project });',
-      1,
-      "excepted: git init in the case's scratch project, with this process's environment; it starts no harness",
+      "checked: git init in the case's project (onFailureLaunch: Claude's, or Codex's with its own CODEX_HOME), with launchedEnvironment: its run folder's Claude launch (claudeLaunch, the Git Bash locator kept), built and checked at the start for the start's folder (scripts/claude-runner-launches.test.mjs)",
     ],
     [
       /^return runProcess\((?:$|BIN, \[)/,
       2,
-      "excepted: a Claude or Codex case, with onFailureEnvironment (environment.mjs) in its own home, over the loopback model; not yet on isolated-launch.mjs",
+      "checked: a Claude or Codex case, environment(): the case's launch (onFailureLaunch) for its project and its settings; --version is claudeQuery's or codexQuery's, with launchedEnvironment: its run folder's Claude launch (claudeLaunch, the Git Bash locator kept), built and checked at the start for the start's folder (scripts/claude-runner-launches.test.mjs)",
     ],
   ],
   ".capture/reply-surrogates/drive.mjs": [
     [
-      "result = await runProcess(BIN, args, { cwd: project, env: environment(root, home, playback.baseUrl),",
+      "result = await runProcess(BIN, args, { cwd: project, env: environment(root, home, project, playback.baseUrl),",
       1,
-      "excepted: a reply-surrogate case, in surrogateEnvironment (and copilotCaptureEnv for Copilot) in its own root; not yet on isolated-launch.mjs",
+      "checked: a Claude case's environment() is its Claude launch (claudeLaunch) for the project (scripts/claude-runner-launches.test.mjs); a Copilot case's is copilotCaptureEnv's (isolation.mjs), not yet on isolated-launch.mjs",
     ],
   ],
   "scripts/stand-in-run.mjs": [
@@ -967,19 +954,7 @@ const WHOLE_ENV_ALLOWED = {
   ".capture/mcp-child-path/probe.mjs": [
     ["...process.env,", 1, "the repository's own build of the probe's artifacts; it starts no harness"],
   ],
-  ".capture/copilot/claude-mcp-fence-probe.mjs": [
-    [
-      "const env = deleteClaudeNames({ ...process.env }, [/^ANTHROPIC/]);",
-      1,
-      "a copy of this process's environment that deleteClaudeNames filters before Claude Code gets it",
-    ],
-  ],
   ".capture/copilot/claude-tolerance-probe.mjs": [
-    [
-      "const env = deleteClaudeNames({ ...process.env }, [/^ANTHROPIC/]);",
-      1,
-      "a copy of this process's environment that deleteClaudeNames filters before Claude Code gets it",
-    ],
     [
       "appendFileSync(process.argv[2], JSON.stringify({ label: process.argv[3], env: process.env.HKN_PROBE_ENV ?? null })",
       1,

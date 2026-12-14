@@ -15,6 +15,16 @@ import { withoutClaudeSession, withoutNames } from "../../scripts/environment-na
  */
 const INHERITED = [/^(?:CODEX_|COPILOT_|GH_|GITHUB_)/, "HKN_CAPTURE_DIR"];
 
+/**
+ * The same inherited families for a Claude case's launch and its version read
+ * (claudeLaunch, claudeQuery `drop`), in any case: every CODEX_*, COPILOT_*,
+ * GH_* and GITHUB_* name, not only the credential-shaped ones the shared
+ * launch already removes. So GH_CONFIG_DIR, which could point a child at the
+ * account's gh configuration, GITHUB_WORKSPACE, GITHUB_SERVER_URL and
+ * GITHUB_API_URL never reach Claude.
+ */
+export const SURROGATE_DROP = Object.freeze([/^(?:CODEX_|COPILOT_|GH_|GITHUB_)/i]);
+
 /** The settings a surrogate case sets for `harness`, over the base surrogateEnvironment strips. */
 export function surrogateSettings({ harness, root, home, baseUrl }) {
   return {

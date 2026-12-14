@@ -129,49 +129,11 @@ describe("helperProcessEnv", () => {
   });
 });
 
-// Each runner's --version (and --help) reads, which once had this process's
-// whole environment: each now gets the environment its session is built from,
-// through deleteClaudeNames or withoutClaudeSession (pinned above). The Codex
-// runners that moved onto launches are pinned in
-// scripts/codex-runner-launches.test.mjs; a launch removes both markers
+// The runners whose --version and --help reads once had this process's whole
+// environment have moved onto launches: the Codex runners are pinned in
+// scripts/codex-runner-launches.test.mjs, the Claude runners in
+// scripts/claude-runner-launches.test.mjs, and a launch removes both markers
 // (scripts/isolated-launch.test.mjs).
-const VERSION_READS = [
-  {
-    file: ".capture/interrupt/claude-pty.mjs",
-    start: /^const version = execFileSync\(binary, /,
-    env: /env: withoutClaudeSession\(withoutCredentials\(\)\)/,
-    count: 1,
-    builds: "return withOverrides(withoutClaudeSession(withoutCredentials()), {",
-  },
-  {
-    file: ".capture/copilot/claude-mcp-fence-probe.mjs",
-    start: /^const version = spawnSync\(CLAUDE, /,
-    env: /\{ encoding: "utf8", env \}/,
-    count: 1,
-    builds: "const env = deleteClaudeNames({ ...process.env }, [/^ANTHROPIC/]);",
-  },
-  {
-    file: ".capture/copilot/claude-tolerance-probe.mjs",
-    start: /^const version = spawnSync\(CLAUDE, /,
-    env: /\{ encoding: "utf8", env \}/,
-    count: 1,
-    builds: "const env = deleteClaudeNames({ ...process.env }, [/^ANTHROPIC/]);",
-  },
-];
-
-describe.each(VERSION_READS)("$file's version reads", ({ file, start, env, count, builds }) => {
-  it("carry the runner's session-free environment", () => {
-    const source = readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
-    // Each top-level statement that starts a read, with its options.
-    const reads = source
-      .split(/\n(?=\S)/)
-      .filter((statement) => start.test(statement))
-      .map((statement) => statement.replace(/\s+/g, " "));
-    expect(reads).toHaveLength(count);
-    for (const read of reads) expect(read).toMatch(env);
-    expect(source).toContain(builds);
-  });
-});
 
 describe("pi's probe-features session", () => {
   // Its session environment is built inline, from withoutPiVariables.
@@ -325,16 +287,6 @@ const INLINE = [
     builds: ["return codexProbeEnvironment(process.env) as NodeJS.ProcessEnv;"],
     exempt,
   })),
-  {
-    // The --version read, and each TUI session's pty.spawn (direct, or through
-    // cmd for a .cmd shim) with its options.
-    file: ".capture/claude-output/session-start-pty.mjs",
-    harness: /^(?:execSync\(`"\$\{binary\}" --version`|pty\.spawn\()/,
-    count: 3,
-    env: /env: (?:withoutSessionMarkers\(process\.env\)|environment\(playback\.baseUrl, configDir, variant\))/,
-    builds: ["...withoutClaudeSession(driveEnvironment()),"],
-    exempt: [],
-  },
   {
     file: ".capture/claude-permission-mode/probe.test.ts",
     // Both --version branches, and each variant's pty.spawn with its options.
