@@ -11,6 +11,21 @@ import type { CapabilityProfile } from "@hooknostic/core";
 export const CODEX_MODEL_REQUEST_RANGE = ">=0.171 <1";
 /** Every build before {@link CODEX_MODEL_REQUEST_RANGE} that the adapter covers. */
 export const CODEX_LEGACY_RANGE = ">=0.140 <0.171";
+/**
+ * The one build whose tool events carry `tool.cwd` (ADR-0045): 0.175.0, where
+ * `tool_target_is_remote` marks a remote call and the owner's exception to
+ * ADR-0043 lets the source read of that marker stand. The exception names this
+ * build and no other, so a later build gets the field only once its own
+ * evidence extends this range. Written as bounds rather than the bare version
+ * so that it meets its neighbours' bounds, which is how the repository's range
+ * tooling rejoins split profiles.
+ */
+export const CODEX_TOOL_CWD_RANGE = ">=0.175.0 <0.175.1";
+/**
+ * The builds of {@link CODEX_MODEL_REQUEST_RANGE} other than
+ * {@link CODEX_TOOL_CWD_RANGE}: one profile on either side of it.
+ */
+export const CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE = ">=0.171 <0.175.0 || >=0.175.1 <1";
 
 /**
  * Shared by every context cell. Source-read, not live-probed: the spill is in
@@ -32,6 +47,32 @@ const COMPACT_BEFORE_BLOCK: NonNullable<CapabilityProfile["matrix"]["context.com
   rationale:
     "PreCompact {continue: false} skips the compaction -- the compaction request is never sent and PostCompact never runs -- but it also interrupts the turn: no further model request, no Stop, and codex exec exits 1. Observed on auto-compaction over the loopback model on 0.148.0, 0.164.0, 0.165.0, 0.170.0, 0.171.0 and 0.175.0 (.capture/codex-model-request); a manual /compact was not driven.",
 };
+
+/**
+ * The `tool.cwd` rating on {@link CODEX_TOOL_CWD_RANGE} (ADR-0045). The local
+ * value is captured; that an unmarked Bash event is local is source-read, by
+ * the exception to ADR-0043 the owner approved for this build alone.
+ */
+const TOOL_CWD =
+  "Set from stdin's cwd on Bash (exec_command) PreToolUse and PostToolUse, unless the payload carries tool_target_is_remote: " +
+  "true or review_only: true; and on an intercepted apply_patch's PreToolUse and PostToolUse only when the payload carries " +
+  "both parent_tool_use_id and tool_target_is_remote: false, and not review_only: true. Absent on every other tool (a direct " +
+  "apply_patch and MCP calls among them, whose cwd is the hook host's directory), on PermissionRequest (approvals carry no " +
+  "locality marker), and after any input rewrite (no rewritten call is captured). The local value is captured, with the " +
+  "call's marker landing in it each time: the call's workdir on 0.166.0, 0.174.0 and 0.175.0; on 0.175.0 also the " +
+  "environment's directory for a call without a workdir or with an empty one, and the workdir on a background command's " +
+  "PostToolUse through write_stdin (.capture/codex-tool-cwd, observations.json and its README's 2026-12-10 section). An " +
+  "intercepted patch's relative paths landed under it. That an unmarked Bash event is local is SOURCE-READ at " +
+  "rust-v0.175.0, not captured or live-probed: every route that fires these events resolves one environment first, and a " +
+  "call whose target resolves to a remote one carries tool_target_is_remote: true. No remote executor was driven. ADR-0045 " +
+  "accepts that as a named exception to ADR-0043, for 0.175.0 only.";
+
+/** The upstream read behind {@link TOOL_CWD}'s remote marker, as a note: there is no ValidationMethod for source. */
+const TOOL_CWD_SOURCE_READ =
+  "codex-rs core/src/hook_runtime.rs (tool_target_is_remote), tools/registry.rs, tools/router.rs, tools/parallel.rs, " +
+  "tools/code_mode/mod.rs, guardian/recorded_tool_call.rs, tools/context.rs and tools/handlers/mod.rs at rust-v0.175.0 " +
+  "(source-read 2026-12-09, ADR-0045): every route that fires a Bash PreToolUse or PostToolUse resolves one environment " +
+  "first, and a call whose target resolves to a remote one carries tool_target_is_remote: true; not captured or live-probed";
 
 const CODEX_NOTES: string[] = [
   "https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)",
@@ -219,6 +260,46 @@ const CODEX_MATRIX: CapabilityProfile["matrix"] = {
     rationale:
       "A SubagentStop systemMessage rendered in neither the interactive TUI nor codex exec on 0.148.0, though the hook ran and " +
       "a Stop systemMessage rendered in the same TUI session (.capture/codex-stop-notice).",
+  },
+};
+
+/** The optional event fields every build of {@link CODEX_MODEL_REQUEST_RANGE} produces. */
+const CODEX_MODEL_REQUEST_FIELDS: CapabilityProfile["fields"] = {
+  ...CODEX_FIELDS,
+  "model.request.before.correlation.turnId": { level: "exact" },
+};
+
+/** The capabilities of every build of {@link CODEX_MODEL_REQUEST_RANGE}. */
+const CODEX_MODEL_REQUEST_MATRIX: CapabilityProfile["matrix"] = {
+  ...CODEX_MATRIX,
+  "model.request.before.observe": {
+    level: "approximate",
+    rationale:
+      "PreModelRequest ran before every model request attempt driven, sampling and auto-compaction alike, so a turn with a tool " +
+      "call fires it at least twice and a retried request once per attempt (with one request_id); a matcher is ignored (0.171.0 " +
+      "and 0.175.0, .capture/codex-model-request; a subagent's requests were not driven). Not every request Codex sends: a " +
+      "memory-consolidation agent's requests run only managed and executor-scoped hooks, never user, project, session-flag or " +
+      "plugin ones, so no Hooknostic hook sees them (codex-rs hooks/src/registry.rs:167-170 and hooks/src/engine/mod.rs:177-194 " +
+      "at rust-v0.171.0, 209-226 at rust-v0.175.0; source-read, not driven).",
+  },
+  "model.request.before.context.add": {
+    level: "unsupported",
+    rationale:
+      "PreModelRequest output is diagnostic: additionalContext, a decision block, continue:false, a systemMessage or exit 2 changed " +
+      "neither the request nor the model's context (0.171.0 and 0.175.0, .capture/codex-model-request). session.start.context.add " +
+      "and prompt.before.context.add are Codex's model-context channels.",
+  },
+  "turn.stop.notify": {
+    level: "approximate",
+    rationale:
+      "A Stop systemMessage renders in the interactive TUI under the turn's reply ('↳ Hook · <message>') and reaches no model " +
+      "request, but codex exec, plain or --json, shows it nowhere (0.171.0 and 0.175.0, .capture/codex-stop-notice).",
+  },
+  "agent.stop.notify": {
+    level: "unsupported",
+    rationale:
+      "A SubagentStop systemMessage rendered in neither the interactive TUI nor codex exec on 0.171.0 and 0.175.0, though the hook " +
+      "ran and a Stop systemMessage rendered in the same TUI session (.capture/codex-stop-notice).",
   },
 };
 
@@ -541,7 +622,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
     },
   },
   {
-    range: CODEX_MODEL_REQUEST_RANGE,
+    range: CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
     source: {
       date: "2026-12-09",
       validatedOn: [
@@ -573,26 +654,6 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "outer Bash call (the heredoc in tool_input.command) and dispatched no PostToolUse at all; the patch was applied.",
         },
         {
-          version: "0.175.0",
-          date: "2026-12-08",
-          method: "captured",
-          artifact: "fixtures/codex/0.148",
-          what:
-            "pre-tool-apply-patch-intercepted, post-tool-apply-patch-intercepted: the same intercepted patch now also dispatches " +
-            "PreToolUse and PostToolUse as apply_patch with parent_tool_use_id (the outer call's id), workspace_cwd (the session's " +
-            "directory) and tool_target_is_remote false, while cwd is the patch's directory; no Bash PostToolUse. A plain workdir call " +
-            "carries none of these fields.",
-        },
-        {
-          version: "0.175.0",
-          date: "2026-12-08",
-          method: "live-probe",
-          artifact: ".capture/codex-hook-ask",
-          what:
-            'The "ask" probe on 0.175.0, exec and TUI: unchanged -- no prompt, the call ran, the hook run failed with "PreToolUse ' +
-            'hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked.',
-        },
-        {
           version: "0.174.0",
           date: "2026-12-09",
           method: "live-probe",
@@ -613,16 +674,6 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "directory (.capture/codex-tool-cwd); 0.175.0 sent the same keys and cwd.",
         },
         {
-          version: "0.175.0",
-          date: "2026-12-08",
-          method: "captured",
-          artifact: "fixtures/codex/0.171",
-          what:
-            "PreModelRequest and PostModelRequest payloads over the loopback model (.capture/codex-model-request): one pair around each " +
-            "request attempt, sampling and auto-compaction alike (kind sampling / foreground_compaction), a failed attempt's retry with " +
-            "the same request_id and attempt_number 2; fixtures pre-model-request-*, post-model-request.",
-        },
-        {
           version: "0.171.0",
           date: "2026-12-09",
           method: "live-probe",
@@ -633,17 +684,6 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
             "continue:false, additionalContext or systemMessage, or exiting 2, changed neither the requests nor the context, nor did " +
             "Post answering block (the one Post directive driven), and PreCompact {continue: false} skipped the compaction and " +
             "interrupted the turn.",
-        },
-        {
-          version: "0.175.0",
-          date: "2026-12-08",
-          method: "live-probe",
-          artifact: ".capture/codex-model-request",
-          what:
-            "The model-request probe as on 0.171.0. A PreModelRequest handler with onFailure: block is refused at load ('onFailure:block " +
-            "requires a synchronous hook that supports blocking'), from 0.173.0; 0.172.0 still ran it. async: true handlers run. " +
-            "PostModelRequest was not driven with onFailure: block; the same load check names it beside PreModelRequest and SessionEnd " +
-            "(codex-rs hooks/src/engine/discovery.rs:657-663 at rust-v0.173.0, source-read).",
         },
         {
           version: "0.171.0",
@@ -663,13 +703,6 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           what: 'Native onFailure "block" over the loopback model, codex exec: a hook exiting 1 blocked the PreToolUse call and the UserPromptSubmit prompt (no model request); unset and "continue" let the call run. A SessionEnd handler set to block was dropped with a warning while the rest of the file ran. PermissionRequest did not fire in exec.',
         },
         {
-          version: "0.175.0",
-          date: "2026-12-08",
-          method: "live-probe",
-          artifact: ".capture/hook-on-failure",
-          what: 'The same onFailure probe with every failure mode: a timeout, exit 1, exit 2, invalid JSON and a missing executable each blocked the PreToolUse call ("hook: PreToolUse Blocked"; the model got "PreToolUse hook failed. This hook is configured to block continuation on failure."), and PermissionRequest rejected the call. Under block a failing PostToolUse withheld the result, a failing SessionStart ended the turn, and a Stop hook that always failed kept the turn going without end (373 model requests in 120 s).',
-        },
-        {
           version: "0.172.0",
           date: "2026-12-08",
           method: "live-probe",
@@ -677,32 +710,11 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
           what: "The onFailure tolerance probe on the last build before the feature: as 0.148.0, the key was ignored and the entry ran.",
         },
         {
-          version: "0.175.0",
-          date: "2026-12-09",
-          method: "live-probe",
-          artifact: ".capture/codex-reply-acceptance",
-          what: "The same reply-acceptance probe: identical outcomes. A PermissionRequest deny with an empty message was accepted and rejected the call with Codex's default message.",
-        },
-        {
-          version: "0.175.0",
-          date: "2026-12-09",
-          method: "live-probe",
-          artifact: ".capture/codex-reply-acceptance",
-          what: "The same Unicode reply-acceptance cases: identical outcomes.",
-        },
-        {
           version: "0.173.0",
           date: "2026-12-10",
           method: "live-probe",
           artifact: ".capture/hook-on-failure",
           what: 'PreCompact on an auto-compaction over the loopback model (.capture/codex-model-request, precompact-*): a hook that exited 1, or outlived its 3 s timeout, under onFailure "block" skipped the compaction ("hook: PreCompact Blocked", "turn interrupted"): no compaction request, no PostCompact, no further request or Stop, and codex exec exited 1. Unset or "continue", the same failure let the compaction run ("hook: PreCompact Failed", "context compacted"), as did a hook that succeeded under "block".',
-        },
-        {
-          version: "0.175.0",
-          date: "2026-12-10",
-          method: "live-probe",
-          artifact: ".capture/hook-on-failure",
-          what: "The same PreCompact onFailure probe: identical outcomes in every arm.",
         },
         // scheduled-playback: at most one rolling live-probe record, rewritten
         // in place by scripts/record-playback-validation.mjs (harness-watch
@@ -723,41 +735,165 @@ export const codexCapabilityProfiles: CapabilityProfile[] = [
         "https://github.com/openai/codex/pull/55144 (PreModelRequest/PostModelRequest; read 2026-12-08)",
       ],
     },
+    fields: CODEX_MODEL_REQUEST_FIELDS,
+    matrix: CODEX_MODEL_REQUEST_MATRIX,
+  },
+  {
+    range: CODEX_TOOL_CWD_RANGE,
+    source: {
+      date: "2026-12-13",
+      validatedOn: [
+        {
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/codex/0.148",
+          what:
+            "pre-tool-apply-patch-intercepted, post-tool-apply-patch-intercepted: the same intercepted patch now also dispatches " +
+            "PreToolUse and PostToolUse as apply_patch with parent_tool_use_id (the outer call's id), workspace_cwd (the session's " +
+            "directory) and tool_target_is_remote false, while cwd is the patch's directory; no Bash PostToolUse. A plain workdir call " +
+            "carries none of these fields.",
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-hook-ask",
+          what:
+            'The "ask" probe on 0.175.0, exec and TUI: unchanged -- no prompt, the call ran, the hook run failed with "PreToolUse ' +
+            'hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked.',
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/codex/0.171",
+          what:
+            "PreModelRequest and PostModelRequest payloads over the loopback model (.capture/codex-model-request): one pair around each " +
+            "request attempt, sampling and auto-compaction alike (kind sampling / foreground_compaction), a failed attempt's retry with " +
+            "the same request_id and attempt_number 2; fixtures pre-model-request-*, post-model-request.",
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-model-request",
+          what:
+            "The model-request probe as on 0.171.0. A PreModelRequest handler with onFailure: block is refused at load ('onFailure:block " +
+            "requires a synchronous hook that supports blocking'), from 0.173.0; 0.172.0 still ran it. async: true handlers run. " +
+            "PostModelRequest was not driven with onFailure: block; the same load check names it beside PreModelRequest and SessionEnd " +
+            "(codex-rs hooks/src/engine/discovery.rs:657-663 at rust-v0.173.0, source-read).",
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure",
+          what: 'The same onFailure probe with every failure mode: a timeout, exit 1, exit 2, invalid JSON and a missing executable each blocked the PreToolUse call ("hook: PreToolUse Blocked"; the model got "PreToolUse hook failed. This hook is configured to block continuation on failure."), and PermissionRequest rejected the call. Under block a failing PostToolUse withheld the result, a failing SessionStart ended the turn, and a Stop hook that always failed kept the turn going without end (373 model requests in 120 s).',
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/codex-reply-acceptance",
+          what: "The same reply-acceptance probe: identical outcomes. A PermissionRequest deny with an empty message was accepted and rejected the call with Codex's default message.",
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/codex-reply-acceptance",
+          what: "The same Unicode reply-acceptance cases: identical outcomes.",
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-10",
+          method: "live-probe",
+          artifact: ".capture/hook-on-failure",
+          what: "The same PreCompact onFailure probe: identical outcomes in every arm.",
+        },
+        {
+          id: "codex-tool-cwd-workdir-0.175.0",
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd/observations.json",
+          what:
+            "An exec_command call with workdir set to the project's sub/ directory, over the loopback model: its Bash PreToolUse and " +
+            "PostToolUse cwd named sub/ while SessionStart, UserPromptSubmit and Stop named the project, the call's marker landed in " +
+            "sub/, and neither event carried tool_target_is_remote or review_only (observations.json, 0.175.0 exec-none).",
+        },
+        {
+          id: "codex-tool-cwd-no-workdir-0.175.0",
+          version: "0.175.0",
+          date: "2026-12-10",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd/workdir-omit-0.175.0.json",
+          what:
+            'The same call with no workdir, and with workdir "": Bash PreToolUse and PostToolUse cwd named the project, the selected ' +
+            "environment's directory, and the marker landed there; neither event carried a marker field (workdir-omit-0.175.0.json, " +
+            "workdir-empty-0.175.0.json).",
+        },
+        {
+          id: "codex-tool-cwd-background-0.175.0",
+          version: "0.175.0",
+          date: "2026-12-10",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd/background-0.175.0.json",
+          what:
+            "A background exec_command (workdir sub/) whose completion a write_stdin poll observed: the call returned a running session " +
+            "and fired no PostToolUse; one Bash PostToolUse came on completion, naming the original call (its tool_use_id and " +
+            "tool_input) with cwd sub/, where the marker landed, and no marker field.",
+        },
+        {
+          id: "codex-tool-cwd-intercepted-0.175.0",
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd",
+          what:
+            "An apply_patch heredoc in an exec_command with workdir sub/, which Codex intercepts and applies itself: its apply_patch " +
+            "PreToolUse and PostToolUse carried parent_tool_use_id (the outer call's id) and tool_target_is_remote false, with cwd " +
+            "sub/, and the patch's relative path landed under sub/.",
+        },
+        {
+          version: "0.175.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/codex/0.175",
+          what:
+            "pre-tool-apply-patch-intercepted and post-tool-apply-patch-intercepted, the same payloads as fixtures/codex/0.148's, " +
+            "decoded for this build: tool.cwd is their cwd. The Bash pair beside them is constructed, as its README says.",
+        },
+      ],
+      notes: [
+        ...CODEX_NOTES,
+        "https://github.com/openai/codex/pull/55144 (PreModelRequest/PostModelRequest; read 2026-12-08)",
+        TOOL_CWD_SOURCE_READ,
+      ],
+    },
     fields: {
-      ...CODEX_FIELDS,
-      "model.request.before.correlation.turnId": { level: "exact" },
-    },
-    matrix: {
-      ...CODEX_MATRIX,
-      "model.request.before.observe": {
-        level: "approximate",
-        rationale:
-          "PreModelRequest ran before every model request attempt driven, sampling and auto-compaction alike, so a turn with a tool " +
-          "call fires it at least twice and a retried request once per attempt (with one request_id); a matcher is ignored (0.171.0 " +
-          "and 0.175.0, .capture/codex-model-request; a subagent's requests were not driven). Not every request Codex sends: a " +
-          "memory-consolidation agent's requests run only managed and executor-scoped hooks, never user, project, session-flag or " +
-          "plugin ones, so no Hooknostic hook sees them (codex-rs hooks/src/registry.rs:167-170 and hooks/src/engine/mod.rs:177-194 " +
-          "at rust-v0.171.0, 209-226 at rust-v0.175.0; source-read, not driven).",
+      ...CODEX_MODEL_REQUEST_FIELDS,
+      "tool.before.tool.cwd": {
+        level: "exact",
+        rationale: TOOL_CWD,
+        evidence: [
+          { record: "codex-tool-cwd-workdir-0.175.0" },
+          { record: "codex-tool-cwd-no-workdir-0.175.0" },
+          { record: "codex-tool-cwd-intercepted-0.175.0" },
+        ],
       },
-      "model.request.before.context.add": {
-        level: "unsupported",
-        rationale:
-          "PreModelRequest output is diagnostic: additionalContext, a decision block, continue:false, a systemMessage or exit 2 changed " +
-          "neither the request nor the model's context (0.171.0 and 0.175.0, .capture/codex-model-request). session.start.context.add " +
-          "and prompt.before.context.add are Codex's model-context channels.",
-      },
-      "turn.stop.notify": {
-        level: "approximate",
-        rationale:
-          "A Stop systemMessage renders in the interactive TUI under the turn's reply ('↳ Hook · <message>') and reaches no model " +
-          "request, but codex exec, plain or --json, shows it nowhere (0.171.0 and 0.175.0, .capture/codex-stop-notice).",
-      },
-      "agent.stop.notify": {
-        level: "unsupported",
-        rationale:
-          "A SubagentStop systemMessage rendered in neither the interactive TUI nor codex exec on 0.171.0 and 0.175.0, though the hook " +
-          "ran and a Stop systemMessage rendered in the same TUI session (.capture/codex-stop-notice).",
+      "tool.after.tool.cwd": {
+        level: "exact",
+        rationale: TOOL_CWD,
+        evidence: [
+          { record: "codex-tool-cwd-workdir-0.175.0" },
+          { record: "codex-tool-cwd-no-workdir-0.175.0" },
+          { record: "codex-tool-cwd-background-0.175.0" },
+          { record: "codex-tool-cwd-intercepted-0.175.0" },
+        ],
       },
     },
+    matrix: CODEX_MODEL_REQUEST_MATRIX,
   },
 ];

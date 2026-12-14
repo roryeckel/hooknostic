@@ -71,7 +71,27 @@ export const CODEX_FILE_SHAPES: FileShapes = {
 
 export const codexFileCodec = fileCodec(CODEX_FILE_SHAPES);
 
-export function classifyCodexTool(nativeName: string, input: unknown): ToolInvocation {
+/**
+ * The tools whose stated directory can be the call's (ADR-0045): `Bash`
+ * (exec_command) and an intercepted `apply_patch`. The decoder decides from the
+ * payload's markers whether one call's is; nothing here reads the envelope.
+ */
+const TOOL_CWD_TOOLS: ReadonlySet<string> = new Set(["Bash", "apply_patch"]);
+
+/**
+ * `reported.cwd` is the directory the harness stated for the call, which the
+ * decoder passes only where the payload's markers establish it as the call's.
+ * `toolCwd` says whether the target's range rates `tool.cwd` (settled by the
+ * caller: this module is the shim's, which bundles no semver library). Both
+ * are needed, and only `Bash` and `apply_patch` take it.
+ */
+export function classifyCodexTool(
+  nativeName: string,
+  input: unknown,
+  reported?: { cwd?: string },
+  toolCwd = false,
+): ToolInvocation {
+  const cwd = toolCwd && TOOL_CWD_TOOLS.has(nativeName) ? reported?.cwd : undefined;
   const mcpMatch = /^mcp__(.+)__([^_].*)$/.exec(nativeName);
   if (mcpMatch) {
     return {
@@ -89,5 +109,6 @@ export function classifyCodexTool(nativeName: string, input: unknown): ToolInvoc
     input,
     ...(shell !== undefined ? { shell } : {}),
     ...(file !== undefined ? { file } : {}),
+    ...(cwd !== undefined ? { cwd } : {}),
   };
 }

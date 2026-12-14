@@ -6,7 +6,10 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { CODEX_MODEL_REQUEST_RANGE } from "../packages/adapter-codex/src/profile.js";
+import {
+  CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
+  CODEX_MODEL_REQUEST_RANGE,
+} from "../packages/adapter-codex/src/profile.js";
 import { ALL_CAPABILITY_IDS } from "../packages/sdk/src/capabilities.js";
 import { ALL_EVENT_FIELD_IDS } from "../packages/sdk/src/fields.js";
 import { assertCapabilityEvidence } from "../packages/testkit/src/capability-evidence.js";
@@ -788,7 +791,8 @@ describe("audit-capability-evidence.mjs", () => {
       // counts for nothing.
       const codex = report.families.find((family) => family.lane === "codex");
       const modelRequest = codex.profiles
-        .find((profile) => profile.range === CODEX_MODEL_REQUEST_RANGE)
+        // The model-request builds other than 0.175.0, which has a profile of its own (ADR-0045).
+        .find((profile) => profile.range === CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE)
         .capabilities.find((row) => row.id === "model.request.before.observe");
       expect(Object.fromEntries(modelRequest.drives.map((drive) => [drive.id, drive.status]))).toMatchObject({
         "model-request-before-context-add": "not-driven",
