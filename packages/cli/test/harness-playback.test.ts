@@ -2151,8 +2151,8 @@ describe("harness process environment", () => {
   // Made when the first of these tests starts, not when the file is collected:
   // a run that filters them all out (-t) runs no afterAll here, and the folder
   // would stay.
-  let scratch: string | undefined;
-  const home = (name: string) => join(scratch!, name);
+  let scratch!: string;
+  const home = (name: string) => join(scratch, name);
   beforeAll(() => {
     scratch = mkdtempSync(join(tmpdir(), "hooknostic-env-test-"));
   });

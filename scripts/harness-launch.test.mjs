@@ -312,7 +312,13 @@ syncBuiltinESMExports();
     // The version check and the session both ran the checked stand-in.
     expect(ran("v2-session"), result.stdout + result.stderr).not.toContain("installed");
     expect(ran("v2-session")).toContain("stand-in");
-    // The session's scratch project goes once its records are copied.
+    // A session ran (its record is in the capture folder), and its scratch
+    // project went once that record was copied.
+    const captured = join(root, "v2-session-captured");
+    const sessions = (existsSync(captured) ? readdirSync(captured, { recursive: true }) : []).filter((path) =>
+      String(path).replaceAll("\\", "/").endsWith("discovery/drive.json"),
+    );
+    expect(sessions, result.stdout + result.stderr).toHaveLength(1);
     expect(temp.left(), result.stdout + result.stderr).toEqual([]);
   }, 150_000);
 

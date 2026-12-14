@@ -12,7 +12,7 @@
 // scratch folder (scripts/isolated-launch.mjs).
 import { spawn, spawnSync } from "node:child_process";
 
-import { releaseToolFolder, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
+import { releaseToolFolderAtExit, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
 
 const owned = new Set();
 
@@ -61,11 +61,8 @@ export function reapOnExit() {
   installed = true;
   process.on("exit", () => {
     reapAll();
-    try {
-      releaseToolFolder();
-    } catch {
-      // Still held after the retries (Windows can, briefly): it stays.
-    }
+    // Retried while Windows still holds it; named on stderr if it stays.
+    releaseToolFolderAtExit();
   });
   for (const [signal, number] of Object.entries(SIGNALS)) {
     process.on(signal, () => {

@@ -24,8 +24,10 @@ model from `packages/cli/test/harness-playback.ts`.
    existing tee template attached. Claude and Codex have isolated configuration
    homes; OpenCode uses isolated configuration and state directories. Each
    scratch project is a temporary folder (`hkn-shell-dialect-*`), removed once
-   the session's records are copied into the capture folder; the driver removes
-   every temporary folder it made when it ends, however it ends.
+   the session's records are copied into the capture folder. When the driver
+   exits, on an error included, it removes any temporary folder of its own
+   still there. A driver killed outright (a signal with no handler, a forced
+   kill) runs no cleanup, and its folders stay.
 3. `interpreter.cjs` runs as the command's Node child and records its process
    ancestry. Windows uses `Get-CimInstance Win32_Process` with one bounded
    retry for a transient WMI stall; macOS uses `/bin/ps`

@@ -248,9 +248,16 @@ process.exit(result.code ?? 1);
     // `bin` is the whole PATH: a stand-in for every harness the driver can
     // start, and the `git init` before a drive (scripts/harness-stand-ins.mjs).
     writeStandIns(bin, standIn, { names: [...DRIFT_HARNESS_BINARIES, "git"], withName: true });
+    // The driver's temporary folder in `root` too: its start-time probe makes a
+    // tool folder there (hkn-tool-*), which a driver ended at the timeout below
+    // cannot remove itself, and `root` goes with the run's folder.
+    const temp = join(root, "temp");
+    mkdirSync(temp, { recursive: true });
+    const temps = { TEMP: temp, TMP: temp, TMPDIR: temp };
     const env = withCommandLookupIn(bin, {
-      ...withoutNames(withoutCaptureDir(), Object.keys(accountHomes)),
+      ...withoutNames(withoutCaptureDir(), [...Object.keys(accountHomes), ...Object.keys(temps)]),
       ...accountHomes,
+      ...temps,
       ...inherited,
     });
     assertHarnessesShadowed(env);

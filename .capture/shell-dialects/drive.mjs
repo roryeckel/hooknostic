@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Evidence-only shell interpreter probe; model replies and argument values are scripted.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir, release, tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { claimEmptyFolder } from "../../scripts/caller-outputs.mjs";
 import { reportProfileLimit, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
+import { removeHeldFolderSync } from "../../scripts/remove-held-folder.mjs";
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const { checkHarnessLaunch, launchHarness } = await import("../../scripts/harness-launch.mjs");
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
@@ -65,9 +66,11 @@ const versionCommand = harness === "opencode-v2" ? process.env.HKN_OPENCODE_BINA
 // The version probe runs as the drives do, in a launch of its own and a
 // project folder outside the checkout: `--version` alone makes OpenCode's
 // folders in the homes it is given.
-// Every temporary folder this run makes is removed when it ends, however it
-// ends (an uncaught error or a refused launch included): what a session
-// records is copied into `out` first. One a harness still holds stays, named.
+// Every temporary folder this run makes is removed when it is done with, and
+// any still here when the process exits (an uncaught error or a refused launch
+// included; not a process killed outright): what a session records is copied
+// into `out` first. One Windows still holds is retried, waiting, for about
+// fifteen seconds (removeHeldFolderSync), then stays, named on stderr.
 const temporary = new Set();
 function temporaryFolder(prefix) {
   const folder = mkdtempSync(join(tmpdir(), prefix));
@@ -76,10 +79,10 @@ function temporaryFolder(prefix) {
 }
 function removeTemporary(folder) {
   try {
-    rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    removeHeldFolderSync(folder);
     temporary.delete(folder);
   } catch (error) {
-    console.error("Could not remove " + folder + " (" + (error.code ?? error.message) + "); remove it by hand");
+    console.error(error.message + "; remove it by hand");
   }
 }
 process.on("exit", () => {
