@@ -1395,7 +1395,11 @@ the owner starts them: they spend model credits.
       listed. So a zombie-only scan before `SIGKILL` sends `SIGKILL` to the
       group at once and looks again. Once `SIGKILL` has reached the group,
       nothing in it can run to fork, and a zombie-only scan counts as gone. A
-      group of zombies only is thus confirmed at once, not after 15 s.
+      group of zombies only is thus confirmed at once, not after 15 s. A
+      `SIGKILL` that fails for any reason but `ESRCH` (such as `EPERM`) does
+      not count as sent: then only the group seen gone confirms, and the
+      teardown otherwise ends unconfirmed when its time is up. The exit-time
+      `stopSync()` follows the same rule.
     - On Linux, `/proc/<pid>/stat` gives the leader thread's state. A process
       whose main thread has exited shows `Z` there while another of its
       threads still runs (seen under WSL: stat `Z`, tasks `Z` and `S`). So a

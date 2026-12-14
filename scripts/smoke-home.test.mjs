@@ -37,6 +37,7 @@ import {
   aclProblem,
   endProcessGroup,
   groupState,
+  killProcessGroupSync,
   liveMembers,
   opencodeV1Discovery,
   opencodeV1Version,
@@ -1075,6 +1076,96 @@ describe("a POSIX group's live members", () => {
       "unconfirmed",
     );
     expect(signals).toEqual(["SIGTERM", "SIGKILL"]);
+  });
+
+  it("never confirms a scan of zombies only after a SIGKILL that was refused, and does not spin on it", async () => {
+    // The replacement case again, with SIGKILL denied (EPERM): 703 is never killed, every scan shows zombies only.
+    const { world, io } = replacement();
+    const attempts = [];
+    let pauses = 0;
+    let run = 0;
+    let longestRun = 0;
+    const denying = {
+      ...io,
+      send: (signal) => {
+        attempts.push(signal);
+        if (signal === "SIGKILL") failing("EPERM");
+      },
+      state: () => {
+        run += 1;
+        longestRun = Math.max(longestRun, run);
+        // A loop that retries without waiting stops here rather than spinning forever.
+        if (run > 2) throw new Error("scanned three times without a pause: a retry loop");
+        return io.state();
+      },
+      pause: async () => {
+        pauses += 1;
+        run = 0;
+        await new Promise((done) => setTimeout(done, 2));
+      },
+      termMs: 30,
+      killMs: 30,
+    };
+    expect(await endProcessGroup(700, denying)).toBe("unconfirmed");
+    expect(world.killed).toBe(false);
+    expect(world.scans.every((scan) => scan.left === "zombies")).toBe(true);
+    // Once at the zombie-only scan, once more at the SIGKILL phase: no retry loop.
+    expect(attempts).toEqual(["SIGTERM", "SIGKILL", "SIGKILL"]);
+    // Every scan waits before the next, but for the SIGKILL phase's first, which follows the SIGTERM phase's last.
+    expect(longestRun).toBe(2);
+    expect(world.scans.length).toBeLessThanOrEqual(pauses + 2);
+    // Refused, then the group seen gone: confirmed.
+    const looks = ["zombies", "zombies", "gone"];
+    const refused = {
+      send: (signal) => signal === "SIGKILL" && failing("EPERM"),
+      state: () => looks.shift(),
+      pause: async () => {},
+    };
+    expect(await endProcessGroup(700, refused)).toBe("confirmed");
+    // A SIGKILL that finds the group gone (ESRCH) confirms.
+    const gone = {
+      send: (signal) => signal === "SIGKILL" && failing("ESRCH"),
+      state: () => "zombies",
+      pause: async () => {},
+    };
+    expect(await endProcessGroup(700, gone)).toBe("confirmed");
+  });
+
+  it("follows the same rule on the way out (killProcessGroupSync)", () => {
+    let sleeps = 0;
+    const sync = (send, looks) => ({
+      send,
+      state: () => (Array.isArray(looks) ? looks.shift() : looks),
+      sleep: () => (sleeps += 1),
+      waitMs: 100,
+    });
+    const deny = () => failing("EPERM");
+    // Refused: zombies only is not gone, and nothing is waited for.
+    expect(killProcessGroupSync(700, sync(deny, "zombies"))).toBe("unconfirmed");
+    expect(killProcessGroupSync(700, sync(deny, "gone"))).toBe("confirmed");
+    expect(
+      killProcessGroupSync(
+        700,
+        sync(() => failing("ESRCH"), "live"),
+      ),
+    ).toBe("confirmed");
+    expect(sleeps).toBe(0);
+    // Sent: zombies only after it is gone; a member still running is waited for, at most waitMs.
+    expect(
+      killProcessGroupSync(
+        700,
+        sync(() => {}, ["live", "zombies"]),
+      ),
+    ).toBe("confirmed");
+    expect(sleeps).toBe(1);
+    sleeps = 0;
+    expect(
+      killProcessGroupSync(
+        700,
+        sync(() => {}, "live"),
+      ),
+    ).toBe("unconfirmed");
+    expect(sleeps).toBe(2);
   });
 
   it("never confirms on a partial read: only a process or thread that went is passed over", () => {

@@ -868,35 +868,82 @@ export async function endProcessGroup(
     killMs = 10_000,
   } = {},
 ) {
+  // Set only once SIGKILL has been sent: a SIGKILL that failed (EPERM) never
+  // makes a zombie-only scan trustworthy.
   let killed = false;
+  // Whether the immediate SIGKILL on a zombie-only scan has failed: it is not
+  // tried again at once, only at the SIGKILL phase, so a denial cannot spin.
+  let denied = false;
+  /** Sends `name` to the group: "sent", "gone" (ESRCH) or "failed". */
   const signal = (name) => {
-    if (name === "SIGKILL") killed = true;
     try {
       send(name);
-    } catch {
-      // Already gone: the next look says so.
+    } catch (error) {
+      return error?.code === "ESRCH" ? "gone" : "failed";
     }
+    if (name === "SIGKILL") killed = true;
+    return "sent";
   };
-  signal("SIGTERM");
+  if (signal("SIGTERM") === "gone") return "confirmed";
   for (const [phase, ms] of [
     ["SIGTERM", termMs],
     ["SIGKILL", killMs],
   ]) {
-    if (phase === "SIGKILL" && !killed) signal("SIGKILL");
+    if (phase === "SIGKILL" && !killed && signal("SIGKILL") === "gone") return "confirmed";
     const deadline = Date.now() + ms;
     for (;;) {
       const left = state();
       if (left === "gone") return "confirmed";
       if (left === "zombies") {
         if (killed) return "confirmed";
-        signal("SIGKILL");
-        continue;
+        if (!denied) {
+          const sent = signal("SIGKILL");
+          if (sent === "gone") return "confirmed";
+          if (sent === "sent") continue;
+          denied = true;
+        }
+        // SIGKILL was refused: only the group seen gone confirms; this scan counts as live.
       }
       if (Date.now() >= deadline) break;
       await pause(50);
     }
   }
   return "unconfirmed";
+}
+
+/**
+ * Ends POSIX process group `pgid` synchronously, on the way out of the
+ * process (stopSync): SIGKILL, then up to `waitMs` for it to go. The rule is
+ * endProcessGroup's: "confirmed" once the group is gone (ESRCH), or once a
+ * scan after a SIGKILL that was sent shows zombies only. A SIGKILL that
+ * failed for another reason (EPERM) confirms only a group seen gone, and
+ * otherwise gives "unconfirmed" at once: nothing it could wait for would end.
+ *
+ * @param {number} pgid
+ * @param {{ send?: (signal: string) => void, state?: () => "gone" | "zombies" | "live",
+ *   sleep?: (ms: number) => void, waitMs?: number }} [io] for tests
+ * @returns {"confirmed" | "unconfirmed"}
+ */
+export function killProcessGroupSync(
+  pgid,
+  {
+    send = (signal) => process.kill(-pgid, signal),
+    state = () => groupState(pgid),
+    sleep = sleepSync,
+    waitMs = 2_000,
+  } = {},
+) {
+  try {
+    send("SIGKILL");
+  } catch (error) {
+    if (error?.code === "ESRCH") return "confirmed";
+    return state() === "gone" ? "confirmed" : "unconfirmed";
+  }
+  for (let waited = 0; ; waited += 50) {
+    if (state() !== "live") return "confirmed";
+    if (waited >= waitMs) return "unconfirmed";
+    sleep(50);
+  }
 }
 
 /**
@@ -1095,14 +1142,7 @@ export function startContained({
       return exited;
     },
     stopSync: () => {
-      if (pgid === undefined) return;
-      try {
-        process.kill(-pgid, "SIGKILL");
-      } catch {
-        return;
-      }
-      // SIGKILL has been sent, so zombies only count as gone.
-      for (let waited = 0; groupState(pgid) === "live" && waited < 2_000; waited += 50) sleepSync(50);
+      if (pgid !== undefined) killProcessGroupSync(pgid);
     },
   };
 }
