@@ -1080,7 +1080,12 @@ in folders of its own. Every run records the session log's permission events
 for the dialog's call as the answer settles (`answer.log`), and after teardown,
 on every exit, `final.json`: the marker file, the build each `session.start`
 reported, and every permission request and completion with its request and
-call ids, kind and `decisionSource` (`reconcileSession`).
+call ids, kind and `decisionSource` (`reconcileSession`). A terminal whose
+process exits while No settles is recorded as `exited`, never read from its
+last frame. `final.json` is written inside the run's job; once the probe has
+returned, after the job has ended and drained, `approval-reconcile.mjs
+<probe folder> <out file>` reads the same session folder again, without
+following links, so a batch can compare the two.
 
 **The lanes.** `HOOKNOSTIC_PLAYBACK=copilot` at 1.0.106, 1.0.110 and 1.0.123,
 with `HOOKNOSTIC_PLAYBACK_VERSION` naming the build: the call-id test ("carries
@@ -1150,10 +1155,11 @@ Safeguards:
 - **Fresh folders.** The run gets a fresh folder under `--scratch`
   (`freshRunFolder`), and each session its own scratch account home and
   `COPILOT_HOME` (`copilotEnv`, through `copilotCaptureEnv`).
-- **Halt after each session.** Copilot must have exited 0, and its
-  `COPILOT_HOME` must hold a process log showing no sign-in and no account or
-  policy fetch (`scripts/copilot-account-check.mjs`), or the probe stops before
-  the next session.
+- **Halt after each session.** Its `COPILOT_HOME` must hold a process log
+  showing no sign-in and no account or policy fetch
+  (`scripts/copilot-account-check.mjs`), checked first, whatever Copilot's
+  exit; then Copilot must have exited 0. Otherwise the probe stops before the
+  next session, a failed account check with exit 5, which no verdict gives.
 - **Exit code.** The probe exits 0 only when the verdict
   (`evaluateStopPrevent`) finds no problem. A verdict with none supports
   `turn.stop.prevent` `approximate` for that build.

@@ -27,9 +27,10 @@
 //   with its own scratch account home and COPILOT_HOME through
 //   surface-probe.mjs's copilotEnv (copilotCaptureEnv, the builder the lane
 //   uses), the model being the loopback playback server;
-// - after each session, Copilot's exit must be 0 and its COPILOT_HOME's
-//   process log must exist and show no sign-in or account fetch
-//   (checkSessionRun); otherwise the probe stops there.
+// - after each session, its COPILOT_HOME's process log must exist and show no
+//   sign-in or account fetch, whatever Copilot's exit, and then the exit must
+//   be 0 (checkSessionRun); otherwise the probe stops there, a failed account
+//   check with exit 5 (ACCOUNT_CHECK_EXIT).
 //
 // Writes <run>/summary.json and each session's requests and hook records, and
 // copies them to captured/surface/<build>/stop-prevent/<run>/. Exits 0 only
@@ -39,7 +40,14 @@ import { basename, join, resolve } from "node:path";
 
 import { freshRunFolder } from "../../scripts/drive-capture-session-utils.mjs";
 import { assertScratchInstall, npmGlobalModules } from "../../scripts/isolated-launch.mjs";
-import { checkSessionRun, evaluateStopPrevent, observeSession, STOP_HOOK_SOURCE, STOP_SESSIONS } from "./stop-prevent.mjs";
+import {
+  ACCOUNT_CHECK_EXIT,
+  checkSessionRun,
+  evaluateStopPrevent,
+  observeSession,
+  STOP_HOOK_SOURCE,
+  STOP_SESSIONS,
+} from "./stop-prevent.mjs";
 
 function take(argv, flag) {
   const at = argv.indexOf(flag);
@@ -102,8 +110,17 @@ for (const session of STOP_SESSIONS) {
   console.log(
     `[${session.name}] exit=${observation.exit} agentRequests=${observation.agentRequests} reasonIn=${JSON.stringify(observation.reasonInAgentRequests)} hookCalls=${observation.records.length} blocks=${observation.records.filter((record) => record.blocked).length}`,
   );
-  // Stops the probe here on a failed run, or on any sign of the account.
-  const checked = checkSessionRun({ name: session.name, exit: observation.exit, home: paths.home });
+  // Stops the probe here on a failed run, or on any sign of the account. A
+  // failed account check (this session's own home kept no process log, or one
+  // shows an account) exits ACCOUNT_CHECK_EXIT, which no verdict gives.
+  let checked;
+  try {
+    checked = checkSessionRun({ name: session.name, exit: observation.exit, home: paths.home });
+  } catch (error) {
+    if (error?.accountCheck !== true) throw error;
+    console.error(`ACCOUNT CHECK FAILED: ${error.message}`);
+    process.exit(ACCOUNT_CHECK_EXIT);
+  }
   console.log(`[${session.name}] account check: ${checked.logs} process log(s), no account`);
 }
 

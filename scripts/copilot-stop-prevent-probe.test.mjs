@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  ACCOUNT_CHECK_EXIT,
   blockTag,
   checkSessionRun,
   decideStop,
@@ -399,6 +400,29 @@ describe("after each session", () => {
       }),
     ).toThrow(/used an account/);
   });
+
+  it("checks the account before the exit, so a failed session's own missing log is an account failure", () => {
+    const thrown = (run) => {
+      try {
+        run();
+      } catch (error) {
+        return error;
+      }
+      return undefined;
+    };
+    // A failed session that left no log: an account failure, not a plain exit.
+    const noLog = thrown(() => checkSessionRun({ name: "x", exit: 1, home: home() }));
+    expect(noLog?.accountCheck).toBe(true);
+    expect(noLog?.message).toMatch(/account check: .*no Copilot process log/);
+    // A home with neither a log nor a session state is refused too.
+    const bare = mkdtempSync(join(tmpdir(), "hkn-stop-home-"));
+    made.push(bare);
+    expect(thrown(() => checkSessionRun({ name: "x", exit: 1, home: bare }))?.accountCheck).toBe(true);
+    // A clean log with a nonzero exit is a plain failure.
+    expect(thrown(() => checkSessionRun({ name: "x", exit: 1, home: home(CLEAN) }))?.accountCheck).toBeUndefined();
+    expect(ACCOUNT_CHECK_EXIT).not.toBe(0);
+    expect(ACCOUNT_CHECK_EXIT).not.toBe(1);
+  });
 });
 
 describe("the runner", () => {
@@ -421,6 +445,8 @@ describe("the runner", () => {
   it("checks every session's exit and account before the next one, and exits on the verdict", () => {
     const loop = source.slice(at("for (const session of STOP_SESSIONS)"), at("const verdict = evaluateStopPrevent"));
     expect(loop).toContain("checkSessionRun({ name: session.name, exit: observation.exit, home: paths.home })");
+    // A failed account check stops the probe with its own exit, never one a verdict gives.
+    expect(loop).toMatch(/if \(error\?\.accountCheck !== true\) throw error;[^]*process\.exit\(ACCOUNT_CHECK_EXIT\);/);
     expect(source).toContain("process.exit(verdict.ok ? 0 : 1)");
   });
 

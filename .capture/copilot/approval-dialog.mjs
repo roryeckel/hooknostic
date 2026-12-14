@@ -166,6 +166,8 @@ export function readyFor(when, screen) {
 
 /** The error a step throws when the screen stops being ready for its key; the key is not sent. */
 export const SELECTION_MOVED = "the selection moved before the key";
+/** The error a step throws when the terminal has exited; the key is not sent. */
+export const TERMINAL_EXITED = "the terminal exited before the key";
 
 /**
  * Sends one plan step's key once the screen is ready for it, after its
@@ -174,7 +176,7 @@ export const SELECTION_MOVED = "the selection moved before the key";
  * selection moved during the pause, or a redraw), the key is not sent and
  * the step throws SELECTION_MOVED, which the run records as inconclusive.
  */
-async function sendStep({ write, read }, step, timeoutMs, clock) {
+async function sendStep({ write, read, alive }, step, timeoutMs, clock) {
   const ready = await waitScreen(read, (screen) => readyFor(step.when, screen), timeoutMs, clock);
   if (ready === undefined) {
     const what =
@@ -184,6 +186,7 @@ async function sendStep({ write, read }, step, timeoutMs, clock) {
     throw new Error(`${what}\n${read()}`);
   }
   if (step.pauseMs) await (clock?.sleep ?? realSleep)(step.pauseMs);
+  if (alive !== undefined && alive() !== true) throw new Error(`${TERMINAL_EXITED} (${step.when})`);
   const now = read();
   if (!readyFor(step.when, now)) throw new Error(`${SELECTION_MOVED} (${step.when})\n${now}`);
   write(step.key);
@@ -200,7 +203,10 @@ async function sendStep({ write, read }, step, timeoutMs, clock) {
  *   (`denied()`, a correlated permission.completed) and the dialog is gone;
  * - otherwise, after `settleMs`, "unconfirmed" if the title is gone with no
  *   denial (a redraw, or something unrecognised), or "unchanged" (the
- *   dialog still shown; `cursorAfter` says where its cursor is).
+ *   dialog still shown; `cursorAfter` says where its cursor is);
+ * - "exited", first of all, whenever `io.alive()` (the terminal's process
+ *   still running) is false while settling or at its end: a dead terminal's
+ *   last frame is never read as the dialog's state.
  * A title that disappears is never closure by itself. The answer, with the
  * plan's name, is passed to `record` as soon as it is known, before this
  * returns. No key outside the plan is sent, and no reason is typed (the note
@@ -215,8 +221,12 @@ export async function answerNo(
   let before;
   for (const step of steps) before = await sendStep(io, step, readyMs, clock);
   let last = before;
+  // A terminal that has exited keeps its last frame: a dialog still painted
+  // there says nothing, so an exit while settling is its own outcome.
+  const alive = () => (io.alive === undefined ? true : io.alive() === true);
   const settled = await waitScreen(
     () => {
+      if (!alive()) return { outcome: "exited", prompt: null };
       last = io.read();
       const prompt = reasonPrompt(before, last);
       if (prompt !== undefined) return { outcome: "reason-prompt", prompt };
@@ -227,7 +237,11 @@ export async function answerNo(
     settleMs,
     clock,
   );
-  const state = settled ?? { outcome: DIALOG.test(last) ? "unchanged" : "unconfirmed", prompt: null };
+  const state =
+    settled ??
+    (!alive()
+      ? { outcome: "exited", prompt: null }
+      : { outcome: DIALOG.test(last) ? "unchanged" : "unconfirmed", prompt: null });
   const answer = {
     ...state,
     plan,

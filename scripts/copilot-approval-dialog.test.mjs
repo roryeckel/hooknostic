@@ -1,12 +1,12 @@
 // .capture/copilot/approval-dialog.mjs with stand-ins: scripted screens, a
 // recorded keyboard, a fake clock, a fake session log and a fake rm. No Copilot, terminal or process runs here.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import {
   answerNo,
@@ -27,8 +27,10 @@ import {
   SELECTION_MOVED,
   submitted,
   TEARDOWN_TIMEOUT_EXIT,
+  TERMINAL_EXITED,
   unsubmitted,
 } from "../.capture/copilot/approval-dialog.mjs";
+import { reconcileFolder } from "../.capture/copilot/approval-reconcile.mjs";
 
 const PROBE = fileURLToPath(new URL("../.capture/copilot/interactive-approval-probe.mjs", import.meta.url));
 const INNER = fileURLToPath(new URL("../.capture/copilot/interactive-approval-inner.mjs", import.meta.url));
@@ -329,6 +331,118 @@ describe("the No plans", () => {
       answerNo(term, { plan: "down-note-enter", denied: log(1), readyMs: 2_000, clock: time }),
     ).rejects.toThrow(/selected No row never showed HKNNOTE/);
     expect(term.keys.map((k) => k.key)).toEqual(["\u001b[B", NO_NOTE]);
+  });
+});
+
+describe("a terminal that exits", () => {
+  it("is never read as an unchanged dialog: an exit while settling is its own outcome", async () => {
+    const time = clock();
+    let alive = true;
+    const term = terminal([dialog("no")]);
+    term.alive = () => alive;
+    const read = term.read;
+    // The process exits a few reads after Enter; its last frame still shows the dialog.
+    let reads = 0;
+    term.read = () => {
+      if (term.keys.includes("\r") && ++reads > 3) alive = false;
+      return read();
+    };
+    const result = await answerNo(term, { denied: log(undefined), settleMs: 2_000, clock: time });
+    expect(result).toMatchObject({ outcome: "exited", confirmed: false });
+  });
+
+  it("is recorded as exited when it dies during the last read of the settling", async () => {
+    const time = clock();
+    let alive = true;
+    const term = terminal([dialog("no")]);
+    term.alive = () => alive;
+    const read = term.read;
+    // Alive when that poll checks, gone once it has read: only the check at
+    // the end of the settling can see it.
+    term.read = () => {
+      if (term.keys.includes("\r") && time.now() >= 2_000) alive = false;
+      return read();
+    };
+    const result = await answerNo(term, { denied: log(undefined), settleMs: 2_000, clock: time });
+    expect(result.outcome).toBe("exited");
+  });
+
+  it("takes no frame painted after the exit for an answer, a reason line included", async () => {
+    const time = clock();
+    let alive = true;
+    // After Enter: one frame of the dialog, then the process is gone and the
+    // next frame shows a reason line.
+    const term = terminal([dialog("no"), REASON_ONLY]);
+    term.alive = () => alive;
+    const read = term.read;
+    let reads = 0;
+    term.read = () => {
+      const shown = read();
+      if (term.keys.includes("\r") && ++reads === 1) alive = false;
+      return shown;
+    };
+    const result = await answerNo(term, { denied: log(undefined), settleMs: 2_000, clock: time });
+    expect(result.outcome).toBe("exited");
+  });
+
+  it("gets no key once it has exited", async () => {
+    const time = clock();
+    const term = terminal([CLOSED]);
+    let alive = true;
+    term.alive = () => alive;
+    const write = term.write;
+    term.write = (key) => {
+      write(key);
+      if (key === "\u001b[B") alive = false;
+    };
+    await expect(answerNo(term, { denied: log(1), clock: time })).rejects.toThrow(TERMINAL_EXITED);
+    expect(term.keys).toEqual(["\u001b[B"]);
+  });
+});
+
+describe("reconciling after the job has drained (approval-reconcile.mjs)", () => {
+  const made = [];
+  afterEach(() => {
+    for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+  function probeFolder({ approval = false } = {}) {
+    const root = mkdtempSync(join(tmpdir(), "hkn-reconcile-"));
+    made.push(root);
+    const state = join(root, "project", ".copilot-home", "session-state", "s1");
+    mkdirSync(state, { recursive: true });
+    writeFileSync(
+      join(state, "events.jsonl"),
+      [
+        { type: "session.start", data: { copilotVersion: "1.0.110" } },
+        {
+          type: "permission.requested",
+          data: { requestId: "r1", permissionRequest: { kind: "hook", toolCallId: "c1" } },
+        },
+      ]
+        .map((event) => JSON.stringify(event))
+        .join("\n"),
+    );
+    if (approval) writeFileSync(join(root, "project", "approval.txt"), "approval-ok");
+    return root;
+  }
+
+  it("reads the kept session and marker, and says it was drained", () => {
+    expect(reconcileFolder(probeFolder({ approval: true }))).toMatchObject({
+      drained: true,
+      sessionState: true,
+      approvalFile: true,
+      copilotVersions: ["1.0.110"],
+      requests: [{ requestId: "r1", toolCallId: "c1", kind: "hook" }],
+      completions: [],
+    });
+  });
+
+  it("refuses a link where it reads", () => {
+    const root = probeFolder();
+    const elsewhere = mkdtempSync(join(tmpdir(), "hkn-reconcile-elsewhere-"));
+    made.push(elsewhere);
+    symlinkSync(elsewhere, join(root, "project", ".copilot-home", "session-state", "linked"), "junction");
+    expect(() => reconcileFolder(root)).toThrow(/a link/);
   });
 });
 
@@ -636,6 +750,13 @@ describe("the probe", () => {
     expect(source).toContain('`interactive-approval-${mode}${suffix}${loopback ? "-loopback" : ""}`');
     // The session log's state is recorded with the answer, whatever the screen showed.
     expect(source).toContain("log: permissionInLog(callId),");
+  });
+
+  it("tells the dialog reader whether the terminal is still alive", () => {
+    expect(source).toContain(
+      "const screen = { write: (data) => child.write(data), read: () => terminal.plain(), alive: () => !exited };",
+    );
+    expect(source).toContain("child.onExit(() => {\n  exited = true;");
   });
 
   it("reconciles the marker file and the session log after teardown, on every path", () => {

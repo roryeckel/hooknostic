@@ -148,9 +148,26 @@ export function correlatedPairs(blocksCarried, baseline) {
  * with no sign-in or account fetch in it.
  */
 export function checkSessionRun({ name, exit, home }) {
+  // The account first, whatever the exit: a session that failed must still
+  // have left its own process log, showing no account. Its failure is marked
+  // (accountCheck), so the runner can stop with ACCOUNT_CHECK_EXIT rather than
+  // an exit a verdict could also give.
+  let checked;
+  try {
+    checked = assertNoCopilotAccount(home, name);
+  } catch (error) {
+    throw Object.assign(new Error(`${name}: account check: ${error?.message ?? error}`), { accountCheck: true });
+  }
   if (exit !== 0) throw new Error(`${name}: Copilot exited ${exit}; stopping before the next session`);
-  return assertNoCopilotAccount(home, name);
+  return checked;
 }
+
+/**
+ * stop-prevent-probe.mjs's exit when a session's account check failed (no
+ * process log in its own home, or an account line): distinct from 0 and 1,
+ * which a verdict gives, so a batch can tell it apart and stop.
+ */
+export const ACCOUNT_CHECK_EXIT = 5;
 
 /**
  * The verdict over every session's observation. `problems` lists each check

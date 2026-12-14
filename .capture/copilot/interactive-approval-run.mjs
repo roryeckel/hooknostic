@@ -340,7 +340,9 @@ try {
   await waitFor(() => terminal.plain(), (text) => DIALOG.test(text), 120_000, "native approval prompt");
   writeFileSync(join(OUT, "prompt.txt"), terminal.plain());
   const requestsAtDialog = playback?.requests.length;
-  const screen = { write: (data) => child.write(data), read: () => terminal.plain() };
+  // alive: the terminal's process has not exited (onExit). A dead terminal
+  // keeps its last frame, so No's settling needs it alive to the end.
+  const screen = { write: (data) => child.write(data), read: () => terminal.plain(), alive: () => !exited };
   // Each key goes only once the screen shows the dialog ready for it: an Enter
   // or Esc sent before the dialog takes input is lost (a 1.0.106 `no` run on
   // 2026-12-12 left the cursor on No with the dialog still open).
