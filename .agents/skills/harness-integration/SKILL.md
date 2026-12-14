@@ -292,7 +292,12 @@ integration-specific checklist:
   locally per `docs/testing.md`, "Network isolation on Linux" (the rule for
   every OS is in "Network isolation in CI").
 - Add an opt-in `HOOKNOSTIC_SMOKE=<id>` test that proves one blocking and one
-  mutating effect with a real model; never run it in normal CI.
+  mutating effect with a real model; never run it in normal CI. It runs in a
+  `smokeHome` (`scripts/smoke-home.mjs`): add the harness's credential file,
+  from its documented location, to `SMOKE_HARNESSES` with a `select` that
+  takes only an access-only login (an API key, never one that refreshes:
+  `LOGIN_POLICY`), or a skip reason where there is none (`docs/testing.md`,
+  "Live smoke tests").
 - Update `docs/harness-watch.md` with the lane's cost and any install/bootstrap
   quirk.
 - Automated watch records playback; it never moves `referenceVersion`,
@@ -322,7 +327,7 @@ integration-specific checklist:
   `pnpm build`, `pnpm test`, `HOOKNOSTIC_PLAYBACK=<id> pnpm test`,
   `node scripts/check-version-literals.mjs`.
 - Run `HOOKNOSTIC_SMOKE=<id>` only when the owner asks: it spends model credits
-  and can create harness trust entries. A green smoke run is evidence, not a
+  with an access-only form of the account's login. A green smoke run is evidence, not a
   substitute for the free playback lane.
 - Rebuild committed example artifacts from the repository root if any source
   affects them; otherwise state they are unaffected.

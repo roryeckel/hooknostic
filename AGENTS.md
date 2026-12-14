@@ -70,8 +70,8 @@ artifacts per harness, from one `packages/adapter-*` package per harness family
   Windows names still resolve) — and it is
   what CI runs, so an adapter change should clear it before review
   (`docs/testing.md`). `HOOKNOSTIC_SMOKE=1 pnpm test` spends real model
-  credits and has side effects (harness trust entries); run it only when the
-  owner asks.
+  credits with an access-only form of the account's login, never one that
+  refreshes (`scripts/smoke-home.mjs`); run it only when the owner asks.
 
 ## Skills
 

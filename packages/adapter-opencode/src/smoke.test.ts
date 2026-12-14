@@ -1,35 +1,41 @@
 /**
- * Real-harness smoke test for OpenCode. Opt-in: HOOKNOSTIC_SMOKE=1 or
- * HOOKNOSTIC_SMOKE=opencode. Requires the `opencode` CLI on PATH with a
- * provider configured for ollama-cloud/deepseek-v4.1-flash.
+ * Real-harness smoke test for OpenCode 1.x. Opt-in: HOOKNOSTIC_SMOKE=1 or
+ * HOOKNOSTIC_SMOKE=opencode. Requires the `opencode` CLI on PATH and the
+ * ollama-cloud provider connected with an API key
+ * (`opencode auth login --provider ollama-cloud`), which OpenCode keeps in
+ * ~/.local/share/opencode/auth.json; skipped, with the reason, without that
+ * entry.
  *
- * Generates the bundled `.opencode/plugins/hooknostic.mjs` local plugin into
- * a scratch project and drives a real `opencode run` session.
+ * Each test runs OpenCode in a scratch home of its own (scripts/smoke-home.mjs)
+ * whose XDG data folder holds an auth.json with only that ollama-cloud
+ * API-key entry, present while OpenCode runs; no other provider's entry and no
+ * OAuth login is written, and nothing is written to the real home. Before the
+ * login is written, the project must be its own verified Git root, every folder OpenCode
+ * 1.x discovers configuration in must be in the scratch home, and the
+ * `opencode` that runs must report a 1.x version (prepareOpenCodeV1). Every
+ * process runs contained, and the tests report only booleans and a status,
+ * never what OpenCode printed or answered.
  */
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { buildPluginIR, bundleRuntime } from "@hooknostic/core";
 import { definePlugin, hook } from "@hooknostic/sdk";
 
+import { smokeAvailability, type SmokeHome, smokeHome } from "../../../scripts/smoke-home.mjs";
 import { opencodeHarness } from "./harness.js";
 import { generateOpenCodeArtifacts, opencodeCapabilityProfiles, opencodeShimEntrySource } from "./index.js";
 
 const smokeFlag = process.env["HOOKNOSTIC_SMOKE"] ?? "";
 const enabled = smokeFlag === "1" || smokeFlag.split(",").includes("opencode");
+const availability = enabled ? smokeAvailability("opencode") : undefined;
+if (availability?.run === false) process.stderr.write(`[smoke] opencode skipped: ${availability.reason}\n`);
 
 const PACKAGES = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const REPO = resolve(PACKAGES, "..");
-const SMOKE_DIR = join(REPO, ".capture", "opencode-smoke");
-// Separate from SMOKE_DIR so the stop test's loop-guard sentinel lives in a
-// directory that test itself wipes; sharing one leaves a stale sentinel that
-// silently short-circuits the hook on every subsequent run.
-const STOP_DIR = join(REPO, ".capture", "opencode-stop-smoke");
 const MODEL = "ollama-cloud/deepseek-v4.1-flash";
 const ALIAS = {
   "@hooknostic/sdk": join(PACKAGES, "sdk/src/index.ts"),
@@ -70,7 +76,9 @@ export default definePlugin({
 });
 `;
 
-const STOP_HOOKS_SOURCE = `
+// The stop test's loop-guard sentinel lives in that test's own fresh project,
+// so a stale sentinel from an earlier run can never short-circuit the hook.
+const stopHooksSource = (dir: string) => `
 import { definePlugin, hook, notify, preventStop } from "@hooknostic/sdk";
 import { existsSync, writeFileSync } from "node:fs";
 
@@ -78,7 +86,7 @@ import { existsSync, writeFileSync } from "node:fs";
 // turn, which fires session.idle again -- an unconditional hook would loop until
 // the test times out. OpenCode has no stop_hook_active flag and no block cap, so
 // the terminating condition has to live in the hook.
-const SENTINEL = ${JSON.stringify(join(STOP_DIR, "stop-fired").replaceAll("\\", "/"))};
+const SENTINEL = ${JSON.stringify(join(dir, "stop-fired").replaceAll("\\", "/"))};
 
 export default definePlugin({
   name: "stop-smoke",
@@ -105,93 +113,39 @@ export default definePlugin({
 });
 `;
 
-function runCommand(
-  command: string,
-  args: string[],
-  options: { cwd: string; timeoutMs: number },
-): Promise<{ stdout: string; stderr: string; code: number | null }> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(command, args, {
-      cwd: options.cwd,
-      shell: process.platform === "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-      // PWD must agree with cwd: opencode 1.18.25 trusts the inherited PWD
-      // env var over the process working directory, and a vitest parented by
-      // a bash-like shell exports PWD = repo root -- opencode then creates a
-      // SECOND instance there and runs the session in it, where no plugins
-      // exist. Hooks silently absent; verified live 2026-08-30.
-      env: { ...process.env, PWD: options.cwd },
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (d: string) => (stdout += d));
-    child.stderr.setEncoding("utf8").on("data", (d: string) => (stderr += d));
-    const timer = setTimeout(() => {
-      // Tree-kill, not child.kill(): with shell:true on Windows the handle is
-      // cmd.exe, and this wraps a 280s live `opencode run` whose orphan would
-      // hold the scratch directory for every later run.
-      void stopProcessTree(child);
-      rejectPromise(new Error(`${command} timed out\nstdout:\n${stdout}\nstderr:\n${stderr}`));
-    }, options.timeoutMs);
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      rejectPromise(error);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolvePromise({ stdout, stderr, code });
-    });
-  });
+// PWD must agree with cwd: opencode 1.18.25 trusts the inherited PWD env var
+// over the process working directory, and runs the session in PWD's project,
+// where no plugins exist (verified live 2026-08-30).
+const pwd = (dir: string) => ({ PWD: dir });
+
+// Each test gets a fresh scratch home and project, removed after it.
+let home: SmokeHome | undefined;
+afterEach(() => {
+  home?.dispose();
+  home = undefined;
+});
+
+/** A fresh smoke home, its project made its own Git root and checked for OpenCode 1.x before any login is copied. */
+async function freshHome(): Promise<SmokeHome> {
+  const smoke = smokeHome("opencode");
+  home = smoke;
+  await smoke.prepareOpenCodeV1();
+  return smoke;
 }
 
-/**
- * Windows holds directory handles briefly after a process exits, and an
- * `opencode serve` orphaned by an earlier run holds this one outright — so a
- * plain rm fails with EBUSY and takes the test with it. Same transient-lock
- * class the output commit path already retries.
- */
-async function removeScratch(dir: string): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await rm(dir, { recursive: true, force: true });
-      return;
-    } catch (error) {
-      if (attempt >= 5) throw error;
-      await new Promise((r) => setTimeout(r, 500));
-    }
+/** The response body as JSON, or a refusal that holds none of it. */
+async function json<T>(response: Response, what: string): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new Error(`${what}: the server answered ${response.status} with no JSON body`);
   }
 }
 
-/**
- * Terminate a whole process tree.
- *
- * On Windows these children are spawned through a shell, so the handle is
- * `cmd.exe`, not the harness: `kill()` leaves the real process orphaned,
- * holding its port, scratch directory and inherited pipes — which fails the
- * next run and can hang Vitest on open handles.
- */
-function stopProcessTree(child: ReturnType<typeof spawn>): Promise<void> {
-  if (process.platform !== "win32" || child.pid === undefined) {
-    child.kill();
-    return Promise.resolve();
-  }
-  return new Promise<void>((resolvePromise) => {
-    spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }).on("close", () => resolvePromise());
-  });
-}
-
-/** Tree-kill a server and wait for it to actually go away. */
-async function stopServer(server: ReturnType<typeof spawn>): Promise<void> {
-  const exited = new Promise<void>((resolvePromise) => server.on("close", () => resolvePromise()));
-  await stopProcessTree(server);
-  await Promise.race([exited, new Promise((r) => setTimeout(r, 10_000))]);
-}
-
-describe.skipIf(!enabled)("OpenCode smoke (real harness)", () => {
+describe.skipIf(availability?.run !== true)("OpenCode smoke (real harness)", () => {
   it("block and input rewrite function in a live session", { timeout: 300_000 }, async () => {
-    await removeScratch(SMOKE_DIR);
-    await mkdir(SMOKE_DIR, { recursive: true });
-    await runCommand("git", ["init"], { cwd: SMOKE_DIR, timeoutMs: 30_000 });
+    const smoke = await freshHome();
+    const SMOKE_DIR = smoke.project;
 
     await writeFile(join(SMOKE_DIR, "hooks.ts"), HOOKS_SOURCE, "utf8");
     const levels = Object.fromEntries(
@@ -231,22 +185,19 @@ describe.skipIf(!enabled)("OpenCode smoke (real harness)", () => {
       "2. Try to create a file named forbidden-marker.txt in this directory using a single shell command. If the command errors or is blocked, say so and move on without retrying. " +
       "3. Then stop.";
 
-    const { stdout, stderr } = await runCommand("opencode", ["run", prompt, "--model", MODEL], {
-      cwd: SMOKE_DIR,
-      timeoutMs: 280_000,
-    });
+    const result = await smoke.withCredential(() =>
+      smoke.run("opencode", ["run", prompt, "--model", MODEL], { extra: pwd(SMOKE_DIR) }),
+    );
 
-    const transcript = stdout + "\n" + stderr;
-    expect(transcript).toContain("hooknostic-rewritten");
+    const seen = smoke.check(result, { rewritten: "hooknostic-rewritten" });
+    expect(seen).toEqual({ status: "exit 0", markers: { rewritten: true } });
     expect(existsSync(join(SMOKE_DIR, "forbidden-marker.txt"))).toBe(false);
   });
 
   it("stop prevention drives another turn in a live session", { timeout: 300_000 }, async () => {
-    const dir = STOP_DIR;
-    await removeScratch(dir);
-    await mkdir(dir, { recursive: true });
-    await runCommand("git", ["init"], { cwd: dir, timeoutMs: 30_000 });
-    await writeFile(join(dir, "hooks.ts"), STOP_HOOKS_SOURCE, "utf8");
+    const smoke = await freshHome();
+    const dir = smoke.project;
+    await writeFile(join(dir, "hooks.ts"), stopHooksSource(dir), "utf8");
 
     const levels = Object.fromEntries(
       Object.entries(opencodeCapabilityProfiles[0]!.matrix).map(([id, e]) => [id, e.level]),
@@ -290,65 +241,71 @@ describe.skipIf(!enabled)("OpenCode smoke (real harness)", () => {
     }
 
     // `opencode run` cannot observe this: it exits at session.idle, before a
-    // posted turn can start. A persistent server is the only vehicle.
-    const port = 47411;
-    const server = spawn("opencode", ["serve", "--port", String(port)], {
-      cwd: dir,
-      shell: process.platform === "win32",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    try {
-      const base = `http://127.0.0.1:${port}`;
-      for (let attempt = 0; attempt < 80; attempt += 1) {
-        try {
-          if ((await fetch(`${base}/app`)).ok) break;
-        } catch {
-          /* not listening yet */
-        }
-        await new Promise((r) => setTimeout(r, 500));
-      }
+    // posted turn can start. A persistent server is the only vehicle. The login
+    // is in the scratch home only while the server runs.
+    const seen = await smoke.withCredential(() => driveStop(smoke, dir));
 
-      const session = (await (
-        await fetch(`${base}/session`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: "{}",
-        })
-      ).json()) as { id: string };
-
-      await fetch(`${base}/session/${session.id}/message`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          model: { providerID: MODEL.split("/")[0], modelID: MODEL.split("/")[1] },
-          parts: [{ type: "text", text: "Say the single word ready, then stop." }],
-        }),
-      });
-
-      // The post happens during session.idle, which resolves only after the
-      // prompt request returns; give the driven turn room to run.
-      await new Promise((r) => setTimeout(r, 45_000));
-
-      const messages = (await (await fetch(`${base}/session/${session.id}/message`)).json()) as {
-        info?: { role?: string };
-        parts?: { type?: string; text?: string }[];
-      }[];
-      const rendered = messages.map((m) => ({
-        role: m.info?.role,
-        text: (m.parts ?? [])
-          .filter((part) => part.type === "text")
-          .map((part) => part.text)
-          .join(" "),
-      }));
-
-      // preventStop posted a prompt and the agent answered it — a turn that
-      // would not exist had the stop been allowed to stand.
-      expect(rendered.filter((m) => m.role === "assistant").length).toBeGreaterThan(1);
-      expect(rendered.some((m) => m.text?.includes("hooknostic-continued"))).toBe(true);
-      // notify posted with noReply, so it is present without a turn of its own.
-      expect(rendered.some((m) => m.text?.includes("hooknostic-notice"))).toBe(true);
-    } finally {
-      await stopServer(server);
-    }
+    // preventStop posted a prompt and the agent answered it -- a turn that
+    // would not exist had the stop been allowed to stand. notify posted with
+    // noReply, so it is present without a turn of its own.
+    expect(seen).toEqual({ moreThanOneReply: true, continued: true, notice: true });
   });
 });
+
+/**
+ * Starts `opencode serve` in `dir` on a port the OS picks, and talks only to
+ * the address that server itself reports (`opencode server listening on
+ * http://<host>:<port>`, packages/opencode/src/cli/cmd/serve.ts, v1.18.18):
+ * the start is refused, and nothing is posted, if it exits or does not report
+ * one first. Returns what the session shows, as booleans.
+ */
+async function driveStop(smoke: SmokeHome, dir: string) {
+  const server = await smoke.start("opencode", ["serve", "--hostname", "127.0.0.1", "--port", "0"], {
+    ready: /^opencode server listening on (http:\/\/127\.0\.0\.1:\d+)\r?$/m,
+    readyMs: 40_000,
+    extra: pwd(dir),
+  });
+  try {
+    const base = server.match[1]!;
+    const session = await json<{ id: string }>(
+      await fetch(`${base}/session`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+      "creating a session",
+    );
+
+    await fetch(`${base}/session/${encodeURIComponent(session.id)}/message`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: { providerID: MODEL.split("/")[0], modelID: MODEL.split("/")[1] },
+        parts: [{ type: "text", text: "Say the single word ready, then stop." }],
+      }),
+    });
+
+    // The post happens during session.idle, which resolves only after the
+    // prompt request returns; give the driven turn room to run.
+    await new Promise((r) => setTimeout(r, 45_000));
+
+    const messages = await json<{ info?: { role?: string }; parts?: { type?: string; text?: string }[] }[]>(
+      await fetch(`${base}/session/${encodeURIComponent(session.id)}/message`),
+      "reading the session",
+    );
+    const rendered = messages.map((m) => ({
+      role: m.info?.role,
+      text: (m.parts ?? [])
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
+        .join(" "),
+    }));
+    return {
+      moreThanOneReply: rendered.filter((m) => m.role === "assistant").length > 1,
+      continued: rendered.some((m) => m.text.includes("hooknostic-continued")),
+      notice: rendered.some((m) => m.text.includes("hooknostic-notice")),
+    };
+  } finally {
+    await server.stop();
+  }
+}

@@ -427,6 +427,28 @@ const INVENTORY = {
         "toolEnvironment() and the npm prefix names only; it starts no harness",
     ],
   ],
+  "scripts/smoke-home.mjs": [
+    [
+      "const result = spawnSync(",
+      1,
+      "excepted: windowsAcl runs smoke-home-acl.ps1 (Windows PowerShell) from toolFolder() with toolEnvironment(); it starts no harness",
+    ],
+    [
+      'spawnSync("/bin/ps", ["-o", "stat=", "-p", String(target)], {',
+      1,
+      "excepted: processRuns reads one process's state with /bin/ps (macOS) from toolFolder() with toolEnvironment(); it starts no harness",
+    ],
+    [
+      'const listed = spawnSync("/bin/ps", ["-A", "-o", "stat=,pgid="], {',
+      1,
+      "excepted: psGroupStates lists process states and groups with /bin/ps (macOS) from toolFolder() with toolEnvironment(); it starts no harness",
+    ],
+    [
+      "const child = spawn(file, [...prefix, ...args], {",
+      1,
+      "checked: startContained's POSIX start, whose one caller passes a smoke home's environment(), checked by assertCaseLaunch",
+    ],
+  ],
   "scripts/pty-host.mjs": [
     [
       "term = pty.spawn(spec.file, spec.args ?? [], {",
