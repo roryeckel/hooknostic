@@ -1035,7 +1035,8 @@ describe("a POSIX group's live members", () => {
       world.signals.push(signal);
       if (signal === "SIGKILL") world.killed = true;
     };
-    return { world, before, io: { send, state, pause: async () => {}, termMs: 200, killMs: 200 } };
+    // Linux, where EPERM from a group signal is a refusal (macOS: see "a macOS group of zombies only").
+    return { world, before, io: { send, state, pause: async () => {}, termMs: 200, killMs: 200, platform: "linux" } };
   };
 
   it("does not take a scan of zombies only for a group gone: a member's replacement can be missed", () => {
@@ -1045,7 +1046,7 @@ describe("a POSIX group's live members", () => {
     expect(procGroupStates(700, before)).toEqual(["Z"]);
     expect(groupState(700, { signal: () => {}, states: () => procGroupStates(700, before) })).toBe("zombies");
     expect(groupState(700, { signal: () => failing("ESRCH"), states: () => ["S"] })).toBe("gone");
-    expect(groupState(700, { signal: () => failing("EPERM"), states: () => ["Z"] })).toBe("live");
+    expect(groupState(700, { signal: () => failing("EPERM"), states: () => ["Z"], platform: "linux" })).toBe("live");
     expect(groupState(700, { signal: () => {}, states: () => undefined })).toBe("live");
   });
 
@@ -1120,6 +1121,7 @@ describe("a POSIX group's live members", () => {
       send: (signal) => signal === "SIGKILL" && failing("EPERM"),
       state: () => looks.shift(),
       pause: async () => {},
+      platform: "linux",
     };
     expect(await endProcessGroup(700, refused)).toBe("confirmed");
     // A SIGKILL that finds the group gone (ESRCH) confirms.
@@ -1133,11 +1135,12 @@ describe("a POSIX group's live members", () => {
 
   it("follows the same rule on the way out (killProcessGroupSync)", () => {
     let sleeps = 0;
-    const sync = (send, looks) => ({
+    const sync = (send, looks, platform = "linux") => ({
       send,
       state: () => (Array.isArray(looks) ? looks.shift() : looks),
       sleep: () => (sleeps += 1),
       waitMs: 100,
+      platform,
     });
     const deny = () => failing("EPERM");
     // Refused: zombies only is not gone, and nothing is waited for.
@@ -1166,6 +1169,49 @@ describe("a POSIX group's live members", () => {
       ),
     ).toBe("unconfirmed");
     expect(sleeps).toBe(2);
+  });
+
+  it("takes EPERM from a macOS group of zombies only for no live member reached, never for gone", async () => {
+    // As seen on macos-latest: kill(-pgid, 0 | SIGTERM | SIGKILL) on a group of zombies only gives EPERM.
+    const eperm = () => failing("EPERM");
+    const darwin = (states) => groupState(700, { signal: eperm, states: () => states, platform: "darwin" });
+    expect(darwin(["Z", "Z+"])).toBe("zombies");
+    // EPERM also comes when every live member is one that may not be signalled: the scan shows it live.
+    expect(darwin(["Z", "S"])).toBe("live");
+    expect(darwin(undefined)).toBe("live");
+    expect(darwin([])).toBe("live");
+
+    // Every signal EPERM, the members zombies only: SIGKILL is still sent before a scan confirms.
+    const attempts = [];
+    const scans = [];
+    let killedAt;
+    const io = (looks) => ({
+      send: (signal) => {
+        attempts.push(signal);
+        if (signal === "SIGKILL") killedAt ??= scans.length;
+        eperm();
+      },
+      state: () => {
+        const left = Array.isArray(looks) ? looks.shift() : looks;
+        scans.push(left);
+        return left;
+      },
+      pause: async () => {},
+      termMs: 20,
+      killMs: 20,
+      platform: "darwin",
+    });
+    expect(await endProcessGroup(700, io("zombies"))).toBe("confirmed");
+    expect(attempts).toEqual(["SIGTERM", "SIGKILL"]);
+    expect(scans).toEqual(["zombies", "zombies"]);
+    expect(killedAt).toBe(1);
+    // EPERM with a live member in the scan (one that may not be signalled): never confirmed.
+    attempts.length = 0;
+    expect(await endProcessGroup(700, io("live"))).toBe("unconfirmed");
+    expect(attempts).toEqual(["SIGTERM", "SIGKILL"]);
+    // The way out: EPERM counts as sent, then the scan decides.
+    expect(killProcessGroupSync(700, { ...io("zombies"), sleep: () => {}, waitMs: 0 })).toBe("confirmed");
+    expect(killProcessGroupSync(700, { ...io("live"), sleep: () => {}, waitMs: 0 })).toBe("unconfirmed");
   });
 
   it("never confirms on a partial read: only a process or thread that went is passed over", () => {

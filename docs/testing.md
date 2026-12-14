@@ -1400,6 +1400,30 @@ the owner starts them: they spend model credits.
       not count as sent: then only the group seen gone confirms, and the
       teardown otherwise ends unconfirmed when its time is up. The exit-time
       `stopSync()` follows the same rule.
+    - macOS answers a group signal differently. On macos-latest (Darwin 25),
+      `kill(-pgid, sig)` for signal 0, `SIGTERM` and `SIGKILL` gives `EPERM`
+      for a group of zombies only, and success for a group with a live member
+      of ours. Once a group's last live member became a zombie, the same
+      signal gave `EPERM` too. Linux gives success for a group of zombies
+      only. XNU's `killpg1` explains it: it passes over zombies, counts only
+      live members `cansignal()` allows, and with none returns `EPERM`
+      (`ESRCH` only when the group itself is gone).
+    - So on macOS `EPERM` from a group signal means: the group exists, and
+      no live member this process may signal is in it. That is either every
+      member a zombie, or every live member one it may not signal (another
+      user's, as after `sudo`, or a security policy's). It is never read as
+      gone. After it the members are scanned with `ps`, and a member that may
+      not be signalled shows as live. A `SIGKILL` that gets `EPERM` counts as
+      sent: no live member that could be signalled is left, which is what a
+      `SIGKILL` that succeeds leaves too (it does not reach a member that may
+      not be signalled either). A zombie-only scan after it confirms. On Linux
+      `EPERM` stays a refusal.
+    - A member of the smoke runs' groups that may not be signalled can only
+      come from a descendant that changes its real user (such as `sudo`). A
+      group whose every live member is such a process is never confirmed,
+      unless one of them forks and exits while `ps` lists the group. That
+      case is the same as after a `SIGKILL` that succeeds, on Linux or macOS,
+      and no group signal could end such a member either.
     - On Linux, `/proc/<pid>/stat` gives the leader thread's state. A process
       whose main thread has exited shows `Z` there while another of its
       threads still runs (seen under WSL: stat `Z`, tasks `Z` and `S`). So a
