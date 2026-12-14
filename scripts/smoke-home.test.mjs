@@ -718,7 +718,166 @@ if (mode === "hang") setInterval(() => {}, 1000);
 else process.exit(Number(mode));
 `;
 
+/**
+ * The hung-harness test's times, in ms. Its run's timeout is armed once the
+ * markers are out, or at the fallback, so a stand-in that never prints still
+ * ends, and fails. On Windows the job launcher has a watchdog of its own
+ * (runInJob's timeoutMs), started with the launcher, which startContained sets
+ * to timeout + goneMs + 60 s: 71 s here, before the fallback, so it would end
+ * a run whose markers came late before its own timeout did. So the test sets
+ * it: fallback 120 s + timeout 1 s + teardown (goneMs 10 s, streams 5 s) =
+ * 136 s, under the watchdog's 180 s with 44 s to spare; and the watchdog plus
+ * its own teardown still ends within Vitest's 240 s (SLOW).
+ */
+const HUNG = { timeoutMs: 1_000, fallbackMs: 120_000, watchdogMs: 180_000 };
+
+/**
+ * startContained for the hung-harness test: its timeout armed once the
+ * markers' last line is in the output (polled every 20 ms, on every
+ * platform), or at HUNG.fallbackMs; on Windows the launcher's watchdog set to
+ * HUNG.watchdogMs. `clock`: a virtual clock for the fallback and the timeout.
+ */
+function armedOnMarkers(options, { clock } = {}) {
+  let printed;
+  const markersOut = new Promise((done) => (printed = done));
+  const fallback = new Promise((done) => {
+    if (clock) clock.setTimeout(done, HUNG.fallbackMs);
+    else setTimeout(done, HUNG.fallbackMs).unref();
+  });
+  const handle = startContained({
+    ...options,
+    timeoutFrom: Promise.race([markersOut, fallback]),
+    jobOptions: { ...options.jobOptions, timeoutMs: HUNG.watchdogMs },
+    ...(clock ? { timers: clock } : {}),
+  });
+  const watch = setInterval(() => {
+    if (handle.output().includes("hooknostic-context-7c4f1\n")) printed();
+  }, 20);
+  void handle.exited.then(() => clearInterval(watch));
+  return handle;
+}
+
+/**
+ * A virtual clock: setTimeout and clearTimeout that fire only on advanceTo,
+ * in order, each followed by 100 ms of real time for what it starts (the
+ * marker poll, a teardown's 50 ms waits). `fired` lists each firing's time.
+ */
+function virtualClock() {
+  let now = 0;
+  let id = 0;
+  const pending = new Map();
+  const fired = [];
+  return {
+    fired,
+    setTimeout: (fn, ms) => {
+      id += 1;
+      pending.set(id, { at: now + ms, fn });
+      return id;
+    },
+    clearTimeout: (key) => pending.delete(key),
+    async advanceTo(target) {
+      for (;;) {
+        let next;
+        for (const [key, timer] of pending) {
+          if (timer.at <= target && (next === undefined || timer.at < pending.get(next).at)) next = key;
+        }
+        if (next === undefined) break;
+        const { at, fn } = pending.get(next);
+        pending.delete(next);
+        now = at;
+        fired.push(at);
+        fn();
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      now = target;
+    },
+  };
+}
+
+/**
+ * A job launcher on a virtual clock: prints the markers at `markerAt`, and,
+ * as runInJob's watchdog does, ends itself at its options' timeoutMs and
+ * settles 3. A kill ends it at once (settling 1).
+ */
+function clockedJob(clock, { markerAt }) {
+  return (options) => {
+    const launcher = new EventEmitter();
+    let resolveRun;
+    const running = new Promise((done) => (resolveRun = done));
+    let over = false;
+    const finish = (code) => {
+      if (over) return;
+      over = true;
+      launcher.emit("exit", code);
+      launcher.emit("close");
+      resolveRun(code);
+    };
+    launcher.kill = () => {
+      setImmediate(() => finish(1));
+      return true;
+    };
+    options.onLauncher(launcher);
+    clock.setTimeout(() => options.onOutput("hooknostic-rewritten hooknostic-context-7c4f1\n"), markerAt);
+    clock.setTimeout(() => finish(3), options.timeoutMs);
+    return running;
+  };
+}
+
 describe("what a run reports", () => {
+  it("times a hung harness out after its late markers, not at the launcher's watchdog (virtual clock)", async () => {
+    // Markers at 90 s: the run's timeout fires at 91 s. With startContained's own watchdog (71 s here) the
+    // launcher would be ended at 71 s instead: code 3, not timed out, teardown unconfirmed.
+    const clock = virtualClock();
+    const handle = armedOnMarkers(
+      {
+        file: "harness.exe",
+        prefix: [],
+        args: [],
+        cwd: tmpdir(),
+        env: {},
+        timeoutMs: HUNG.timeoutMs,
+        platform: "win32",
+        job: clockedJob(clock, { markerAt: 90_000 }),
+      },
+      { clock },
+    );
+    await clock.advanceTo(89_000);
+    expect(handle.running()).toBe(true);
+    await clock.advanceTo(95_000);
+    const result = await handle.exited;
+    await handle.drained();
+    expect(result).toMatchObject({ code: null, timedOut: true, stopped: false, teardown: "confirmed" });
+    expect(handle.output()).toContain("hooknostic-rewritten");
+    // The markers at 90 s, the run's timeout at 91 s; no watchdog, no fallback.
+    expect(clock.fired).toEqual([90_000, 91_000]);
+
+    // A stand-in that never prints: the fallback at 120 s arms the timeout, which fires at 121 s, before the
+    // watchdog; the run times out without markers (and the hung-harness test fails on them).
+    const silent = virtualClock();
+    const quiet = armedOnMarkers(
+      {
+        file: "harness.exe",
+        prefix: [],
+        args: [],
+        cwd: tmpdir(),
+        env: {},
+        timeoutMs: HUNG.timeoutMs,
+        platform: "win32",
+        job: clockedJob(silent, { markerAt: 10 * 60_000 }),
+      },
+      { clock: silent },
+    );
+    await silent.advanceTo(125_000);
+    expect(await quiet.exited).toMatchObject({ timedOut: true, teardown: "confirmed" });
+    expect(quiet.output()).toBe("");
+    expect(silent.fired).toEqual([120_000, 121_000]);
+
+    // The budget: fallback, timeout, teardown (10 s + 5 s) and a margin under the watchdog; the watchdog and its
+    // own teardown under Vitest's limit for the test.
+    expect(HUNG.fallbackMs + HUNG.timeoutMs + 15_000 + 30_000).toBeLessThan(HUNG.watchdogMs);
+    expect(HUNG.watchdogMs + 15_000 + 30_000).toBeLessThan(SLOW.timeout);
+  });
+
   it("keeps the output for marker checks, and never puts it in a summary", SLOW, async () => {
     const home = make("codex", fakeAccount());
     const loud = script("loud.mjs", LOUD);
@@ -738,26 +897,13 @@ describe("what a run reports", () => {
     // The run's timeout is armed once the markers are in its output, not at its start: on a loaded Windows
     // runner the job launcher alone outlasted a fixed 15 s timeout, so the stand-in never printed and the test
     // raced its own timeout. The stand-in prints only 2 s after it starts, against a 1 s timeout, so a timeout
-    // counted from the start fails this test on any machine.
-    let printed;
-    const markersOut = new Promise((done) => (printed = done));
-    const home = make("codex", fakeAccount(), {
-      startProcess: (options) => {
-        // A stand-in that never prints still times out, 120 s on, and fails below.
-        const fallback = new Promise((done) => setTimeout(done, 120_000).unref());
-        const handle = startContained({ ...options, timeoutFrom: Promise.race([markersOut, fallback]) });
-        const watch = setInterval(() => {
-          if (handle.output().includes("hooknostic-context-7c4f1\n")) printed();
-        }, 20);
-        void handle.exited.then(() => clearInterval(watch));
-        return handle;
-      },
-    });
+    // counted from the start fails this test on any machine. The times are HUNG's.
+    const home = make("codex", fakeAccount(), { startProcess: (options) => armedOnMarkers(options) });
     const marking = script(
       "marking.mjs",
       'setTimeout(() => process.stdout.write("hooknostic-rewritten hooknostic-context-7c4f1\\n"), 2000); setInterval(() => {}, 1000);',
     );
-    const result = await home.run(marking, [], { timeoutMs: 1_000 });
+    const result = await home.run(marking, [], { timeoutMs: HUNG.timeoutMs });
     const seen = home.check(result, { rewritten: "hooknostic-rewritten", context: "hooknostic-context-7c4f1" });
     // The markers are there; the status is what the smoke tests' assertion fails on.
     expect(seen).toEqual({ status: "timed out", markers: { rewritten: true, context: true } });

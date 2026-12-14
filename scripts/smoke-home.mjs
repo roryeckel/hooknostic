@@ -1043,7 +1043,8 @@ export function killProcessGroupSync(
  * is armed, instead of at once. A test whose stand-in must have printed before
  * its run times out arms it from that, not from the start: on a loaded
  * Windows runner the job launcher alone can take longer than the timeout
- * before the stand-in exists (windows-latest).
+ * before the stand-in exists (windows-latest). `timers` (setTimeout and
+ * clearTimeout for that timeout only) is for tests on a virtual clock.
  */
 export function startContained({
   file,
@@ -1058,20 +1059,21 @@ export function startContained({
   job = runInJob,
   jobOptions = {},
   timeoutFrom,
+  timers = { setTimeout, clearTimeout },
 }) {
   // The run's timeout: armed at once, or once `timeoutFrom` settles; never after it is disarmed.
   let timer;
   let disarmed = false;
   const arm = (fire) => {
     const start = () => {
-      if (!disarmed) timer = setTimeout(fire, timeoutMs);
+      if (!disarmed) timer = timers.setTimeout(fire, timeoutMs);
     };
     if (timeoutFrom === undefined) start();
     else void Promise.resolve(timeoutFrom).then(start, start);
   };
   const disarm = () => {
     disarmed = true;
-    clearTimeout(timer);
+    timers.clearTimeout(timer);
   };
   let output = "";
   const keep = (chunk) => {
