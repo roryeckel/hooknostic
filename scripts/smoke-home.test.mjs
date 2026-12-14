@@ -1027,6 +1027,7 @@ describe("a POSIX group's live members", () => {
       const left = groupState(700, {
         signal: () => {},
         states: () => procGroupStates(700, world.killed ? after : before),
+        platform: "linux",
       });
       world.scans.push({ killed: world.killed, left });
       return left;
@@ -1044,10 +1045,11 @@ describe("a POSIX group's live members", () => {
     // The scan misses 703 every time, and the group signal still reaches it.
     expect(procGroupStates(700, before)).toEqual(["Z"]);
     expect(procGroupStates(700, before)).toEqual(["Z"]);
-    expect(groupState(700, { signal: () => {}, states: () => procGroupStates(700, before) })).toBe("zombies");
-    expect(groupState(700, { signal: () => failing("ESRCH"), states: () => ["S"] })).toBe("gone");
+    const linux = { platform: "linux" };
+    expect(groupState(700, { signal: () => {}, states: () => procGroupStates(700, before), ...linux })).toBe("zombies");
+    expect(groupState(700, { signal: () => failing("ESRCH"), states: () => ["S"], ...linux })).toBe("gone");
     expect(groupState(700, { signal: () => failing("EPERM"), states: () => ["Z"], platform: "linux" })).toBe("live");
-    expect(groupState(700, { signal: () => {}, states: () => undefined })).toBe("live");
+    expect(groupState(700, { signal: () => {}, states: () => undefined, ...linux })).toBe("live");
   });
 
   it("sends SIGKILL before it confirms a scan of zombies only, and confirms at once after it", async () => {
@@ -1180,38 +1182,106 @@ describe("a POSIX group's live members", () => {
     expect(darwin(["Z", "S"])).toBe("live");
     expect(darwin(undefined)).toBe("live");
     expect(darwin([])).toBe("live");
+    // A probe that succeeds found a live member, whatever ps lists: the listing can miss a replacement.
+    expect(groupState(700, { signal: () => {}, states: () => ["Z<"], platform: "darwin" })).toBe("live");
+  });
 
-    // Every signal EPERM, the members zombies only: SIGKILL is still sent before a scan confirms.
-    const attempts = [];
-    const scans = [];
-    let killedAt;
-    const io = (looks) => ({
-      send: (signal) => {
-        attempts.push(signal);
-        if (signal === "SIGKILL") killedAt ??= scans.length;
-        eperm();
-      },
-      state: () => {
-        const left = Array.isArray(looks) ? looks.shift() : looks;
-        scans.push(left);
-        return left;
-      },
-      pause: async () => {},
-      termMs: 20,
-      killMs: 20,
-      platform: "darwin",
-    });
-    expect(await endProcessGroup(700, io("zombies"))).toBe("confirmed");
-    expect(attempts).toEqual(["SIGTERM", "SIGKILL"]);
-    expect(scans).toEqual(["zombies", "zombies"]);
-    expect(killedAt).toBe(1);
-    // EPERM with a live member in the scan (one that may not be signalled): never confirmed.
-    attempts.length = 0;
-    expect(await endProcessGroup(700, io("live"))).toBe("unconfirmed");
-    expect(attempts).toEqual(["SIGTERM", "SIGKILL"]);
-    // The way out: EPERM counts as sent, then the scan decides.
-    expect(killProcessGroupSync(700, { ...io("zombies"), sleep: () => {}, waitMs: 0 })).toBe("confirmed");
-    expect(killProcessGroupSync(700, { ...io("live"), sleep: () => {}, waitMs: 0 })).toBe("unconfirmed");
+  /**
+   * A macOS group as measured: a group signal reaches the live members it
+   * may signal (success) or, with none, gives EPERM; a SIGKILL that reaches
+   * them ends them; ps lists zombies only (`Z<`) throughout, so it misses
+   * any live member. With `joins`, a member appears just after the first
+   * SIGKILL found none (a replacement ps does not list). With `stubborn`,
+   * every SIGKILL gives EPERM and every probe after the first SIGKILL
+   * succeeds: the reviewer's sequence, again and again. `events` records
+   * each answer and pause; a third probe without a pause throws.
+   */
+  const macGroup = ({ joins = 0, stubborn = false } = {}) => {
+    const g = { live: 0, kills: 0, events: [], pauses: 0, run: 0 };
+    g.send = (signal) => {
+      const reached = signal === "SIGKILL" && stubborn ? false : g.live > 0;
+      g.events.push(`${signal}:${reached ? "ok" : "EPERM"}`);
+      if (signal === "SIGKILL") {
+        g.kills += 1;
+        if (reached) g.live = 0;
+        if (g.kills === 1) g.live += joins;
+      }
+      if (!reached) failing("EPERM");
+    };
+    const probe = () => {
+      const reached = g.live > 0 || (stubborn && g.kills > 0);
+      g.events.push(`probe:${reached ? "ok" : "EPERM"}`);
+      if (!reached) failing("EPERM");
+    };
+    g.state = () => {
+      // Outside groupState, which reads any error from the probe as "live": a retry loop stops here.
+      g.run += 1;
+      if (g.run > 2) throw new Error("probed three times without a pause: a retry loop");
+      return groupState(700, { signal: probe, states: () => ["Z<"], platform: "darwin" });
+    };
+    const rest = () => {
+      g.pauses += 1;
+      g.run = 0;
+      g.events.push("pause");
+    };
+    g.pause = async () => {
+      rest();
+      await new Promise((done) => setTimeout(done, 2));
+    };
+    g.sleep = rest;
+    g.io = { send: g.send, state: g.state, pause: g.pause, termMs: 30, killMs: 30, platform: "darwin" };
+    g.sync = { send: g.send, state: g.state, sleep: g.sleep, waitMs: 100, platform: "darwin" };
+    return g;
+  };
+
+  it("confirms a macOS group of zombies only on SIGKILL's EPERM and then another EPERM probe", async () => {
+    const group = macGroup();
+    expect(await endProcessGroup(700, group.io)).toBe("confirmed");
+    expect(group.events).toEqual(["SIGTERM:EPERM", "probe:EPERM", "SIGKILL:EPERM", "probe:EPERM"]);
+    const out = macGroup();
+    expect(killProcessGroupSync(700, out.sync)).toBe("confirmed");
+    expect(out.events).toEqual(["SIGKILL:EPERM", "probe:EPERM"]);
+  });
+
+  it("does not confirm a macOS group when a probe after SIGKILL's EPERM succeeds: SIGKILL again, after a pause", async () => {
+    // SIGKILL gives EPERM, a replacement appears that ps misses, the next probe succeeds: not confirmed. SIGKILL
+    // is sent again after the pause, reaches it, and only an EPERM probe after that confirms.
+    const group = macGroup({ joins: 1 });
+    expect(await endProcessGroup(700, group.io)).toBe("confirmed");
+    expect(group.events).toEqual([
+      "SIGTERM:EPERM",
+      "probe:EPERM",
+      "SIGKILL:EPERM",
+      "probe:ok",
+      "pause",
+      "SIGKILL:ok",
+      "probe:EPERM",
+    ]);
+    const out = macGroup({ joins: 1 });
+    expect(killProcessGroupSync(700, out.sync)).toBe("confirmed");
+    expect(out.events).toEqual(["SIGKILL:EPERM", "probe:ok", "pause", "SIGKILL:ok", "probe:EPERM"]);
+  });
+
+  it("leaves a macOS group unconfirmed while SIGKILL gives EPERM and the probe succeeds, without spinning", async () => {
+    const group = macGroup({ stubborn: true });
+    expect(await endProcessGroup(700, group.io)).toBe("unconfirmed");
+    const kills = group.events.filter((event) => event.startsWith("SIGKILL")).length;
+    // One SIGKILL at the zombie-only probe, then at most one after each pause.
+    expect(kills).toBeGreaterThan(1);
+    expect(kills).toBeLessThanOrEqual(group.pauses + 1);
+    expect(group.events.slice(0, 4)).toEqual(["SIGTERM:EPERM", "probe:EPERM", "SIGKILL:EPERM", "probe:ok"]);
+    const out = macGroup({ stubborn: true });
+    expect(killProcessGroupSync(700, out.sync)).toBe("unconfirmed");
+    expect(out.events).toEqual([
+      "SIGKILL:EPERM",
+      "probe:ok",
+      "pause",
+      "SIGKILL:EPERM",
+      "probe:ok",
+      "pause",
+      "SIGKILL:EPERM",
+      "probe:ok",
+    ]);
   });
 
   it("never confirms on a partial read: only a process or thread that went is passed over", () => {

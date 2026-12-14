@@ -1413,17 +1413,29 @@ the owner starts them: they spend model credits.
       member a zombie, or every live member one it may not signal (another
       user's, as after `sudo`, or a security policy's). It is never read as
       gone. After it the members are scanned with `ps`, and a member that may
-      not be signalled shows as live. A `SIGKILL` that gets `EPERM` counts as
-      sent: no live member that could be signalled is left, which is what a
-      `SIGKILL` that succeeds leaves too (it does not reach a member that may
-      not be signalled either). A zombie-only scan after it confirms. On Linux
-      `EPERM` stays a refusal.
-    - A member of the smoke runs' groups that may not be signalled can only
-      come from a descendant that changes its real user (such as `sudo`). A
-      group whose every live member is such a process is never confirmed,
-      unless one of them forks and exits while `ps` lists the group. That
-      case is the same as after a `SIGKILL` that succeeds, on Linux or macOS,
-      and no group signal could end such a member either.
+      not be signalled shows as live. On Linux `EPERM` stays a refusal.
+    - On macOS the probe's answer is kept, not only the scan's. A probe
+      (`kill(-pgid, 0)`) that succeeds found a live member, so the group is
+      live whatever `ps` lists: the listing can miss a replacement. A group
+      counts as zombies only after an `EPERM` probe and a non-empty scan of
+      zombies only.
+    - A `SIGKILL` that gets `EPERM` is kept apart from one that was delivered:
+      it reached no one. It confirms only when another probe after it gets
+      `EPERM` too and the scan shows zombies only. If that probe succeeds
+      instead, a live member appeared that the `SIGKILL` never reached, so
+      `SIGKILL` is sent again after the next pause, within the same deadline
+      (on the exit-time path, after each sleep within its wait). It is never
+      sent again at once, so it cannot spin.
+    - A gap is left, on Linux and macOS alike. A group signal does not take
+      the group in one step. XNU's `pgrp_iterate` collects the member PIDs,
+      unlocks the group, then looks each one up again; Linux's `/proc` and
+      macOS's `ps` read members one after another. So a member that forks
+      and exits while it is signalled or listed can leave a child that
+      neither reached nor showed, whether that member is this user's own
+      (ordinary turnover) or one this process may not signal (another
+      user's, as after `sudo`, or a security policy's). The probes and scans
+      after `SIGKILL` narrow this. They cannot close it, and no group signal
+      can end a member this process may not signal.
     - On Linux, `/proc/<pid>/stat` gives the leader thread's state. A process
       whose main thread has exited shows `Z` there while another of its
       threads still runs (seen under WSL: stat `Z`, tasks `Z` and `S`). So a

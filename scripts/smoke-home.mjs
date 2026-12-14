@@ -831,8 +831,11 @@ function memberStates(pgid) {
  * scan look ended. Only once SIGKILL has reached the group can nothing in it
  * still run to fork, so endProcessGroup trusts "zombies" only after it.
  *
- * On macOS a group of zombies only answers the group signal with EPERM, not
- * success (noLiveTarget); the members are then scanned as for a success.
+ * On macOS the probe itself tells (noLiveTarget): a group of zombies only
+ * answers it with EPERM, and one with a live member it may signal with
+ * success. So there "zombies" needs an EPERM probe and then a scan of
+ * zombies only, and a probe that succeeds is "live" whatever the scan says:
+ * the kernel found a live member the scan may have missed.
  *
  * @param {number} pgid
  * @param {{ signal?: () => void, states?: () => string[] | undefined, platform?: string }} [io] for tests
@@ -842,12 +845,15 @@ export function groupState(
   pgid,
   { signal = () => process.kill(-pgid, 0), states = () => memberStates(pgid), platform = process.platform } = {},
 ) {
+  let reached = true;
   try {
     signal();
   } catch (error) {
     if (error?.code === "ESRCH") return "gone";
     if (!noLiveTarget(error, platform)) return "live";
+    reached = false;
   }
+  if (reached && platform === "darwin") return "live";
   return liveMembers(states()) ? "live" : "zombies";
 }
 
@@ -862,10 +868,12 @@ export function groupState(
  * EPERM also comes when every live member is one this process may not signal
  * (another user's, as after sudo, or a MAC policy's). So it is never taken for
  * "gone" alone: after it the members are scanned, and such a member shows as
- * live. A SIGKILL that gets it is as good as one sent: no live member that
- * could be signalled remains, as after a SIGKILL that succeeded, where a
- * member that cannot be signalled is not reached either. On Linux a zombie-only
- * group answers with success, so EPERM there stays a refusal.
+ * live. A SIGKILL that gets EPERM was delivered to no one: it is kept apart
+ * from one that was (endProcessGroup's "unreached"). It confirms only when a
+ * later probe is EPERM too and the scan shows zombies only; a later probe that
+ * succeeds found a live member the SIGKILL never reached, which gets SIGKILL
+ * again. On Linux a zombie-only group answers with success, so EPERM there
+ * stays a refusal.
  *
  * @param {unknown} error
  * @param {string} platform
@@ -883,9 +891,12 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
  * sends SIGKILL at once and looks again: it could have missed a member's
  * replacement (groupState), and a zombie-only group need not wait out SIGTERM.
  *
- * On macOS a SIGKILL answered with EPERM counts as sent (noLiveTarget):
- * the group held no live member it could reach, and a zombie-only scan after
- * it confirms as after a SIGKILL that succeeded.
+ * On macOS a SIGKILL answered with EPERM (noLiveTarget) reached no live
+ * member, and is kept as "unreached", not as delivered. A "zombies" state
+ * after it (on macOS an EPERM probe and a scan of zombies only) confirms. A
+ * "live" state after it means the kernel found a live member that SIGKILL
+ * never reached, so SIGKILL is sent again after the pause, within the
+ * deadline: never at once, so it cannot spin.
  *
  * @param {number} pgid
  * @param {{ send?: (signal: string) => void, state?: () => "gone" | "zombies" | "live",
@@ -903,22 +914,27 @@ export async function endProcessGroup(
     platform = process.platform,
   } = {},
 ) {
-  // Set only once SIGKILL has been sent (or, on macOS, found no live member
-  // to reach): a SIGKILL refused otherwise never makes a zombie-only scan
-  // trustworthy.
+  // How the last SIGKILL went: false (none, or refused), "delivered", or, on
+  // macOS, "unreached" (EPERM: no live member it could reach). A refused
+  // SIGKILL never makes a zombie-only state trustworthy.
   let killed = false;
   // Whether the immediate SIGKILL on a zombie-only scan has failed: it is not
   // tried again at once, only at the SIGKILL phase, so a denial cannot spin.
   let denied = false;
-  /** Sends `name` to the group: "sent", "gone" (ESRCH) or "failed". */
+  /** Sends `name` to the group: "sent", "unreached" (SIGKILL on macOS), "gone" (ESRCH) or "failed". */
   const signal = (name) => {
     try {
       send(name);
     } catch (error) {
       if (error?.code === "ESRCH") return "gone";
-      if (!(name === "SIGKILL" && noLiveTarget(error, platform))) return "failed";
+      if (name === "SIGKILL" && noLiveTarget(error, platform)) {
+        killed = "unreached";
+        return "unreached";
+      }
+      if (name === "SIGKILL") killed = false;
+      return "failed";
     }
-    if (name === "SIGKILL") killed = true;
+    if (name === "SIGKILL") killed = "delivered";
     return "sent";
   };
   if (signal("SIGTERM") === "gone") return "confirmed";
@@ -931,18 +947,21 @@ export async function endProcessGroup(
     for (;;) {
       const left = state();
       if (left === "gone") return "confirmed";
+      // A live member found after a SIGKILL that reached none: it gets SIGKILL after the pause.
+      const again = left === "live" && killed === "unreached";
       if (left === "zombies") {
         if (killed) return "confirmed";
         if (!denied) {
           const sent = signal("SIGKILL");
           if (sent === "gone") return "confirmed";
-          if (sent === "sent") continue;
+          if (sent !== "failed") continue;
           denied = true;
         }
         // SIGKILL was refused: only the group seen gone confirms; this scan counts as live.
       }
       if (Date.now() >= deadline) break;
       await pause(50);
+      if (again && signal("SIGKILL") === "gone") return "confirmed";
     }
   }
   return "unconfirmed";
@@ -955,7 +974,10 @@ export async function endProcessGroup(
  * scan after a SIGKILL that was sent shows zombies only. A SIGKILL that
  * failed for another reason (EPERM) confirms only a group seen gone, and
  * otherwise gives "unconfirmed" at once: nothing it could wait for would end.
- * On macOS EPERM counts as sent, as in endProcessGroup (noLiveTarget).
+ * On macOS EPERM is "unreached", as in endProcessGroup (noLiveTarget): a
+ * "zombies" state after it (an EPERM probe and a scan of zombies only)
+ * confirms, and a "live" one gets SIGKILL again after each sleep, within
+ * `waitMs`.
  *
  * @param {number} pgid
  * @param {{ send?: (signal: string) => void, state?: () => "gone" | "zombies" | "live",
@@ -972,16 +994,27 @@ export function killProcessGroupSync(
     platform = process.platform,
   } = {},
 ) {
-  try {
-    send("SIGKILL");
-  } catch (error) {
-    if (error?.code === "ESRCH") return "confirmed";
-    if (!noLiveTarget(error, platform)) return state() === "gone" ? "confirmed" : "unconfirmed";
-  }
+  /** SIGKILL to the group: "delivered", "unreached" (EPERM on macOS), "gone" (ESRCH) or "failed". */
+  const kill = () => {
+    try {
+      send("SIGKILL");
+    } catch (error) {
+      if (error?.code === "ESRCH") return "gone";
+      return noLiveTarget(error, platform) ? "unreached" : "failed";
+    }
+    return "delivered";
+  };
+  let killed = kill();
   for (let waited = 0; ; waited += 50) {
-    if (state() !== "live") return "confirmed";
+    if (killed === "gone") return "confirmed";
+    // Refused: only the group seen gone confirms, and nothing is waited for.
+    if (killed === "failed") return state() === "gone" ? "confirmed" : "unconfirmed";
+    const left = state();
+    if (left !== "live") return "confirmed";
     if (waited >= waitMs) return "unconfirmed";
     sleep(50);
+    // A live member found after a SIGKILL that reached none gets SIGKILL now, after the sleep.
+    if (killed === "unreached") killed = kill();
   }
 }
 
