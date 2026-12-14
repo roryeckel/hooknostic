@@ -19,7 +19,7 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | Harness | Recommended target range | Validated ranges | Reference build | Fixtures |
 | --- | --- | --- | --- | --- |
 | Claude Code (`claude`) | `>=2.1.139 <3` | `>=2.1.139 <3` | 2.1.238 | `fixtures/claude/2.1` |
-| Codex CLI (`codex`) | `>=0.148 <1` | `>=0.140 <0.171`, `>=0.171 <1` | 0.148.0 | `fixtures/codex/0.148` |
+| Codex CLI (`codex`) | `>=0.148 <1` | `>=0.140 <0.171`, `>=0.171 <0.175.0 \|\| >=0.175.1 <1`, `>=0.175.0 <0.175.1` | 0.148.0 | `fixtures/codex/0.148` |
 | GitHub Copilot CLI (`copilot`) | `>=1.0.101 <2` | `>=1.0.101 <1.0.106`, `>=1.0.106 <1.0.111`, `>=1.0.111 <2` | 1.0.101 | `fixtures/copilot/1.0` |
 | OpenCode (`opencode`) | `>=1.18 <2` | `>=1.10 <2` | 1.18.18 | `fixtures/opencode/1.18` |
 | OpenCode v2 (`opencode`) | `>=2.0.17 <3` | `>=2.0.17 <2.0.29`, `>=2.0.29 <2.2.0`, `>=2.2.0 <3` | 2.0.17 | `fixtures/opencode/2.0` |
@@ -234,6 +234,11 @@ Project support is independent of package projection.
 `tool.shell.dialect` is established from **the tool name**. Bash is posix and PowerShell is powershell. Each tool ran only shells of its family in every captured host configuration, so the tool name establishes it; the family, not the interpreter (Bash ran bash and zsh, PowerShell both editions). A Windows host without Git for Windows produced no Bash call: where Claude Code started, PowerShell was its only shell tool. A Monitor command's shell view carries no dialect: no capture has established which interpreter runs it.
 Evidence: `.capture/shell-dialects`.
 
+#### Tool working directory
+
+`tool.cwd` is **never set** on this harness. Bash takes no directory, and the payload's cwd follows Claude, moving after a cd or into a worktree (vendor documentation). That a call runs in it is inferred, not captured, so no tool event carries tool.cwd; read session.cwd, the directory the harness reports for the event.
+Evidence: `fixtures/claude/2.1`.
+
 #### Agent Plugin projection
 
 Support resolves by harness version, and the recommended range `>=2.1.139 <3`
@@ -386,22 +391,27 @@ Projection validation records:
 | 0.174.0 | 2026-12-08 | live-probe | `.capture/codex-hook-ask` | The same "ask" probe on 0.174.0, exec and TUI: identical outcome -- no prompt, the call ran, the hook run failed with "PreToolUse hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked. |
 | 0.174.0 | 2026-12-08 | captured | `fixtures/codex/0.148` | pre-tool-workdir and post-tool-workdir: tool-event cwd is the call's workdir (...\project\sub) while the session's events report ...\project; a PermissionRequest for such a call also reported the workdir (.capture/codex-tool-cwd). |
 | 0.174.0 | 2026-12-08 | live-probe | `.capture/codex-tool-cwd` | An exec_command carrying an apply_patch heredoc, which Codex intercepts and applies itself, reached PreToolUse only as the outer Bash call (the heredoc in tool_input.command) and dispatched no PostToolUse at all; the patch was applied. |
-| 0.175.0 | 2026-12-08 | captured | `fixtures/codex/0.148` | pre-tool-apply-patch-intercepted, post-tool-apply-patch-intercepted: the same intercepted patch now also dispatches PreToolUse and PostToolUse as apply_patch with parent_tool_use_id (the outer call's id), workspace_cwd (the session's directory) and tool_target_is_remote false, while cwd is the patch's directory; no Bash PostToolUse. A plain workdir call carries none of these fields. |
-| 0.175.0 | 2026-12-08 | live-probe | `.capture/codex-hook-ask` | The "ask" probe on 0.175.0, exec and TUI: unchanged -- no prompt, the call ran, the hook run failed with "PreToolUse hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked. |
 | 0.174.0 | 2026-12-09 | live-probe | `.capture/codex-hook-ask/exec-approval.json` | codex exec ran under a configured approval_policy (session header approval: on-request, set by -c, config.toml or the lane's later -c), as 0.175.0 did. 0.148.0, 0.172.0 and 0.173.0 reported approval: never for every variant: up to rust-v0.173.0 exec passes approval_policy Never as a config override that beats -c and config.toml. The ask watch's policy assertion applies from this build. |
 | 0.174.0 | 2026-12-08 | captured | `fixtures/codex/0.148` | permission-request-workdir: the same PermissionRequest keys, with cwd the call's workdir rather than the session's directory (.capture/codex-tool-cwd); 0.175.0 sent the same keys and cwd. |
-| 0.175.0 | 2026-12-08 | captured | `fixtures/codex/0.171` | PreModelRequest and PostModelRequest payloads over the loopback model (.capture/codex-model-request): one pair around each request attempt, sampling and auto-compaction alike (kind sampling / foreground_compaction), a failed attempt's retry with the same request_id and attempt_number 2; fixtures pre-model-request-*, post-model-request. |
 | 0.171.0 | 2026-12-09 | live-probe | `.capture/codex-model-request` | The first build whose PreModelRequest also precedes the auto-compaction request (0.170.0 sent it unhooked) and whose payload carries kind, attempt_number, request_id and thread_id; as on 0.175.0, a matcher was ignored, Pre answering block, continue:false, additionalContext or systemMessage, or exiting 2, changed neither the requests nor the context, nor did Post answering block (the one Post directive driven), and PreCompact {continue: false} skipped the compaction and interrupted the turn. |
-| 0.175.0 | 2026-12-08 | live-probe | `.capture/codex-model-request` | The model-request probe as on 0.171.0. A PreModelRequest handler with onFailure: block is refused at load ('onFailure:block requires a synchronous hook that supports blocking'), from 0.173.0; 0.172.0 still ran it. async: true handlers run. PostModelRequest was not driven with onFailure: block; the same load check names it beside PreModelRequest and SessionEnd (codex-rs hooks/src/engine/discovery.rs:657-663 at rust-v0.173.0, source-read). |
 | 0.171.0 | 2026-12-09 | live-probe | `.capture/codex-stop-notice` | Stop systemMessage over the loopback model: rendered in the interactive TUI after the turn's reply ('↳ Hook · <message>'), reached no later model request, and codex exec, plain or --json, showed it nowhere. A spawned subagent's SubagentStop ran (under --dangerously-bypass-hook-trust) but its systemMessage rendered on neither surface. The same on 0.175.0. |
 | 0.173.0 | 2026-12-08 | live-probe | `.capture/hook-on-failure` | Native onFailure "block" over the loopback model, codex exec: a hook exiting 1 blocked the PreToolUse call and the UserPromptSubmit prompt (no model request); unset and "continue" let the call run. A SessionEnd handler set to block was dropped with a warning while the rest of the file ran. PermissionRequest did not fire in exec. |
-| 0.175.0 | 2026-12-08 | live-probe | `.capture/hook-on-failure` | The same onFailure probe with every failure mode: a timeout, exit 1, exit 2, invalid JSON and a missing executable each blocked the PreToolUse call ("hook: PreToolUse Blocked"; the model got "PreToolUse hook failed. This hook is configured to block continuation on failure."), and PermissionRequest rejected the call. Under block a failing PostToolUse withheld the result, a failing SessionStart ended the turn, and a Stop hook that always failed kept the turn going without end (373 model requests in 120 s). |
 | 0.172.0 | 2026-12-08 | live-probe | `.capture/hook-on-failure/tolerance.json` | The onFailure tolerance probe on the last build before the feature: as 0.148.0, the key was ignored and the entry ran. |
+| 0.173.0 | 2026-12-10 | live-probe | `.capture/hook-on-failure` | PreCompact on an auto-compaction over the loopback model (.capture/codex-model-request, precompact-*): a hook that exited 1, or outlived its 3 s timeout, under onFailure "block" skipped the compaction ("hook: PreCompact Blocked", "turn interrupted"): no compaction request, no PostCompact, no further request or Stop, and codex exec exited 1. Unset or "continue", the same failure let the compaction run ("hook: PreCompact Failed", "context compacted"), as did a hook that succeeded under "block". |
+| 0.174.0 | 2026-12-07 | live-probe | `.capture/harness-playback` | scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified |
+| 0.175.0 | 2026-12-08 | captured | `fixtures/codex/0.148` | pre-tool-apply-patch-intercepted, post-tool-apply-patch-intercepted: the same intercepted patch now also dispatches PreToolUse and PostToolUse as apply_patch with parent_tool_use_id (the outer call's id), workspace_cwd (the session's directory) and tool_target_is_remote false, while cwd is the patch's directory; no Bash PostToolUse. A plain workdir call carries none of these fields. |
+| 0.175.0 | 2026-12-08 | live-probe | `.capture/codex-hook-ask` | The "ask" probe on 0.175.0, exec and TUI: unchanged -- no prompt, the call ran, the hook run failed with "PreToolUse hook returned unsupported permissionDecision:ask"; the escalation control prompted and the deny control blocked. |
+| 0.175.0 | 2026-12-08 | captured | `fixtures/codex/0.171` | PreModelRequest and PostModelRequest payloads over the loopback model (.capture/codex-model-request): one pair around each request attempt, sampling and auto-compaction alike (kind sampling / foreground_compaction), a failed attempt's retry with the same request_id and attempt_number 2; fixtures pre-model-request-*, post-model-request. |
+| 0.175.0 | 2026-12-08 | live-probe | `.capture/codex-model-request` | The model-request probe as on 0.171.0. A PreModelRequest handler with onFailure: block is refused at load ('onFailure:block requires a synchronous hook that supports blocking'), from 0.173.0; 0.172.0 still ran it. async: true handlers run. PostModelRequest was not driven with onFailure: block; the same load check names it beside PreModelRequest and SessionEnd (codex-rs hooks/src/engine/discovery.rs:657-663 at rust-v0.173.0, source-read). |
+| 0.175.0 | 2026-12-08 | live-probe | `.capture/hook-on-failure` | The same onFailure probe with every failure mode: a timeout, exit 1, exit 2, invalid JSON and a missing executable each blocked the PreToolUse call ("hook: PreToolUse Blocked"; the model got "PreToolUse hook failed. This hook is configured to block continuation on failure."), and PermissionRequest rejected the call. Under block a failing PostToolUse withheld the result, a failing SessionStart ended the turn, and a Stop hook that always failed kept the turn going without end (373 model requests in 120 s). |
 | 0.175.0 | 2026-12-09 | live-probe | `.capture/codex-reply-acceptance` | The same reply-acceptance probe: identical outcomes. A PermissionRequest deny with an empty message was accepted and rejected the call with Codex's default message. |
 | 0.175.0 | 2026-12-09 | live-probe | `.capture/codex-reply-acceptance` | The same Unicode reply-acceptance cases: identical outcomes. |
-| 0.173.0 | 2026-12-10 | live-probe | `.capture/hook-on-failure` | PreCompact on an auto-compaction over the loopback model (.capture/codex-model-request, precompact-*): a hook that exited 1, or outlived its 3 s timeout, under onFailure "block" skipped the compaction ("hook: PreCompact Blocked", "turn interrupted"): no compaction request, no PostCompact, no further request or Stop, and codex exec exited 1. Unset or "continue", the same failure let the compaction run ("hook: PreCompact Failed", "context compacted"), as did a hook that succeeded under "block". |
 | 0.175.0 | 2026-12-10 | live-probe | `.capture/hook-on-failure` | The same PreCompact onFailure probe: identical outcomes in every arm. |
-| 0.174.0 | 2026-12-07 | live-probe | `.capture/harness-playback` | scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified |
+| 0.175.0 | 2026-12-08 | live-probe | `.capture/codex-tool-cwd/observations.json` | An exec_command call with workdir set to the project's sub/ directory, over the loopback model: its Bash PreToolUse and PostToolUse cwd named sub/ while SessionStart, UserPromptSubmit and Stop named the project, the call's marker landed in sub/, and neither event carried tool_target_is_remote or review_only (observations.json, 0.175.0 exec-none). |
+| 0.175.0 | 2026-12-10 | live-probe | `.capture/codex-tool-cwd/workdir-omit-0.175.0.json` | The same call with no workdir, and with workdir "": Bash PreToolUse and PostToolUse cwd named the project, the selected environment's directory, and the marker landed there; neither event carried a marker field (workdir-omit-0.175.0.json, workdir-empty-0.175.0.json). |
+| 0.175.0 | 2026-12-10 | live-probe | `.capture/codex-tool-cwd/background-0.175.0.json` | A background exec_command (workdir sub/) whose completion a write_stdin poll observed: the call returned a running session and fired no PostToolUse; one Bash PostToolUse came on completion, naming the original call (its tool_use_id and tool_input) with cwd sub/, where the marker landed, and no marker field. |
+| 0.175.0 | 2026-12-08 | live-probe | `.capture/codex-tool-cwd` | An apply_patch heredoc in an exec_command with workdir sub/, which Codex intercepts and applies itself: its apply_patch PreToolUse and PostToolUse carried parent_tool_use_id (the outer call's id) and tool_target_is_remote false, with cwd sub/, and the patch's relative path landed under sub/. |
+| 0.175.0 | 2026-12-08 | captured | `fixtures/codex/0.175` | pre-tool-apply-patch-intercepted and post-tool-apply-patch-intercepted, the same payloads as fixtures/codex/0.148's, decoded for this build: tool.cwd is their cwd. The Bash pair beside them is constructed, as its README says. |
 
 #### Optional event fields
 
@@ -477,6 +487,11 @@ Project support is independent of package projection.
 
 `tool.shell.dialect` is **not established** on this harness. The model selects the interpreter per call and no hook input carries the selector: identical Bash payloads ran PowerShell and cmd on Windows, and bash, zsh, dash and PowerShell on Linux. A hook meets the unknown case on every shell call (upstream openai/codex#44836).
 Evidence: `.capture/shell-dialects`.
+
+#### Tool working directory
+
+`tool.cwd` comes from **what the harness states beside the call**, on `>=0.175.0 <0.175.1`. On 0.175.0 only: stdin's cwd on a Bash (exec_command) PreToolUse or PostToolUse not marked tool_target_is_remote or review_only, and on an intercepted apply_patch's marked local (parent_tool_use_id with tool_target_is_remote: false). Never on other tools, on PermissionRequest, on other builds, or after an input rewrite. That an unmarked Bash event is local is source-read at rust-v0.175.0, by ADR-0045's exception to ADR-0043; a target gets it only with a range within 0.175.0 (such as 0.175.0 itself).
+Evidence: `.capture/codex-tool-cwd`.
 
 #### Agent Plugin projection
 
@@ -804,6 +819,11 @@ Evidence: `.capture/shell-dialects`.
 `tool.mcp` is **never set** on this harness. Copilot names an MCP tool <server>-<tool> (probe-probe_echo; the built-in github-mcp-server-get_file_contents), but both segments may contain hyphens and no hook payload states the split. The adapter therefore never parses one and tool.mcp stays absent; hooks fall back to the native name and input (ADR-0032).
 Evidence: `.capture/copilot/README.md`.
 
+#### Tool working directory
+
+`tool.cwd` is **never set** on this harness. Shell tools take no directory, and where a call runs, and whether the payload's cwd follows a cd, are not captured, so no tool event carries tool.cwd; read session.cwd, the directory the harness reports for the event.
+Evidence: `fixtures/copilot/1.0`.
+
 #### Agent Plugin projection
 
 | Component | Support | Rationale |
@@ -1023,6 +1043,11 @@ Project support is independent of package projection.
 `tool.shell.dialect` is established from **what the harness states**. From the shell the harness states in its bash tool description before a call (tool.definition hook): posix for bash and zsh, powershell for powershell and pwsh, cmd for cmd. Absent until a statement is heard, for any other shell (the host's shell setting, SHELL and PATH choose it), and on a build that words the statement differently.
 Evidence: `.capture/shell-dialects`.
 
+#### Tool working directory
+
+`tool.cwd` is **never set** on this harness. bash advertises a workdir argument, but no captured hook payload carries one, so whether a call's workdir reaches the hook is not established and no tool event carries tool.cwd; read session.cwd, the plugin's directory.
+Evidence: `.capture/shell-dialects`.
+
 #### Agent Plugin projection
 
 Support resolves by harness version, and the recommended range `>=1.18 <2`
@@ -1226,7 +1251,9 @@ Projection validation records:
 | Field | Support | Rationale |
 | --- | --- | --- |
 | `prompt.before.correlation.turnId` | exact | the prompt hook's messageID, the id of the user message it admits. |
+| `tool.before.tool.cwd` | exact | the shell tool's workdir, when it is an absolute path; absent for a relative workdir, for a call without one, and on file tools, where which directory OpenCode resolves against in nested checkouts is not established. One absolute workdir containing a space was captured on 2.0.17 and the command printed it as its working directory (fixtures/opencode/2.0/tool-shell-workdir-before); on 2.4.5 a model's cwd reached the hook renamed to an absolute workdir and the command ran there (tool-shell-cwd-renamed-before). Only Windows drive-letter paths were captured. Re-derived from the input after a rewrite. |
 | `tool.before.correlation.toolCallId` | exact | the call id execute.before carries. Inside a Code Mode program each inner call carries its own id from 2.3.1; up to 2.3.0 every inner call carried the program's (the outer execute call's) id, so a program's calls shared one. |
+| `tool.after.tool.cwd` | exact | as tool.before.tool.cwd, from the completed call's input (fixtures/opencode/2.0/tool-shell-workdir-after, whose output is that directory). |
 | `tool.after.correlation.toolCallId` | exact | the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId. |
 | `tool.error.error.message` | exact | — |
 | `tool.error.correlation.toolCallId` | exact | the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId. |
@@ -1293,6 +1320,11 @@ Project support is independent of package projection.
 
 `tool.shell.dialect` is established from **what the harness states**. From the shell the harness states in its shell tool description before a call (context hook): posix for bash and zsh, powershell for powershell and pwsh, cmd for cmd. Absent until a statement is heard for the session, for any other shell (the host's shell setting, SHELL and PATH choose it), and on a build that words the statement differently.
 Evidence: `.capture/shell-dialects`.
+
+#### Tool working directory
+
+`tool.cwd` comes from **the tool input**, on `>=2.0.17 <2.0.29` and `>=2.0.29 <2.2.0` and `>=2.2.0 <3`. The shell tool's workdir, when it is an absolute path: one was captured, and the command ran there. A relative workdir and a call without one get none: which directory OpenCode resolves them against in nested checkouts is not established. File tools get none either. It follows the input through a rewrite.
+Evidence: `fixtures/opencode/2.0`.
 
 #### Agent Plugin projection
 
@@ -1481,6 +1513,11 @@ Evidence: `.capture/pi/FEATURES.md`.
 
 `tool.mcp` comes from **what the harness states**, on `tool.after` and `tool.error` only, for `>=1 <2`. pi names MCP tools mcp__<server>__<tool> but sanitizes every non-identifier character and hashes a long or colliding name, so the split is never parsed from it. The result of a tool pi's MCP extension registered states the server and tool in its details, as pi registered them, including a server's error result; a JSON-RPC failure leaves details empty, so that tool.error carries kind mcp without the split, and a tool_call states nothing, so tool.before never has it. Another extension can register an mcp__ name, even a native tool's, and its details are its own: the generated extension reads each result's tool source from pi.getAllTools() and takes the split only from builtin:mcp. Outside >=1 <2 an mcp__ tool is another extension's and classifies as other.
 Evidence: `.capture/pi-mcp/README.md`.
+
+#### Tool working directory
+
+`tool.cwd` is **never set** on this harness. bash and powershell take no directory, and that each call runs in the extension context's cwd is inferred, not captured, so no tool event carries tool.cwd; read session.cwd, that context's cwd.
+Evidence: `fixtures/pi/1.3`.
 
 #### Agent Plugin projection
 

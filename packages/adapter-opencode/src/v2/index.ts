@@ -20,6 +20,7 @@ import {
   OPENCODE_V2_SHELL_SHAPES,
   opencodeV2FileCodec,
   opencodeV2ShellCodec,
+  opencodeV2ToolCwd,
 } from "./toolmap.js";
 
 export function opencodeV2ShimEntrySource(options: ShimEntryOptions): string {
@@ -66,6 +67,15 @@ export function opencodeV2Adapter(
     fileCodec: opencodeV2FileCodec,
     fileShapes: OPENCODE_V2_FILE_SHAPES,
     classifyTool: classifyOpenCodeV2Tool,
+    toolCwd: {
+      source: "input",
+      fromInput: opencodeV2ToolCwd,
+      rationale:
+        "The shell tool's workdir, when it is an absolute path: one was captured, and the command ran there. A relative " +
+        "workdir and a call without one get none: which directory OpenCode resolves them against in nested checkouts is " +
+        "not established. File tools get none either. It follows the input through a rewrite.",
+      evidence: "fixtures/opencode/2.0",
+    },
     shellDialect: {
       source: "statement",
       rationale:

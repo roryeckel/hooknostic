@@ -2435,6 +2435,49 @@ describe("v2 captured boundary", () => {
       expect(classifyOpenCodeV2Tool(name, input)).toEqual({ kind: "other", nativeName: name, input });
     expect(classifyOpenCodeV2Tool("execute", input).input).toBe(input);
   });
+  describe("tool.cwd (ADR-0045)", () => {
+    it("takes the shell tool's workdir when it is absolute, and nothing else", () => {
+      const at = (workdir: unknown, name = "shell") => classifyOpenCodeV2Tool(name, { command: "dir", workdir }).cwd;
+      for (const absolute of [
+        "C:\\Users\\user\\project\\working directory",
+        "d:/work",
+        "\\\\server\\share\\dir",
+        "/home/user/p",
+      ])
+        expect(at(absolute), absolute).toBe(absolute);
+      for (const other of [".", "sub", "..\\up", "C:relative", "\\rooted", "", 42, undefined])
+        expect(at(other), String(other)).toBeUndefined();
+      // Only the shell tool: a file tool's path is a target, not where it runs.
+      expect(at("C:\\work", "read")).toBeUndefined();
+      expect(classifyOpenCodeV2Tool("read", { path: "C:\\work\\a.txt" }).cwd).toBeUndefined();
+    });
+
+    it("rates it on tool.before and tool.after, from the captured absolute workdir", () => {
+      const fields = adapter.capabilities(target).fields ?? {};
+      expect(fields["tool.before.tool.cwd"]?.level).toBe("exact");
+      expect(fields["tool.after.tool.cwd"]?.level).toBe("exact");
+      expect(fields["tool.error.tool.cwd"]).toBeUndefined();
+      expect(fields["permission.request.tool.cwd"]).toBeUndefined();
+      const workdir = (name: string) =>
+        (JSON.parse(readFileSync(fixtures + name, "utf8")) as { tool: { input: { workdir?: string }; cwd?: string } })
+          .tool;
+      for (const name of ["tool-shell-workdir-before.canonical.json", "tool-shell-workdir-after.canonical.json"]) {
+        expect(workdir(name).cwd, name).toBe(workdir(name).input.workdir);
+      }
+    });
+
+    it("leaves it off a tool.error, whose call may not have run", () => {
+      const input = JSON.parse(readFileSync(fixtures + "tool-shell-workdir-after.input.json", "utf8")) as {
+        event: Record<string, unknown>;
+      };
+      const failed = { ...input, event: { ...input.event, status: "error", error: { message: "denied" } } };
+      const decoded = decodeOpenCodeV2(failed, { targetId: target.id }, {});
+      expect(decoded.event).toBe("tool.error");
+      expect((decoded as { tool: { cwd?: string; shell?: { cwd?: string } } }).tool.cwd).toBeUndefined();
+      // The shell view still reports the input's workdir, as before.
+      expect((decoded as { tool: { shell?: { cwd?: string } } }).tool.shell?.cwd).toBeDefined();
+    });
+  });
   for (const file of readdirSync(fixtures).filter((name) => name.endsWith(".input.json"))) {
     it(file, () => {
       const raw = JSON.parse(readFileSync(fixtures + file, "utf8"));

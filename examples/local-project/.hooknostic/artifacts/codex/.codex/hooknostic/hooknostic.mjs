@@ -183,10 +183,11 @@ var init_fields = __esm({
       "session.end": ["reason"],
       "prompt.before": [],
       "model.request.before": [],
-      "tool.before": [],
-      "tool.after": [],
-      "tool.error": ["error.message"],
-      "permission.request": [],
+      // tool.cwd: the call's working directory, where established (ADR-0045).
+      "tool.before": ["tool.cwd"],
+      "tool.after": ["tool.cwd"],
+      "tool.error": ["error.message", "tool.cwd"],
+      "permission.request": ["tool.cwd"],
       "context.compact.before": ["trigger"],
       "context.compact.after": [],
       "agent.start": ["agent.id", "agent.type"],
@@ -7170,7 +7171,8 @@ var toolInvocationSchema = object({
     paths: array(string2()),
     pathKey: string2().optional(),
     patchKey: string2().optional()
-  }).strict().optional()
+  }).strict().optional(),
+  cwd: string2().optional()
 }).strict();
 var baseHookEventSchema = object({
   schemaVersion: literal(1),
@@ -7599,6 +7601,9 @@ function setToolInput(tool, input, options, established) {
   const file = options.fileCodec?.classify(tool.nativeName, input);
   if (file !== void 0) tool.file = file;
   else delete tool.file;
+  const cwd = options.toolCwd?.(tool.nativeName, input);
+  if (cwd !== void 0) tool.cwd = cwd;
+  else delete tool.cwd;
 }
 function clipText(text, limit) {
   const units = Math.max(0, Math.floor(limit));
@@ -8371,7 +8376,9 @@ var CODEX_FILE_SHAPES = {
   view_image: { pathKey: "path" }
 };
 var codexFileCodec = fileCodec(CODEX_FILE_SHAPES);
-function classifyCodexTool(nativeName, input) {
+var TOOL_CWD_TOOLS = /* @__PURE__ */ new Set(["Bash", "apply_patch"]);
+function classifyCodexTool(nativeName, input, reported, toolCwd = false) {
+  const cwd = toolCwd && TOOL_CWD_TOOLS.has(nativeName) ? reported?.cwd : void 0;
   const mcpMatch = /^mcp__(.+)__([^_].*)$/.exec(nativeName);
   if (mcpMatch) {
     return {
@@ -8388,12 +8395,24 @@ function classifyCodexTool(nativeName, input) {
     nativeName,
     input,
     ...shell !== void 0 ? { shell } : {},
-    ...file !== void 0 ? { file } : {}
+    ...file !== void 0 ? { file } : {},
+    ...cwd !== void 0 ? { cwd } : {}
   };
 }
 var CodexDecodeError = class extends Error {
 };
-function decodeCodex(nativeEvent, invocation) {
+function statedToolCwd(payload, nativeName) {
+  if (nativeName !== "PreToolUse" && nativeName !== "PostToolUse") return void 0;
+  if (typeof payload.cwd !== "string" || payload.cwd === "") return void 0;
+  if (payload["review_only"] === true || payload["tool_target_is_remote"] === true) return void 0;
+  if (payload.tool_name === "Bash") return payload.cwd;
+  const parent = payload["parent_tool_use_id"];
+  if (payload.tool_name === "apply_patch" && typeof parent === "string" && parent !== "" && payload["tool_target_is_remote"] === false) {
+    return payload.cwd;
+  }
+  return void 0;
+}
+function decodeCodex(nativeEvent, invocation, options = {}) {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new CodexDecodeError("native event is not an object");
   }
@@ -8414,10 +8433,11 @@ function decodeCodex(nativeEvent, invocation) {
     },
     session: {
       ...typeof payload.session_id === "string" ? { id: payload.session_id } : {},
-      // As reported. From 0.166.0 a tool event's `cwd` is the call's working
-      // directory, not the session's (.capture/codex-tool-cwd). Only 0.175.0's
-      // intercepted apply_patch also states the session's (`workspace_cwd`),
-      // and its paths resolve against `cwd`. Open decision, kept in `raw`.
+      // As reported (ADR-0045 step 1). From 0.166.0 a tool event's `cwd` is
+      // the call's working directory for a local shell call and the hook
+      // host's for most other tools (.capture/codex-tool-cwd). `tool.cwd`
+      // carries it where it is established as the call's; `workspace_cwd`
+      // stays in `raw`.
       cwd: payload.cwd
     },
     correlation: {
@@ -8431,7 +8451,13 @@ function decodeCodex(nativeEvent, invocation) {
     if (typeof payload.tool_name !== "string") {
       throw new CodexDecodeError(`${nativeName} event has no tool_name`);
     }
-    return classifyCodexTool(payload.tool_name, payload.tool_input);
+    const cwd = options.toolCwd === true ? statedToolCwd(payload, nativeName) : void 0;
+    return classifyCodexTool(
+      payload.tool_name,
+      payload.tool_input,
+      cwd === void 0 ? void 0 : { cwd },
+      options.toolCwd === true
+    );
   };
   const agent = () => ({
     ...typeof payload.agent_id === "string" ? { id: payload.agent_id } : {},
@@ -8544,7 +8570,7 @@ async function runCodexCommandShim(source, options) {
       targetId: "codex",
       ...options.harnessVersion !== void 0 ? { harnessVersion: options.harnessVersion } : {}
     };
-    const event = decodeCodex(nativeEvent, invocation);
+    const event = decodeCodex(nativeEvent, invocation, { toolCwd: options.toolCwd === true });
     trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "codex",

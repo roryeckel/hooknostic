@@ -131,10 +131,11 @@ var OPTIONAL_EVENT_FIELDS = {
   "session.end": ["reason"],
   "prompt.before": [],
   "model.request.before": [],
-  "tool.before": [],
-  "tool.after": [],
-  "tool.error": ["error.message"],
-  "permission.request": [],
+  // tool.cwd: the call's working directory, where established (ADR-0045).
+  "tool.before": ["tool.cwd"],
+  "tool.after": ["tool.cwd"],
+  "tool.error": ["error.message", "tool.cwd"],
+  "permission.request": ["tool.cwd"],
   "context.compact.before": ["trigger"],
   "context.compact.after": [],
   "agent.start": ["agent.id", "agent.type"],
@@ -7058,7 +7059,8 @@ var toolInvocationSchema = object({
     paths: array(string2()),
     pathKey: string2().optional(),
     patchKey: string2().optional()
-  }).strict().optional()
+  }).strict().optional(),
+  cwd: string2().optional()
 }).strict();
 var baseHookEventSchema = object({
   schemaVersion: literal(1),
@@ -7491,6 +7493,9 @@ function setToolInput(tool, input, options2, established) {
   const file = options2.fileCodec?.classify(tool.nativeName, input);
   if (file !== void 0) tool.file = file;
   else delete tool.file;
+  const cwd = options2.toolCwd?.(tool.nativeName, input);
+  if (cwd !== void 0) tool.cwd = cwd;
+  else delete tool.cwd;
 }
 function clipText(text, limit) {
   const units = Math.max(0, Math.floor(limit));
@@ -8046,13 +8051,28 @@ var kinds = {
   websearch: "web.search",
   subagent: "agent"
 };
+function isAbsoluteDirectory(path) {
+  return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]/.test(path) || /^\/(?!\/)/.test(path);
+}
+function opencodeV2ToolCwd(nativeName, input) {
+  const cwd = opencodeV2ShellCodec.classify(nativeName, input)?.cwd;
+  return cwd !== void 0 && isAbsoluteDirectory(cwd) ? cwd : void 0;
+}
 function classifyOpenCodeV2Tool(nativeName, input, reported) {
   const view = opencodeV2ShellCodec.classify(nativeName, input);
   const dialect = reported?.shellDialect;
   const shell = view !== void 0 && dialect !== void 0 ? { ...view, dialect } : view;
   const file = opencodeV2FileCodec.classify(nativeName, input);
   const kind = Object.hasOwn(kinds, nativeName) ? kinds[nativeName] : "other";
-  return { nativeName, input, kind, ...shell ? { shell } : {}, ...file ? { file } : {} };
+  const cwd = opencodeV2ToolCwd(nativeName, input);
+  return {
+    nativeName,
+    input,
+    kind,
+    ...shell ? { shell } : {},
+    ...file ? { file } : {},
+    ...cwd !== void 0 ? { cwd } : {}
+  };
 }
 var { isArray: isArray3 } = Array;
 var OpenCodeV2DecodeError = class extends Error {
@@ -8102,7 +8122,8 @@ function decodeOpenCodeV2(raw, invocation, enrichment = {}) {
     if (native.hook === "execute.before") return { ...base, event: "tool.before", tool };
     if (event.status === "error") {
       const message = record2(event.error).message;
-      return { ...base, event: "tool.error", tool, error: typeof message === "string" ? { message } : {} };
+      const { cwd: _cwd, ...failed } = tool;
+      return { ...base, event: "tool.error", tool: failed, error: typeof message === "string" ? { message } : {} };
     }
     if (event.status !== "completed") throw new OpenCodeV2DecodeError("unknown v2 tool status");
     return { ...base, event: "tool.after", tool, output: clone2(record2(event.result).content) };
@@ -8431,6 +8452,8 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       shellCodec: opencodeV2ShellCodec,
       ...shellDialect !== void 0 ? { shellDialect } : {},
       fileCodec: opencodeV2FileCodec,
+      // tool.cwd follows the input's workdir through a rewrite (ADR-0045).
+      toolCwd: opencodeV2ToolCwd,
       // A rewrite is written into the host's input object in place, below. One
       // that cannot be is refused here, as HN401 under onHookError, before it
       // changes the event: later hooks then see the input that will run.

@@ -49,6 +49,32 @@ const kinds: Readonly<Record<string, ToolKind>> = {
   subagent: "agent",
 };
 
+/**
+ * A path that names its directory without a working directory: a drive letter
+ * with a separator, a UNC path, or a path from the root (`/dir`, drive-rooted
+ * on Windows). A drive-relative path (`C:dir`), a backslash-rooted one (`\dir`,
+ * a file name on POSIX) and any relative one are not. Only the drive-letter
+ * form has been captured.
+ */
+function isAbsoluteDirectory(path: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]/.test(path) || /^\/(?!\/)/.test(path);
+}
+
+/**
+ * `tool.cwd` from the input (ADR-0045): the `shell` tool's `workdir`, when it
+ * is an absolute path. One with a space was captured and honoured on 2.0.17
+ * (fixtures/opencode/2.0/tool-shell-workdir-before, the command printed it),
+ * and a model's `cwd` reached the hook renamed to an absolute `workdir` and
+ * ran there on 2.4.5 (tool-shell-cwd-renamed-before). A relative `workdir`,
+ * and a call without one, are not established: the base OpenCode resolves them
+ * against in nested checkouts needs a probe. The dispatcher calls this after
+ * every rewrite, so the value always follows the input.
+ */
+export function opencodeV2ToolCwd(nativeName: string, input: unknown): string | undefined {
+  const cwd = opencodeV2ShellCodec.classify(nativeName, input)?.cwd;
+  return cwd !== undefined && isAbsoluteDirectory(cwd) ? cwd : undefined;
+}
+
 export function classifyOpenCodeV2Tool(
   nativeName: string,
   input: unknown,
@@ -63,5 +89,13 @@ export function classifyOpenCodeV2Tool(
   // custom tools (fixtures/opencode/2.0/mcp-identity). Preserve both names;
   // exact nativeName matching is the verified guard route until ownership is known.
   const kind = Object.hasOwn(kinds, nativeName) ? kinds[nativeName]! : "other";
-  return { nativeName, input, kind, ...(shell ? { shell } : {}), ...(file ? { file } : {}) };
+  const cwd = opencodeV2ToolCwd(nativeName, input);
+  return {
+    nativeName,
+    input,
+    kind,
+    ...(shell ? { shell } : {}),
+    ...(file ? { file } : {}),
+    ...(cwd !== undefined ? { cwd } : {}),
+  };
 }

@@ -17,6 +17,18 @@ const opencodeV2Fields: CapabilityProfile["fields"] = {
     rationale: "the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId.",
   },
   "tool.error.error.message": { level: "exact" },
+  // ADR-0045: the shell tool's absolute workdir. Not on tool.error, where the
+  // call may not have run, and not from a relative workdir or none.
+  "tool.before.tool.cwd": {
+    level: "exact",
+    rationale:
+      "the shell tool's workdir, when it is an absolute path; absent for a relative workdir, for a call without one, and on file tools, where which directory OpenCode resolves against in nested checkouts is not established. One absolute workdir containing a space was captured on 2.0.17 and the command printed it as its working directory (fixtures/opencode/2.0/tool-shell-workdir-before); on 2.4.5 a model's cwd reached the hook renamed to an absolute workdir and the command ran there (tool-shell-cwd-renamed-before). Only Windows drive-letter paths were captured. Re-derived from the input after a rewrite.",
+  },
+  "tool.after.tool.cwd": {
+    level: "exact",
+    rationale:
+      "as tool.before.tool.cwd, from the completed call's input (fixtures/opencode/2.0/tool-shell-workdir-after, whose output is that directory).",
+  },
   "permission.request.correlation.toolCallId": {
     level: "exact",
     rationale:

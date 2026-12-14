@@ -183,10 +183,11 @@ var init_fields = __esm({
       "session.end": ["reason"],
       "prompt.before": [],
       "model.request.before": [],
-      "tool.before": [],
-      "tool.after": [],
-      "tool.error": ["error.message"],
-      "permission.request": [],
+      // tool.cwd: the call's working directory, where established (ADR-0045).
+      "tool.before": ["tool.cwd"],
+      "tool.after": ["tool.cwd"],
+      "tool.error": ["error.message", "tool.cwd"],
+      "permission.request": ["tool.cwd"],
       "context.compact.before": ["trigger"],
       "context.compact.after": [],
       "agent.start": ["agent.id", "agent.type"],
@@ -7190,7 +7191,8 @@ var toolInvocationSchema = object({
     paths: array(string2()),
     pathKey: string2().optional(),
     patchKey: string2().optional()
-  }).strict().optional()
+  }).strict().optional(),
+  cwd: string2().optional()
 }).strict();
 var baseHookEventSchema = object({
   schemaVersion: literal(1),
@@ -7621,6 +7623,9 @@ function setToolInput(tool, input, options, established) {
   const file = options.fileCodec?.classify(tool.nativeName, input);
   if (file !== void 0) tool.file = file;
   else delete tool.file;
+  const cwd = options.toolCwd?.(tool.nativeName, input);
+  if (cwd !== void 0) tool.cwd = cwd;
+  else delete tool.cwd;
 }
 function clipText(text, limit) {
   const units = Math.max(0, Math.floor(limit));
