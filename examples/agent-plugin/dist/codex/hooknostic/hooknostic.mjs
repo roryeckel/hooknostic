@@ -7614,7 +7614,7 @@ function createCapabilitySet(levels) {
 function toolOf(event) {
   return "tool" in event ? event.tool : void 0;
 }
-function setToolInput(tool, input, options, established) {
+function setToolInput(tool, input, options, established, eventDirectory) {
   tool.input = input;
   const shell = options.shellCodec?.classify(tool.nativeName, input);
   if (shell !== void 0)
@@ -7623,7 +7623,7 @@ function setToolInput(tool, input, options, established) {
   const file = options.fileCodec?.classify(tool.nativeName, input);
   if (file !== void 0) tool.file = file;
   else delete tool.file;
-  const cwd = options.toolCwd?.(tool.nativeName, input);
+  const cwd = options.toolCwd?.(tool.nativeName, input, eventDirectory);
   if (cwd !== void 0) tool.cwd = cwd;
   else delete tool.cwd;
 }
@@ -7815,14 +7815,14 @@ async function dispatch(hooks, event, options) {
     switch (effect.kind) {
       case "replaceInput": {
         const tool = toolOf(event);
-        if (tool) setToolInput(tool, effect.input, options, establishedDialect);
+        if (tool) setToolInput(tool, effect.input, options, establishedDialect, event.session.cwd);
         result.effects.push({ hookId: hook2.id, effect });
         break;
       }
       case "updateShell": {
         const tool = toolOf(event);
         if (tool === void 0) break;
-        setToolInput(tool, loweredShellInput, options, establishedDialect);
+        setToolInput(tool, loweredShellInput, options, establishedDialect, event.session.cwd);
         result.effects.push({ hookId: hook2.id, effect });
         result.effects.push({
           hookId: hook2.id,
@@ -8403,7 +8403,7 @@ var CODEX_FILE_SHAPES = {
 var codexFileCodec = fileCodec(CODEX_FILE_SHAPES);
 var TOOL_CWD_TOOLS = /* @__PURE__ */ new Set(["Bash", "apply_patch"]);
 function classifyCodexTool(nativeName, input, reported, toolCwd = false) {
-  const cwd = toolCwd && TOOL_CWD_TOOLS.has(nativeName) ? reported?.cwd : void 0;
+  const cwd = toolCwd && TOOL_CWD_TOOLS.has(nativeName) && reported?.cwd !== "" ? reported?.cwd : void 0;
   const mcpMatch = /^mcp__(.+)__([^_].*)$/.exec(nativeName);
   if (mcpMatch) {
     return {

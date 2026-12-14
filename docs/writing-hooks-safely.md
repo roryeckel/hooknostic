@@ -303,7 +303,8 @@ names at most one of them ([Decision 0045](decisions/0045-tool-working-directory
   resolved, filesystem-aware paths, and accept that the race remains.
 
 So a relative target without a base is a decision, like an absent view. A guard fails
-closed:
+closed. This example checks only that every relative target has a base; the containment
+check itself, resolving each path and comparing it with your root, is left to you:
 
 ```ts
 import { isAbsolute } from "node:path";
@@ -317,10 +318,11 @@ hook("tool.before", {
     const paths = tool.file?.paths;
     if (paths === undefined) return block(`Unrecognized ${tool.nativeName} input`);
     for (const path of paths) {
-      if (isAbsolute(path)) continue; // checked against the root below
+      if (isAbsolute(path)) continue; // needs no base
       if (tool.cwd === undefined) return block(`No base for the relative path ${path}`);
     }
-    // ...resolve each against tool.cwd, realpath it, and compare with your root.
+    // Not shown: resolve each path (against tool.cwd when relative), realpath
+    // it, and compare it with your root. Until then this guard confines nothing.
   },
 });
 ```

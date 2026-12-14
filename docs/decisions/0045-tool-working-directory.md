@@ -629,32 +629,49 @@ amendment, as scoped above. Nothing above is changed.
   rate.
 - **Step 2, Codex.** Rated `exact` on `tool.before` and `tool.after` in a
   profile for the build 0.175.0 alone (`CODEX_TOOL_CWD_RANGE`,
-  `>=0.175.0 <0.175.1`). The exception above names that build and no other, and
-  0.176.0 and 0.177.x were already published, unread. So the profile split has
-  0.175.0 on one side and every other build of the model-request range on the
-  other (`>=0.171 <0.175.0 || >=0.175.1 <1`), and a target gets the field only
-  with a range within 0.175.0, such as `0.175.0`. The decoder sets it on exactly the cases of step 2: an
+  `>=0.175.0 <=0.175.0`, which no prerelease satisfies). The exception above
+  names that build and no other, and 0.176.0 and 0.177.x were already
+  published, unread. So the profile split has 0.175.0 on one side and every
+  other build of the model-request range on the other
+  (`>=0.171 <0.175.0 || >0.175.0 <1`), and a target gets the field only with a
+  range within 0.175.0, such as `0.175.0`; a prerelease target such as
+  `0.175.1-beta.1` does not. The rolling playback record is placed in the
+  profile covering the build it records. `hooknostic dispatch` refuses an empty
+  stated directory, and, because stdin's one `cwd` is both `session.cwd` and
+  `tool.cwd` here, a test that states the two differently; an omitted
+  `session.cwd` takes the stated directory. The decoder sets it on exactly the cases of step 2: an
   unmarked `Bash` PreToolUse or PostToolUse, and an intercepted `apply_patch`
   marked local. It is never set on PermissionRequest, and is dropped by any
   rewrite. The rating cites the captured local value and says that the remote
   marker guarantee is source-read at `rust-v0.175.0`, not captured or
   live-probe.
 - **Step 2, Codex fixtures.** `fixtures/codex/0.175`. The intercepted pair is
-  the captured 0.175.0 payloads. The `Bash` pair is constructed: the captured
-  0.174.0 payloads, because what 0.175.0 sent for the same call was kept only as
-  its keys and `cwd` (`observations.json`), which match. A rerun that keeps the
-  0.175.0 payloads would replace it.
+  the captured 0.175.0 payloads. The `Bash` PreToolUse is captured on 0.175.0
+  (`.capture/interrupt`). The `Bash` PostToolUse is projected: the background
+  command's event from `.capture/codex-tool-cwd` with another session's
+  metadata, as its README says. A run that keeps one session's pair would
+  replace both.
 - **Step 2, OpenCode 2.x.** An `input` source: the `shell` tool's `workdir`
-  when it is an absolute path, a drive-letter, UNC or root (`/`) path. Only the
+  when it is fully qualified in the path convention of the machine OpenCode
+  runs on, which the event's own directory (`session.cwd`) shows: a
+  drive-letter or UNC path where that directory is a Windows one, a root path
+  where it is a POSIX one, and nothing where it is neither. Only the
   drive-letter form was captured. Rated `exact` on `tool.before` and
-  `tool.after` on every 2.x profile, and never set on `tool.error`, whose call
-  may not have run (no error with a `workdir` was captured).
+  `tool.after` on `>=2.0.17 <2.0.29` (captured on 2.0.17) and `>=2.2.0 <3`
+  (2.4.5), so a target gets it only with a range within one of them; never set
+  on `tool.error`, whose call may not have run (no error with a `workdir` was
+  captured). Not rated on `>=2.0.29 <2.2.0`: no build of it was driven with an
+  explicit `workdir`. One `shell` call on a build of that range with an
+  absolute `workdir` distinct from the project, recording its `execute.before`,
+  its completed `execute.after` and the command's printed working directory,
+  would establish it (`fixtures/opencode/2.0/tool-cwd/README.md`).
 - **Step 4.** `docs/writing-hooks-safely.md`, "Reason about paths with a base, a
   root and a resolved comparison".
 
 **What stays open.** `session.root` and its name (step 3: no mapping qualifies);
 any enrichment source outside the payload; the candidates in the table above;
 `tool.cwd` on Codex approvals, on Codex builds other than 0.175.0, and after a
-rewrite; a relative `workdir` on OpenCode 2.x; and migration timing. No
+rewrite; a relative `workdir` on OpenCode 2.x, and OpenCode 2.0.29 to 2.1.x;
+and migration timing. No
 playback lane drives Codex 0.175.0 with a target of that range, so the Codex
 mapping is checked against fixtures only.

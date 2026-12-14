@@ -19,7 +19,7 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | Harness | Recommended target range | Validated ranges | Reference build | Fixtures |
 | --- | --- | --- | --- | --- |
 | Claude Code (`claude`) | `>=2.1.139 <3` | `>=2.1.139 <3` | 2.1.238 | `fixtures/claude/2.1` |
-| Codex CLI (`codex`) | `>=0.148 <1` | `>=0.140 <0.171`, `>=0.171 <0.175.0 \|\| >=0.175.1 <1`, `>=0.175.0 <0.175.1` | 0.148.0 | `fixtures/codex/0.148` |
+| Codex CLI (`codex`) | `>=0.148 <1` | `>=0.140 <0.171`, `>=0.171 <0.175.0 \|\| >0.175.0 <1`, `>=0.175.0 <=0.175.0` | 0.148.0 | `fixtures/codex/0.148` |
 | GitHub Copilot CLI (`copilot`) | `>=1.0.101 <2` | `>=1.0.101 <1.0.106`, `>=1.0.106 <1.0.111`, `>=1.0.111 <2` | 1.0.101 | `fixtures/copilot/1.0` |
 | OpenCode (`opencode`) | `>=1.18 <2` | `>=1.10 <2` | 1.18.18 | `fixtures/opencode/1.18` |
 | OpenCode v2 (`opencode`) | `>=2.0.17 <3` | `>=2.0.17 <2.0.29`, `>=2.0.29 <2.2.0`, `>=2.2.0 <3` | 2.0.17 | `fixtures/opencode/2.0` |
@@ -411,7 +411,8 @@ Projection validation records:
 | 0.175.0 | 2026-12-10 | live-probe | `.capture/codex-tool-cwd/workdir-omit-0.175.0.json` | The same call with no workdir, and with workdir "": Bash PreToolUse and PostToolUse cwd named the project, the selected environment's directory, and the marker landed there; neither event carried a marker field (workdir-omit-0.175.0.json, workdir-empty-0.175.0.json). |
 | 0.175.0 | 2026-12-10 | live-probe | `.capture/codex-tool-cwd/background-0.175.0.json` | A background exec_command (workdir sub/) whose completion a write_stdin poll observed: the call returned a running session and fired no PostToolUse; one Bash PostToolUse came on completion, naming the original call (its tool_use_id and tool_input) with cwd sub/, where the marker landed, and no marker field. |
 | 0.175.0 | 2026-12-08 | live-probe | `.capture/codex-tool-cwd` | An apply_patch heredoc in an exec_command with workdir sub/, which Codex intercepts and applies itself: its apply_patch PreToolUse and PostToolUse carried parent_tool_use_id (the outer call's id) and tool_target_is_remote false, with cwd sub/, and the patch's relative path landed under sub/. |
-| 0.175.0 | 2026-12-08 | captured | `fixtures/codex/0.175` | pre-tool-apply-patch-intercepted and post-tool-apply-patch-intercepted, the same payloads as fixtures/codex/0.148's, decoded for this build: tool.cwd is their cwd. The Bash pair beside them is constructed, as its README says. |
+| 0.175.0 | 2026-12-08 | captured | `fixtures/codex/0.175` | pre-tool-apply-patch-intercepted and post-tool-apply-patch-intercepted, the same payloads as fixtures/codex/0.148's, decoded for this build: tool.cwd is their cwd. post-tool-bash-projected beside them is projected, not captured, as its README says. |
+| 0.175.0 | 2026-12-09 | captured | `fixtures/codex/0.175` | pre-tool-bash: an unmarked local Bash PreToolUse with no workdir, its cwd the project, byte for byte from the interactive interrupt capture (.capture/interrupt/observations-codex-0.175.0.json, tool-esc); decoded for this build, tool.cwd is that cwd. |
 
 #### Optional event fields
 
@@ -490,7 +491,7 @@ Evidence: `.capture/shell-dialects`.
 
 #### Tool working directory
 
-`tool.cwd` comes from **what the harness states beside the call**, on `>=0.175.0 <0.175.1`. On 0.175.0 only: stdin's cwd on a Bash (exec_command) PreToolUse or PostToolUse not marked tool_target_is_remote or review_only, and on an intercepted apply_patch's marked local (parent_tool_use_id with tool_target_is_remote: false). Never on other tools, on PermissionRequest, on other builds, or after an input rewrite. That an unmarked Bash event is local is source-read at rust-v0.175.0, by ADR-0045's exception to ADR-0043; a target gets it only with a range within 0.175.0 (such as 0.175.0 itself).
+`tool.cwd` comes from **what the harness states beside the call**, on `>=0.175.0 <=0.175.0`. On 0.175.0 only: stdin's cwd on a Bash (exec_command) PreToolUse or PostToolUse not marked tool_target_is_remote or review_only, and on an intercepted apply_patch's marked local (parent_tool_use_id with tool_target_is_remote: false). Never on other tools, on PermissionRequest, on other builds, or after an input rewrite. That an unmarked Bash event is local is source-read at rust-v0.175.0, by ADR-0045's exception to ADR-0043; a target gets it only with a range within 0.175.0 (such as 0.175.0 itself).
 Evidence: `.capture/codex-tool-cwd`.
 
 #### Agent Plugin projection
@@ -1251,9 +1252,7 @@ Projection validation records:
 | Field | Support | Rationale |
 | --- | --- | --- |
 | `prompt.before.correlation.turnId` | exact | the prompt hook's messageID, the id of the user message it admits. |
-| `tool.before.tool.cwd` | exact | the shell tool's workdir, when it is an absolute path; absent for a relative workdir, for a call without one, and on file tools, where which directory OpenCode resolves against in nested checkouts is not established. One absolute workdir containing a space was captured on 2.0.17 and the command printed it as its working directory (fixtures/opencode/2.0/tool-shell-workdir-before); on 2.4.5 a model's cwd reached the hook renamed to an absolute workdir and the command ran there (tool-shell-cwd-renamed-before). Only Windows drive-letter paths were captured. Re-derived from the input after a rewrite. |
 | `tool.before.correlation.toolCallId` | exact | the call id execute.before carries. Inside a Code Mode program each inner call carries its own id from 2.3.1; up to 2.3.0 every inner call carried the program's (the outer execute call's) id, so a program's calls shared one. |
-| `tool.after.tool.cwd` | exact | as tool.before.tool.cwd, from the completed call's input (fixtures/opencode/2.0/tool-shell-workdir-after, whose output is that directory). |
 | `tool.after.correlation.toolCallId` | exact | the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId. |
 | `tool.error.error.message` | exact | — |
 | `tool.error.correlation.toolCallId` | exact | the call id execute.after carries; for Code Mode inner calls as tool.before.correlation.toolCallId. |
@@ -1323,7 +1322,7 @@ Evidence: `.capture/shell-dialects`.
 
 #### Tool working directory
 
-`tool.cwd` comes from **the tool input**, on `>=2.0.17 <2.0.29` and `>=2.0.29 <2.2.0` and `>=2.2.0 <3`. The shell tool's workdir, when it is an absolute path: one was captured, and the command ran there. A relative workdir and a call without one get none: which directory OpenCode resolves them against in nested checkouts is not established. File tools get none either. It follows the input through a rewrite.
+`tool.cwd` comes from **the tool input**, on `>=2.0.17 <2.0.29` and `>=2.2.0 <3`. The shell tool's workdir, when it is fully qualified in the path convention of the machine OpenCode runs on, which the event's directory shows (drive-letter or UNC on Windows, a root path on POSIX): one was captured, and the command ran there. A relative or ambiguous workdir and a call without one get none: which directory OpenCode resolves them against in nested checkouts is not established. File tools get none either, and so does a target range reaching 2.0.29 to 2.1.x, where no build was driven with a workdir. It follows the input through a rewrite.
 Evidence: `fixtures/opencode/2.0`.
 
 #### Agent Plugin projection

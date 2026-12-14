@@ -7484,7 +7484,7 @@ function createCapabilitySet(levels) {
 function toolOf(event) {
   return "tool" in event ? event.tool : void 0;
 }
-function setToolInput(tool, input, options2, established) {
+function setToolInput(tool, input, options2, established, eventDirectory) {
   tool.input = input;
   const shell = options2.shellCodec?.classify(tool.nativeName, input);
   if (shell !== void 0)
@@ -7493,7 +7493,7 @@ function setToolInput(tool, input, options2, established) {
   const file = options2.fileCodec?.classify(tool.nativeName, input);
   if (file !== void 0) tool.file = file;
   else delete tool.file;
-  const cwd = options2.toolCwd?.(tool.nativeName, input);
+  const cwd = options2.toolCwd?.(tool.nativeName, input, eventDirectory);
   if (cwd !== void 0) tool.cwd = cwd;
   else delete tool.cwd;
 }
@@ -7685,14 +7685,14 @@ async function dispatch(hooks, event, options2) {
     switch (effect.kind) {
       case "replaceInput": {
         const tool = toolOf(event);
-        if (tool) setToolInput(tool, effect.input, options2, establishedDialect);
+        if (tool) setToolInput(tool, effect.input, options2, establishedDialect, event.session.cwd);
         result.effects.push({ hookId: hook2.id, effect });
         break;
       }
       case "updateShell": {
         const tool = toolOf(event);
         if (tool === void 0) break;
-        setToolInput(tool, loweredShellInput, options2, establishedDialect);
+        setToolInput(tool, loweredShellInput, options2, establishedDialect, event.session.cwd);
         result.effects.push({ hookId: hook2.id, effect });
         result.effects.push({
           hookId: hook2.id,
@@ -8051,20 +8051,28 @@ var kinds = {
   websearch: "web.search",
   subagent: "agent"
 };
-function isAbsoluteDirectory(path) {
-  return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]/.test(path) || /^\/(?!\/)/.test(path);
+function pathConvention(eventDirectory) {
+  if (eventDirectory === void 0) return void 0;
+  if (/^[A-Za-z]:\\/.test(eventDirectory)) return "windows";
+  if (eventDirectory.startsWith("/")) return "posix";
+  return void 0;
 }
-function opencodeV2ToolCwd(nativeName, input) {
+function isFullyQualified(path, convention) {
+  if (convention === "posix") return path.startsWith("/");
+  return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}(?![?.][\\/])[^\\/]+[\\/]+[^\\/]+/.test(path);
+}
+function opencodeV2ToolCwd(nativeName, input, eventDirectory) {
+  const convention = pathConvention(eventDirectory);
   const cwd = opencodeV2ShellCodec.classify(nativeName, input)?.cwd;
-  return cwd !== void 0 && isAbsoluteDirectory(cwd) ? cwd : void 0;
+  return cwd !== void 0 && convention !== void 0 && isFullyQualified(cwd, convention) ? cwd : void 0;
 }
-function classifyOpenCodeV2Tool(nativeName, input, reported) {
+function classifyOpenCodeV2Tool(nativeName, input, reported, toolCwd = false) {
   const view = opencodeV2ShellCodec.classify(nativeName, input);
   const dialect = reported?.shellDialect;
   const shell = view !== void 0 && dialect !== void 0 ? { ...view, dialect } : view;
   const file = opencodeV2FileCodec.classify(nativeName, input);
   const kind = Object.hasOwn(kinds, nativeName) ? kinds[nativeName] : "other";
-  const cwd = opencodeV2ToolCwd(nativeName, input);
+  const cwd = toolCwd ? opencodeV2ToolCwd(nativeName, input, reported?.eventDirectory) : void 0;
   return {
     nativeName,
     input,
@@ -8088,7 +8096,7 @@ function turnFields2(execution) {
     ...typeof messageID === "string" ? { turnId: messageID } : {}
   };
 }
-function decodeOpenCodeV2(raw, invocation, enrichment = {}) {
+function decodeOpenCodeV2(raw, invocation, enrichment = {}, options2 = {}) {
   const native = record2(raw);
   if (typeof native.hook !== "string" || typeof native.directory !== "string" || !native.event)
     throw new OpenCodeV2DecodeError("v2 invocation requires hook, directory and event");
@@ -8117,7 +8125,8 @@ function decodeOpenCodeV2(raw, invocation, enrichment = {}) {
     const tool = classifyOpenCodeV2Tool(
       event.tool,
       clone2(pinned !== void 0 ? pinned.value : event.input),
-      shellDialect !== void 0 ? { shellDialect } : void 0
+      { ...shellDialect !== void 0 ? { shellDialect } : {}, eventDirectory: base.session.cwd },
+      options2.toolCwd === true
     );
     if (native.hook === "execute.before") return { ...base, event: "tool.before", tool };
     if (event.status === "error") {
@@ -8437,7 +8446,8 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
           ...child ? { child } : {},
           ...subagent ? { subagent } : {},
           ...toolCall ? { toolInput: { value: handedInput } } : {}
-        }
+        },
+        { toolCwd: options2.toolCwd === true }
       );
     } catch (error2) {
       if (isInstance(error2, OpenCodeV2DecodeError)) return;
@@ -8452,8 +8462,9 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
       shellCodec: opencodeV2ShellCodec,
       ...shellDialect !== void 0 ? { shellDialect } : {},
       fileCodec: opencodeV2FileCodec,
-      // tool.cwd follows the input's workdir through a rewrite (ADR-0045).
-      toolCwd: opencodeV2ToolCwd,
+      // tool.cwd follows the input's workdir through a rewrite, where the
+      // target's range rates it; elsewhere a rewrite leaves none (ADR-0045).
+      ...options2.toolCwd === true ? { toolCwd: opencodeV2ToolCwd } : {},
       // A rewrite is written into the host's input object in place, below. One
       // that cannot be is refused here, as HN401 under onHookError, before it
       // changes the event: later hooks then see the input that will run.
