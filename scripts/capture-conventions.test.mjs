@@ -757,15 +757,22 @@ process.exit(result.code ?? 1);
   it("keeps the first result of a --capture-manifest run whose harness never started", () => {
     const root = standInTemp("drift-manifest-unreplayed-");
     const manifest = join(root, "manifest.json");
-    const { result, attempts } = driveStandIn(
+    // Real processes: the driver may itself be started again before it runs
+    // (startDriver), so no count is asserted here; the controlled cases pin those.
+    const { result } = driveStandIn(
       "claude",
       {},
       { root, cli: true, anyStatus: true, args: ["--capture-manifest", manifest], failedHarnessStarts: 1 },
     );
-    expect(attempts).toBe(1);
-    expect(result.stdout + result.stderr).toMatch(/\[drift\] harness exit 3/);
-    expect(result.stdout + result.stderr).not.toMatch(/already exists/);
-    expect(existsSync(manifest), "the caller's manifest, left as the run wrote it").toBe(true);
+    const output = result.stdout + result.stderr;
+    // The harness that never started is the result, reported, not replayed into the claimed manifest.
+    expect(output).toMatch(/\[drift\] harness exit 3/);
+    expect(output).not.toMatch(/already exists/);
+    // The caller's manifest, as this run wrote it: Claude's, naming a capture folder in the run's scratch.
+    const entry = readCaptureManifest(manifest);
+    expect(entry?.harness, output).toBe("claude");
+    const captured = relative(realLocation(join(root, "scratch")), realLocation(entry.captured));
+    expect(captured !== "" && !captured.startsWith("..") && !isAbsolute(captured), entry.captured).toBe(true);
   });
 
   // The stand-in's control variables are the helper's alone: one inherited, in
@@ -780,8 +787,9 @@ process.exit(result.code ?? 1);
     const saved = Object.fromEntries(Object.keys(names).map((name) => [name, process.env[name]]));
     Object.assign(process.env, names);
     try {
-      const { attempts } = driveStandIn("claude", {});
-      expect(attempts).toBe(1);
+      // It succeeds (driveStandIn requires exit 0). Real processes: no count is
+      // asserted, since the driver may itself be started again before it runs.
+      driveStandIn("claude", {});
     } finally {
       for (const [name, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[name];
