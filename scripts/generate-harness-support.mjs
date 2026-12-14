@@ -60,7 +60,8 @@ for (const adapter of adapters) {
     `| ${meta.displayName} (\`${adapter.id}\`) | \`${meta.recommendedRange}\` | ` +
       `${adapter
         .supportedHarnessVersions()
-        .map((range) => `\`${range}\``)
+        // A profile can be a union (`... || ...`), whose pipes would end the cell.
+        .map((range) => `\`${tableCell(range)}\``)
         .join(", ")} | ` +
       `${meta.referenceVersion} | \`fixtures/${adapter.id}/${meta.fixtureDir}\` |`,
   );
@@ -138,6 +139,33 @@ for (const adapter of adapters) {
       "",
       "`tool.mcp` " + sources[adapter.mcpIdentity.source] + ". " + adapter.mcpIdentity.rationale,
       "Evidence: `" + adapter.mcpIdentity.evidence + "`.",
+      "",
+    );
+  }
+  // And for the call's working directory (ADR-0045). Whether a range produces
+  // it is its field rating; a profile narrower than the recommended range can
+  // rate it where the table above does not.
+  if (adapter.toolCwd) {
+    const sources = {
+      input: "comes from **the tool input**",
+      envelope: "comes from **what the harness states beside the call**",
+      none: "is **never set** on this harness",
+    };
+    const rated = (adapter.supportedHarnessVersions?.() ?? []).filter((range) => {
+      const fields = adapter.capabilities({ id: adapter.id, version: range, delivery: "project", output: "." }).fields;
+      return Object.keys(fields ?? {}).some((id) => id.endsWith(".tool.cwd"));
+    });
+    lines.push(
+      "#### Tool working directory",
+      "",
+      "`tool.cwd` " +
+        sources[adapter.toolCwd.source] +
+        (adapter.toolCwd.source === "none" || rated.length === 0
+          ? ""
+          : ", on " + rated.map((range) => "`" + range + "`").join(" and ")) +
+        ". " +
+        adapter.toolCwd.rationale,
+      "Evidence: `" + adapter.toolCwd.evidence + "`.",
       "",
     );
   }

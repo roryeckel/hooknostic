@@ -49,10 +49,70 @@ const kinds: Readonly<Record<string, ToolKind>> = {
   subagent: "agent",
 };
 
+/**
+ * The path convention of the machine OpenCode runs on, read from the directory
+ * the decoder reports for the event (`session.cwd`): the event's own location
+ * where it has one, else the plugin's directory, which the shim takes from the
+ * plugin context it was set up with (a tool callback such as execute.before
+ * carries no location of its own). OpenCode gives both from its own process,
+ * so their form is that machine's: a drive-letter path with a backslash on
+ * Windows (fixtures/opencode/2.0, captured on Windows) and a root path on Linux
+ * (tool-before-watch-linux). Anything else is unknown, a UNC directory such as
+ * //server/share/project included: on Windows a root path there would need a
+ * drive.
+ */
+function pathConvention(eventDirectory: string | undefined): "windows" | "posix" | undefined {
+  if (eventDirectory === undefined) return undefined;
+  if (/^[A-Za-z]:\\/.test(eventDirectory)) return "windows";
+  if (/^\/(?![\\/])/.test(eventDirectory)) return "posix";
+  return undefined;
+}
+
+/**
+ * Whether a path names its directory without a base, by the executor's own
+ * rules, in the forms a command has been observed to run in. Windows: a drive
+ * letter and a separator, captured on 2.0.17 and 2.4.5 (the command printed or
+ * wrote that directory). POSIX: a root path, which the Linux playback lane's
+ * `tools` drive gives the shell tool as its workdir, checking that the command
+ * printed it (packages/cli/test/opencode-v2-playback.test.ts). Not: a Windows
+ * path from the root of the current drive (`\dir`, `/dir`) or relative to a
+ * drive (`C:dir`), a device path, or on POSIX anything starting with a drive
+ * letter. A UNC workdir is left out too: no command has been observed running
+ * in the share it names.
+ */
+function isFullyQualified(path: string, convention: "windows" | "posix"): boolean {
+  if (convention === "posix") return path.startsWith("/");
+  return /^[A-Za-z]:[\\/]/.test(path);
+}
+
+/**
+ * `tool.cwd` from the input (ADR-0045): the `shell` tool's `workdir`, when it
+ * is fully qualified in the path convention of the machine OpenCode runs on,
+ * which `eventDirectory` (the event's `session.cwd`) tells. Without a
+ * convention, none. One with a space was captured and honoured on 2.0.17
+ * (fixtures/opencode/2.0/tool-shell-workdir-before, the command printed it),
+ * and a model's `cwd` reached the hook renamed to an absolute `workdir` and
+ * ran there on 2.4.5 (tool-shell-cwd-renamed-before). A relative `workdir`,
+ * and a call without one, are not established: the base OpenCode resolves them
+ * against in nested checkouts needs a probe. The dispatcher calls this after
+ * every rewrite, so the value always follows the input.
+ */
+export function opencodeV2ToolCwd(nativeName: string, input: unknown, eventDirectory?: string): string | undefined {
+  const convention = pathConvention(eventDirectory);
+  const cwd = opencodeV2ShellCodec.classify(nativeName, input)?.cwd;
+  return cwd !== undefined && convention !== undefined && isFullyQualified(cwd, convention) ? cwd : undefined;
+}
+
+/**
+ * `toolCwd` says whether the target's range rates `tool.cwd` (settled by the
+ * caller: the shim bundles no semver library); `reported.eventDirectory` is
+ * the event's `session.cwd`.
+ */
 export function classifyOpenCodeV2Tool(
   nativeName: string,
   input: unknown,
   reported?: ReportedToolFacts,
+  toolCwd = false,
 ): ToolInvocation {
   const view = opencodeV2ShellCodec.classify(nativeName, input);
   const dialect = reported?.shellDialect;
@@ -63,5 +123,13 @@ export function classifyOpenCodeV2Tool(
   // custom tools (fixtures/opencode/2.0/mcp-identity). Preserve both names;
   // exact nativeName matching is the verified guard route until ownership is known.
   const kind = Object.hasOwn(kinds, nativeName) ? kinds[nativeName]! : "other";
-  return { nativeName, input, kind, ...(shell ? { shell } : {}), ...(file ? { file } : {}) };
+  const cwd = toolCwd ? opencodeV2ToolCwd(nativeName, input, reported?.eventDirectory) : undefined;
+  return {
+    nativeName,
+    input,
+    kind,
+    ...(shell ? { shell } : {}),
+    ...(file ? { file } : {}),
+    ...(cwd !== undefined ? { cwd } : {}),
+  };
 }

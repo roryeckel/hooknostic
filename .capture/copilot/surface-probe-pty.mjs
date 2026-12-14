@@ -109,7 +109,7 @@ export async function ptySession(paths, { script, prompt, modelId = "claude-sonn
     cols: COLS,
     rows: ROWS,
     cwd: paths.project,
-    env: copilotEnv(playback.baseUrl, paths.home, { modelId, extra: { TERM: "xterm-256color" } }),
+    env: copilotEnv(playback.baseUrl, paths, { modelId, extra: { TERM: "xterm-256color" } }),
   });
   child.onData((data) => {
     chunks.push(data);
@@ -257,7 +257,7 @@ async function sessionEnd() {
       cols: COLS,
       rows: ROWS,
       cwd: paths.project,
-      env: copilotEnv(playback.baseUrl, paths.home, { modelId: "claude-sonnet-4.5", extra: { TERM: "xterm-256color" } }),
+      env: copilotEnv(playback.baseUrl, paths, { modelId: "claude-sonnet-4.5", extra: { TERM: "xterm-256color" } }),
     });
     child.onData((data) => void terminal.write(data));
     child.onExit(() => {

@@ -17,11 +17,12 @@
 // starts, node-pty's Windows teardown helper included, inherits this runner's.
 import { startPtyHost } from "../../scripts/pty-process.mjs";
 import { createRequire } from "node:module";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
-import { copilotCaptureEnv, takePass } from "./isolation.mjs";
+import { copilotEnvironment, copilotLaunch, takePass } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 // --pass names the provider variables this shell passes on (isolation.mjs);
@@ -44,7 +45,9 @@ const ANSWERS = {
 if (ANSWERS[MODE] === undefined) throw new Error(`unknown mode ${MODE}; known: ${Object.keys(ANSWERS).join(", ")}`);
 const SUFFIX = MODE === "observe" ? "" : `-${MODE}`;
 
-const ROOT = join(process.env.TEMP ?? ".", `hooknostic-copilot-compact-manual${SUFFIX}`);
+// A run folder of its own, made for this run: the project, and beside it the
+// Copilot launch's own folders (isolation.mjs).
+const ROOT = mkdtempSync(join(tmpdir(), `hkn-copilot-compact${SUFFIX}-`));
 const SCRATCH = join(ROOT, "project");
 const OUT = join(REPO, `.capture/copilot/captured/interactive-compact${SUFFIX}`);
 
@@ -73,9 +76,10 @@ async function waitFor(read, predicate, timeout, label) {
   throw new Error(`timed out waiting for ${label}\n${read()}`);
 }
 
-rmSync(ROOT, { recursive: true, force: true });
 rmSync(OUT, { recursive: true, force: true });
-mkdirSync(join(SCRATCH, ".copilot-home"), { recursive: true });
+// COPILOT_HOME where the probe has always had it, in the project.
+const LAUNCH = copilotLaunch(ROOT, { home: join(SCRATCH, ".copilot-home") });
+console.log(`run folder: ${ROOT}`);
 mkdirSync(join(SCRATCH, ".github", "hooks"), { recursive: true });
 mkdirSync(OUT, { recursive: true });
 writeFileSync(
@@ -141,10 +145,7 @@ const child = startPtyHost(BIN, ["--disable-client-telemetry", "--no-auto-update
   cols: 120,
   rows: 40,
   cwd: SCRATCH,
-  env: copilotCaptureEnv({
-    scratch: SCRATCH,
-    home: join(SCRATCH, ".copilot-home"),
-    accountHome: join(SCRATCH, ".copilot-account"),
+  env: copilotEnvironment(LAUNCH, SCRATCH, {
     pass: PASS,
     extra: { COPILOT_ALLOW_ALL: "true", COPILOT_AUTO_UPDATE: "false", TERM: "xterm-256color" },
   }),

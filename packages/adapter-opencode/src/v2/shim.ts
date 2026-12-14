@@ -13,7 +13,7 @@ import type { OpenCodeV2Application } from "./apply.js";
 import { planOpenCodeV2Application } from "./apply.js";
 import type { OpenCodeV2Child, OpenCodeV2Execution } from "./decode.js";
 import { decodeOpenCodeV2, OpenCodeV2DecodeError, record } from "./decode.js";
-import { opencodeV2FileCodec, opencodeV2ShellCodec } from "./toolmap.js";
+import { opencodeV2FileCodec, opencodeV2ShellCodec, opencodeV2ToolCwd } from "./toolmap.js";
 
 type Callback = (event: Record<string, unknown>) => Promise<void>;
 interface Registration {
@@ -590,6 +590,7 @@ export async function setupOpenCodeV2(
           ...(subagent ? { subagent } : {}),
           ...(toolCall ? { toolInput: { value: handedInput } } : {}),
         },
+        { toolCwd: options.toolCwd === true },
       );
     } catch (error) {
       if (isInstance(error, OpenCodeV2DecodeError)) return;
@@ -604,6 +605,9 @@ export async function setupOpenCodeV2(
       shellCodec: opencodeV2ShellCodec,
       ...(shellDialect !== undefined ? { shellDialect } : {}),
       fileCodec: opencodeV2FileCodec,
+      // tool.cwd follows the input's workdir through a rewrite, where the
+      // target's range rates it; elsewhere a rewrite leaves none (ADR-0045).
+      ...(options.toolCwd === true ? { toolCwd: opencodeV2ToolCwd } : {}),
       // A rewrite is written into the host's input object in place, below. One
       // that cannot be is refused here, as HN401 under onHookError, before it
       // changes the event: later hooks then see the input that will run.

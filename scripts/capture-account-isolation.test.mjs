@@ -1,6 +1,8 @@
 // No capture runner starts a harness against the account's own home: every
-// Copilot capture process goes through .capture/copilot/isolation.mjs
-// (copilotCaptureEnv, the builder the playback lane and drift driver share), and
+// Copilot capture process starts in a Copilot launch of a run folder of its own
+// (.capture/copilot/isolation.mjs: copilotLaunch and copilotEnvironment, on
+// scripts/isolated-launch.mjs's caseLaunch; scripts/copilot-runner-launches.test.mjs
+// pins each runner's), and
 // the Codex account-skills control runs under a disposable profile, or not at
 // all where Codex would read the real one.
 import { spawnSync } from "node:child_process";
@@ -53,13 +55,14 @@ describe("the Copilot capture runners", () => {
       // Through the shared builder, directly, by the probe module's copilotEnv,
       // or by the runner's own builder module (listed above, which names it).
       expect(source, file).toMatch(
-        /copilotCaptureEnv|copilotEnv\(|headless\(|copilotInterruptEnvironment\(|copilotSurrogateEnvironment\(/,
+        /copilotEnvironment\(|copilotEnv\(|headless\(|copilotInterruptEnvironment\(|copilotSurrogateEnvironment\(/,
       );
       expect(source.match(/\.\.\.process\.env\b/g) ?? [], file).toHaveLength(spreads);
       // Nor this process's whole environment handed over as is, or as a fallback.
       expect(source, file).not.toMatch(/env:\s*process\.env\s*[,}]|:\s*process\.env\s*\)/);
-      // Git setup and the binary lookup's npm run as helpers, under a checked
-      // environment (isolation.mjs runHelper), on every harness branch.
+      // Git setup runs in the case's launch (isolation.mjs runInLaunch), on
+      // every harness branch, and the binary lookup's npm through the shared
+      // lookup (isolated-launch.mjs npmGlobalModules).
       expect(source.match(/exec(?:File)?Sync\("(?:git|npm)"/g) ?? [], file).toEqual([]);
       // No raw --version either: Copilot's runs under a session's isolation,
       // and the surrogate driver's Claude branch's as a helper in scratch.
@@ -97,6 +100,8 @@ const outcome = (run) => {
     return String(error.message);
   }
 };
+const launch = isolation.copilotLaunch(scratch);
+const project = join(scratch, "project");
 const result = {
   version: (() => {
     try {
@@ -105,14 +110,13 @@ const result = {
       return String(error.message);
     }
   })(),
-  helperWithout: outcome(() => isolation.runHelper("git", ["init", "-q"], { scratch })),
-  helperOutside: outcome(() => isolation.runHelper("git", ["init", "-q"], { scratch, cwd: root })),
-  helperInside: outcome(() => isolation.runHelper("git", ["init", "-q"], { scratch, cwd: scratch })),
-  spawnWithout: outcome(() => isolation.spawnHelper("git", ["http-backend"], { scratch })),
-  // A helper that is a harness itself, as reply-surrogates' Claude --version.
-  harnessHelper: outcome(() => isolation.runHelper("claude", ["--version"], { scratch, cwd: scratch, harness: "claude" })),
+  helperWithout: outcome(() => isolation.runInLaunch(launch, "git", ["init", "-q"], {})),
+  helperOutside: outcome(() => isolation.runInLaunch(launch, "git", ["init", "-q"], { cwd: root })),
+  helperInside: outcome(() => isolation.runInLaunch(launch, "git", ["init", "-q"], { cwd: project })),
+  spawnWithout: outcome(() => isolation.spawnInLaunch(launch, "git", ["http-backend"], {})),
   records,
   scratch,
+  project,
 };
 process.stdout.write(JSON.stringify(result));
 `;
@@ -134,17 +138,13 @@ process.stdout.write(JSON.stringify(result));
     const version = seen.records.find((record) => record.args?.[0] === "--version");
     expect(version?.cwd ?? null, "the --version call's working folder").not.toBeNull();
     expect(version.cwd.startsWith(folder), version.cwd).toBe(true);
-    // A helper with no working folder, or one outside its scratch folder, never starts.
+    // A helper with no working folder, or one outside its run folder, never starts.
     expect(seen.helperWithout).toMatch(/working folder/);
     expect(seen.helperOutside).toMatch(/working folder/);
     expect(seen.spawnWithout).toMatch(/working folder/);
     expect(seen.helperInside).toBe("ran");
     const git = seen.records.filter((record) => record.command === "git");
-    expect(git.map((record) => record.cwd)).toEqual([seen.scratch]);
-    // A harness started as a helper gets a scratch home of its own, not its default one.
-    expect(seen.harnessHelper).toBe("ran");
-    const claude = seen.records.find((record) => record.command === "claude");
-    expect(claude?.claudeConfig?.startsWith(seen.scratch), `CLAUDE_CONFIG_DIR=${claude?.claudeConfig}`).toBe(true);
+    expect(git.map((record) => record.cwd)).toEqual([seen.project]);
   });
 
   it("starts reply-surrogates' Claude --version in a Claude launch of its own", () => {
@@ -163,19 +163,23 @@ writeFileSync(process.argv[2] + ".started.json", JSON.stringify({ cwd: process.c
 process.stdout.write(JSON.stringify({ port: 1 }) + "\\n");
 setInterval(() => {}, 1000);
 `;
-  const START = `const [probe, logPath, scratch, runner] = process.argv.slice(2);
+  // The case's launch is made of the run folder; the server starts in its project.
+  const START = `const [probe, isolation, logPath, root, project, runner] = process.argv.slice(2);
+const { copilotLaunch } = await import(isolation);
 const { startRunner } = await import(probe);
-const { child } = await startRunner(logPath, scratch, runner);
+const { child } = await startRunner(logPath, copilotLaunch(root), project, runner);
 child.kill();
 `;
+  const ISOLATION = pathToFileURL(join(ROOT, ".capture/copilot/isolation.mjs")).href;
 
   it.each([".capture/copilot/transport-probe.mjs", ".capture/copilot/project-transport-probe.mjs"])(
-    "%s starts its server in the case's scratch folder",
+    "%s starts its server in the case's project, in the case's launch",
     (probe) => {
       const folder = realpathSync.native(mkdtempSync(join(root, "transport-")));
-      const scratch = join(folder, "case");
+      const run = join(folder, "run");
+      const scratch = join(run, "project");
       const captured = join(folder, "captured");
-      mkdirSync(scratch);
+      mkdirSync(scratch, { recursive: true });
       mkdirSync(captured);
       const runner = join(folder, "stand-in-runner.cjs");
       writeFileSync(runner, STAND_IN);
@@ -184,16 +188,26 @@ child.kill();
       const logPath = join(captured, "requests.jsonl");
       const result = spawnSync(
         process.execPath,
-        ["--experimental-strip-types", start, pathToFileURL(join(ROOT, probe)).href, logPath, scratch, runner],
+        [
+          "--experimental-strip-types",
+          start,
+          pathToFileURL(join(ROOT, probe)).href,
+          ISOLATION,
+          logPath,
+          run,
+          scratch,
+          runner,
+        ],
         { cwd: folder, encoding: "utf8", timeout: 120_000 },
       );
       expect(result.status, result.stderr).toBe(0);
       const started = JSON.parse(readFileSync(`${logPath}.started.json`, "utf8"));
       const same = (left, right) =>
         process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
-      // In the case's scratch folder: not the runner's, and not the capture-log folder.
+      // In the case's project: not the runner's folder, and not the capture-log
+      // folder; its home the launch's own, beside the project in the run folder.
       expect(same(realpathSync.native(started.cwd), scratch), started.cwd).toBe(true);
-      expect(started.home?.toLowerCase().startsWith(scratch.toLowerCase()), started.home).toBe(true);
+      expect(started.home, started.home).toBe(join(run, "tmp", "home"));
     },
   );
 
@@ -201,8 +215,9 @@ child.kill();
     "%s reports a server that cannot start, rather than an unhandled error",
     (probe) => {
       const folder = realpathSync.native(mkdtempSync(join(root, "transport-missing-")));
-      // A scratch folder that is not there yet: the spawn itself fails (ENOENT).
-      const scratch = join(folder, "missing");
+      // A project that is not there yet: the spawn itself fails (ENOENT).
+      const run = join(folder, "run");
+      const scratch = join(run, "missing");
       const runner = join(folder, "stand-in-runner.cjs");
       writeFileSync(runner, STAND_IN);
       const start = join(folder, "start.mjs");
@@ -213,7 +228,9 @@ child.kill();
           "--experimental-strip-types",
           start,
           pathToFileURL(join(ROOT, probe)).href,
+          ISOLATION,
           join(folder, "requests.jsonl"),
+          run,
           scratch,
           runner,
         ],

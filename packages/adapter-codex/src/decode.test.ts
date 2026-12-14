@@ -5,6 +5,13 @@ import { loadFixture } from "@hooknostic/testkit";
 
 import { CodexDecodeError, decodeCodex } from "./decode.js";
 import { codexHarness } from "./harness.js";
+import { codexAdapter } from "./index.js";
+import {
+  CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
+  CODEX_MODEL_REQUEST_RANGE,
+  CODEX_TOOL_CWD_RANGE,
+  codexCapabilityProfiles,
+} from "./profile.js";
 import { classifyCodexTool } from "./toolmap.js";
 
 const INVOCATION = { targetId: "codex", harnessVersion: codexHarness.referenceVersion };
@@ -156,26 +163,28 @@ describe("shell argument normalization", () => {
 
   it("passes a tool event's cwd through as reported, without deriving a shell cwd from it", () => {
     // From 0.166.0 a tool event's `cwd` names the call's working directory,
-    // not the session's (.capture/codex-tool-cwd). Whether that belongs in
-    // `session.cwd` or a tool-scoped field is an open normalization decision;
-    // until it is made, the decoder must neither guess the session directory
-    // nor promote the envelope into `tool.shell`, whose cwd comes from a key.
+    // not the session's (.capture/codex-tool-cwd). session.cwd keeps it as
+    // reported (ADR-0045 step 1), and the envelope is never promoted into
+    // `tool.shell`, whose cwd comes from a key; tool.cwd is set only for a
+    // range that rates it (below), and the reference build's is not one.
     const input = loadFixture<{ cwd: string }>("codex", "0.148", "pre-tool-workdir.input.json");
     const decoded = decodeCodex(input, INVOCATION);
     expect(input.cwd).toMatch(/\\project\\sub$/);
     expect(decoded.session.cwd).toBe(input.cwd);
-    expect((decoded as { tool: { shell?: object } }).tool.shell).toEqual({
+    expect((decoded as { tool: { shell?: object; cwd?: string } }).tool.shell).toEqual({
       command: "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"",
       commandKey: "command",
     });
+    expect((decoded as { tool: { cwd?: string } }).tool.cwd).toBeUndefined();
   });
 
-  it("keeps 0.175.0's intercepted-patch fields in raw only, pending the same decision", () => {
-    // 0.175.0 adds workspace_cwd (the session's directory) and
+  it("keeps 0.175.0's intercepted-patch fields in raw only", () => {
+    // 0.175.0 adds workspace_cwd (the hook host's directory) and
     // parent_tool_use_id, but only on an apply_patch Codex intercepts from a
     // shell command, whose relative paths resolve against `cwd`, not against
-    // workspace_cwd (.capture/codex-tool-cwd). Promoting either changes what a
-    // normalized field means, so both stay in `raw` until that is decided.
+    // workspace_cwd (.capture/codex-tool-cwd). ADR-0045 reads
+    // parent_tool_use_id only to recognize such a patch, and gives
+    // workspace_cwd no field: both stay in `raw`.
     const input = loadFixture<{ cwd: string; workspace_cwd: string; parent_tool_use_id: string }>(
       "codex",
       "0.148",
@@ -189,6 +198,166 @@ describe("shell argument normalization", () => {
       toolCallId: "01a258ab-3175-7bc3-8048-00cfa72ab57a",
     });
     expect(decoded.raw).toBe(input);
+  });
+});
+
+// ADR-0045: on 0.175.0 only, tool.cwd is stdin's cwd on an unmarked Bash
+// PreToolUse or PostToolUse, and on an intercepted apply_patch marked local.
+// The fixtures are fixtures/codex/0.175 (README there for provenance).
+const TOOL_CWD_CASES = [
+  "pre-tool-bash",
+  "post-tool-bash-projected",
+  "pre-tool-apply-patch-intercepted",
+  "post-tool-apply-patch-intercepted",
+] as const;
+const TOOL_CWD_BUILD = { targetId: "codex", harnessVersion: "0.175.0" };
+
+describe("tool.cwd (ADR-0045)", () => {
+  type Tooled = { event: string; tool: { cwd?: string }; raw: unknown };
+  const decodeFor = (input: unknown, targetRange?: string) =>
+    codexAdapter().runtime.decode(input, {
+      targetId: "codex",
+      ...(targetRange !== undefined ? { targetRange } : {}),
+    }) as Promise<Tooled>;
+
+  for (const name of TOOL_CWD_CASES) {
+    it(`decodes ${name} (0.175.0) to its canonical event, tool.cwd included`, () => {
+      const input = loadFixture("codex", "0.175", `${name}.input.json`);
+      const canonical = loadFixture<Record<string, unknown>>("codex", "0.175", `${name}.canonical.json`);
+      const decoded = decodeCodex(input, TOOL_CWD_BUILD, { toolCwd: true });
+      expect(decoded).toEqual({
+        ...canonical,
+        harness: { ...(canonical["harness"] as object), version: "0.175.0" },
+        raw: input,
+      });
+      expect(baseHookEventSchema.parse(decoded)).toBeTruthy();
+    });
+  }
+
+  it("rates tool.cwd exact on 0.175.0 alone, and backs each rating with a fixture of that build", () => {
+    const fieldsAt = (version: string) =>
+      codexAdapter().capabilities({ id: "codex", version, delivery: "project", output: "." }).fields ?? {};
+    const IDS = ["tool.before.tool.cwd", "tool.after.tool.cwd"] as const;
+    for (const id of IDS) expect(fieldsAt(CODEX_TOOL_CWD_RANGE)[id]?.level, id).toBe("exact");
+    // Approvals carry no locality marker, so they never get it.
+    expect(fieldsAt(CODEX_TOOL_CWD_RANGE)["permission.request.tool.cwd"]).toBeUndefined();
+    // Every other profile, and every range reaching past 0.175.0, leaves it absent.
+    const records = codexCapabilityProfiles.flatMap((profile) => profile.source.validatedOn.map((r) => r.version));
+    const others = [
+      ...records.filter((version) => version !== "0.175.0"),
+      CODEX_MODEL_REQUEST_RANGE,
+      CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
+      codexHarness.recommendedRange,
+      ">=0.175 <0.176",
+      "0.176.0",
+      // A target naming a prerelease is resolved with prereleases included:
+      // neither a later patch's nor 0.175.0's own is the build the exception names.
+      "0.175.1-beta.1",
+      "0.175.0-beta.1",
+    ];
+    for (const version of others)
+      for (const id of IDS) expect(fieldsAt(version)[id], `${id} at ${version}`).toBeUndefined();
+    // The rationale keeps the exception's provenance: the remote marker is source-read.
+    for (const id of IDS) {
+      expect(fieldsAt(CODEX_TOOL_CWD_RANGE)[id]?.rationale, id).toMatch(
+        /SOURCE-READ at rust-v0\.175\.0, not captured or live-probed/,
+      );
+    }
+    // One fixture per mapping and event: Bash and the intercepted patch, before and after.
+    const carried = TOOL_CWD_CASES.map((name) => {
+      const canonical = loadFixture<{ event: string; tool: { nativeName: string; cwd?: string } }>(
+        "codex",
+        "0.175",
+        `${name}.canonical.json`,
+      );
+      return `${canonical.event}.tool.cwd ${canonical.tool.nativeName} ${canonical.tool.cwd !== undefined}`;
+    });
+    expect(carried.sort()).toEqual([
+      "tool.after.tool.cwd Bash true",
+      "tool.after.tool.cwd apply_patch true",
+      "tool.before.tool.cwd Bash true",
+      "tool.before.tool.cwd apply_patch true",
+    ]);
+  });
+
+  it("sets tool.cwd only for a target range that rates it, and leaves raw untouched", async () => {
+    for (const name of TOOL_CWD_CASES) {
+      const input = loadFixture<{ cwd: string }>("codex", "0.175", `${name}.input.json`);
+      const before = JSON.stringify(input);
+      const rated = await decodeFor(input, CODEX_TOOL_CWD_RANGE);
+      expect(rated.tool.cwd, name).toBe(input.cwd);
+      expect(JSON.stringify(rated.raw), name).toBe(before);
+      for (const range of [
+        undefined,
+        codexHarness.recommendedRange,
+        CODEX_MODEL_REQUEST_RANGE,
+        "0.176.0",
+        "0.175.1-beta.1",
+      ]) {
+        expect((await decodeFor(input, range)).tool.cwd, `${name} for ${range}`).toBeUndefined();
+      }
+    }
+  });
+
+  it("takes none where the payload does not establish the call's directory", async () => {
+    const bash = loadFixture<Record<string, unknown>>("codex", "0.175", "pre-tool-bash.input.json");
+    const postBash = loadFixture<Record<string, unknown>>("codex", "0.175", "post-tool-bash-projected.input.json");
+    const patch = loadFixture<Record<string, unknown>>("codex", "0.175", "pre-tool-apply-patch-intercepted.input.json");
+    const { parent_tool_use_id: _parent, ...direct } = patch;
+    const { tool_target_is_remote: _marker, ...unmarkedPatch } = patch;
+    const permission = loadFixture<Record<string, unknown>>("codex", "0.148", "permission-request-workdir.input.json");
+    const view = loadFixture<Record<string, unknown>>("codex", "0.148", "pre-tool-view-image.input.json");
+    const cases: Record<string, unknown> = {
+      "a remote Bash call": { ...bash, tool_target_is_remote: true },
+      "a remote Bash completion": { ...postBash, tool_target_is_remote: true },
+      "a recorded review of a Bash call": { ...bash, review_only: true },
+      "a direct apply_patch, marked local": direct,
+      "an intercepted patch with no locality marker": unmarkedPatch,
+      "an intercepted patch on a remote target": { ...patch, tool_target_is_remote: true },
+      "a recorded review of an intercepted patch": { ...patch, review_only: true },
+      "an intercepted patch with an empty parent id": { ...patch, parent_tool_use_id: "" },
+      "a PermissionRequest": permission,
+      "another tool": view,
+      "an MCP call": { ...bash, tool_name: "mcp__files__read", tool_input: {} },
+      "a Bash call with an empty cwd": { ...bash, cwd: "" },
+    };
+    for (const [label, input] of Object.entries(cases)) {
+      const decoded = await decodeFor(input, CODEX_TOOL_CWD_RANGE);
+      expect(decoded.tool.cwd, label).toBeUndefined();
+    }
+    // The controls, with the same build: an unmarked call, and a patch marked local, get it.
+    expect((await decodeFor({ ...bash, review_only: false }, CODEX_TOOL_CWD_RANGE)).tool.cwd).toBe(bash["cwd"]);
+    expect((await decodeFor(patch, CODEX_TOOL_CWD_RANGE)).tool.cwd).toBe(patch["cwd"]);
+  });
+
+  it("classifies a stated directory onto Bash and apply_patch only, and only where the range rates it", () => {
+    const adapter = codexAdapter();
+    const stated = { cwd: "C:\\project\\sub" };
+    expect(adapter.classifyTool!("Bash", { command: "ls" }, stated, CODEX_TOOL_CWD_RANGE).cwd).toBe(stated.cwd);
+    expect(adapter.classifyTool!("apply_patch", { command: "x" }, stated, CODEX_TOOL_CWD_RANGE).cwd).toBe(stated.cwd);
+    expect(adapter.classifyTool!("view_image", { path: "a.png" }, stated, CODEX_TOOL_CWD_RANGE).cwd).toBeUndefined();
+    expect(adapter.classifyTool!("Bash", { command: "ls" }, stated, codexHarness.recommendedRange).cwd).toBeUndefined();
+    expect(adapter.classifyTool!("Bash", { command: "ls" }, stated).cwd).toBeUndefined();
+    // An empty directory names nothing, and the decoder never states one.
+    expect(adapter.classifyTool!("Bash", { command: "ls" }, { cwd: "" }, CODEX_TOOL_CWD_RANGE).cwd).toBeUndefined();
+    // Never from the input, even exec_command's workdir: the hook boundary drops it.
+    expect(
+      adapter.classifyTool!("exec_command", { cmd: "ls", workdir: "C:\\p" }, undefined, CODEX_TOOL_CWD_RANGE).cwd,
+    ).toBeUndefined();
+  });
+
+  it("builds a shim that sets tool.cwd only for the range that rates it", () => {
+    const entry = (targetRange: string) =>
+      codexAdapter().shimEntry!({
+        entryImportPath: "./hooks.ts",
+        capabilities: {},
+        minimumCapabilityLevel: "exact",
+        policy: { onHookError: "continue", timeoutMs: 10_000, contextCharLimit: 10_000, notifyCharLimit: 1_000 },
+        targetRange,
+      });
+    expect(entry(CODEX_TOOL_CWD_RANGE)).toContain("toolCwd: true");
+    expect(entry(codexHarness.recommendedRange)).not.toContain("toolCwd");
+    expect(entry(CODEX_MODEL_REQUEST_RANGE)).not.toContain("toolCwd");
   });
 });
 

@@ -57,11 +57,11 @@ reached (`pi/run-capture.mjs`, `pi/probe-features.mjs`, `shell-dialects/drive.mj
 `opencode-v2/drive.mjs`, `codex-model-request/`, the Codex runners
 `scripts/codex-runner-launches.test.mjs` lists, and the Claude Code runners
 `scripts/claude-runner-launches.test.mjs` lists (through
-`.capture/claude-launch.mjs`, which keeps Claude Code's Git Bash locator), all
-of which take each start's environment from `launchedEnvironment`; of
-`reply-surrogates/drive.mjs` only the Claude cases' session and version read,
-while its git setup and Copilot cases stay on the Copilot helpers in
-`copilot/isolation.mjs` until the Copilot runners move) start every harness, version probe
+`.capture/claude-launch.mjs`, which keeps Claude Code's Git Bash locator), and
+the Copilot runners `scripts/copilot-runner-launches.test.mjs` lists (through
+`copilot/isolation.mjs`'s `copilotLaunch` and `copilotEnvironment`, which also
+drop `GH_*`, `GITHUB_SERVER_URL` and `GITHUB_API_URL`), all of which take
+each start's environment from `launchedEnvironment`) start every harness, version probe
 and `git init` in a launch built by `scripts/isolated-launch.mjs`
 (`docs/testing.md`, "How a launch is isolated"): its own home, application
 data, temp, git config, XDG and harness state folders, a working folder of its
@@ -135,8 +135,9 @@ removes them with `scripts/environment-names.mjs`, not `delete env[NAME]`:
   TRACEPARENT (`SESSION_MARKERS`). The shared builders of a harness's
   environment remove both, so the harness does not run as that session's
   child: the two shared filters below, the launches
-  (`scripts/isolated-launch.mjs`), the Copilot and helper builders
-  (`copilot/isolation.mjs`, over `packages/cli/test/harness-playback.ts`), and
+  (`scripts/isolated-launch.mjs`, and the Copilot runners' launches over it in
+  `copilot/isolation.mjs`), the playback lane's Copilot and helper builders
+  (`packages/cli/test/harness-playback.ts`), and
   pi's `isolatedPiEnvironment`. A runner with a list of its own removes them
   itself: `SESSION_MARKERS` in that list, in a builder exported from a module
   without side effects (its `environment.mjs`, or

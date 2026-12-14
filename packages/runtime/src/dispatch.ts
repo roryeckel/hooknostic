@@ -79,6 +79,14 @@ export interface DispatchOptions {
    * drops `tool.file` rather than leaving it stale.
    */
   fileCodec?: FileCodec;
+  /**
+   * Where this target takes `tool.cwd` from the tool input (ADR-0045): the
+   * directory a rewritten input names, or `undefined`. Without it, any input
+   * rewrite drops `tool.cwd`: a directory the harness stated beside the call
+   * describes the call as it arrived, and is kept after a rewrite only where a
+   * capture shows the rewritten call still runs there.
+   */
+  toolCwd?: (nativeName: string, input: unknown, eventDirectory: string) => string | undefined;
   /** The executing artifact's Agent Plugin package, surfaced as `ctx.plugin` (ADR-0020). */
   plugin?: PluginContext;
 }
@@ -89,7 +97,7 @@ function toolOf(event: HookEvent): ToolInvocation | undefined {
 
 /**
  * Replace a tool invocation's input and re-derive the normalized views (shell
- * and file) from it. `tool.shell` is documented as derived from `input`; leaving the
+ * and file) and `tool.cwd` from it. `tool.shell` is documented as derived from `input`; leaving the
  * pre-rewrite value in place would let a rewrite smuggle a command past a
  * later guard hook reading `event.tool.shell.command`. When the new input no
  * longer classifies (or no codec was supplied), the view is deleted -- absence
@@ -106,6 +114,8 @@ function setToolInput(
   input: unknown,
   options: DispatchOptions,
   established: ShellDialect | undefined,
+  /** The event's `session.cwd`, which `options.toolCwd` may read the executor's path convention from. */
+  eventDirectory: string,
 ): void {
   tool.input = input;
   const shell = options.shellCodec?.classify(tool.nativeName, input);
@@ -117,6 +127,12 @@ function setToolInput(
   const file = options.fileCodec?.classify(tool.nativeName, input);
   if (file !== undefined) tool.file = file;
   else delete tool.file;
+  // And for the working directory (ADR-0045): restated from the new input
+  // where the target takes it from the input, and otherwise gone, whether it
+  // came from the old input or from what the harness said about the call.
+  const cwd = options.toolCwd?.(tool.nativeName, input, eventDirectory);
+  if (cwd !== undefined) tool.cwd = cwd;
+  else delete tool.cwd;
 }
 
 /**
@@ -416,14 +432,14 @@ export async function dispatch(
     switch (effect.kind) {
       case "replaceInput": {
         const tool = toolOf(event);
-        if (tool) setToolInput(tool, effect.input, options, establishedDialect);
+        if (tool) setToolInput(tool, effect.input, options, establishedDialect, event.session.cwd);
         result.effects.push({ hookId: hook.id, effect });
         break;
       }
       case "updateShell": {
         const tool = toolOf(event);
         if (tool === undefined) break; // unreachable: lowering above required it
-        setToolInput(tool, loweredShellInput, options, establishedDialect);
+        setToolInput(tool, loweredShellInput, options, establishedDialect, event.session.cwd);
         // Two entries: the portable effect as the hook returned it, then the
         // lowering the adapters actually consume. apply() implementations keep
         // resolving the last replaceInput with no knowledge of updateShell,

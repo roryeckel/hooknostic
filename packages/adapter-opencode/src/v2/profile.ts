@@ -87,6 +87,26 @@ const opencodeV2Fields: CapabilityProfile["fields"] = {
   },
 };
 
+/**
+ * ADR-0045: the shell tool's fully qualified workdir, rated on the profiles
+ * with a capture of one: 2.0.17 (the first) and 2.4.5 (the last). Not on
+ * >=2.0.29 <2.2.0, where playback shows a command running in a requested
+ * workdir but no hook input was kept that shows the key; not on
+ * tool.error, where the call may not have run; not from a relative workdir or
+ * none.
+ */
+const TOOL_CWD_RATIONALE =
+  "the shell tool's workdir, when it is fully qualified in the path convention of the machine OpenCode runs on, which the event's own directory (session.cwd) shows: a drive-letter path on Windows, a root path on POSIX (the Linux playback lane's tools drive gives the shell tool one and checks the directory the command printed); a UNC workdir is left out, as no command was observed running in a share. Absent for a relative or ambiguous workdir, for a call without one, on file tools, where which directory OpenCode resolves against in nested checkouts is not established, and for a target range reaching 2.0.29 to 2.1.x: the command ran in a requested workdir there (playback on 2.0.32 on Windows, and on 2.0.32 and 2.1.4 on Linux, whose tools drive gives the shell tool an absolute workdir and checks the directory the command printed), but no hook payload of those runs was kept, so that execute.before and execute.after both carried the workdir key is not established. One drive-letter workdir containing a space was captured on 2.0.17 and the command printed it as its working directory (fixtures/opencode/2.0/tool-shell-workdir-before); on 2.4.5 a model's cwd reached the hook renamed to a drive-letter workdir and the command ran there (tool-shell-cwd-renamed-before). Only Windows drive-letter paths were captured. Re-derived from the input after a rewrite.";
+
+const opencodeV2ToolCwdFields: CapabilityProfile["fields"] = {
+  ...opencodeV2Fields,
+  "tool.before.tool.cwd": { level: "exact", rationale: TOOL_CWD_RATIONALE },
+  "tool.after.tool.cwd": {
+    level: "exact",
+    rationale: `as tool.before.tool.cwd, from the completed call's input (fixtures/opencode/2.0/tool-shell-workdir-after, whose output is that directory): ${TOOL_CWD_RATIONALE}`,
+  },
+};
+
 // The matrix every v2 build shares. The 2.0.29 profile adds the cells that
 // rest on a plugin route that build introduced (.capture/opencode-v2-routes).
 const opencodeV2Matrix: CapabilityProfile["matrix"] = {
@@ -466,7 +486,7 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
         },
       ],
     },
-    fields: opencodeV2Fields,
+    fields: opencodeV2ToolCwdFields,
     matrix: opencodeV2Matrix,
   },
   {
@@ -529,6 +549,8 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
         },
       ],
     },
+    // No tool.cwd (ADR-0045): playback shows a command running in a requested
+    // workdir on 2.0.32 and 2.1.4, but no hook input of those runs was kept.
     fields: opencodeV2Fields,
     matrix: {
       ...opencodeV2Matrix,
@@ -865,7 +887,7 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
         },
       ],
     },
-    fields: opencodeV2Fields,
+    fields: opencodeV2ToolCwdFields,
     matrix: {
       ...opencodeV2Matrix,
       ...approvalCells(
