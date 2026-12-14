@@ -52,11 +52,16 @@ somewhere else. A relative path read in the scratch folder, or by a child in
 the checkout, would name a different folder.
 
 The drift driver, the playback lanes, and the runners this convention has
-reached (`pi/run-capture.mjs`, `shell-dialects/drive.mjs`,
+reached (`pi/run-capture.mjs`, `pi/probe-features.mjs`, `shell-dialects/drive.mjs`,
 `mcp-child-path/probe.mjs`, `agent-plugin-mcp-placeholders/probe.mjs`,
-`opencode-v2/drive.mjs`, `codex-model-request/`, and the Codex runners
-`scripts/codex-runner-launches.test.mjs` lists, which take each start's
-environment from `launchedEnvironment`) start every harness, version probe
+`opencode-v2/drive.mjs`, `codex-model-request/`, the Codex runners
+`scripts/codex-runner-launches.test.mjs` lists, and the Claude Code runners
+`scripts/claude-runner-launches.test.mjs` lists (through
+`.capture/claude-launch.mjs`, which keeps Claude Code's Git Bash locator), all
+of which take each start's environment from `launchedEnvironment`; of
+`reply-surrogates/drive.mjs` only the Claude cases' session and version read,
+while its git setup and Copilot cases stay on the Copilot helpers in
+`copilot/isolation.mjs` until the Copilot runners move) start every harness, version probe
 and `git init` in a launch built by `scripts/isolated-launch.mjs`
 (`docs/testing.md`, "How a launch is isolated"): its own home, application
 data, temp, git config, XDG and harness state folders, a working folder of its

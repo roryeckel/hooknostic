@@ -147,9 +147,11 @@ process.stdout.write(JSON.stringify(result));
     expect(claude?.claudeConfig?.startsWith(seen.scratch), `CLAUDE_CONFIG_DIR=${claude?.claudeConfig}`).toBe(true);
   });
 
-  it("starts reply-surrogates' Claude --version as a harness helper", () => {
+  it("starts reply-surrogates' Claude --version in a Claude launch of its own", () => {
+    // claudeQuery (.capture/claude-launch.mjs) makes the read's config folder
+    // and checks its launch (scripts/claude-runner-launches.test.mjs).
     const source = readFileSync(join(ROOT, ".capture/reply-surrogates/drive.mjs"), "utf8");
-    expect(source).toMatch(/runHelper\(BIN, \["--version"\], \{[^}]*harness: "claude"/);
+    expect(source).toMatch(/claudeQuery\(BIN, \["--version"\], \{ parent: SCRATCH,/);
   });
 });
 
