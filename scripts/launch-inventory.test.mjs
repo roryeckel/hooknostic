@@ -13,12 +13,16 @@
 // file those import by a relative path. A runner a suite starts is therefore
 // pinned as soon as a suite names it.
 //
-// The pin reads source text only; it starts nothing.
+// The pin reads source text only. It starts nothing but `git ls-files`, to
+// list the tracked files whose terminals it checks.
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
+
+import { toolEnvironment, toolFolder } from "./isolated-launch.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 
@@ -129,6 +133,11 @@ const INVENTORY = {
   "packages/cli/test/harness-playback.ts": [
     ['const killed = spawnSync("taskkill"', 1, KILL_TREE],
     [
+      'const lister = spawn("powershell.exe"',
+      1,
+      "excepted: PowerShell lists the running processes for a timed-out child's report, from toolFolder() with toolEnvironment(), under a deadline; it starts no harness",
+    ],
+    [
       'execSync("git init -q", { cwd: project, env: helperProcessEnv({ scratch }), stdio: "ignore" });',
       1,
       "excepted: git init in a scratch project under helperProcessEnv (no account Git configuration); it starts no harness",
@@ -185,6 +194,21 @@ const INVENTORY = {
       'const result = await runProcess("node", [script, ...ARGS]',
       1,
       "excepted: tests runProcess's own argument quoting with Node and a fixture script",
+    ],
+    [
+      'runProcess("node", [join(dir, "leave-holder.mjs")], {',
+      1,
+      "excepted: tests runProcess's own timeout report with a Node fixture, with toolEnvironment()",
+    ],
+    [
+      'const held = spawn(process.execPath, ["-e", ${JSON.stringify(lingerer(keepalive))}]',
+      1,
+      "excepted: the text of that fixture, a Node child that holds its parent's output until the test removes its keepalive file; it starts no harness",
+    ],
+    [
+      'runProcess("node", ["-e", lingerer(keepalive)], {',
+      4,
+      "excepted: tests runProcess's own timeout report with a Node fixture that ends when the test removes its keepalive file, with toolEnvironment()",
     ],
     [
       'const result = await runProcess("echo-argv", ARGS',
@@ -395,21 +419,9 @@ const INVENTORY = {
       "checked: gitEnvironment, assertInside the case root (#362)",
     ],
     [
-      'const host = fork(fileURLToPath(new URL("./pty-host.mjs"',
-      1,
-      "checked: startPty's env is its caller's session environment (#362)",
-    ],
-    [
       'return String(exec(pi.command, [...pi.args, "--version"], { cwd: root, env,',
       1,
       "checked: sessionEnvironment, assertInside the case root (#362)",
-    ],
-  ],
-  ".capture/pi/pty-host.mjs": [
-    [
-      "child = pty.spawn(message.command, message.args, {",
-      1,
-      "checked: the host's own env (the session environment startPty forked it with) and the cwd its caller sent (#362)",
     ],
   ],
   "scripts/isolated-launch.mjs": [
@@ -424,7 +436,7 @@ const INVENTORY = {
     [
       "term = pty.spawn(spec.file, spec.args ?? [], {",
       1,
-      "checked: the host's own env and cwd, which pty-process.mjs's caller chose (#348), plus, only when the caller opts in, the caller's privateEnv received over IPC (#364)",
+      "checked: the host's own env, which pty-process.mjs's caller chose (#348), plus, only when the caller opts in, the caller's privateEnv received over IPC (#364); the program runs in the host's cwd, or in the programCwd its caller checked and named; the PTY host every runner that drives a terminal from a separate process uses",
     ],
   ],
   "scripts/harness-surface.mjs": [
@@ -990,9 +1002,6 @@ const WHOLE_ENV_ALLOWED = {
   ".capture/pi/probe-sessions-runner.mjs": [
     ["const saved = { ...process.env };", 1, "withProcessEnvironment saves this process's environment to restore it"],
   ],
-  ".capture/pi/pty-host.mjs": [
-    ["env: process.env,", 1, "the host's own environment, the session environment startPty forked it with (#362)"],
-  ],
   "scripts/pty-host.mjs": [
     [
       "const env = { ...process.env };",
@@ -1020,6 +1029,29 @@ const WHOLE_ENV_ALLOWED = {
   "scripts/verify-marketplaces.mjs": [
     ["...process.env,", 1, "the CLI's vitest run of the playback suites, whose lanes build their own launches"],
   ],
+};
+
+/**
+ * Tracked files that open a terminal with node-pty in their own process, not
+ * through the shared PTY host, and why each still does. Each moves to the host
+ * in its own change, with its dimensions, input and readiness sequence and
+ * what counts as its program's exit pinned first.
+ */
+const NOT_YET = "not yet on the shared host: ";
+const IN_PROCESS_TERMINALS = {
+  ".capture/claude-hook-surface/permission-context-pty.mjs": `${NOT_YET}Claude's permission-context TUI, in its checked launch`,
+  ".capture/claude-output/session-start-pty.mjs": `${NOT_YET}Claude's SessionStart TUI`,
+  ".capture/claude-permission-mode/probe.test.ts": `${NOT_YET}a Vitest probe of Claude's permission modes`,
+  ".capture/codex-hook-ask/drive.mjs": `${NOT_YET}Codex's ask TUI, in its checked launch`,
+  ".capture/codex-session-start/drive.mjs": `${NOT_YET}Codex's SessionStart TUI`,
+  ".capture/codex-stop-notice/drive.mjs": `${NOT_YET}Codex's Stop-notice TUI`,
+  ".capture/interrupt/claude-pty.mjs": `${NOT_YET}Claude's interrupt TUI`,
+  ".capture/interrupt/codex-pty.mjs": `${NOT_YET}Codex's interrupt TUI`,
+  ".capture/opencode-notice/drive.mjs": `${NOT_YET}OpenCode's notice TUI, in its checked launch`,
+  ".capture/pi/probe-abort-prevent.mjs": `${NOT_YET}pi's abort-prevent TUI, in its checked launch`,
+  ".capture/pi/probe-console-close.mjs": `${NOT_YET}pi's console-close probe`,
+  ".capture/pi/probe-session-start-notice.mjs": `${NOT_YET}pi's session-start notice TUI`,
+  "packages/cli/test/harness-playback.test.ts": `${NOT_YET}the Claude playback lane's TUI drives (spawnClaudePty), in their checked launch`,
 };
 
 /** Every file the pin reads: the derived scope and the files pinned before it. */
@@ -1132,6 +1164,41 @@ describe("the launch inventory", () => {
       else if (char === "\n") line += 1;
     }
     expect(found).toEqual([]);
+  });
+
+  // Every tracked source file that opens a terminal with node-pty itself
+  // (`pty.spawn(`), comment lines aside: the shared PTY host
+  // (scripts/pty-host.mjs, started by pty-process.mjs's startPtyHost), whose
+  // isolation and teardown are pinned in one place (docs/testing.md, "The
+  // shared PTY host"), and the runners below that still open their terminal in
+  // their own process, each until it moves to the host. Any other file that
+  // starts one fails here, whatever it is named. The pi sessions runner's own
+  // host was the last other host. Tracked files only (git ls-files), so a run's
+  // scratch copy under .capture/ is not read.
+  it("opens terminals only in the shared PTY host and the listed in-process runners", () => {
+    const tracked = String(
+      execFileSync("git", ["-C", repo, "ls-files", "-z", "--", ".capture", "scripts", "packages"], {
+        cwd: toolFolder(),
+        env: toolEnvironment(),
+        encoding: "utf8",
+      }),
+    )
+      .split("\0")
+      .filter((path) => /\.(?:mjs|cjs|js|mts|ts)$/.test(path) && path !== "scripts/launch-inventory.test.mjs");
+    const opens = tracked.filter((path) => {
+      let text;
+      try {
+        text = readFileSync(join(repo, path), "utf8");
+      } catch (error) {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      }
+      return text
+        .split("\n")
+        .some((line) => !/^\s*(?:\/\/|\*|\/\*)/.test(line) && /\b(?:pty|ptyModule)!?\.spawn\s*\(/.test(line));
+    });
+    expect(opens.sort()).toEqual(["scripts/pty-host.mjs", ...Object.keys(IN_PROCESS_TERMINALS)].sort());
+    for (const reason of Object.values(IN_PROCESS_TERMINALS)) expect(reason).toMatch(/^not yet on the shared host: /);
   });
 
   it("names a route for every entry", () => {
