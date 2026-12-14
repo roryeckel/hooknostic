@@ -725,6 +725,9 @@ describe("processLabel", () => {
     expect(node(String.raw`node "C:\Users\secret-name\hooknostic.mjs"`)).toBe("node (hook)");
     expect(node(`node -e "import('codex.js')"`)).toBe("node (eval)");
     expect(node(String.raw`node C:\Users\secret-name\secret-name.js`)).toBe("node (other)");
+    // A script named like an object's inherited property gets no label.
+    expect(node(String.raw`node C:\x\constructor`)).toBe("node (other)");
+    expect(node(String.raw`node C:\x\__proto__`)).toBe("node (other)");
     expect(node("")).toBe("node (other)");
     expect(processLabel({ name: "secret-name.exe", command: "" })).toBe("(other image)");
     expect(processLabel({ name: "Codex.EXE", command: "x" })).toBe("codex.exe");

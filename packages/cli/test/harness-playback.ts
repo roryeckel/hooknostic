@@ -1626,12 +1626,14 @@ const KNOWN_IMAGES = new Set([
 ]);
 
 /** Scripts a Node process gets a fixed label for, by the script's own file name. */
-const KNOWN_SCRIPTS: Readonly<Record<string, string>> = {
-  "codex.js": "codex launcher",
-  "hooknostic.mjs": "hook",
-  "hooknostic.js": "hook",
-  "mcp-fixture-server.mjs": "MCP fixture",
-};
+// A Map, not an object: a script named like an inherited property
+// (`constructor`, `toString`) must not find a label.
+const KNOWN_SCRIPTS: ReadonlyMap<string, string> = new Map([
+  ["codex.js", "codex launcher"],
+  ["hooknostic.mjs", "hook"],
+  ["hooknostic.js", "hook"],
+  ["mcp-fixture-server.mjs", "MCP fixture"],
+]);
 
 /**
  * A command line's arguments, by the rules Windows programs commonly use:
@@ -1715,7 +1717,7 @@ export function processLabel(entry: Pick<ListedProcess, "name" | "command">): st
     if (arg.startsWith("-")) return "node (other)";
     // The first argument that is not an option is the script.
     const base = arg.split(/[\\/]/).pop()!.toLowerCase();
-    const known = KNOWN_SCRIPTS[base];
+    const known = KNOWN_SCRIPTS.get(base);
     return known === undefined ? "node (other)" : `node (${known})`;
   }
   return "node (other)";
