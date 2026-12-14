@@ -781,7 +781,8 @@ const RUNNERS = [
   {
     file: ".capture/copilot/interactive-approval-run.mjs",
     launch: 'const LAUNCH = copilotLaunch(ROOT, { home: join(SCRATCH, ".copilot-home") });',
-    root: "const ROOT = mkdtempSync(join(tmpdir(), `hkn-copilot-approval-${mode}-`));",
+    // The No plan's suffix names the run folder too (--no-plan).
+    root: "const ROOT = mkdtempSync(join(tmpdir(), `hkn-copilot-approval-${mode}${suffix}-`));",
     start: "startPtyHost",
     count: 1,
     env: /cwd: SCRATCH, env: \(\(\) => \{ .* return loopbackEnv !== undefined \? loopbackEnv\(\{ launch: LAUNCH, project: SCRATCH \}, own\) : copilotEnvironment\(LAUNCH, SCRATCH, \{ pass: PASS, extra: own \}\); \}\)\(\)/,

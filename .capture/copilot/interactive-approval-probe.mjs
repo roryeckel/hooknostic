@@ -1,6 +1,10 @@
 // Interactive approval capture for GitHub Copilot CLI.
 //
-// usage: node [--experimental-strip-types] .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback] [--pass NAME[,NAME...]]
+// usage: node [--experimental-strip-types] .capture/copilot/interactive-approval-probe.mjs allow|deny|no|esc [--loopback] [--pass NAME[,NAME...]] [--no-plan PLAN]
+//
+// --no-plan (the no mode only) names the keys No is answered with
+// (approval-dialog.mjs NO_PLANS; down-enter by default), each in folders of
+// its own.
 //
 // A preToolUse hook returns permissionDecision "ask". The probe drives the
 // real TUI under node-pty, answers the native "Hook permission request"

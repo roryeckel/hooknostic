@@ -68,12 +68,19 @@ function cleanApprovalProbe(version: string): AgentPluginProjectionProfile["sour
   };
 }
 
-/** stop-prevent-probe.mjs, on each build of the 1.0.106 to 1.0.110 profile; cited as copilot-stop-prevent-<version>. */
-function stopPreventProbe(version: string): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
+/**
+ * stop-prevent-probe.mjs, cited as copilot-stop-prevent-<version>: on each
+ * build of the 1.0.106 to 1.0.110 profile (2026-12-13), and on 1.0.111 and
+ * 1.0.123 (2026-12-14), each with the same result.
+ */
+function stopPreventProbe(
+  version: string,
+  date = "2026-12-13",
+): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
   return {
     id: `copilot-stop-prevent-${version}`,
     version,
-    date: "2026-12-13",
+    date,
     method: "live-probe",
     artifact: CAPTURE,
     what: `Stop prevention by effect over the loopback model (stop-prevent-probe.mjs, Windows): five headless sessions, each with a native agentStop hook recording its input and answer. Blocking the top-level agentStop once made exactly one agent request more than a baseline that never blocked, and only that request carried the reason. Blocking only the subagent's agentStop (its payload carrying agentId, agentType and parentAgentId) made exactly the baseline's agent requests, none carrying the reason. Blocking every top-level stop drew nine agentStop calls and nine blocks, and eight continuations: each of the first eight blocks was answered by one continuation carrying that block's own numbered reason, the ninth by none, and the turn ended, with stop_hook_active true on every call after the first and no playback error. The verdict found no problem. ${NO_LOGIN}`,
@@ -428,6 +435,10 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     artifact: ".capture/mcp-header-auth",
     what: "The 1.0.102 remote MCP procedure on 1.0.123, with the same result: a server whose declared Authorization header a loopback peer rejected with 401 got requests for OAuth protected-resource metadata, as one declaring an x-api-key header or none did, and its tool was not offered to the model.",
   },
+  // The stop probe on this profile's floor and its newest validated build, as a
+  // separate local Windows user with no stored GitHub login (NO_LOGIN).
+  stopPreventProbe("1.0.111", "2026-12-14"),
+  stopPreventProbe("1.0.123", "2026-12-14"),
 ];
 
 /**
@@ -684,6 +695,26 @@ function legacyToolCallIdMatrix(): CapabilityProfile["matrix"] {
 }
 
 /**
+ * The matrix of {@link COPILOT_RANGE}: native prompt context, and
+ * turn.stop.prevent citing the stop probe on the range's floor and its newest
+ * validated build, with the guard count it verified there.
+ */
+function currentMatrix(): CapabilityProfile["matrix"] {
+  return withStopGuard(
+    citing(
+      copilotMatrix({
+        level: "exact",
+        rationale:
+          "Lowered to userPromptSubmitted additionalContext, which reaches the model appended to the user message as a system reminder after the prompt, every hook's in order (captured on 1.0.111 and 1.0.123; 1.0.110 delivered only the last of two hooks' contexts). The PascalCase hookSpecificOutput.additionalContext does not reach it; the adapter emits the top-level field.",
+      }),
+      [{ record: "copilot-stop-prevent-1.0.111" }, { record: "copilot-stop-prevent-1.0.123" }],
+      ["turn.stop.prevent"],
+    ),
+    "On 1.0.111 and 1.0.123 a run of top-level blocks drew nine blocks and eight continuations, then the turn ended, with stop_hook_active on every call after the first (stop-prevent-probe.mjs).",
+  );
+}
+
+/**
  * GitHub Copilot CLI capability data.
  *
  * The hook surface is the documented camelCase format, with the VS Code
@@ -758,10 +789,6 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
       notes: COPILOT_NOTES,
     },
     fields: toolCallIdFields(["1.0.123"]),
-    matrix: copilotMatrix({
-      level: "exact",
-      rationale:
-        "Lowered to userPromptSubmitted additionalContext, which reaches the model appended to the user message as a system reminder after the prompt, every hook's in order (captured on 1.0.111 and 1.0.123; 1.0.110 delivered only the last of two hooks' contexts). The PascalCase hookSpecificOutput.additionalContext does not reach it; the adapter emits the top-level field.",
-    }),
+    matrix: currentMatrix(),
   },
 ];
