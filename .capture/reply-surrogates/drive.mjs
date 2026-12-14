@@ -56,7 +56,9 @@ function claudeVersion() {
   return claudeQuery(BIN, ["--version"], { parent: SCRATCH, prefix: "hkn-surrogate-version-", drop: [...SURROGATE_DROP] });
 }
 const VERSION =
-  /\d+\.\d+\.\d+/.exec(HARNESS === "copilot" ? copilotVersion(BIN, SCRATCH) : claudeVersion())?.[0] ?? "unknown";
+  /\d+\.\d+\.\d+/.exec(
+    HARNESS === "copilot" ? copilotVersion(BIN, SCRATCH, { drop: [...SURROGATE_DROP] }) : claudeVersion(),
+  )?.[0] ?? "unknown";
 const OUT = join(HERE, "captured", HARNESS, VERSION);
 const MARKER = "hkn-surrogate-marker.txt";
 const HIGH = "\ud83d";

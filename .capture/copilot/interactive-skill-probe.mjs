@@ -21,8 +21,7 @@ import { dirname, join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { npmGlobalModules } from "../../scripts/isolated-launch.mjs";
-import { copilotEnvironment, copilotLaunch, runInLaunch, takePass } from "./isolation.mjs";
+import { copilotEnvironment, copilotLaunch, runInLaunch, scratchNpmRoot, takePass } from "./isolation.mjs";
 
 // --pass names the provider variables this shell passes on (isolation.mjs);
 // each session runs under a scratch account and gets nothing else.
@@ -54,10 +53,10 @@ function copilotBinary() {
     roots.push(join(process.env.APPDATA, "npm", "node_modules"));
   }
   try {
-    // The account's global modules, as npm reports them (isolated-launch.mjs).
-    roots.push(npmGlobalModules());
+    // npm's global modules as a scratch home reports them (isolation.mjs).
+    roots.push(scratchNpmRoot());
   } catch {
-    // The platform root above covers a Node with no npm beside it.
+    // npm may not run here; the platform root above covers it.
   }
   for (const root of roots) {
     const candidate = join(root, "@github", "copilot", "node_modules", ...packageName.split("/"), executable);

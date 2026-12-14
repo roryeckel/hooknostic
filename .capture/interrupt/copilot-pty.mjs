@@ -35,7 +35,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-import { copilotInterruptEnvironment, interruptLaunch } from "./copilot-env.mjs";
+import { copilotInterruptEnvironment, INTERRUPT_DROP, interruptLaunch } from "./copilot-env.mjs";
 import { NONCE, PROBE, SLOW_COMMAND, scratchOption, shellToolOf, sleep, startHoldProxy, until } from "./lib.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -59,7 +59,8 @@ if (BIN === undefined) {
 // "GitHub Copilot CLI 1.0.123." ends the version with a full stop, and a
 // directory name ending in "." needs an extended path to remove on Windows.
 // Under a session's isolation, in a scratch folder of its own (isolation.mjs).
-const VERSION = /\d+\.\d+\.\d+/.exec(copilotVersion(BIN, tmpdir()))?.[0] ?? "unknown";
+// The probe's own families dropped there too (INTERRUPT_DROP), as from its sessions.
+const VERSION = /\d+\.\d+\.\d+/.exec(copilotVersion(BIN, tmpdir(), { drop: [...INTERRUPT_DROP] }))?.[0] ?? "unknown";
 const OUT = join(REPO, ".capture/interrupt/captured/copilot", VERSION);
 const COLS = 160;
 const ROWS = 50;

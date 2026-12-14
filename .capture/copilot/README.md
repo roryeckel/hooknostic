@@ -22,8 +22,11 @@ carry it.
 
 ### Account isolation
 
-Every Copilot process these runners start is isolated, `--version` and their
-helpers (`git`, a loopback server) included. Each run makes a folder of its own
+Every Copilot process the Node runners here start is isolated, `--version`
+and their helpers (`git`, a loopback server) included. The shell probes
+(`claude-settings-probe.sh`, `workspace-probe.sh`,
+`foreign-components-probe.sh`, `linux-capture.sh`) start Copilot directly,
+in the disposable containers their headers name, and are not covered here. Each run makes a folder of its own
 and starts everything in a Copilot launch of it (`isolation.mjs`:
 `copilotLaunch` and `copilotEnvironment`, on `scripts/isolated-launch.mjs`'s
 shared launch, as the drift driver's Copilot drives). So nothing inherited
@@ -111,9 +114,18 @@ run from then on:
   folder, as the shared launch sets them everywhere.
 - Claude Code's `CLAUDE_CODE_GIT_BASH_PATH` no longer reaches Copilot: the
   launch removes every `CLAUDE*` name.
-- `npm root -g`, to find the installed binary, now runs as the shared lookup
-  (`npmGlobalModules`) with the account's home and npm settings, not in a
-  scratch home, which named a scratch prefix.
+- `npm root -g`, to find the installed binary, still runs in a scratch home,
+  now a launch of a run folder of its own (`scratchNpmRoot`) without the
+  account's npm or pnpm settings, removed afterwards. Only
+  `stop-prevent-probe.mjs` asks npm for the account's real prefix
+  (`npmGlobalModules`), to refuse the account's global install.
+- A passed or runner setting cannot replace one of the launch's own locations
+  (`--pass TEMP` or `--pass HOMEPATH` is refused), a supplied state location
+  such as `XDG_RUNTIME_DIR` must lie in the run's folder, and each start
+  checks where the launch's folders resolve: temp redirected into the project
+  through a link is refused.
+- The `--version` read's folder is removed afterwards. The interrupt probe's
+  and reply-surrogates' reads drop the same families as their sessions.
 
 No observation committed here was re-run under this layout; each records the
 setup its own section describes.

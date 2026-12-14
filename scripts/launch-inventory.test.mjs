@@ -656,6 +656,11 @@ const INVENTORY = {
       1,
       "checked: copilotVersion, Copilot's --version in a fresh run folder's Copilot launch, its work folder made, env: copilotEnvironment for that folder at the start (scripts/copilot-runner-launches.test.mjs)",
     ],
+    [
+      'exec("npm", ["root", "-g"], { cwd: work, env: launchedEnvironment(launch, work), encoding: "utf8", shell: true }),',
+      1,
+      "checked: scratchNpmRoot, the binary discovery's npm root -g in a fresh run folder's launch without PACKAGE_TOOL_SETTINGS, env: launchedEnvironment for its work folder at the start; it starts no harness (scripts/copilot-runner-launches.test.mjs)",
+    ],
   ],
   ".capture/copilot/probe.mjs": [
     [/\bentry: exec\("shape-/, 6, "excepted: exec builds a hook entry's object for the hook file; it starts nothing"],

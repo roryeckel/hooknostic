@@ -20,8 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { npmGlobalModules } from "../../scripts/isolated-launch.mjs";
-import { copilotEnvironment, copilotLaunch, runInLaunch, takePass } from "./isolation.mjs";
+import { copilotEnvironment, copilotLaunch, runInLaunch, scratchNpmRoot, takePass } from "./isolation.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TEE = join(HERE, "tee.mjs");
@@ -1130,10 +1129,10 @@ function resolveCopilotBinary() {
     roots.push(join(process.env.APPDATA, "npm", "node_modules"));
   }
   try {
-    // The account's global modules, as npm reports them (isolated-launch.mjs).
-    roots.push(npmGlobalModules());
+    // npm's global modules as a scratch home reports them (isolation.mjs).
+    roots.push(scratchNpmRoot());
   } catch {
-    // No npm beside this Node; the platform root above covers it.
+    // npm may not run here; the platform root above covers it.
   }
   for (const root of roots) {
     const candidate = join(root, "@github", "copilot", "node_modules", ...packageName.split("/"), executable);

@@ -33,9 +33,12 @@ const LOG = join(ROOT, "events.jsonl");
 
 for (const dir of [SOURCE, PROJECT]) mkdirSync(dir, { recursive: true });
 // The helpers' launch (git, git http-backend): a COPILOT_HOME and launch
-// folders of their own in ROOT, apart from every route's. Some start in ROOT
-// itself (a bare clone, the CGI), the run folder, named as their work root.
+// folders of their own in ROOT, apart from every route's. Each helper starts
+// in a folder of its own inside ROOT, never in ROOT itself, which holds the
+// launch's folders; the CGI in SERVE.
 const HELPERS = copilotLaunch(ROOT, { home: join(ROOT, "home-helpers"), caseRoot: join(ROOT, "tmp-helpers") });
+const SERVE = join(ROOT, "serve");
+mkdirSync(SERVE);
 
 const recorder = `import { appendFileSync, readFileSync } from "node:fs";
 const input = process.argv[3] === "hook" ? readFileSync(0, "utf8") : "";
@@ -89,12 +92,12 @@ for (const [path, contents] of Object.entries(files)) {
   mkdirSync(join(SOURCE, path, ".."), { recursive: true });
   writeFileSync(join(SOURCE, path), typeof contents === "string" ? contents : `${JSON.stringify(contents, null, 2)}\n`);
 }
-const git = (args, cwd = SOURCE) => runInLaunch(HELPERS, "git", args, { cwd, workRoot: ROOT, encoding: "utf8" });
+const git = (args, cwd = SOURCE) => runInLaunch(HELPERS, "git", args, { cwd, encoding: "utf8" });
 git(["init", "-q"]);
 git(["add", "-A"]);
 git(["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"]);
 const bare = join(ROOT, "plugin.git");
-git(["clone", "-q", "--bare", SOURCE, bare], ROOT);
+git(["clone", "-q", "--bare", SOURCE, bare], SOURCE);
 git(["update-server-info"], bare);
 
 // A marketplace repository indexing the same plugin, for plugin@marketplace.
@@ -120,7 +123,7 @@ writeFileSync(
 git(["init", "-q"], MARKET);
 git(["add", "-A"], MARKET);
 git(["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "market"], MARKET);
-git(["clone", "-q", "--bare", MARKET, join(ROOT, "market.git")], ROOT);
+git(["clone", "-q", "--bare", MARKET, join(ROOT, "market.git")], MARKET);
 
 // Smart-HTTP git through `git http-backend` as CGI: Copilot clones with
 // --depth 1, which the dumb protocol cannot serve.
@@ -129,8 +132,7 @@ const server = createServer((request, response) => {
   // In the helpers' launch, the CGI's own variables set on it.
   answerWithGitCgi(request, response, () =>
     spawnInLaunch(HELPERS, "git", ["http-backend"], {
-      cwd: ROOT,
-      workRoot: ROOT,
+      cwd: SERVE,
       extra: {
         GIT_PROJECT_ROOT: ROOT,
         GIT_HTTP_EXPORT_ALL: "1",

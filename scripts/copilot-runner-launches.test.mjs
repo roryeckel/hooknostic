@@ -17,7 +17,16 @@
 // read back from the environment or working folder under test. Stand-ins
 // only: no Copilot runs.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,10 +38,12 @@ import {
   copilotEnvironment,
   copilotLaunch,
   copilotVersion,
+  scratchNpmRoot,
   takePass,
 } from "../.capture/copilot/isolation.mjs";
-import { copilotInterruptEnvironment, interruptLaunch } from "../.capture/interrupt/copilot-env.mjs";
+import { copilotInterruptEnvironment, INTERRUPT_DROP, interruptLaunch } from "../.capture/interrupt/copilot-env.mjs";
 import { copilotSurrogateEnvironment, copilotSurrogateLaunch } from "../.capture/reply-surrogates/copilot-env.mjs";
+import { SURROGATE_DROP, surrogateSettings } from "../.capture/reply-surrogates/environment.mjs";
 
 const made = [];
 afterAll(() => {
@@ -402,6 +413,241 @@ describe("reply-surrogates' Copilot launch (reply-surrogates/copilot-env.mjs)", 
     // The driver's own builder gives the same settings.
     const own = copilotSurrogateEnvironment({ root, home, project, baseUrl: "http://127.0.0.1:9" });
     expect(Object.fromEntries(Object.keys(settings).map((name) => [name, own[name]]))).toEqual(settings);
+  });
+});
+
+describe("a Copilot launch's own locations, final and resolved", () => {
+  it("cannot be replaced by a passed or runner setting, the home pair included", () => {
+    const run = inProjectRun();
+    const own = { ...host, TEMP: run.project, HOMEPATH: "\\elsewhere", HOMEDRIVE: "D:" };
+    for (const name of ["TEMP", "HOMEPATH", "HOMEDRIVE"]) {
+      expect(() => copilotEnvironment(run.launch, run.project, { pass: [name], env: own }), name).toThrow(
+        new RegExp(`${name} is the launch's own setting; a passed or runner setting cannot replace it`),
+      );
+    }
+    expect(() =>
+      copilotEnvironment(run.launch, run.project, { extra: { Xdg_Cache_Home: join(run.project, "cache") }, env: host }),
+    ).toThrow(/Xdg_Cache_Home is the launch's own setting/);
+    // The launch's own value, set again, is no replacement.
+    expect(() =>
+      copilotEnvironment(run.launch, run.project, { extra: { COPILOT_HOME: run.home }, env: host }),
+    ).not.toThrow();
+  });
+
+  it("checks a state location a setting supplies: inside the run folder or refused", () => {
+    const run = inProjectRun();
+    const outside = tempDir("hkn-copilot-runtime-outside-");
+    expect(() =>
+      copilotEnvironment(run.launch, run.project, {
+        pass: ["XDG_RUNTIME_DIR"],
+        env: { ...host, XDG_RUNTIME_DIR: outside },
+      }),
+    ).toThrow(/XDG_RUNTIME_DIR=.* is not inside the run folder/);
+    expect(() =>
+      copilotEnvironment(run.launch, run.project, { extra: { CODEX_HOME: join(run.root, "codex-home") }, env: host }),
+    ).not.toThrow();
+  });
+
+  it("refuses a start once the launch's temp is redirected into the project, with stand-in folders", (context) => {
+    const run = inProjectRun();
+    expect(() => copilotEnvironment(run.launch, run.project, { env: host })).not.toThrow();
+    const temp = join(run.root, "tmp", "tmp");
+    rmSync(temp, { recursive: true });
+    try {
+      symlinkSync(run.project, temp, WINDOWS ? "junction" : "dir");
+    } catch (error) {
+      if (!["EPERM", "EACCES", "ENOTSUP", "ENOSYS"].includes(error?.code)) throw error;
+      context.skip(`this host cannot create a link: ${error.code}`);
+    }
+    expect(() => copilotEnvironment(run.launch, run.project, { env: host })).toThrow(
+      /TEMP=.* does not resolve inside the launch's own folder/,
+    );
+  });
+
+  it("refuses a start in a folder that holds the launch's own folder", () => {
+    const run = inProjectRun();
+    expect(() => copilotEnvironment(run.launch, run.root, { env: host, workRoot: run.root })).toThrow(
+      /the launch's own folder .* overlaps the start's folder/,
+    );
+  });
+});
+
+describe("a passed name and a runner's setting in other spellings", () => {
+  it("give the child the runner's setting once, in the runner's spelling", () => {
+    const run = inProjectRun();
+    const env = copilotEnvironment(run.launch, run.project, {
+      pass: ["copilot_model"],
+      extra: { COPILOT_MODEL: "runner-model" },
+      env: { ...host, copilot_model: "passed-model" },
+    });
+    expect(Object.keys(env).filter((name) => name.toUpperCase() === "COPILOT_MODEL")).toEqual(["COPILOT_MODEL"]);
+    expect(env["COPILOT_MODEL"]).toBe("runner-model");
+  });
+
+  it("refuse an empty --pass name", () => {
+    expect(() => takePass(["--pass", ""])).toThrow(/--pass needs a variable name/);
+    expect(() => takePass(["--pass", ","])).toThrow(/--pass needs a variable name/);
+    const run = inProjectRun();
+    expect(() => copilotEnvironment(run.launch, run.project, { pass: [""], env: host })).toThrow(
+      /--pass needs a variable name/,
+    );
+  });
+});
+
+/** What each stand-in start was asked to run. */
+const asked = [];
+
+/** A stand-in at the child boundary: a real Node child reports the names asked for, its folder and HOME. */
+function reporter(names) {
+  const report = `process.stdout.write(JSON.stringify({ cwd: process.cwd(), home: process.env.HOME ?? null, seen: Object.fromEntries(${JSON.stringify(
+    names,
+  )}.map((n) => [n, Object.keys(process.env).filter((k) => k.toUpperCase() === n.toUpperCase()).map((k) => process.env[k])])) }) + "\\n")`;
+  // The child is Node itself, started without a shell whatever the caller asks
+  // (scratchNpmRoot asks for one, to run npm.cmd); the shell is recorded.
+  return (command, args, { shell, ...options }) => {
+    asked.push({ command, args, shell: shell ?? false });
+    return execFileSync(process.execPath, ["-e", report], options);
+  };
+}
+
+/** Runs `body` with `planted` in this process's environment, restoring it afterwards. */
+function withPlanted(planted, body) {
+  const previous = Object.fromEntries(Object.keys(planted).map((name) => [name, process.env[name]]));
+  Object.assign(process.env, planted);
+  try {
+    return body();
+  } finally {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
+describe("the indirect runners' version reads drop their own families", () => {
+  it.each([
+    ["interrupt", INTERRUPT_DROP],
+    ["reply-surrogates", SURROGATE_DROP],
+  ])("%s's: a planted GITHUB_WORKSPACE reaches the generic read's child and not theirs", (_, drop) => {
+    const parent = tempDir("hkn-copilot-version-drop-");
+    const read = (options) =>
+      JSON.parse(
+        withPlanted({ GITHUB_WORKSPACE: "/account/work" }, () =>
+          copilotVersion("copilot", parent, { ...options, exec: reporter(["GITHUB_WORKSPACE"]) }),
+        ),
+      );
+    expect(read({}).seen.GITHUB_WORKSPACE).toEqual(["/account/work"]);
+    expect(read({ drop: [...drop] }).seen.GITHUB_WORKSPACE).toEqual([]);
+  });
+
+  it("is what each runner's read passes", () => {
+    expect(code(".capture/interrupt/copilot-pty.mjs")).toContain(
+      "copilotVersion(BIN, tmpdir(), { drop: [...INTERRUPT_DROP] })",
+    );
+    expect(code(".capture/reply-surrogates/drive.mjs").replace(/\s+/g, " ")).toContain(
+      'HARNESS === "copilot" ? copilotVersion(BIN, SCRATCH, { drop: [...SURROGATE_DROP] }) : claudeVersion(),',
+    );
+  });
+});
+
+describe("copilotVersion's run folder", () => {
+  it("is removed after a read that returns and after one that throws", () => {
+    const parent = tempDir("hkn-copilot-version-clean-");
+    expect(copilotVersion("copilot", parent, { exec: () => "GitHub Copilot CLI 9.9.9\n" })).toBe(
+      "GitHub Copilot CLI 9.9.9",
+    );
+    expect(readdirSync(parent)).toEqual([]);
+    expect(() =>
+      copilotVersion("copilot", parent, {
+        exec: () => {
+          throw new Error("stand-in exited 1");
+        },
+      }),
+    ).toThrow(/stand-in exited 1/);
+    expect(readdirSync(parent)).toEqual([]);
+  });
+});
+
+describe("the binary discovery's npm lookup (scratchNpmRoot)", () => {
+  it("runs npm in a scratch home of its own, without the account's npm settings, and removes it", () => {
+    const parent = tempDir("hkn-copilot-npm-root-parent-");
+    const seen = JSON.parse(
+      withPlanted(
+        {
+          npm_config_prefix: "/account/npm",
+          NPM_CONFIG_USERCONFIG: "/account/.npmrc",
+          COREPACK_HOME: "/account/corepack",
+        },
+        () =>
+          scratchNpmRoot({
+            parent,
+            exec: reporter(["npm_config_prefix", "npm_config_userconfig", "COREPACK_HOME", "APPDATA"]),
+          }),
+      ),
+    );
+    const root = join(seen.cwd, "..");
+    expect(join(root, "..")).toBe(parent);
+    expect(seen.home).toBe(join(root, "tmp", "home"));
+    expect(seen.seen).toEqual({
+      npm_config_prefix: [],
+      npm_config_userconfig: [],
+      COREPACK_HOME: [],
+      APPDATA: [join(root, "tmp", "home", "AppData", "Roaming")],
+    });
+    expect(existsSync(root)).toBe(false);
+    expect(asked.at(-1)).toEqual({ command: "npm", args: ["root", "-g"], shell: true });
+  });
+
+  it("is what binary discovery uses; only the stop-prevent probe asks for the account's real prefix", () => {
+    for (const file of [".capture/copilot/probe.mjs", ".capture/copilot/interactive-skill-probe.mjs"]) {
+      expect(code(file), file).toContain("roots.push(scratchNpmRoot());");
+      expect(code(file), file).not.toMatch(/npmGlobalModules/);
+    }
+    expect(code(".capture/copilot/stop-prevent-probe.mjs")).toMatch(/npmGlobalModules\(/);
+  });
+});
+
+describe("reply-surrogates' Copilot case environment, in every spelling", () => {
+  // Carried over from the retired surrogateEnvironment's test, onto the live
+  // builder: what the driver filters goes in every spelling, each name it sets
+  // reaches the child once, and Claude Code's locator does not reach Copilot.
+  const removed = [
+    "Claude_Code_Entrypoint",
+    "ClaudeCode",
+    "Ai_Agent",
+    "Codex_Thread_Id",
+    "Copilot_Agent",
+    "Gh_Token",
+    "Github_Token",
+    "Hkn_Capture_Dir",
+    "Traceparent",
+  ];
+  const set = ["COPILOT_HOME", "COPILOT_PROVIDER_BASE_URL", "HKN_SURROGATE_LOG"];
+
+  it("removes every spelling of what it filters and sets each of its names once", () => {
+    const root = tempDir("hkn-surrogate-spellings-");
+    const project = join(root, "project");
+    const home = join(root, "home");
+    mkdirSync(project);
+    const base = {
+      Path: "C:\\Windows",
+      HKN_SYNTHETIC: "kept",
+      Claude_Code_Git_Bash_Path: "C:\\Git\\bin\\bash.exe",
+      ...Object.fromEntries(removed.map((name) => [name, "inherited"])),
+      ...Object.fromEntries(set.map((name) => [name[0] + name.slice(1).toLowerCase(), "inherited"])),
+    };
+    const env = copilotEnvironment(copilotSurrogateLaunch({ root, home }), project, {
+      extra: surrogateSettings({ harness: "copilot", root, home, baseUrl: "http://127.0.0.1:9" }),
+      env: base,
+    });
+    const spellings = (name) => Object.keys(env).filter((key) => key.toUpperCase() === name.toUpperCase());
+    for (const name of removed) expect(spellings(name), name).toEqual([]);
+    for (const name of set) {
+      expect(spellings(name), name).toEqual([name]);
+      expect(env[name], name).not.toBe("inherited");
+    }
+    expect(spellings("CLAUDE_CODE_GIT_BASH_PATH"), "the Git Bash locator").toEqual([]);
+    expect(env).toMatchObject({ Path: "C:\\Windows", HKN_SYNTHETIC: "kept" });
   });
 });
 

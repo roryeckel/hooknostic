@@ -18,8 +18,11 @@
 //   Copilot child has gone without since packages/cli/test/harness-playback.ts
 //   (HARNESS_CHILD_REMOVED): GitHub's host and gh configuration (GH_*) and
 //   GitHub's endpoint settings (COPILOT_DROP), each in every spelling;
-// - a start whose working folder, home or state location would leave the run
-//   folder is refused before it starts.
+// - a start whose working folder, home, temp or state location would leave
+//   its place is refused before it starts: the launch's own locations cannot be
+//   replaced by a passed or runner setting, each must still resolve, links
+//   followed, inside the launch's own folder and away from the project, and a
+//   state location a setting supplies must resolve inside the run folder.
 //
 // A probe that drives a real provider passes on only the variables its
 // caller names, with `--pass NAME` (repeatable, or comma-separated), such as
@@ -27,11 +30,21 @@
 // such a session has no provider. Nothing else the shell holds reaches the
 // harness.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative } from "node:path";
 
 import { withoutNames } from "../../scripts/environment-names.mjs";
-import { assertInside, caseLaunch, launchedEnvironment, makeFolderInside, readSetting } from "../../scripts/isolated-launch.mjs";
+import {
+  assertInside,
+  canonicalPath,
+  caseLaunch,
+  HOME_NAMES,
+  launchedEnvironment,
+  makeFolderInside,
+  PACKAGE_TOOL_SETTINGS,
+  readSetting,
+} from "../../scripts/isolated-launch.mjs";
 
 /**
  * What a Copilot child inherits none of beyond the shared launch, in every
@@ -41,6 +54,22 @@ import { assertInside, caseLaunch, launchedEnvironment, makeFolderInside, readSe
  * (they are neither credentials nor another harness's settings).
  */
 export const COPILOT_DROP = Object.freeze([/^GH_/i, "GITHUB_SERVER_URL", "GITHUB_API_URL"]);
+
+/**
+ * Where a harness keeps an account's state that a Copilot launch does not set
+ * itself (harness-playback.ts's ACCOUNT_LOCATIONS beyond the launch's own): a
+ * passed or runner setting that supplies one must resolve inside the run folder.
+ */
+export const STATE_LOCATIONS = Object.freeze([
+  "XDG_RUNTIME_DIR",
+  "CODEX_HOME",
+  "CODEX_SQLITE_HOME",
+  "CLAUDE_CONFIG_DIR",
+  "PI_CODING_AGENT_DIR",
+]);
+
+/** The temporary-folder names, which must never resolve into the project. */
+const TEMP_NAMES = Object.freeze(["TEMP", "TMP", "TMPDIR"]);
 
 /**
  * A launch of the run folder `root` for Copilot (scripts/isolated-launch.mjs,
@@ -70,15 +99,65 @@ export function copilotLaunch(
   return launch;
 }
 
+const same = (left, right) => left.toUpperCase() === right.toUpperCase();
+
+/** Whether `path` is `root` or inside it, both where they are on disk. */
+function atOrInside(path, root) {
+  const rest = relative(canonicalPath(root), canonicalPath(path));
+  return rest === "" || (!rest.startsWith("..") && !isAbsolute(rest));
+}
+
+/**
+ * Throws unless `env`, built for a start of `launch` in `cwd` (and `workRoot`,
+ * where the runner names one), keeps the launch's own layout: each home name
+ * the launch sets (HOME_NAMES, and on Windows HOMEDRIVE+HOMEPATH) resolves,
+ * links followed, inside the launch's own folder `launch.caseRoot`; that
+ * folder neither holds nor lies in the project; the temporary folders resolve
+ * outside the project; and each {@link STATE_LOCATIONS} name `env` holds
+ * resolves inside the run folder. Expected values come from the launch as
+ * made, never from `env` or `cwd`.
+ */
+function assertLayout(launch, cwd, env, workRoot) {
+  const projects = [cwd, ...(workRoot === undefined ? [] : [workRoot])];
+  for (const project of projects) {
+    if (atOrInside(launch.caseRoot, project) || atOrInside(project, launch.caseRoot))
+      throw new Error(`the launch's own folder ${launch.caseRoot} overlaps the start's folder ${project}`);
+  }
+  const homes = HOME_NAMES.filter((name) => typeof launch.values[name] === "string" && isAbsolute(launch.values[name]));
+  for (const name of homes) {
+    if (!atOrInside(env[name], launch.caseRoot) || canonicalPath(env[name]) === canonicalPath(launch.caseRoot))
+      throw new Error(`${name}=${env[name]} does not resolve inside the launch's own folder ${launch.caseRoot}`);
+  }
+  if (launch.platform === "win32" && typeof launch.values.HOMEDRIVE === "string") {
+    const home = `${env.HOMEDRIVE ?? ""}${env.HOMEPATH ?? ""}`;
+    if (!isAbsolute(home) || !atOrInside(home, launch.caseRoot))
+      throw new Error(`HOMEDRIVE+HOMEPATH=${home} does not resolve inside the launch's own folder ${launch.caseRoot}`);
+  }
+  for (const name of TEMP_NAMES.filter((temp) => typeof env[temp] === "string")) {
+    for (const project of projects) {
+      if (atOrInside(env[name], project)) throw new Error(`${name}=${env[name]} resolves into the project ${project}`);
+    }
+  }
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined || !STATE_LOCATIONS.some((state) => same(state, name))) continue;
+    if (!isAbsolute(value) || !atOrInside(value, launch.scratch) || canonicalPath(value) === canonicalPath(launch.scratch))
+      throw new Error(`${name}=${value} is not inside the run folder ${launch.scratch}`);
+  }
+}
+
 /**
  * The environment one start of a child of `launch` gets in `cwd`, checked
- * there (launchedEnvironment): the launch's own values, then the variables
- * `pass` names, read from `env` as the child would read them (a name that is
- * not set is an error, not an empty setting), then `extra`, the runner's own
- * settings, where `null` (or undefined) unsets a name in every spelling. A
- * launch's own location cannot be unset. `workRoot` is a working folder the
- * runner names outside the run folder (a `--scratch` project); without it the
- * start must be inside the run folder.
+ * there (launchedEnvironment, then the launch's own layout): the launch's own
+ * values, then the variables `pass` names, read from `env` as the child would
+ * read them (a name that is not set is an error, not an empty setting), then
+ * `extra`, the runner's own settings, where `null` (or undefined) unsets a
+ * name in every spelling. Names match in any letter case, as the launch matches
+ * them: a runner's setting replaces a passed one in any spelling, and the child
+ * gets it once, in the runner's spelling. Neither may replace or unset one of
+ * the launch's own values (its home, temp, application data, git and XDG
+ * folders, COPILOT_HOME, a record folder, HOMEDRIVE and HOMEPATH). `workRoot` is
+ * a working folder the runner names outside the run folder (a `--scratch`
+ * project); without it the start must be inside the run folder.
  *
  * @param {ReturnType<typeof caseLaunch>} launch
  * @param {string} cwd
@@ -86,28 +165,33 @@ export function copilotLaunch(
  * @returns {Record<string, string | undefined>}
  */
 export function copilotEnvironment(launch, cwd, { pass = [], extra = {}, env = process.env, workRoot } = {}) {
-  const passed = {};
+  const protectedNames = [...Object.keys(launch.values), "HOMEDRIVE", "HOMEPATH"];
+  const isProtected = (name) => protectedNames.some((own) => same(own, name));
+  /** @type {Map<string, [string, string | null]>} upper-case name -> [spelling, value or null to unset] */
+  const settings = new Map();
   for (const name of pass) {
+    if (typeof name !== "string" || name.trim() === "") throw new Error("--pass needs a variable name");
     const value = readSetting(env, name, launch.platform);
     if (value === undefined) throw new Error(`${name} was named to pass to the harness, but it is not set`);
-    passed[name] = value;
+    settings.set(name.toUpperCase(), [name, value]);
   }
-  const unset = Object.keys(extra).filter((name) => typeof extra[name] !== "string");
-  const same = (left, right) => left.toUpperCase() === right.toUpperCase();
-  for (const name of unset) {
-    if (Object.keys(launch.values).some((own) => same(own, name)))
-      throw new Error(`${name} is the launch's own setting; it cannot be unset`);
+  for (const [name, value] of Object.entries(extra)) settings.set(name.toUpperCase(), [name, typeof value === "string" ? value : null]);
+  for (const [name, value] of settings.values()) {
+    if (!isProtected(name)) continue;
+    if (value === null) throw new Error(`${name} is the launch's own setting; it cannot be unset`);
+    const own = Object.keys(launch.values).find((key) => same(key, name));
+    if (own === undefined || launch.values[own] !== value)
+      throw new Error(`${name} is the launch's own setting; a passed or runner setting cannot replace it`);
   }
-  const own = Object.fromEntries(Object.entries(extra).filter((entry) => typeof entry[1] === "string"));
-  const settings = Object.fromEntries(
-    Object.entries({ ...passed, ...own }).filter(([name]) => !unset.some((gone) => same(gone, name))),
-  );
+  const unset = [...settings.values()].filter(([, value]) => value === null).map(([name]) => name);
+  const set = Object.fromEntries([...settings.values()].filter(([, value]) => value !== null));
   // An unset name goes from the base in every spelling, so none is inherited.
   const anyCase = unset.map((name) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"));
-  const built = launchedEnvironment(launch, cwd, settings, withoutNames(env, anyCase, { platform: launch.platform }), workRoot);
+  const built = launchedEnvironment(launch, cwd, set, withoutNames(env, anyCase, { platform: launch.platform }), workRoot);
   for (const name of unset) {
     if (Object.keys(built).some((key) => same(key, name))) throw new Error(`${name} was to be unset, but the child still gets it`);
   }
+  assertLayout(launch, cwd, built, workRoot);
   return built;
 }
 
@@ -140,7 +224,8 @@ export function spawnInLaunch(launch, command, args, { cwd, workRoot, extra, ...
 
 /**
  * `--pass NAME` and `--pass A,B` taken out of `argv`: the names, and the other
- * arguments in order. A `--pass` with no name after it is an error.
+ * arguments in order. A `--pass` with no name after it, or with nothing but
+ * commas or blanks (`--pass ""`, `--pass ,`), is an error.
  *
  * @param {string[]} argv
  * @returns {{ pass: string[], rest: string[] }}
@@ -155,33 +240,77 @@ export function takePass(argv) {
     }
     const value = argv[index + 1];
     if (value === undefined || value.startsWith("--")) throw new Error("--pass needs a variable name");
-    pass.push(...value.split(",").filter(Boolean));
+    const names = value
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean);
+    if (names.length === 0) throw new Error(`--pass needs a variable name, not ${JSON.stringify(value)}`);
+    pass.push(...names);
     index += 1;
   }
   return { pass, rest };
 }
 
+/** Removes a run folder this module made, retried while Windows still holds it. */
+function removeRun(root) {
+  rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+
 /**
  * `bin --version`, first line, in a run folder of its own made inside `parent`
  * and a Copilot launch of it, as a session's: started in its `work` folder,
- * made there, with the environment checked for it at the start, and
+ * made there, with the environment checked for it at the start,
  * COPILOT_AUTO_UPDATE=false over `extra`, so a native binary reports its own
- * build, not a newer one from the shared cache.
+ * build, not a newer one from the shared cache, and a runner's own further
+ * families dropped (`drop`, as its sessions drop them). The run folder is
+ * removed afterwards, whether the read returns or throws.
  *
  * @param {string} bin
  * @param {string} parent
- * @param {{ pass?: string[], extra?: Record<string, string | null | undefined>, exec?: typeof execFileSync }} [options]
+ * @param {{ pass?: string[], extra?: Record<string, string | null | undefined>, drop?: (string | RegExp)[], exec?: typeof execFileSync }} [options]
  */
-export function copilotVersion(bin, parent, { pass = [], extra = {}, exec = execFileSync } = {}) {
+export function copilotVersion(bin, parent, { pass = [], extra = {}, drop = [], exec = execFileSync } = {}) {
   mkdirSync(parent, { recursive: true });
   const root = mkdtempSync(join(parent, "hkn-copilot-version-"));
-  const launch = copilotLaunch(root);
-  const work = join(root, "work");
-  const settings = { pass, extra: { COPILOT_AUTO_UPDATE: "false", ...extra } };
-  // Checked before the folder is made, then made inside the run folder only.
-  copilotEnvironment(launch, work, settings);
-  makeFolderInside(work, root);
-  return String(exec(bin, ["--version"], { cwd: work, env: copilotEnvironment(launch, work, settings), encoding: "utf8" }))
-    .split(/\r?\n/)[0]
-    .trim();
+  try {
+    const launch = copilotLaunch(root, { drop });
+    const work = join(root, "work");
+    const settings = { pass, extra: { COPILOT_AUTO_UPDATE: "false", ...extra } };
+    // Checked before the folder is made, then made inside the run folder only.
+    copilotEnvironment(launch, work, settings);
+    makeFolderInside(work, root);
+    return String(exec(bin, ["--version"], { cwd: work, env: copilotEnvironment(launch, work, settings), encoding: "utf8" }))
+      .split(/\r?\n/)[0]
+      .trim();
+  } finally {
+    removeRun(root);
+  }
+}
+
+/**
+ * The global modules folder `npm root -g` reports in a scratch home, for
+ * finding an installed Copilot binary: npm runs in a launch of a run folder of
+ * its own (scripts/isolated-launch.mjs), its home, application data and npm
+ * cache there, and none of the account's npm or pnpm settings
+ * (PACKAGE_TOOL_SETTINGS), so it reads no account configuration and writes
+ * nothing outside the run folder, which is removed afterwards. Not the
+ * account's real prefix: stop-prevent-probe.mjs uses npmGlobalModules for that,
+ * to recognise and refuse the account's global install.
+ *
+ * @param {{ exec?: typeof execFileSync, parent?: string }} [options]
+ * @returns {string}
+ */
+export function scratchNpmRoot({ exec = execFileSync, parent = tmpdir() } = {}) {
+  const root = mkdtempSync(join(parent, "hkn-copilot-npm-root-"));
+  try {
+    const launch = caseLaunch({ scratch: root, caseRoot: join(root, "tmp"), drop: [...PACKAGE_TOOL_SETTINGS] });
+    const work = join(root, "work");
+    launchedEnvironment(launch, work);
+    makeFolderInside(work, root);
+    return String(
+      exec("npm", ["root", "-g"], { cwd: work, env: launchedEnvironment(launch, work), encoding: "utf8", shell: true }),
+    ).trim();
+  } finally {
+    removeRun(root);
+  }
 }

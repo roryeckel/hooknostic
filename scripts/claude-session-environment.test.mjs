@@ -52,8 +52,8 @@ function rawStarts(source, helpers = []) {
 }
 
 /**
- * The reply-surrogates driver's starts (its Copilot base tested in
- * scripts/capture-driver-environments.test.mjs). Each start of a harness, its
+ * The reply-surrogates driver's starts (its Copilot launch tested in
+ * scripts/copilot-runner-launches.test.mjs). Each start of a harness, its
  * `--version` read included, must carry the driver's session filter or a
  * launch, which drop TRACEPARENT and keep the Git Bash locator; the only other
  * start is `git init`. Source text only; nothing starts.
@@ -68,7 +68,7 @@ const DRIVES = [
     helpers: ["runInLaunch", "copilotVersion", "claudeQuery"],
     // Claude's and Copilot's version reads, and the session.
     harness: 3,
-    env: /^claudeQuery\(BIN, \["--version"\], \{ parent: SCRATCH,|^copilotVersion\(BIN, SCRATCH\)$|env: environment\(root, home, project, playback\.baseUrl\)/,
+    env: /^claudeQuery\(BIN, \["--version"\], \{ parent: SCRATCH,|^copilotVersion\(BIN, SCRATCH, \{ drop: \[\.\.\.SURROGATE_DROP\] \}\)$|env: environment\(root, home, project, playback\.baseUrl\)/,
     builds: [
       "? copilotSurrogateEnvironment({ root, home, project, baseUrl })",
       "claudeLaunch(root, home, { drop: [...SURROGATE_DROP] }),",
