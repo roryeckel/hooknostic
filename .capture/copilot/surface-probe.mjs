@@ -43,7 +43,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
 import { posixCommand, powershellCommand, scopedStopAgentFile } from "./hook-files.mjs";
-import { copilotCaptureEnv, copilotVersion as isolatedVersion, runHelper } from "./isolation.mjs";
+import { copilotEnvironment, copilotLaunch, copilotVersion as isolatedVersion, runInLaunch } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 import { takeScratch } from "./scratch-option.mjs";
 
@@ -81,20 +81,20 @@ export const BUILD = copilotVersion();
 export const OUT_ROOT = join(HERE, "captured", "surface", BUILD.match(/\d+\.\d+\.\d+/)?.[0] ?? "unknown");
 
 /**
- * BYOK environment for the loopback model; `modelId` picks Copilot's per-model
- * agent configuration. `home` is a case's COPILOT_HOME, `<root>/copilot-home`
- * (prepareProject), and the case's root is its scratch folder.
+ * BYOK environment for the loopback model, for a start in the case's project;
+ * `modelId` picks Copilot's per-model agent configuration. `paths` is what
+ * prepareProject returned: the case's launch (COPILOT_HOME
+ * `<root>/copilot-home`, the launch's own folders in `<root>/tmp`) and its
+ * project, the start's working folder, where the environment is checked.
  */
-export function copilotEnv(baseUrl, home, { modelId = "gpt-5.4", wire = "completions", extra = {} } = {}) {
+export function copilotEnv(baseUrl, paths, { modelId = "gpt-5.4", wire = "completions", extra = {} } = {}) {
   // An account's own BYOK configuration (a COPILOT_MODEL that replaces the wire
   // model and catalog id; COPILOT_PROVIDER_API_KEY_COMMAND, which Copilot runs
   // per request) must not reach a probe, and neither may its home, application
-  // data or XDG directories: copilotCaptureEnv (isolation.mjs) gives the case a
-  // scratch account beside its COPILOT_HOME, Copilot's caches included, and
-  // refuses one that would leave the case's folder.
-  return copilotCaptureEnv({
-    scratch: dirname(home),
-    home,
+  // data, temp or XDG directories: the case's Copilot launch (isolation.mjs)
+  // has its own, Copilot's caches included, and refuses a start or location
+  // that would leave the case's folder.
+  return copilotEnvironment(paths.launch, paths.project, {
     extra: {
       COPILOT_AUTO_UPDATE: "false",
       COPILOT_ALLOW_ALL: "true",
@@ -181,7 +181,11 @@ export function answering(root, specs) {
   };
 }
 
-/** A disposable git project with a hook file, a private COPILOT_HOME and a capture directory. */
+/**
+ * A disposable git project with a hook file, a private COPILOT_HOME, a capture
+ * directory, and the case's Copilot launch (isolation.mjs), its own folders in
+ * `<root>/tmp`, beside the project.
+ */
 export function prepareProject(label, { hooks = {}, files = {} } = {}) {
   // Each case its own new folder, in --scratch when given.
   const root = mkdtempSync(join(SCRATCH_ROOT, `hkn-copilot-surface-${label}-`));
@@ -201,11 +205,12 @@ export function prepareProject(label, { hooks = {}, files = {} } = {}) {
   if (Object.keys(hookDoc).length > 0) {
     writeFileSync(join(project, ".github", "hooks", "probe.json"), JSON.stringify({ version: 1, hooks: hookDoc }, null, 2));
   }
-  runHelper("git", ["init", "-q"], { scratch: root, cwd: project });
-  runHelper("git", ["config", "core.autocrlf", "false"], { scratch: root, cwd: project });
-  runHelper("git", ["add", "-A"], { scratch: root, cwd: project });
-  runHelper("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], { scratch: root, cwd: project });
-  return { root, project, home, captured };
+  const launch = copilotLaunch(root, { home });
+  runInLaunch(launch, "git", ["init", "-q"], { cwd: project });
+  runInLaunch(launch, "git", ["config", "core.autocrlf", "false"], { cwd: project });
+  runInLaunch(launch, "git", ["add", "-A"], { cwd: project });
+  runInLaunch(launch, "git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], { cwd: project });
+  return { root, project, home, captured, launch };
 }
 
 /** Read every <label>.jsonl the tee wrote, as parsed payloads. */
@@ -399,7 +404,7 @@ export async function headless(paths, { script: turns, prompt = "Do the scripted
     result = await runProcess(
       BIN,
       ["--trust-folder", "--allow-all-tools", "--disable-client-telemetry", "--no-auto-update", ...args, "-p", prompt],
-      { cwd: paths.project, timeoutMs: 240_000, env: copilotEnv(playback.baseUrl, paths.home, { modelId, wire, extra }) },
+      { cwd: paths.project, timeoutMs: 240_000, env: copilotEnv(playback.baseUrl, paths, { modelId, wire, extra }) },
     );
   } catch (error) {
     result = { code: "timeout", stdout: "", stderr: String(error).slice(0, 4000) };
@@ -989,7 +994,7 @@ async function trust() {
         {
           cwd: paths.project,
           timeoutMs: 180_000,
-          env: copilotEnv(playback.baseUrl, paths.home, { modelId: "claude-sonnet-4.5", extra: { COPILOT_ALLOW_ALL: trusted ? "true" : "1" } }),
+          env: copilotEnv(playback.baseUrl, paths, { modelId: "claude-sonnet-4.5", extra: { COPILOT_ALLOW_ALL: trusted ? "true" : "1" } }),
         },
       );
     } finally {

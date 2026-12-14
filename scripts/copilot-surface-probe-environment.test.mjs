@@ -48,7 +48,7 @@ function loadProbe(planted, args, platform = process.platform) {
 const paths = probe.prepareProject("env-test");
 process.stdout.write(JSON.stringify({
   names: Object.keys(process.env),
-  env: probe.copilotEnv("http://127.0.0.1:9", paths.home),
+  env: probe.copilotEnv("http://127.0.0.1:9", paths),
   args: probe.PROBE_ARGS,
   root: paths.root,
 }));
@@ -93,14 +93,12 @@ it.for(PLATFORMS)(
     // (scripts/environment-names.mjs), which ignores case everywhere.
     expect(spellings("CLAUDE_CODE_ENTRYPOINT")).toEqual([]);
     expect(spellings("AI_AGENT")).toEqual([]);
-    if (platform === "win32") {
-      // One LOCALAPPDATA, the probe's own, in the scratch folder.
-      const local = Object.keys(loaded.env).filter((key) => key.toUpperCase() === "LOCALAPPDATA");
-      expect(local).toEqual(["LOCALAPPDATA"]);
-      expect(loaded.env.LOCALAPPDATA.startsWith(scratch)).toBe(true);
-    } else {
-      expect(loaded.env.LOCALAPPDATA).toBeUndefined();
-    }
+    // One LOCALAPPDATA, the case launch's own, in the scratch folder: the
+    // shared launch (scripts/isolated-launch.mjs, caseFolders) sets the
+    // application-data folders on every platform, so no inherited one stands.
+    const local = Object.keys(loaded.env).filter((key) => key.toUpperCase() === "LOCALAPPDATA");
+    expect(local).toEqual(["LOCALAPPDATA"]);
+    expect(loaded.env.LOCALAPPDATA.startsWith(scratch)).toBe(true);
     // --scratch is the probe's, not a mode argument, and each case gets its own folder in it.
     expect(loaded.args).toEqual(["mode-under-test", "model-id"]);
     expect(loaded.root.startsWith(scratch)).toBe(true);
@@ -129,12 +127,7 @@ it.for(PLATFORMS)(
     const named = (name) =>
       Object.entries(loaded.env).filter(([key]) => (platform === "win32" ? key.toUpperCase() : key) === name);
     // Every home the session gets is the case's own, in the case's folder.
-    for (const name of [
-      "HOME",
-      "USERPROFILE",
-      "COPILOT_HOME",
-      ...(platform === "win32" ? ["APPDATA", "LOCALAPPDATA"] : []),
-    ]) {
+    for (const name of ["HOME", "USERPROFILE", "COPILOT_HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR"]) {
       const values = named(name);
       expect(values.length, name).toBe(1);
       expect(values[0][1].startsWith(loaded.root), `${name}=${values[0][1]}`).toBe(true);

@@ -29,6 +29,17 @@ environment in the process's folder, so node-pty's Windows teardown helper
 inherits those rather than the runner's. The recorded runs created the
 terminal in the runner.
 
+**Copilot launch (2026-12-13).** `copilot-pty.mjs` now starts each process,
+its `git init` and its `--version` read in a Copilot launch of the process's
+run folder (`copilot-env.mjs` `interruptLaunch`, over
+`.capture/copilot/isolation.mjs`). The launch's own home, application data,
+temp, git configuration and XDG folders are in `<run>/tmp`. The probe's record
+folder `HKN_CAPTURE_DIR` is one of the launch's checked locations. None of the
+probe's own families (`CODEX_*`, `COPILOT_*`, `GH_*`, `GITHUB_*`) reaches
+Copilot. A `--scratch` project, outside the run folder, is checked as the
+start's work root. The temporary folder was inherited before. Nothing was
+re-run.
+
 **Session markers (2026-12-11).** What each runner's recorded runs removed of
 an enclosing agent session's `AI_AGENT` and `TRACEPARENT`, and what changed:
 
