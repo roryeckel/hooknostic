@@ -23,11 +23,13 @@ import { grantRealHarness } from "./harness-launch.mjs";
 import {
   fileIdentity,
   inPlace,
+  liveStandInRun,
   registeredFolders,
   registeredStandIn,
   registeredStandIns,
   registerStandIn,
   sameIdentity,
+  STAND_IN_RUN,
   standInEntry,
 } from "./stand-in-run.mjs";
 
@@ -121,6 +123,15 @@ export function assertHarnessesShadowed(
   env,
   { names = DRIFT_HARNESS_BINARIES, except = [], platform = process.platform } = {},
 ) {
+  // Without a live run nothing is a registered stand-in: say why, rather than
+  // name each harness as if its launcher were the fault.
+  const { problem } = liveStandInRun();
+  if (problem !== undefined) {
+    throw new Error(
+      `A drive here could start a real harness: no stand-in can be recognised without a live stand-in run ` +
+        `(${STAND_IN_RUN}): ${problem}.`,
+    );
+  }
   const problems = [];
   for (const name of names) {
     if (except.includes(name)) continue;
