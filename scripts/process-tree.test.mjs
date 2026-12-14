@@ -3,7 +3,7 @@
 // starts a grandchild, as `opencode serve` under a Windows shell does, then
 // fails or is interrupted; the grandchild must be gone afterwards.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -63,7 +63,11 @@ async function runFixture(ending) {
       ending === "throw" ? `throw new Error("the runner failed");` : `setInterval(() => {}, 1000);`,
     ].join("\n"),
   );
-  const runner = spawn(process.execPath, [fixture], { stdio: ["ignore", "pipe", "pipe"] });
+  // A temporary folder of the runner's own, to see what it leaves there.
+  const runnerTemp = join(dir, "temp");
+  mkdirSync(runnerTemp);
+  const env = { ...process.env, TEMP: runnerTemp, TMP: runnerTemp, TMPDIR: runnerTemp };
+  const runner = spawn(process.execPath, [fixture], { env, stdio: ["ignore", "pipe", "pipe"] });
   await new Promise((ready) => runner.stdout.on("data", (data) => String(data).includes("ready") && ready()));
   const pid = Number(readFileSync(pidFile, "utf8"));
   stray.push(pid);
@@ -71,12 +75,17 @@ async function runFixture(ending) {
   await new Promise((done) => runner.on("exit", done));
   for (let i = 0; i < 50 && alive(pid); i += 1) await sleep(100);
   expect(existsSync(pidFile)).toBe(true);
-  return pid;
+  return { pid, left: readdirSync(runnerTemp) };
 }
 
 describe("a capture runner's owned process tree", () => {
-  it("is stopped when the runner fails", async () => {
-    expect(alive(await runFixture("throw")), "the grandchild outlived its runner").toBe(false);
+  // Nor does the runner leave anything in its temporary folder: on Windows the
+  // reaping makes its tool folder (hkn-tool-*) during the `exit` event, too
+  // late for the removal toolFolder() registers then.
+  it("is stopped when the runner fails, and the runner's temporary folder is left empty", async () => {
+    const { pid, left } = await runFixture("throw");
+    expect(alive(pid), "the grandchild outlived its runner").toBe(false);
+    expect(left).toEqual([]);
   }, 30_000);
 
   // Windows delivers no signal a test can send; there, a console's Ctrl+C reaches
@@ -84,7 +93,9 @@ describe("a capture runner's owned process tree", () => {
   it.skipIf(process.platform === "win32").each(["SIGINT", "SIGTERM"])(
     "is stopped when the runner is interrupted by %s",
     async (signal) => {
-      expect(alive(await runFixture(signal)), "the grandchild outlived its runner").toBe(false);
+      const { pid, left } = await runFixture(signal);
+      expect(alive(pid), "the grandchild outlived its runner").toBe(false);
+      expect(left).toEqual([]);
     },
     30_000,
   );

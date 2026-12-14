@@ -34,7 +34,13 @@ const nodePty = () => createRequire(new URL("../packages/cli/package.json", impo
  * asking (`privateEnvHeld`); the caller's own `options` object is
  * the caller's to drop.
  *
- * @param {{ env: Record<string, string | undefined>, privateEnv?: Record<string, string>, cwd: string, cols?: number, rows?: number, name?: string, platform?: string, module?: string, startProcess?: typeof spawn }} options
+ * `programCwd` (optional) is a working folder for the terminal's program
+ * other than the host's, for a caller that keeps the host, and so node-pty's
+ * own helpers, out of the program's folder (the pi sessions runner starts the
+ * host in a case's root and pi in its project). The caller checks it as it
+ * checks `cwd`. Without it the program runs in `cwd`, as it always has.
+ *
+ * @param {{ env: Record<string, string | undefined>, privateEnv?: Record<string, string>, cwd: string, programCwd?: string, cols?: number, rows?: number, name?: string, platform?: string, module?: string, startProcess?: typeof spawn }} options
  */
 export function startPtyHost(file, args, options) {
   const {
@@ -52,6 +58,9 @@ export function startPtyHost(file, args, options) {
     throw new Error("the pty host needs an environment: without one it would inherit its caller's");
   if (typeof cwd !== "string" || cwd === "")
     throw new Error("the pty host needs a working folder: without one it would inherit its caller's");
+  const programCwd = options.programCwd;
+  if (programCwd !== undefined && (typeof programCwd !== "string" || programCwd === ""))
+    throw new Error("programCwd, when given, must name a folder");
   const privateEnv = options.privateEnv;
   if (privateEnv !== undefined) {
     if (
@@ -78,6 +87,7 @@ export function startPtyHost(file, args, options) {
     module: options.module ?? nodePty(),
     // The platform node-pty's spawn-helper is checked for: this one, unless a test simulates a Mac.
     platform: options.checkPlatform ?? process.platform,
+    ...(programCwd === undefined ? {} : { cwd: programCwd }),
     // A flag only: the values travel over IPC (pty-host.mjs).
     ...(privateEnv === undefined ? {} : { privateEnv: true }),
   };
