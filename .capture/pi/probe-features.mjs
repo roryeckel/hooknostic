@@ -9,27 +9,22 @@ import { fileURLToPath } from "node:url";
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { describeTools, runProcess, startModelPlayback, writePiProviderExtension } =
   await import("../../packages/cli/test/harness-playback.ts");
-const { caseEnvironment, caseLaunch, launchedEnvironment, toolFolder } = await import("../../scripts/isolated-launch.mjs");
-const { featureLaunch, featureSettings } = await import("./feature-launch.mjs");
+const { launchedEnvironment, toolFolder } = await import("../../scripts/isolated-launch.mjs");
+const { featureLaunch, featureSettings, featureVersion } = await import("./feature-launch.mjs");
 const { piHarness } = await import("../../packages/adapter-pi/src/harness.ts");
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 // A scratch install only (isolated-pi.mjs), every pi started in a launch of
 // its own run folder (featureLaunch), checked at each start.
-const { isolatedPiVersion, scratchPiBinary } = await import("./isolated-pi.mjs");
+const { scratchPiBinary } = await import("./isolated-pi.mjs");
 const pi = scratchPiBinary();
 const mode = process.argv[2] ?? "all";
 if (!["all", "shells", "files", "skills", "fields"].includes(mode)) throw new Error("Unknown probe mode: " + mode);
 const only = process.argv[3];
 const out = resolve(process.env.HKN_PI_FEATURE_OUTPUT ?? join(repo, ".capture/pi/captured-features", process.platform));
 mkdirSync(out, { recursive: true });
-// From a launch's environment, as probe-abort-prevent's: no host credential,
-// PI_*, session, GIT_* or NODE_* name reaches it; isolatedPiVersion then gives
-// it a disposable home of its own.
-const version = await isolatedPiVersion(
-  runProcess,
-  pi,
-  caseEnvironment(caseLaunch({ scratch: toolFolder(), caseRoot: join(toolFolder(), "pi-version", "launch") })).env,
-);
+// In one fresh run folder and a feature launch of it, its agent and work
+// folders made and the environment it gets checked at the start (featureVersion).
+const version = await featureVersion(runProcess, pi, toolFolder());
 // A capture session may probe a candidate build before the metadata moves to it.
 const expected = process.env.HKN_PI_EXPECTED_VERSION ?? piHarness.referenceVersion;
 if (version !== expected) throw new Error(`Expected build ${expected}, found ${version}`);
@@ -59,9 +54,11 @@ async function session(label, options = {}) {
     for (const path of [project, agent, capture, join(project, ".git"), join(project, ".pi")])
       mkdirSync(path, { recursive: true });
     // The session's launch (featureLaunch): its home is the run folder itself,
-    // and each start builds its environment there, checked for the project.
+    // its record folder <root>/captured one of its checked locations, and each
+    // start builds its environment there, checked for the project.
     const launch = featureLaunch(root);
-    const environment = () => launchedEnvironment(launch, project, featureSettings(capture, options.env));
+    if (launch.values.HKN_CAPTURE_DIR !== capture) throw new Error(`the launch records to ${launch.values.HKN_CAPTURE_DIR}, not ${capture}`);
+    const environment = () => launchedEnvironment(launch, project, featureSettings(options.env));
     // A disposable home and a repository boundary prevent global/ancestor skills.
     writeFileSync(join(project, ".pi/settings.json"), JSON.stringify(options.settings ?? {}));
     cpSync(join(repo, ".capture/pi/hooknostic-capture.ts"), join(project, "capture.ts"));

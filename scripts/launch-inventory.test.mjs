@@ -500,7 +500,14 @@ const INVENTORY = {
     [
       'const result = await runProcess(pi.command, [...pi.args, "--version"], {',
       1,
-      "checked: isolatedPiVersion's base comes from its caller; in this scope, a launch's environment (probe-abort-prevent, probe-features), through isolatedPiEnvironment",
+      "checked: isolatedPiVersion's base comes from its caller; in this scope, a launch's environment (probe-abort-prevent), through isolatedPiEnvironment",
+    ],
+  ],
+  ".capture/pi/feature-launch.mjs": [
+    [
+      'const result = await runProcess(pi.command, [...pi.args, "--version"], {',
+      1,
+      "checked: featureVersion's pi --version, in one fresh run folder's feature launch, its agent and work folders made, env: launchedEnvironment for the work folder at the start (scripts/pi-runner-launches.test.mjs)",
     ],
   ],
   // scripts/pi-runner-launches.test.mjs pins each start's environment().
