@@ -135,13 +135,8 @@ describe("helperProcessEnv", () => {
 // scripts/claude-runner-launches.test.mjs, and a launch removes both markers
 // (scripts/isolated-launch.test.mjs).
 
-describe("pi's probe-features session", () => {
-  // Its session environment is built inline, from withoutPiVariables.
-  it("removes both markers before withoutPiVariables", () => {
-    const source = readFileSync(fileURLToPath(new URL("../.capture/pi/probe-features.mjs", import.meta.url)), "utf8");
-    expect(source).toContain("...withoutPiVariables(withoutNames(withoutCredentials(), SESSION_MARKERS)),");
-  });
-});
+// pi's probe-features starts pi in a launch now, which removes both markers
+// (scripts/pi-runner-launches.test.mjs).
 
 // The runners that build a harness's environment inline. Their builders live
 // in side-effect-free modules (each runner starts a harness as soon as it is
