@@ -14,13 +14,16 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
@@ -405,8 +408,10 @@ ${then === "exit" ? "" : "setInterval(() => {}, 1000);"}`,
   /**
    * Another process listening on the Windows pipe `name`, answering every
    * connection with `answer`: what a stale or unrelated listener would be.
+   * `started` is given the process as soon as it is spawned, before it is
+   * awaited, so a caller can end it whatever happens next.
    */
-  const listenerOn = async (name, answer) => {
+  const listenerOn = async (name, answer, started = () => {}) => {
     const child = spawn(
       process.execPath,
       [
@@ -417,31 +422,175 @@ server.listen(${JSON.stringify(`\\\\.\\pipe\\${name}`)}, () => process.stdout.wr
       ],
       { stdio: ["ignore", "pipe", "inherit"], windowsHide: true },
     );
+    started(child);
     const said = await folderOf(child);
     expect(said).toBe("listening");
     return child;
   };
   const ownerRecord = (folder) => JSON.parse(readFileSync(join(folder, "run.json"), "utf8"));
+  /** Ends `child` unless it has exited, and waits for its exit. */
+  const stopChild = async (child) => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = ended(child);
+      child.kill("SIGKILL");
+      await exited;
+    }
+  };
 
   it.runIf(process.platform === "win32")(
     "refuses a run whose owner pipe another process answers on after the owner ended",
     async () => {
       const base = join(root, "pipe-reused");
       mkdirSync(base);
-      const owner = runChild(base, "wait");
-      const folder = await folderOf(owner);
-      const { pipe } = ownerRecord(folder);
-      expect(pipe, "a Windows run is identified by its owner pipe").toBeTypeOf("string");
-      owner.kill("SIGKILL");
-      await ended(owner);
-      // The same name, now another process's: it does not know the run's nonce.
-      const other = await listenerOn(pipe, `${JSON.stringify({ pid: owner.pid, nonce: "another process" })}\n`);
+      // Each process is ended however the case goes, from the moment it is started.
+      const started = [];
+      const stop = stopChild;
       try {
+        const owner = runChild(base, "wait");
+        started.push(owner);
+        const folder = await folderOf(owner);
+        const { pipe } = ownerRecord(folder);
+        expect(pipe, "a Windows run is identified by its owner pipe").toBeTypeOf("string");
+        await stop(owner);
+        // The same name, now another process's: it does not know the run's nonce.
+        const answer = `${JSON.stringify({ pid: owner.pid, nonce: "another process" })}\n`;
+        const other = listenerOn(pipe, answer, (child) => started.push(child));
+        await other;
         expect(liveStandInRun({ HKN_STAND_IN_RUN: folder }).problem).toMatch(/the process that started .* has ended/);
       } finally {
-        other.kill();
-        await ended(other);
+        for (const child of started) await stop(child);
       }
+    },
+    60_000,
+  );
+
+  /** Whether the Windows pipe `name` is gone within `ms`. */
+  const pipeGone = async (name, ms = 5_000) => {
+    const deadline = Date.now() + ms;
+    for (;;) {
+      try {
+        statSync(`\\\\.\\pipe\\${name}`);
+      } catch (error) {
+        if (error.code === "ENOENT") return true;
+      }
+      if (Date.now() > deadline) return false;
+      await delay(50);
+    }
+  };
+  /** Quiets the run's one stderr report of a host it cannot identify, for `body`. */
+  const quietly = async (body) => {
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      return await body();
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  it.runIf(process.platform === "win32")(
+    "keeps a NODE_OPTIONS preload, in any spelling, out of the threads that identify a run",
+    () => {
+      for (const [index, spelling] of ["NODE_OPTIONS", "Node_Options"].entries()) {
+        // By index: Windows folder names ignore case, as its variable names do.
+        const folder = join(root, `preload-marker-${index}`);
+        mkdirSync(folder);
+        const loaded = join(folder, "loaded.txt");
+        const marker = join(folder, "marker.cjs");
+        writeFileSync(
+          marker,
+          `require("node:fs").appendFileSync(${JSON.stringify(loaded)}, (require("node:worker_threads").isMainThread ? "main" : "thread") + "\\n");\n`,
+        );
+        const env = Object.fromEntries(
+          Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "NODE_OPTIONS"),
+        );
+        env[spelling] = `--require ${marker.replaceAll("\\", "/")}`;
+        const module = pathToFileURL(join(REPO, "scripts", "stand-in-run.mjs")).href;
+        const child = spawnSync(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            `const { liveStandInRun, startStandInRun } = await import(${JSON.stringify(module)});
+const env = {};
+startStandInRun(env, { base: ${JSON.stringify(folder)} });
+process.stdout.write(String(liveStandInRun(env).folder !== undefined) + "\\n");`,
+          ],
+          { env, encoding: "utf8", windowsHide: true, timeout: 60_000 },
+        );
+        expect(child.stdout.trim(), `${spelling}: ${child.stderr}`).toBe("true");
+        // The process itself loads it; neither thread does.
+        expect(readFileSync(loaded, "utf8").split("\n").filter(Boolean), spelling).toEqual(["main"]);
+      }
+    },
+    60_000,
+  );
+
+  it.runIf(process.platform === "win32")(
+    "refuses a run whose lookup thread cannot be started, and ends the owner's listener",
+    async () => {
+      const name = `hooknostic-stand-in-run-${randomUUID()}`;
+      const env = {};
+      const run = await quietly(() =>
+        startStandInRun(env, {
+          base: root,
+          pipeName: name,
+          makeThread: (kind, code, options) => {
+            if (kind === "lookup") throw new Error("no lookup thread here");
+            return new Worker(code, options);
+          },
+        }),
+      );
+      expect(ownerRecord(run).pipe).toBeUndefined();
+      expect(liveStandInRun(env).problem).toMatch(/no lookup thread here/);
+      expect(await pipeGone(name), "the owner's listener, ended").toBe(true);
+    },
+    60_000,
+  );
+
+  it.runIf(process.platform === "win32")(
+    "refuses a run whose owner thread fails as it starts, and leaves no error uncaught",
+    async () => {
+      const env = {};
+      let failing;
+      await quietly(() =>
+        startStandInRun(env, {
+          base: root,
+          pipeTimeoutMs: 1_000,
+          makeThread: (kind, code, options) => {
+            if (kind !== "owner") return new Worker(code, options);
+            failing = new Worker('throw new Error("the owner thread failed")', { eval: true, execArgv: [], env: {} });
+            return failing;
+          },
+        }),
+      );
+      expect(liveStandInRun(env).problem).toMatch(/could not bind/);
+      // Its error is raised by now: to a listener, not as an uncaught exception.
+      await new Promise((done) => failing.once("exit", done));
+    },
+    60_000,
+  );
+
+  it.runIf(process.platform === "win32")(
+    "refuses a run whose lookup thread fails as it starts, and ends the owner's listener",
+    async () => {
+      const name = `hooknostic-stand-in-run-${randomUUID()}`;
+      const env = {};
+      let failing;
+      await quietly(() =>
+        startStandInRun(env, {
+          base: root,
+          pipeName: name,
+          pipeTimeoutMs: 1_000,
+          makeThread: (kind, code, options) => {
+            if (kind !== "lookup") return new Worker(code, options);
+            failing = new Worker('throw new Error("the lookup thread failed")', { eval: true, execArgv: [], env: {} });
+            return failing;
+          },
+        }),
+      );
+      expect(liveStandInRun(env).problem).toMatch(/was bound, but/);
+      expect(await pipeGone(name), "the owner's listener, ended").toBe(true);
+      await new Promise((done) => failing.once("exit", done));
     },
     60_000,
   );
@@ -450,17 +599,15 @@ server.listen(${JSON.stringify(`\\\\.\\pipe\\${name}`)}, () => process.stdout.wr
     "records no identity for a run whose owner pipe it could not bind, and refuses with the reason",
     async () => {
       const name = `hooknostic-stand-in-run-${randomUUID()}`;
-      const other = await listenerOn(name, "not a run\n");
-      const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+      const started = [];
       try {
+        await listenerOn(name, "not a run\n", (child) => started.push(child));
         const env = {};
-        const run = startStandInRun(env, { base: root, pipeName: name });
+        const run = await quietly(() => startStandInRun(env, { base: root, pipeName: name }));
         expect(ownerRecord(run).pipe, "the name another process holds").toBeUndefined();
         expect(liveStandInRun(env).problem).toMatch(/EADDRINUSE|could not bind/);
       } finally {
-        spy.mockRestore();
-        other.kill();
-        await ended(other);
+        for (const child of started) await stopChild(child);
       }
     },
     60_000,

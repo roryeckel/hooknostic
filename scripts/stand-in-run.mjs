@@ -182,12 +182,33 @@ const PIPE_NAME = /^hooknostic-stand-in-run-[0-9a-f-]{36}$/;
 const NONCE = /^[0-9a-f]{64}$/;
 const pipePath = (name) => `\\\\.\\pipe\\${name}`;
 /**
- * How long a check waits for the owner's answer, and the owner for its own
- * pipe to be bound. The owner answers from a thread of its own, so a busy main
- * thread does not delay it; no answer in this time is no live run, with the
- * reason.
+ * The pipe's own bound: how long a lookup thread waits on its connection for
+ * the owner's answer, and the owner for its own pipe to be bound. The owner
+ * answers from a thread of its own, so a busy main thread does not delay it;
+ * no answer in this time is no live run, with the reason.
  */
 const PIPE_TIMEOUT_MS = 10_000;
+/**
+ * The calling thread's allowance on top of PIPE_TIMEOUT_MS, for the lookup
+ * thread to start and hand back its answer: past both, the lookup thread
+ * itself is taken as failed, and replaced at the next check.
+ */
+const THREAD_ALLOWANCE_MS = 2_000;
+/**
+ * How each thread starts: none of the parent's execArgv, and an empty
+ * environment, since the thread code reads no variable. An environment of
+ * its own is also what keeps NODE_OPTIONS, in any spelling, and with it any
+ * preload, out of the thread (execArgv alone does not), and what NODE_DEBUG=worker
+ * prints of a thread's options is then nothing of the parent's. The run's
+ * identity goes to the owner thread by message, never in these options.
+ */
+const THREAD_OPTIONS = Object.freeze({ eval: true, execArgv: [], env: {} });
+/** Starts a thread; a test passes its own (`kind` is "owner" or "lookup"). */
+const newThread = (kind, code, options) => new Worker(code, options);
+/** Ends `thread` without waiting, whatever its state. */
+const endThread = (thread) => {
+  thread?.terminate().catch(() => {});
+};
 
 /** A shared buffer a thread answers in: [state, length] and the answer's UTF-8 bytes. */
 const answerBuffer = () => new SharedArrayBuffer(8 + 8192);
@@ -208,8 +229,9 @@ function awaitAnswer(shared, timeoutMs) {
   return { state, text };
 }
 
-// Thread code, plain CommonJS, run with no inherited execArgv (no preload of
-// the parent's reaches it). `answer(shared, state, text)` fills an answerBuffer.
+// Thread code, plain CommonJS, started with THREAD_OPTIONS. Any error in it
+// is answered in the shared buffer, as state 2, rather than left to throw.
+// `answer(shared, state, text)` fills an answerBuffer.
 const ANSWER = `
 const answer = (shared, state, text) => {
   const header = new Int32Array(shared, 0, 2);
@@ -219,21 +241,31 @@ const answer = (shared, state, text) => {
   Atomics.store(header, 1, data.length);
   Atomics.store(header, 0, state);
   Atomics.notify(header, 0);
-};`;
+};
+const reason = (error) => String(error?.code ?? error?.message ?? error);`;
 
-/** The owner's thread: listens on the pipe and answers each connection with the run's identity. */
+/**
+ * The owner's thread: given the run's identity by its first message, listens
+ * on the pipe and answers each connection with that identity.
+ */
 const OWNER_THREAD = `${ANSWER}
-const { workerData } = require("node:worker_threads");
-const { path, identity, shared } = workerData;
-const server = require("node:net").createServer((socket) => {
-  socket.on("error", () => {});
-  socket.end(identity);
-});
-server.on("error", (error) => {
-  answer(shared, 2, String(error?.code ?? error?.message ?? error));
-  server.close();
-});
-server.listen(path, () => answer(shared, 1, ""));`;
+const { parentPort, workerData } = require("node:worker_threads");
+const { path, shared } = workerData;
+parentPort.once("message", (identity) => {
+  try {
+    const server = require("node:net").createServer((socket) => {
+      socket.on("error", () => {});
+      socket.end(identity);
+    });
+    server.on("error", (error) => {
+      answer(shared, 2, reason(error));
+      server.close();
+    });
+    server.listen(path, () => answer(shared, 1, ""));
+  } catch (error) {
+    answer(shared, 2, reason(error));
+  }
+});`;
 
 /** A checker's thread: asks one pipe per message, answering in the buffer the message carries. */
 const ASK_THREAD = `${ANSWER}
@@ -242,90 +274,127 @@ const net = require("node:net");
 parentPort.on("message", ({ path, timeoutMs, shared }) => {
   let done = false;
   let text = "";
-  const socket = net.connect(path);
+  let socket;
+  let timer;
   const finish = (state, said) => {
     if (done) return;
     done = true;
     clearTimeout(timer);
-    socket.destroy();
+    socket?.destroy();
     answer(shared, state, said);
   };
-  // 1: what the owner said; 2: why nothing was said ("ENOENT": no such pipe).
-  const timer = setTimeout(() => finish(2, "no answer within " + timeoutMs + " ms"), timeoutMs);
-  socket.setEncoding("utf8");
-  socket.on("data", (chunk) => {
-    text += chunk;
-    // An identity is one line.
-    if (text.includes("\\n")) finish(1, text.slice(0, text.indexOf("\\n")));
-    else if (text.length > 4096) finish(2, "an answer longer than any identity");
-  });
-  socket.on("end", () => finish(1, text));
-  socket.on("error", (error) => finish(2, String(error?.code ?? error?.message ?? error)));
+  try {
+    // 1: what the owner said; 2: why nothing was said ("ENOENT": no such pipe).
+    timer = setTimeout(() => finish(2, "no answer within " + timeoutMs + " ms"), timeoutMs);
+    socket = net.connect(path);
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk) => {
+      text += chunk;
+      // An identity is one line.
+      if (text.includes("\\n")) finish(1, text.slice(0, text.indexOf("\\n")));
+      else if (text.length > 4096) finish(2, "an answer longer than any identity");
+    });
+    socket.on("end", () => finish(1, text));
+    socket.on("error", (error) => finish(2, reason(error)));
+  } catch (error) {
+    finish(2, reason(error));
+  }
 });`;
 
 let asker;
 /**
  * Asks the owner pipe `name` for its identity, synchronously, through a thread
- * of this process (no process is started), waiting at most PIPE_TIMEOUT_MS:
- * `{ said }`, the answer; `{ gone: true }`, no such pipe; or `{ unavailable }`.
+ * of this process (no process is started): `{ said }`, the answer;
+ * `{ gone: true }`, no such pipe; or `{ unavailable }`, why not. The lookup
+ * thread waits `timeoutMs` (PIPE_TIMEOUT_MS) for the owner on the pipe; this
+ * thread waits for the lookup thread that long plus THREAD_ALLOWANCE_MS. A
+ * lookup thread that cannot be started, or does not answer, is reported, never
+ * thrown, and replaced at the next check. A test's `makeThread` gets a thread
+ * of its own for this one lookup, ended after it.
  */
-function askOwnerPipe(name) {
-  asker ??= (() => {
-    const thread = new Worker(ASK_THREAD, { eval: true, execArgv: [] });
-    thread.unref();
-    thread.on("error", () => {
-      asker = undefined;
+function askOwnerPipe(name, { makeThread, timeoutMs = PIPE_TIMEOUT_MS } = {}) {
+  const own = makeThread !== undefined;
+  let thread = own ? undefined : asker;
+  if (thread === undefined) {
+    try {
+      thread = (makeThread ?? newThread)("lookup", ASK_THREAD, THREAD_OPTIONS);
+    } catch (error) {
+      return { unavailable: `this process's lookup thread could not be started (${firstLine(error)})` };
+    }
+    const started = thread;
+    // Its errors, at its start or later, are this listener's: never uncaught.
+    started.on("error", () => {
+      if (asker === started) asker = undefined;
     });
-    return thread;
-  })();
+    started.unref();
+    if (!own) asker = started;
+  }
   const shared = answerBuffer();
-  asker.postMessage({ path: pipePath(name), timeoutMs: PIPE_TIMEOUT_MS, shared });
-  const { state, text } = awaitAnswer(shared, PIPE_TIMEOUT_MS + 2_000);
-  if (state === 1) return { said: text };
-  if (state === 2 && text === "ENOENT") return { gone: true };
-  if (state === 2) return { unavailable: `asking ${pipePath(name)} failed (${text})` };
-  // The thread itself did not answer: a fresh one next time.
-  void asker?.terminate();
-  asker = undefined;
-  return { unavailable: `asking ${pipePath(name)} got no answer from this process's lookup thread` };
+  let result;
+  // Whether the lookup thread itself failed: then it is not asked again.
+  let failed = false;
+  try {
+    thread.postMessage({ path: pipePath(name), timeoutMs, shared });
+    const { state, text } = awaitAnswer(shared, timeoutMs + THREAD_ALLOWANCE_MS);
+    if (state === 1) result = { said: text };
+    else if (state === 2 && text === "ENOENT") result = { gone: true };
+    else if (state === 2) result = { unavailable: `asking ${pipePath(name)} failed (${text})` };
+    else {
+      failed = true;
+      result = { unavailable: `asking ${pipePath(name)} got no answer from this process's lookup thread` };
+    }
+  } catch (error) {
+    failed = true;
+    result = { unavailable: `asking ${pipePath(name)} failed (${firstLine(error)})` };
+  }
+  if (own || failed) {
+    endThread(thread);
+    if (asker === thread) asker = undefined;
+  }
+  return result;
 }
 
 /**
  * On Windows, a named pipe a thread of this process listens on for as long as
  * the process lives, answering each connection with this run's identity (this
- * pid and a fresh nonce). Returns `{ pipe, nonce }` only once this process's
- * own server has bound it and has answered with that identity, or
- * `{ unavailable }`, why not (a name another process holds is refused at the
- * bind: EADDRINUSE).
+ * pid and a fresh nonce, given to the thread by message). Returns
+ * `{ pipe, nonce }` only once this process's own server has bound it and has
+ * answered with that identity. Otherwise `{ unavailable }`, why not (a name
+ * another process holds is refused at the bind: EADDRINUSE), never a throw,
+ * and the owner thread, if it started, is ended.
  */
-function ownerPipe(name = `${PREFIX}${randomUUID()}`) {
+function ownerPipe(name = `${PREFIX}${randomUUID()}`, { makeThread, timeoutMs = PIPE_TIMEOUT_MS } = {}) {
   const nonce = randomBytes(32).toString("hex");
   const identity = `${JSON.stringify({ pid: process.pid, nonce })}\n`;
   const shared = answerBuffer();
   let thread;
+  const refuse = (why) => {
+    endThread(thread);
+    return { unavailable: why };
+  };
   try {
-    thread = new Worker(OWNER_THREAD, {
-      eval: true,
-      execArgv: [],
-      workerData: { path: pipePath(name), identity, shared },
+    thread = (makeThread ?? newThread)("owner", OWNER_THREAD, {
+      ...THREAD_OPTIONS,
+      workerData: { path: pipePath(name), shared },
     });
   } catch (error) {
-    return { unavailable: `could not start the thread that listens on ${pipePath(name)} (${firstLine(error)})` };
+    return refuse(`could not start the thread that listens on ${pipePath(name)} (${firstLine(error)})`);
   }
+  // Its errors, at its start or later, are this listener's: never uncaught.
+  thread.on("error", () => {});
   thread.unref();
-  const { state, text } = awaitAnswer(shared, PIPE_TIMEOUT_MS);
+  try {
+    thread.postMessage(identity);
+  } catch (error) {
+    return refuse(`could not hand the run's identity to the thread for ${pipePath(name)} (${firstLine(error)})`);
+  }
+  const { state, text } = awaitAnswer(shared, timeoutMs);
   if (state !== 1) {
-    void thread.terminate();
-    return {
-      unavailable: `could not bind ${pipePath(name)} (${state === 2 ? text : `no answer within ${PIPE_TIMEOUT_MS} ms`})`,
-    };
+    return refuse(`could not bind ${pipePath(name)} (${state === 2 ? text : `no answer within ${timeoutMs} ms`})`);
   }
   // Bound by this process's server: and what answers on it is this run.
-  const check = ownerAnswers(name, { pid: process.pid, nonce });
-  if (check !== undefined) {
-    void thread.terminate();
-    return { unavailable: `${pipePath(name)} was bound, but ${check}` };
-  }
+  const check = ownerAnswers(name, { pid: process.pid, nonce }, { makeThread, timeoutMs });
+  if (check !== undefined) return refuse(`${pipePath(name)} was bound, but ${check}`);
   return { pipe: name, nonce };
 }
 
@@ -334,8 +403,8 @@ function ownerPipe(name = `${PREFIX}${randomUUID()}`) {
  * `nonce`), or undefined when it does: "has ended" when no such pipe exists or
  * another identity answers on it.
  */
-function ownerAnswers(name, { pid, nonce }) {
-  const asked = askOwnerPipe(name);
+function ownerAnswers(name, { pid, nonce }, threads = {}) {
+  const asked = askOwnerPipe(name, threads);
   if (asked.gone) return "it has ended (no process listens on its owner pipe)";
   if (asked.unavailable !== undefined) return `its owner pipe could not be asked: ${asked.unavailable}`;
   let said;
@@ -361,19 +430,28 @@ function ownerAnswers(name, { pid, nonce }) {
  * rules for variable names). If the host cannot give one, the run says so
  * once, here, on stderr, with what was tried, and records the reason: every
  * stand-in of the run is then refused with it. For a test: `probe` replaces
- * the host's method with a start-time probe for this process, and `pipeName`
- * names the Windows owner pipe instead of a random name.
+ * the host's method with a start-time probe for this process, `pipeName`
+ * names the Windows owner pipe instead of a random name, `makeThread` starts
+ * the owner and lookup threads (newThread), and `pipeTimeoutMs` replaces
+ * PIPE_TIMEOUT_MS.
  */
 export function startStandInRun(
   env = process.env,
-  { base = tmpdir(), platform = process.platform, probe, pipeName } = {},
+  { base = tmpdir(), platform = process.platform, probe, pipeName, makeThread, pipeTimeoutMs } = {},
 ) {
   for (const name of Object.keys(env)) if (sameName(name, STAND_IN_RUN, platform)) delete env[name];
   const folder = realpathSync.native(mkdtempSync(join(base, PREFIX)));
   writeFileSync(join(folder, REGISTRY), "");
   let owner;
   if (probe === undefined && process.platform === "win32") {
-    const self = ownerPipe(pipeName);
+    let self;
+    try {
+      self = ownerPipe(pipeName, { makeThread, timeoutMs: pipeTimeoutMs });
+    } catch (error) {
+      // ownerPipe reports rather than throws: this is only a last guard, so a
+      // run always gets its owner record and its cleanup.
+      self = { unavailable: firstLine(error) };
+    }
     owner =
       self.pipe !== undefined
         ? { pid: process.pid, pipe: self.pipe, nonce: self.nonce }
