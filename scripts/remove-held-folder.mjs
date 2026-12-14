@@ -33,3 +33,41 @@ export async function removeHeldFolder(
     }
   }
 }
+
+/** Blocks this thread for `ms`: the wait of a synchronous retry. */
+const blockFor = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * {@link removeHeldFolder}, synchronously, for where nothing asynchronous
+ * runs: an `exit` listener. Each retry waits `delayMs` (blocking the thread),
+ * so the bound is real: rmSync's own maxRetries gives up on this EPERM at
+ * once on Node 24 (.capture/copilot/approval-dialog.mjs). The error thrown
+ * when the attempts run out names `dir`.
+ *
+ * @param {string} dir
+ * @param {{ attempts?: number, delayMs?: number, remove?: (dir: string) => void, sleep?: (ms: number) => void }} [options]
+ */
+export function removeHeldFolderSync(
+  dir,
+  {
+    attempts = 75,
+    delayMs = 200,
+    remove = (path) => rmSync(path, { recursive: true, force: true }),
+    sleep = blockFor,
+  } = {},
+) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      remove(dir);
+      return;
+    } catch (error) {
+      if ((error?.code !== "EPERM" && error?.code !== "EBUSY") || attempt >= attempts) {
+        throw Object.assign(
+          new Error(`cannot remove ${dir} (${error?.code ?? error?.message ?? error}) after ${attempt + 1} attempt(s)`),
+          { code: error?.code, cause: error },
+        );
+      }
+      sleep(delayMs);
+    }
+  }
+}
