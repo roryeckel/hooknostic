@@ -216,29 +216,34 @@ it only checks that the prebuild folder exists before it skips
 `posix_spawn`s that helper for every terminal, and the kernel refuses it.
 node-pty then reports only `posix_spawnp failed.`, without the errno.
 
-The PTY host the pi capture runner uses (`.capture/pi/pty-host.mjs`) checks
-the helper before it spawns, with `.capture/pi/pty-helper.mjs`. A
-non-executable helper refuses the session, with the path, the mode and the
-fix. Any other failure to spawn is reported with the command, the working
-folder and the helper, and whether each exists. In
-`scripts/pi-probe-sessions-runner.test.mjs` the tests that open a real
-terminal skip with that same reason, printed once to the log. They skip only
-when the check fails, which can happen only on macOS, so they still run on
-Windows and Linux. CI's macOS job therefore does not exercise node-pty. On a
-Mac, `chmod +x` the helper the message names to run those tests, or a capture
-that needs a terminal.
+The PTY host in `scripts/pty-host.mjs` (started by `startPtyHost` in
+`scripts/pty-process.mjs`) checks the helper before it spawns, with
+`scripts/pty-helper.mjs`. A non-executable helper refuses the session, with
+the path, the mode and the fix. Any other failure to spawn is reported with
+the command, the working folder and the helper, and whether each exists, and
+no environment value. A terminal that cannot start ends the host, and its
+report reaches the runner's `onError` (stderr by default).
 
-The general PTY host in `scripts/pty-host.mjs` (started by `startPtyHost` in
-`scripts/pty-process.mjs`) does the same with `scripts/pty-helper.mjs`. It is
-the one host every capture runner that drives a terminal uses: the
-`.capture/claude-hook-outputs` runners, and the Copilot terminal runners
-(`.capture/copilot`'s surface, session-start, approval, compact and skill
-probes, and `.capture/interrupt/copilot-pty.mjs`). A terminal that cannot
-start ends the host, and its report reaches the runner's `onError` (stderr by
-default) with the file, the working folder and the helper, and no environment
-value. The tests that open a real terminal through it
-(`scripts/pty-process.test.mjs`, and the coverage test in
-`scripts/claude-hook-outputs-environment.test.mjs`) skip the same way.
+It is the one host every capture runner that drives a terminal from a
+separate process uses: the `.capture/claude-hook-outputs` runners, the pi
+sessions runner (`.capture/pi/probe-sessions.mjs`, which keeps the host in
+the case folder and pi in its project with `programCwd`), the OpenCode v2 TUI
+probe (`.capture/opencode-v2-routes/tui-probe.mjs`), and the Copilot terminal
+runners (`.capture/copilot`'s surface, session-start, approval, compact and
+skill probes, and `.capture/interrupt/copilot-pty.mjs`).
+Other runners still open their terminal with node-pty in their own process.
+`scripts/launch-inventory.test.mjs` lists each of them with its reason. It
+fails when any other tracked source file opens one (`pty.spawn(`, whatever
+the file is named), so a new host or a new in-process terminal must be added
+there and justified.
+
+The tests that open a real terminal through it (`scripts/pty-process.test.mjs`,
+`scripts/pi-probe-sessions-runner.test.mjs`, and the coverage test in
+`scripts/claude-hook-outputs-environment.test.mjs`) skip with that same
+reason, printed once to the log. They skip only when the check fails, which
+can happen only on macOS, so they still run on Windows and Linux. CI's macOS
+job therefore does not exercise node-pty. On a Mac, `chmod +x` the helper the
+message names to run those tests, or a capture that needs a terminal.
 
 ### The shared PTY host
 
@@ -444,12 +449,24 @@ text, still reaches a pipe or a file. A console it cannot reach: with the
 caller's stderr on a console, the detached host's writes failed with
 `EBADF`, while `onError` still received its spawn failure.
 
-`.capture/pi/pty-host.mjs`, the pi capture runner's own PTY host, is started
-with a non-detached `fork`, so on Windows it has the same exposure: it is
-ended with its caller, and a terminal program it has just started can
-outlive it. A follow-up tracks converging pi's probe onto the shared host,
-keeping its separate host and program folders and its readiness and error
-reporting. Its host is unchanged here.
+The pi sessions runner had a PTY host of its own, `.capture/pi/pty-host.mjs`,
+started with a non-detached `fork`, so on Windows it had the same exposure:
+it was ended with its caller, and a terminal program it had just started
+could outlive it. The runner now uses this host (`startPty` in
+`.capture/pi/probe-sessions-runner.mjs`), and its own host is gone. It keeps:
+
+- its separate host and program folders (`programCwd`), each checked to lie
+  inside the case's own folder, links followed, before anything starts;
+- pi's 120 by 40 terminal;
+- its readiness and error reporting: `ready` rejects with the host's report.
+
+After a kill, only the host's report of pi's exit confirms it (`stopPty`).
+The host process ending is not that report. Without the report the session
+fails and nothing is recorded. pi's saved pid is never signalled: a pid that
+answers can belong to another process by then. The host must exit too. It
+gets its cleanup interval, and is then ended through the ChildProcess handle
+the runner holds. If it is still running after that, the session fails with
+an incomplete teardown.
 
 ## Version pinning
 
@@ -537,6 +554,25 @@ pnpm run bundle
 HOOKNOSTIC_PLAYBACK=codex pnpm exec vitest run packages/cli/test/harness-playback.test.ts
 ```
 
+### The local Windows Codex lane can hang
+
+On one developer's Windows machine, the Codex lane (codex-cli 0.148.0) hung
+after `SessionEnd` in about 1 run in 3: Codex's output never closed and the
+drive hit its 90 s timeout. No hang appeared in 12 runs of the Codex lane on
+CI's Windows runners: 6 offline (run 49176105151, as the CI lane runs; five of
+those jobs failed only on a since-replaced timeout-report test) and 6 with the
+network allowed (run 49188872813, all passed). The cause is not established.
+
+A drive that times out says which kind of hang it was: either no exit of the
+started process was observed, with its process tree still running, or its exit
+was observed but its stdio had not closed, with the machine-wide candidates
+that could hold it. Processes are named by fixed labels such as `codex.exe` or
+`node (hook)`, never by command line. The process listing is best-effort: the
+exit observation is always there, even when the listing returns no tree or
+candidates. If you hit it, paste only the timeout summary above the first
+`stdout:` line into an issue. What follows it is the drive's raw output and,
+for Codex, hook diagnostics, which can hold local paths.
+
 ### Which harness a test may start
 
 Every harness launch in the drift driver's drives, in OpenCode v2's drive and
@@ -572,7 +608,7 @@ process, have no stand-ins. A run removes its own folder when it ends normally,
 and this code never removes any other. A killed run's folder
 (`hooknostic-stand-in-run-*`) stays in the test temp folder, the real
 `os.tmpdir()` of the vitest run (`TMPDIR`, `TMP` or `TEMP`), refused by the
-identity check; removing such folders is the developer's to do. The identity check asks the OS for the run process's start time at every check (Windows PowerShell under `SystemRoot` on Windows, `/proc/<pid>/stat` on Linux, `/bin/ps -o lstart=` elsewhere). A host where that cannot be read says so once, on stderr, when the run starts, and every stand-in launch is then refused with the reason. A Windows `.cmd` shim is itself the file started,
+identity check; removing such folders is the developer's to do. The identity check asks again at every check whether the run's process still lives. On Windows a thread of the run's process listens on a named pipe with a random name and answers each connection with the run's pid and a random nonce; the run records all three only after its own server has bound the name (a name another process already holds fails the bind, and the run is then refused with the reason). A check connects through a thread of the checking process (no process is started) and accepts only that pid and nonce, answered within 10 seconds: no such pipe, another answer, or no answer in time is no live run, so neither a recycled pid nor another process later listening on the recorded name passes. What remains: the nonce is in the run folder, readable by the same account, so a process that read it and answered with it on that name would pass; this guards against stale and accidental matches, not against a process deliberately impersonating the run, and is no security boundary. Both threads start with an empty environment and none of the parent's `execArgv`, so no `NODE_OPTIONS` preload runs in them, and the identity reaches the owner thread by message, not in the thread's options, which `NODE_DEBUG=worker` prints. Elsewhere it asks the OS for the run process's start time (`/proc/<pid>/stat` on Linux, `/bin/ps -o lstart=` elsewhere) and compares it with the one recorded. A host where neither can be read says so once, on stderr, when the run starts, and every stand-in launch is then refused with the reason; a drive check that finds no live run says why, rather than naming a harness. A Windows `.cmd` shim is itself the file started,
 so a shim must be registered, and what a registered shim starts in turn is
 outside the check. A `.ps1` override is refused, since `cmd` does not run one.
 On POSIX a candidate without an execute bit is passed over, as the shell does.
@@ -900,9 +936,9 @@ runner a test names, and their imports), each `checked`, `runner` or
 - **`.capture/skill-directory/drive.mjs claude`**, the paid mode: it runs the
   account's Claude Code, with the account's environment, against Sonnet on
   purpose (its README). Nothing about it is isolated.
-- **Process hosts** (`scripts/pty-host.mjs`, `.capture/pi/pty-host.mjs`): they
-  pass on their own environment, which is the checked one their parent started
-  them with. The one addition is `scripts/pty-host.mjs`'s opt-in private
+- **The process host** (`scripts/pty-host.mjs`, the repository's one PTY
+  host): it passes on its own environment, which is the checked one its parent
+  started it with. The one addition is `scripts/pty-host.mjs`'s opt-in private
   environment: when its caller passes `privateEnv` (only the paid
   auto-mode probe does, for its session token), the host asks for those values
   over IPC and merges them into the terminal's launch only. The host's own
@@ -980,7 +1016,7 @@ limitations are what something outside them does on its behalf:
 | Job | Block |
 | --- | --- |
 | ci.yml `harness-playback`, Linux (claude, codex, copilot, pi, opencode-v1, opencode-v2) | a loopback-only network namespace ("Network isolation on Linux") |
-| ci.yml `harness-playback`, Windows (copilot, pi, opencode-v2), and `code-mode` | a dedicated user whose outbound traffic a firewall rule blocks ("Network isolation on Windows") |
+| ci.yml `harness-playback`, Windows (codex, copilot, pi, opencode-v2), and `code-mode` | a dedicated user whose outbound traffic a firewall rule blocks ("Network isolation on Windows") |
 | ci.yml `marketplace` (claude, codex), harness-watch `verify` | the Linux namespace |
 | harness-watch `drift`, playback transport | the drive's container runs with `--network none` (`docs/harness-watch.md`) |
 | harness-watch `drift`, llm transport | none: online by design, through the LiteLLM sidecar |
@@ -1187,7 +1223,7 @@ scripts/without-network.sh --as "$(id -u user):$(id -g user)" --path "$PATH" --h
 
 ## Network isolation on Windows
 
-The Windows playback lanes (copilot, pi, opencode-v2) and the Code Mode gate
+The Windows playback lanes (codex, copilot, pi, opencode-v2) and the Code Mode gate
 run in CI as a dedicated standard user, whose outbound traffic one Windows
 Firewall rule blocks. There is no network namespace on Windows; the block is
 per user.

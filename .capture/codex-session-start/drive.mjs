@@ -19,7 +19,9 @@
 // then `codex resume <id>` and `codex fork <id>` start two more.
 //
 // CODEX_HOME is a fresh directory per variant holding its own trust entry and
-// `[windows] sandbox`, so nothing reads or writes ~/.codex. Writes
+// `[windows] sandbox`, so nothing reads or writes ~/.codex. Every start, the
+// --version and --help reads and git init included, runs in a launch of its
+// run folder (scripts/isolated-launch.mjs), checked before it starts. Writes
 // .capture/codex-session-start/captured/<codex-version>/<variant>/ (git-ignored).
 import { execFileSync, execSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -30,12 +32,19 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 
-import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+import { GIT_BASH_LOCATOR } from "../../scripts/environment-names.mjs";
+import {
+  caseLaunch,
+  launchedEnvironment,
+  reportProfileLimit,
+  toolEnvironment,
+  toolFolder,
+} from "../../scripts/isolated-launch.mjs";
+import { codexQuery } from "../codex-query.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 const requireFromCli = createRequire(join(REPO, "packages/cli/package.json"));
 const pty = requireFromCli("node-pty");
 const { Terminal } = requireFromCli("@xterm/headless");
@@ -50,20 +59,39 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 function codexBinary() {
   if (process.env["HOOKNOSTIC_CODEX_BIN"]) return resolve(process.env["HOOKNOSTIC_CODEX_BIN"]);
-  const found = execSync(process.platform === "win32" ? "where codex" : "which codex", { encoding: "utf8" })
+  const found = execSync(process.platform === "win32" ? "where codex" : "which codex", {
+    encoding: "utf8",
+    cwd: toolFolder(),
+    env: toolEnvironment(),
+  })
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find((line) => (process.platform === "win32" ? /\.(?:exe|cmd)$/i.test(line) : line !== ""));
   if (!found) throw new Error("codex binary not found: set HOOKNOSTIC_CODEX_BIN");
   return found;
 }
+
+/**
+ * The launch of the run folder `root` (scripts/isolated-launch.mjs): a home,
+ * application data, temp, git and XDG folders in `<root>/launch`, CODEX_HOME
+ * = `home`, and no inherited credential, other harness's or enclosing
+ * session's setting. Claude Code's Git Bash locator stays, as this runner
+ * always kept it: host configuration, not session state.
+ */
+const codexLaunch = (root, home) =>
+  caseLaunch({ scratch: root, caseRoot: join(root, "launch"), set: { CODEX_HOME: home }, keep: [GIT_BASH_LOCATOR] });
+
 const BIN = codexBinary();
-const VERSION = execFileSync(BIN, ["--version"], {
-  encoding: "utf8",
-  shell: /\.cmd$/i.test(BIN),
-  env: withoutSession(),
-}).trim();
-const HELP = execFileSync(BIN, ["--help"], { encoding: "utf8", shell: /\.cmd$/i.test(BIN), env: withoutSession() });
+// The version and help reads, each in a run folder and launch of its own, with its CODEX_HOME made (codexQuery).
+const query = (args) =>
+  codexQuery(BIN, args, {
+    parent: tmpdir(),
+    prefix: "hkn-codex-session-start-query-",
+    launchOf: codexLaunch,
+    shell: /\.cmd$/i.test(BIN),
+  });
+const VERSION = query(["--version"]).trim();
+const HELP = query(["--help"]);
 const OUT = join(REPO, ".capture/codex-session-start/captured", VERSION.replace(/^codex-cli\s+/, ""));
 /** The variant's output directory; TUI snapshots write into it as they are taken. */
 let DEST = OUT;
@@ -107,8 +135,10 @@ function prepare(variant) {
       2,
     ),
   );
-  execFileSync("git", ["init", "-q"], { cwd: project });
-  return { root, project, home, log: join(root, "notify-probe.jsonl") };
+  const launch = codexLaunch(root, home);
+  execFileSync("git", ["init", "-q"], { cwd: project, env: launchedEnvironment(launch, project) });
+  reportProfileLimit("codex", project);
+  return { root, project, home, launch, log: join(root, "notify-probe.jsonl") };
 }
 
 function writeConfig(scratch, baseUrl) {
@@ -140,23 +170,18 @@ function writeConfig(scratch, baseUrl) {
 }
 
 /**
- * This process's environment without credentials or an enclosing agent
- * session's variables: a drive started from inside one must not look like a
- * child of it. deleteClaudeNames also removes AI_AGENT and TRACEPARENT.
+ * A session's environment, from the run's launch, for a start in the project:
+ * no credential or enclosing agent session's variable, so a drive started
+ * from inside one does not look like a child of it; then the probe's own
+ * settings.
  */
-function withoutSession() {
-  return deleteClaudeNames(withoutCredentials(), [/^CODEX_/, "AI_AGENT"]);
-}
-
 function environment(scratch, variant) {
-  return {
-    ...withoutSession(),
-    CODEX_HOME: scratch.home,
+  return launchedEnvironment(scratch.launch, scratch.project, {
     HKN_NOTIFY_VARIANT: variant,
     HKN_NOTICE: NOTICE,
     HKN_CONTEXT: CONTEXT,
     HKN_PROBE_LOG: scratch.log,
-  };
+  });
 }
 
 function probeLog(scratch) {

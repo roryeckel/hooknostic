@@ -1,28 +1,21 @@
-// The environments exec-approval.mjs hands Codex, kept apart from the runner,
-// which starts Codex as soon as it is imported, so a test can build them
-// (scripts/session-markers.test.mjs).
-import { SESSION_MARKERS, withoutNames, withoutSessionMarkers } from "../../scripts/environment-names.mjs";
+// The launch exec-approval.mjs starts Codex and git in, kept apart from the
+// runner, which starts Codex as soon as it is imported, so a test can build
+// it (scripts/codex-runner-launches.test.mjs).
+import { join } from "node:path";
+
+import { caseLaunch } from "../../scripts/isolated-launch.mjs";
 
 /**
- * The `--version` read's: `base` (this process's environment) without an
- * enclosing agent session's AI_AGENT and TRACEPARENT, otherwise as it is.
+ * One run folder's launch (scripts/isolated-launch.mjs): a home, application
+ * data, temp, git and XDG folders in `<root>/launch`, CODEX_HOME = `home`
+ * (inside `root`), and the inherited environment without credentials, other
+ * harnesses' and enclosing sessions' settings, or the GIT_*, NODE_*, proxy and
+ * XDG_* families. Each start takes its environment from it with
+ * launchedEnvironment, which checks its working folder too.
  *
- * @param {Record<string, string | undefined>} base
- * @param {{ platform?: string }} [options]
- */
-export function approvalVersionEnvironment(base, { platform = process.platform } = {}) {
-  return withoutSessionMarkers(base, { platform });
-}
-
-/**
- * A case's: `base` (the driver's withoutCredentials()) without any CODEX_*
- * name or the session markers, with the case's own CODEX_HOME.
- *
- * @param {Record<string, string | undefined>} base
+ * @param {string} root
  * @param {string} home
- * @param {{ platform?: string }} [options]
  */
-export function approvalCaseEnvironment(base, home, { platform = process.platform } = {}) {
-  const withoutCodex = Object.fromEntries(Object.entries(base).filter(([name]) => !name.startsWith("CODEX_")));
-  return { ...withoutNames(withoutCodex, SESSION_MARKERS, { platform }), CODEX_HOME: home };
+export function approvalLaunch(root, home) {
+  return caseLaunch({ scratch: root, caseRoot: join(root, "launch"), set: { CODEX_HOME: home } });
 }

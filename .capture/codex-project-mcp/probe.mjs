@@ -2,16 +2,19 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { projectProbeEnvironment } from "./environment.mjs";
+import { launchedEnvironment, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+import { projectProbeLaunch } from "./environment.mjs";
 const scratch = mkdtempSync(join(tmpdir(), "hooknostic project mcp "));
 const project = join(scratch, "project");
 const home = join(scratch, "home");
 mkdirSync(join(project, ".codex"), { recursive: true });
 mkdirSync(join(project, "nested"));
 mkdirSync(home);
-const env = projectProbeEnvironment(process.env);
-env.CODEX_HOME = home;
+// Every start, Codex's and git's, in the probe's launch (scripts/isolated-launch.mjs), checked for its folder.
+const launch = projectProbeLaunch(scratch, home);
+reportProfileLimit("codex", project);
 const run = (command, args, cwd = project) => {
+  const env = launchedEnvironment(launch, cwd);
   const result = spawnSync(command, args, { cwd, env, shell: process.platform === "win32", encoding: "utf8", timeout: 20000 });
   if (result.error) throw result.error;
   return { code: result.status, output: (() => { try { return JSON.parse(result.stdout); } catch { return result.stdout.trim(); } })(), temporaryHomeWarning: result.stderr.includes("Refusing to create helper binaries") };

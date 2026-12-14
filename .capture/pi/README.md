@@ -380,18 +380,39 @@ re-run:
   names. `scripts/pi-isolated-environment.test.mjs` pins what it removes.
 - The location check resolves real paths (junctions, symlinks, 8.3 names)
   and refuses a location written with `..`.
-- The TUI's PTY is owned by `pty-host.mjs`, forked into the case folder with
-  the session's environment and no execArgv. Under ConPTY the console host,
-  and on kill node-pty's `conpty_console_list_agent` (forked with
-  `child_process.fork(path, [pid])` and no options, node-pty 1.1.0
-  `lib/windowsPtyAgent.js`), inherit that process's environment and folder,
-  not the runner's. node-pty has no option to choose them.
+- The TUI's PTY is owned by the repository's shared PTY host
+  (`scripts/pty-host.mjs`, started by `startPtyHost` in
+  `scripts/pty-process.mjs`), started in the case folder with the session's
+  environment; pi runs in the case's project (`programCwd`). Under ConPTY the
+  console host, and on kill node-pty's `conpty_console_list_agent` (forked
+  with `child_process.fork(path, [pid])` and no options, node-pty 1.1.0
+  `lib/windowsPtyAgent.js`), inherit the host's environment and folder, not
+  the runner's. node-pty has no option to choose them. On Windows the host is
+  started detached, so a runner that dies is a disconnect the host sees, and
+  it stops pi (`docs/testing.md`, "The shared PTY host"). Both folders are
+  checked to lie inside the case's own folder, links followed, before the
+  host starts; all three folders must be absolute. The terminal is 120
+  columns by 40 rows. After the runner's kill, only the host's report of pi's
+  exit confirms it (`stopPty`). Without that report the session fails and
+  nothing is recorded, and pi's saved pid is never signalled. The host must
+  exit as well, ended through the runner's own handle on it if it outlives
+  its cleanup interval, or the session fails with an incomplete teardown.
+- Until 2026-12 the runner had a host of its own (`.capture/pi/pty-host.mjs`),
+  and the committed stop-prevent evidence was recorded with it. It differed
+  from the shared host in these ways:
+  - it was started with a non-detached `fork`;
+  - after a kill it waited up to 10 s for the host's report of pi's exit,
+    then, on Windows only, ended pi's tree by its pid without checking that pi
+    was gone;
+  - it checked the PTY's folder only against the `--scratch` folder.
+
+  The terminal was also 120 by 40.
 - On macOS, node-pty 1.1.0 starts every terminal through its `spawn-helper`,
   which it publishes without the execute bit. The host checks the helper
-  first (`pty-helper.mjs`) and refuses with its path, its mode and the fix.
-  Any other spawn failure is reported with the command, the working folder,
-  the helper, and whether each exists (`docs/testing.md`, "node-pty on
-  macOS").
+  first (`scripts/pty-helper.mjs`) and refuses with its path, its mode and the
+  fix. Any other spawn failure is reported with the command, the working
+  folder, the helper, and whether each exists (`docs/testing.md`, "node-pty
+  on macOS").
 
 The committed record shows its exits were the expected ones:
 - **Print mode:** all five print runs record exit code 0, the first reply

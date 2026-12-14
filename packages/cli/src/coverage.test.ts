@@ -9,9 +9,10 @@
  * per-harness row, the handler-error driver, is itself checked against the
  * registry, so a missing one fails rather than skips.
  */
-import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -185,33 +186,130 @@ describe("shell dialect evidence (ADR-0029)", () => {
   });
 });
 
+/** What git says of a pathspec that matches nothing it tracks. */
+const UNMATCHED = /^error: pathspec '(.*)' did not match any file\(s\) known to git$/;
+
+/**
+ * Of `paths` (relative to the repository root), those `git ls-files
+ * --error-unmatch` matches nothing for, by git's own path matching: a tracked
+ * file, or a folder holding one, matches. Each distinct path is asked once, in
+ * as few git processes as Windows' command-line limit allows (one, today): one
+ * per path, well over a hundred, outran the test's timeout on a loaded Windows
+ * runner. Throws if git fails for any other reason. `git` is the command and
+ * the arguments before git's own, for a test.
+ */
+function untrackedPaths(paths: readonly string[], git: readonly string[] = ["git"]): Set<string> {
+  const distinct = [...new Set(paths)];
+  const untracked = new Set<string>();
+  // Well under Windows' 32,767-character command line.
+  const LIMIT = 8_000;
+  for (let start = 0; start < distinct.length;) {
+    const chunk: string[] = [];
+    let length = 0;
+    while (start < distinct.length && (chunk.length === 0 || length + distinct[start]!.length + 3 < LIMIT)) {
+      length += distinct[start]!.length + 3;
+      chunk.push(distinct[start++]!);
+    }
+    const result = spawnSync(git[0]!, [...git.slice(1), "ls-files", "--error-unmatch", "-z", "--", ...chunk], {
+      cwd: REPO_ROOT,
+      // Git's own words, untranslated: the verdict is read from them.
+      env: { ...process.env, LC_ALL: "C", LANGUAGE: "C" },
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (result.error !== undefined) throw result.error;
+    if (result.status === 0) continue;
+    const lines = result.stderr.split(/\r?\n/).filter((line) => line !== "" && !/^Did you forget/.test(line));
+    const unmatched = lines.map((line) => UNMATCHED.exec(line)?.[1]);
+    if (unmatched.length === 0 || unmatched.some((path) => path === undefined)) {
+      throw new Error(`git ls-files failed (exit ${result.status}): ${result.stderr.slice(0, 500)}`);
+    }
+    for (const path of unmatched) untracked.add(path!);
+  }
+  return untracked;
+}
+
 describe("validation evidence", () => {
-  it("points every validatedOn artifact at an existing tracked path", () => {
-    // Repo-local (a third party's evidence lives in its own tree): this is
-    // what stops "fixtures/codex/0.148" from outliving the directory.
-    for (const adapter of adapters) {
-      const resolution = adapter.capabilities({
-        id: adapter.id,
-        version: adapter.harness.recommendedRange,
-        delivery: "project",
-        output: ".",
-      });
-      for (const profile of resolution.profilesUsed) {
-        for (const record of profile.source.validatedOn) {
-          if (record.artifact === undefined) continue;
-          expect(
-            existsSync(resolve(REPO_ROOT, record.artifact)),
-            `${adapter.id} ${profile.range}: artifact ${record.artifact} does not exist`,
-          ).toBe(true);
-          expect(
-            execFileSync("git", ["ls-files", "--", record.artifact], {
-              cwd: REPO_ROOT,
-              encoding: "utf8",
-            }).trim(),
-            `${adapter.id} ${profile.range}: artifact ${record.artifact} is not tracked`,
-          ).not.toBe("");
+  it("counts a tracked file, or a folder holding one, as tracked, and nothing beside them", () => {
+    expect(
+      untrackedPaths([
+        "README.md",
+        "docs",
+        ".capture/harness-playback/",
+        "docs/testing.m",
+        "doc",
+        "docs/no-such-file.md",
+      ]),
+    ).toEqual(new Set(["docs/testing.m", "doc", "docs/no-such-file.md"]));
+  });
+
+  it("refuses a tracked file named with a trailing slash, even beside the file itself", () => {
+    expect(untrackedPaths(["README.md/", "README.md"])).toEqual(new Set(["README.md/"]));
+  });
+
+  // On Windows a backslash separates folders in a path git is given; on POSIX
+  // it is part of a file name, and names no other path.
+  it.runIf(process.platform !== "win32")("credits no backslash in a name to the path it would spell on Windows", () => {
+    expect(untrackedPaths(["docs\\testing.md"])).toEqual(new Set(["docs\\testing.md"]));
+  });
+
+  it("reads git's verdict whatever language the host's git speaks", () => {
+    // A git that answers in German unless it is run in the C locale, as a
+    // translated install does: the verdict is read from its English text.
+    const folder = mkdtempSync(join(tmpdir(), "hkn-coverage-git-"));
+    try {
+      const script = join(folder, "git.mjs");
+      writeFileSync(
+        script,
+        [
+          'const paths = process.argv.slice(process.argv.indexOf("--") + 1).filter((path) => path !== "README.md");',
+          'const english = process.env.LC_ALL === "C" && process.env.LANGUAGE === "C";',
+          "for (const path of paths)",
+          "  process.stderr.write(english",
+          "    ? `error: pathspec '${path}' did not match any file(s) known to git\\n`",
+          "    : `Fehler: Pfadspezifikation '${path}' stimmte mit keiner git bekannten Datei überein\\n`);",
+          "process.exit(paths.length === 0 ? 0 : 1);",
+          "",
+        ].join("\n"),
+      );
+      const german = { LC_ALL: "de_DE.UTF-8", LANGUAGE: "de" };
+      const saved = { LC_ALL: process.env["LC_ALL"], LANGUAGE: process.env["LANGUAGE"] };
+      Object.assign(process.env, german);
+      try {
+        expect(untrackedPaths(["README.md", "nope.txt"], [process.execPath, script])).toEqual(new Set(["nope.txt"]));
+      } finally {
+        for (const [name, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
         }
       }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("points every validatedOn artifact at an existing tracked path", () => {
+    // Repo-local (a third party's evidence lives in its own tree): this is
+    // what stops "fixtures/codex/0.148" from outliving the directory. Git is
+    // asked about every artifact at once (untrackedPaths).
+    const records = adapters.flatMap((adapter) =>
+      adapter
+        .capabilities({ id: adapter.id, version: adapter.harness.recommendedRange, delivery: "project", output: "." })
+        .profilesUsed.flatMap((profile) =>
+          profile.source.validatedOn.flatMap((record) =>
+            record.artifact === undefined ? [] : [{ adapter, profile, artifact: record.artifact }],
+          ),
+        ),
+    );
+    const untracked = untrackedPaths(records.map(({ artifact }) => artifact));
+    for (const { adapter, profile, artifact } of records) {
+      expect(
+        existsSync(resolve(REPO_ROOT, artifact)),
+        `${adapter.id} ${profile.range}: artifact ${artifact} does not exist`,
+      ).toBe(true);
+      expect(untracked.has(artifact), `${adapter.id} ${profile.range}: artifact ${artifact} is not tracked`).toBe(
+        false,
+      );
     }
   });
 });

@@ -210,11 +210,6 @@ describe("deleteClaudeNames", () => {
       [/^AI_AGENT/, "ANTHROPIC_BASE_URL"],
       (name) => /^(CLAUDE|AI_AGENT)/.test(name) || name === "ANTHROPIC_BASE_URL",
     ],
-    [
-      "copilot/claude-mcp-fence-probe, copilot/claude-tolerance-probe",
-      [/^ANTHROPIC/],
-      (name) => /^(CLAUDE|ANTHROPIC)/.test(name),
-    ],
     ["codex-session-start", [/^CODEX_/, "AI_AGENT"], (name) => /^(?:CLAUDE|CODEX_)/.test(name) || name === "AI_AGENT"],
     ["opencode-notice", [/^OPENCODE/, "AI_AGENT"], (name) => /^(CLAUDE|OPENCODE)/.test(name) || name === "AI_AGENT"],
   ];
