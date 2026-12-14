@@ -516,6 +516,13 @@ describe("playback records", () => {
 });
 
 describe("fixtureProvenance", () => {
+  it("reads Codex 0.175.0's projected PostToolUse as constructed, and its captured PreToolUse as captured", () => {
+    const readme = readFileSync(join(ROOT, "fixtures/codex/0.175/README.md"), "utf8");
+    expect(fixtureProvenance(readme, "post-tool-bash-projected")).toBe("constructed");
+    expect(fixtureProvenance(readme, "pre-tool-bash")).toBe("captured");
+    expect(fixtureProvenance(readme, "pre-tool-apply-patch-intercepted")).toBe("captured");
+  });
+
   it("takes the first provenance word of the row naming the fixture", () => {
     const readme = [
       "| Fixture | Source |",
