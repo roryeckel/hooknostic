@@ -133,6 +133,11 @@ const INVENTORY = {
   "packages/cli/test/harness-playback.ts": [
     ['const killed = spawnSync("taskkill"', 1, KILL_TREE],
     [
+      'const lister = spawn("powershell.exe"',
+      1,
+      "excepted: PowerShell lists the running processes for a timed-out child's report, from toolFolder() with toolEnvironment(), under a deadline; it starts no harness",
+    ],
+    [
       'execSync("git init -q", { cwd: project, env: helperProcessEnv({ scratch }), stdio: "ignore" });',
       1,
       "excepted: git init in a scratch project under helperProcessEnv (no account Git configuration); it starts no harness",
@@ -189,6 +194,21 @@ const INVENTORY = {
       'const result = await runProcess("node", [script, ...ARGS]',
       1,
       "excepted: tests runProcess's own argument quoting with Node and a fixture script",
+    ],
+    [
+      'runProcess("node", [join(dir, "leave-holder.mjs")], {',
+      1,
+      "excepted: tests runProcess's own timeout report with a Node fixture, with toolEnvironment()",
+    ],
+    [
+      'const held = spawn(process.execPath, ["-e", ${JSON.stringify(lingerer(keepalive))}]',
+      1,
+      "excepted: the text of that fixture, a Node child that holds its parent's output until the test removes its keepalive file; it starts no harness",
+    ],
+    [
+      'runProcess("node", ["-e", lingerer(keepalive)], {',
+      4,
+      "excepted: tests runProcess's own timeout report with a Node fixture that ends when the test removes its keepalive file, with toolEnvironment()",
     ],
     [
       'const result = await runProcess("echo-argv", ARGS',

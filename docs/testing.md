@@ -551,6 +551,25 @@ pnpm run bundle
 HOOKNOSTIC_PLAYBACK=codex pnpm exec vitest run packages/cli/test/harness-playback.test.ts
 ```
 
+### The local Windows Codex lane can hang
+
+On one developer's Windows machine, the Codex lane (codex-cli 0.148.0) hung
+after `SessionEnd` in about 1 run in 3: Codex's output never closed and the
+drive hit its 90 s timeout. No hang appeared in 12 runs of the Codex lane on
+CI's Windows runners: 6 offline (run 49176105151, as the CI lane runs; five of
+those jobs failed only on a since-replaced timeout-report test) and 6 with the
+network allowed (run 49188872813, all passed). The cause is not established.
+
+A drive that times out says which kind of hang it was: either no exit of the
+started process was observed, with its process tree still running, or its exit
+was observed but its stdio had not closed, with the machine-wide candidates
+that could hold it. Processes are named by fixed labels such as `codex.exe` or
+`node (hook)`, never by command line. The process listing is best-effort: the
+exit observation is always there, even when the listing returns no tree or
+candidates. If you hit it, paste only the timeout summary above the first
+`stdout:` line into an issue. What follows it is the drive's raw output and,
+for Codex, hook diagnostics, which can hold local paths.
+
 ### Which harness a test may start
 
 Every harness launch in the drift driver's drives, in OpenCode v2's drive and
@@ -586,7 +605,7 @@ process, have no stand-ins. A run removes its own folder when it ends normally,
 and this code never removes any other. A killed run's folder
 (`hooknostic-stand-in-run-*`) stays in the test temp folder, the real
 `os.tmpdir()` of the vitest run (`TMPDIR`, `TMP` or `TEMP`), refused by the
-identity check; removing such folders is the developer's to do. The identity check asks the OS for the run process's start time at every check (Windows PowerShell under `SystemRoot` on Windows, `/proc/<pid>/stat` on Linux, `/bin/ps -o lstart=` elsewhere). A host where that cannot be read says so once, on stderr, when the run starts, and every stand-in launch is then refused with the reason. A Windows `.cmd` shim is itself the file started,
+identity check; removing such folders is the developer's to do. The identity check asks again at every check whether the run's process still lives. On Windows a thread of the run's process listens on a named pipe with a random name and answers each connection with the run's pid and a random nonce; the run records all three only after its own server has bound the name (a name another process already holds fails the bind, and the run is then refused with the reason). A check connects through a thread of the checking process (no process is started) and accepts only that pid and nonce, answered within 10 seconds: no such pipe, another answer, or no answer in time is no live run, so neither a recycled pid nor another process later listening on the recorded name passes. What remains: the nonce is in the run folder, readable by the same account, so a process that read it and answered with it on that name would pass; this guards against stale and accidental matches, not against a process deliberately impersonating the run, and is no security boundary. Both threads start with an empty environment and none of the parent's `execArgv`, so no `NODE_OPTIONS` preload runs in them, and the identity reaches the owner thread by message, not in the thread's options, which `NODE_DEBUG=worker` prints. Elsewhere it asks the OS for the run process's start time (`/proc/<pid>/stat` on Linux, `/bin/ps -o lstart=` elsewhere) and compares it with the one recorded. A host where neither can be read says so once, on stderr, when the run starts, and every stand-in launch is then refused with the reason; a drive check that finds no live run says why, rather than naming a harness. A Windows `.cmd` shim is itself the file started,
 so a shim must be registered, and what a registered shim starts in turn is
 outside the check. A `.ps1` override is refused, since `cmd` does not run one.
 On POSIX a candidate without an execute bit is passed over, as the shell does.
@@ -994,7 +1013,7 @@ limitations are what something outside them does on its behalf:
 | Job | Block |
 | --- | --- |
 | ci.yml `harness-playback`, Linux (claude, codex, copilot, pi, opencode-v1, opencode-v2) | a loopback-only network namespace ("Network isolation on Linux") |
-| ci.yml `harness-playback`, Windows (copilot, pi, opencode-v2), and `code-mode` | a dedicated user whose outbound traffic a firewall rule blocks ("Network isolation on Windows") |
+| ci.yml `harness-playback`, Windows (codex, copilot, pi, opencode-v2), and `code-mode` | a dedicated user whose outbound traffic a firewall rule blocks ("Network isolation on Windows") |
 | ci.yml `marketplace` (claude, codex), harness-watch `verify` | the Linux namespace |
 | harness-watch `drift`, playback transport | the drive's container runs with `--network none` (`docs/harness-watch.md`) |
 | harness-watch `drift`, llm transport | none: online by design, through the LiteLLM sidecar |
@@ -1201,7 +1220,7 @@ scripts/without-network.sh --as "$(id -u user):$(id -g user)" --path "$PATH" --h
 
 ## Network isolation on Windows
 
-The Windows playback lanes (copilot, pi, opencode-v2) and the Code Mode gate
+The Windows playback lanes (codex, copilot, pi, opencode-v2) and the Code Mode gate
 run in CI as a dedicated standard user, whose outbound traffic one Windows
 Firewall rule blocks. There is no network namespace on Windows; the block is
 per user.

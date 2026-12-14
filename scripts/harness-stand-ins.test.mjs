@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { assertHarnessesShadowed, DRIFT_HARNESS_BINARIES, resolveOnPath, writeStandIns } from "./harness-stand-ins.mjs";
-import { standInTemp } from "./stand-in-run.mjs";
+import { STAND_IN_RUN, standInTemp } from "./stand-in-run.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 // Inside the live run's folder, where the stand-ins written here are registered.
@@ -47,5 +47,27 @@ describe("the harness stand-ins", () => {
     // A test that runs one harness for real says so by name.
     expect(() => assertHarnessesShadowed(env(`${real}${sep}${stand}`), { except: ["codex"] })).not.toThrow();
     expect(resolveOnPath("codex", env(`${stand}${sep}${real}`))?.folder).toBe(stand);
+  });
+
+  it("says why there is no live run, rather than naming a harness, when the run cannot be identified", () => {
+    const stand = writeStandIns(join(root, "stand-ins-no-run"), join(root, "record.mjs"));
+    const pathName = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+    // A run whose owner cannot be identified, as when a start-time lookup timed out.
+    const run = join(root, "unidentified-run");
+    mkdirSync(run);
+    writeFileSync(join(run, "stand-ins.txt"), "");
+    writeFileSync(join(run, "run.json"), JSON.stringify({ pid: process.pid, unavailable: "the lookup timed out" }));
+    const saved = process.env[STAND_IN_RUN];
+    process.env[STAND_IN_RUN] = run;
+    let message = "";
+    try {
+      assertHarnessesShadowed({ ...process.env, [pathName]: stand });
+    } catch (error) {
+      message = error.message;
+    } finally {
+      process.env[STAND_IN_RUN] = saved;
+    }
+    expect(message).toMatch(/without a live stand-in run .*the lookup timed out/);
+    expect(message).not.toMatch(/resolves to/);
   });
 });
