@@ -758,6 +758,24 @@ export async function driveCopilot(
   return result;
 }
 
+/**
+ * Reports a drive's harness run: its exit, the tail of what it printed, and,
+ * when it did not exit 0, that it did not complete (on stderr). Returns
+ * whether it exited 0. A drive's caller reports with this, so a harness that
+ * failed is never a silent exit: the drives themselves return its result
+ * unreported, and check their sessions only after a harness that exited 0.
+ */
+export function reportHarnessExit(result) {
+  console.log(`[drift] harness exit ${result.code}`);
+  if ((result.stdout + result.stderr).trim() !== "") {
+    const tail = (result.stdout + result.stderr).slice(-1200);
+    console.log(`[drift] harness output tail:\n${tail}`);
+  }
+  if (result.code === 0) return true;
+  console.error("[drift] harness did not complete successfully");
+  return false;
+}
+
 export function writeOpencodeConfig(scratch, baseUrl, apiKey, modelLabel) {
   writeFileSync(
     join(scratch, "opencode.json"),
@@ -990,15 +1008,7 @@ async function main() {
     if (server !== undefined) await server.close();
   }
 
-  console.log(`[drift] harness exit ${result.code}`);
-  if ((result.stdout + result.stderr).trim() !== "") {
-    const tail = (result.stdout + result.stderr).slice(-1200);
-    console.log(`[drift] harness output tail:\n${tail}`);
-  }
-  if (result.code !== 0) {
-    console.error("[drift] harness did not complete successfully");
-    process.exit(6);
-  }
+  if (!reportHarnessExit(result)) process.exit(6);
 
   // The capture sink differs per tee: claude/codex hook commands write to
   // <scratch>/captured (import.meta.dirname-relative), the opencode plugin

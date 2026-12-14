@@ -83,10 +83,26 @@ describe("drift driver sessions", () => {
   // A stand-in harness fires one hook, loading the tee from the scratch folder
   // the way the real harness does, in the environment the driver gave it.
   const STAND_IN = `import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 const name = process.argv[2];
+// For a test: how many starts of a harness (never git) end, exit 3, before
+// any of the stand-in runs, as a process that failed to start would.
+const failing = process.env.HKN_STAND_IN_FAILED_STARTS;
+if (failing && name !== "git") {
+  const left = Number(readFileSync(failing, "utf8"));
+  if (left > 0) {
+    writeFileSync(failing, String(left - 1));
+    process.exit(3);
+  }
+}
+// That it started: the first thing it does, so a harness that exited before
+// this ran none of it.
+if (process.env.HKN_STAND_IN_STARTED) {
+  mkdirSync(process.env.HKN_STAND_IN_STARTED, { recursive: true });
+  writeFileSync(join(process.env.HKN_STAND_IN_STARTED, name + "-" + process.pid), "");
+}
 // ok: this run's session, kept as the harness keeps it. stale: an earlier
 // session's record there, and none of this run's. empty: this run's record,
 // empty. outer: ok, and a file written into the home the harness inherited.
@@ -186,7 +202,7 @@ if (name === "opencode") {
   const DRIVE = `const [driver, repo, harness, scratch, tempRecord] = process.argv.slice(2);
 // The temporary folder this driver process sees, where its tool folder goes.
 (await import("node:fs")).writeFileSync(tempRecord, (await import("node:os")).tmpdir());
-const { driveClaude, driveCodex, driveCopilot, driveOpencode, prepareScratch } = await import(driver);
+const { driveClaude, driveCodex, driveCopilot, driveOpencode, prepareScratch, reportHarnessExit } = await import(driver);
 prepareScratch(repo, harness, scratch);
 const result =
   harness === "claude"
@@ -198,6 +214,8 @@ const result =
             platform: process.env.HKN_DRIVE_PLATFORM || undefined,
           })
         : await driveOpencode(scratch, "stand-in");
+// As the driver's own command line reports it: a harness that failed is never a silent exit.
+reportHarnessExit(result);
 process.exit(result.code ?? 1);
 `;
 
@@ -222,7 +240,15 @@ process.exit(result.code ?? 1);
   const driveStandIn = (
     harness,
     inherited,
-    { expectFailure = false, root: reused, cli = false, anyStatus = false, args: extra = [], failedStarts = 0 } = {},
+    {
+      expectFailure = false,
+      root: reused,
+      cli = false,
+      anyStatus = false,
+      args: extra = [],
+      failedStarts = 0,
+      failedHarnessStarts = 0,
+    } = {},
   ) => {
     // A reused root runs the drive again in the same scratch folder. A new one
     // is inside the live run's folder, where the stand-ins written here are
@@ -256,10 +282,17 @@ process.exit(result.code ?? 1);
     const temp = join(root, "temp");
     mkdirSync(temp, { recursive: true });
     const temps = { TEMP: temp, TMP: temp, TMPDIR: temp };
+    // For a test: the harness's first starts end before any of the stand-in runs.
+    const harnessFaults = {};
+    if (failedHarnessStarts > 0) {
+      harnessFaults.HKN_STAND_IN_FAILED_STARTS = join(root, "stand-in-failed-starts.txt");
+      writeFileSync(harnessFaults.HKN_STAND_IN_FAILED_STARTS, String(failedHarnessStarts));
+    }
     const env = withCommandLookupIn(bin, {
       ...withoutNames(withoutCaptureDir(), [...Object.keys(accountHomes), ...Object.keys(temps)]),
       ...accountHomes,
       ...temps,
+      ...harnessFaults,
       ...inherited,
     });
     assertHarnessesShadowed(env);
@@ -274,19 +307,31 @@ process.exit(result.code ?? 1);
           ...extra,
         ]
       : ["--experimental-strip-types", drive, driver, repo, harness, scratch, join(root, "driver-temp.txt")];
-    const { result, attempts } = startDriver(root, args, env, { failedStarts });
+    // The stand-in harness whose start is marked: OpenCode v2's is a copy of Node, which marks nothing.
+    const standInHarness = harness === "opencode-v1" ? "opencode" : harness === "opencode-v2" ? undefined : harness;
+    const { result, attempts, marked } = startDriver(root, args, env, { failedStarts, harness: standInHarness });
     if (anyStatus) {
       // The caller checks what the run left, whatever its verdict.
     } else if (cli) {
       // main exits with the comparator's verdict: 0, 4 or 5, never a drive failure.
       expect([0, 4, 5], result.stdout + result.stderr).toContain(result.status);
-    } else if (expectFailure) expect(result.status, result.stdout + result.stderr).not.toBe(0);
-    else expect(result.status, result.stdout + result.stderr).toBe(0);
+    } else if (expectFailure) {
+      expect(result.status, result.stdout + result.stderr).not.toBe(0);
+      // A failed drive says why on stderr; one that does not is described here
+      // by what is known of it, never by its environment or paths.
+      expect(
+        result.stderr,
+        `the driver failed printing nothing on stderr (${startOutcome(result)}, attempts ${attempts}, ` +
+          `driver start marked: ${marked ? "yes" : "no"})`,
+      ).not.toBe("");
+    } else expect(result.status, result.stdout + result.stderr).toBe(0);
     return { root, scratch, account, result, attempts };
   };
 
-  /** How many times a driver that never started is started again, in all. */
+  /** How many times a drive that never got to run is started, in all. */
   const START_ATTEMPTS = 3;
+  /** The driver's report of a harness that did not exit 0 (reportHarnessExit), and its exit. */
+  const HARNESS_FAILED = /\[drift\] harness exit (?!0\b)(\S+)/;
   /** A start's outcome, in words: its exit status or signal, and any spawn error. */
   const startOutcome = (result) =>
     [
@@ -298,41 +343,63 @@ process.exit(result.code ?? 1);
       .join(", ") || "no status";
   /**
    * Runs the driver (`node <args>`) in `root` with `env`, and returns its
-   * result once it has started: a preload, the first code the process runs,
-   * marks the start. A process that exited before that, printing nothing, ran
-   * none of the driver (on Windows CI one such process exited non-zero, with
-   * no output, faster than Node can load the driver): its status says nothing
-   * about the drive, so it is started again, up to START_ATTEMPTS in all,
-   * and then this throws, with each attempt's outcome. A process that printed
-   * anything, or got as far as the marker, is the driver's result, kept as it
-   * is. For a test: `failedStarts` replaces the first starts with a process
-   * that exits 3 before any of the driver runs, and `start(attempt)` replaces
-   * each start outright with the `{ result, marked }` it returns.
+   * result once the drive got to run, with `attempts` and whether the driver's
+   * start was marked. Two starts ran none of the drive, and say nothing about
+   * it, so each is made again, up to START_ATTEMPTS in all, and then this
+   * throws, with each attempt's outcome:
+   * - the driver's: a preload, the first code the process runs, marks its
+   *   start, and a process that exited before that, printing nothing, ran none
+   *   of the driver (on Windows CI one exited non-zero in 78 ms, faster than
+   *   Node can load the driver);
+   * - its harness's: the stand-in marks its start first thing (in
+   *   HKN_STAND_IN_STARTED), and a `harness` the driver reported failing
+   *   (reportHarnessExit) with no mark ran none of the stand-in.
+   * Anything else is the drive's result, kept as it is: a driver or stand-in
+   * that started and then failed, silently or not, is never started again.
+   * For a test: `failedStarts` replaces the first starts with a process that
+   * exits 3 before any of the driver runs, and `start(attempt)` replaces each
+   * start outright with the `{ result, marked, harnessStarted }` it returns.
    */
-  const startDriver = (root, args, env, { failedStarts = 0, start } = {}) => {
+  const startDriver = (root, args, env, { failedStarts = 0, start, harness } = {}) => {
     const marker = join(root, "driver-started.txt");
     const preload = join(root, "driver-started.mjs");
+    const standIns = join(root, "stand-ins-started");
     writeFileSync(
       preload,
       `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, String(process.pid));\n`,
     );
     const spawnStart = (attempt) => {
       rmSync(marker, { force: true });
+      rmSync(standIns, { recursive: true, force: true });
       const command =
         attempt <= failedStarts ? ["-e", "process.exit(3)"] : ["--import", pathToFileURL(preload).href, ...args];
-      const result = spawnSync(process.execPath, command, { cwd: root, encoding: "utf8", timeout: 60_000, env });
-      return { result, marked: existsSync(marker) };
+      const result = spawnSync(process.execPath, command, {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { ...env, HKN_STAND_IN_STARTED: standIns },
+      });
+      const harnessStarted =
+        harness === undefined ||
+        (existsSync(standIns) && readdirSync(standIns).some((file) => file.startsWith(`${harness}-`)));
+      return { result, marked: existsSync(marker), harnessStarted };
     };
     const failed = [];
     for (let attempt = 1; ; attempt += 1) {
-      const { result, marked } = (start ?? spawnStart)(attempt);
+      const { result, marked, harnessStarted = true } = (start ?? spawnStart)(attempt);
       const printed = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-      if (marked || printed !== "") return { result, attempts: attempt };
-      failed.push(startOutcome(result));
+      const harnessExit = HARNESS_FAILED.exec(printed)?.[1];
+      let unrun;
+      if (!marked && printed === "") unrun = `the driver never started: ${startOutcome(result)}`;
+      else if (result.status !== 0 && harnessExit !== undefined && !harnessStarted) {
+        unrun = `the ${harness} stand-in never started: harness exit ${harnessExit}`;
+      }
+      if (unrun === undefined) return { result, attempts: attempt, marked };
+      failed.push(unrun);
       if (attempt === START_ATTEMPTS) {
         throw new Error(
-          `The drift driver never started in ${START_ATTEMPTS} attempts (${failed.join("; ")}): ` +
-            "each process exited before any of its code ran, printing nothing.",
+          `The drive never got to run in ${START_ATTEMPTS} attempts (${failed.join("; ")}): ` +
+            "each time a process exited before any of its code ran.",
         );
       }
     }
@@ -512,9 +579,16 @@ process.exit(result.code ?? 1);
         asked.push(attempt);
         return outcomes[attempt - 1];
       };
-      return { asked, run: () => startDriver(standInTemp("drift-start-"), [], {}, { start }) };
+      return { asked, run: () => startDriver(standInTemp("drift-start-"), [], {}, { start, harness: "opencode" }) };
     };
     const unstarted = (fields) => ({ result: outcome(fields), marked: false });
+    // The driver ran and reported its harness failing: `harnessStarted` says
+    // whether the stand-in marked its start.
+    const harnessFailed = (harnessStarted, code = 3) => ({
+      result: outcome({ status: code, stdout: `[drift] harness exit ${code}\n` }),
+      marked: true,
+      harnessStarted,
+    });
 
     it("is made again after one that ran nothing, and the first that ran is the result", () => {
       const ran = { result: outcome({ status: 0, stdout: "drove\n" }), marked: true };
@@ -536,9 +610,34 @@ process.exit(result.code ?? 1);
         }),
       ]);
       expect(run).toThrow(
-        "The drift driver never started in 3 attempts (exit 3221225794; signal SIGKILL; spawn error EPERM)",
+        "The drive never got to run in 3 attempts (the driver never started: exit 3221225794; " +
+          "the driver never started: signal SIGKILL; the driver never started: spawn error EPERM)",
       );
       expect(asked).toEqual([1, 2, 3]);
+    });
+
+    it("is made again after one whose harness never started, and names each", () => {
+      const { asked, run } = controlled([harnessFailed(false, 3), harnessFailed(false, 9), harnessFailed(false, 3)]);
+      expect(run).toThrow(
+        "The drive never got to run in 3 attempts (the opencode stand-in never started: harness exit 3; " +
+          "the opencode stand-in never started: harness exit 9; the opencode stand-in never started: harness exit 3)",
+      );
+      expect(asked).toEqual([1, 2, 3]);
+    });
+
+    it("is made again after one whose harness never started, and the next that ran is the result", () => {
+      const ran = { result: outcome({ status: 1, stderr: "opencode's hooks reported no session\n" }), marked: true };
+      const { asked, run } = controlled([harnessFailed(false), ran]);
+      expect(run().result).toBe(ran.result);
+      expect(asked).toEqual([1, 2]);
+    });
+
+    // A harness that started and then failed is the drive's own failure.
+    it("is not made again after one whose harness started and then failed", () => {
+      const failed = harnessFailed(true);
+      const { asked, run } = controlled([failed, harnessFailed(false)]);
+      expect(run().result).toBe(failed.result);
+      expect(asked).toEqual([1]);
     });
 
     // A driver that started and then failed silently is the driver's own
@@ -575,6 +674,21 @@ process.exit(result.code ?? 1);
       expect(result.stderr).toMatch(/reported no session/);
     },
   );
+
+  // CI's second failure: this case, for OpenCode, failed with nothing on
+  // stderr, the stand-in having exited non-zero (its launcher, or Node under
+  // it, ending before any of it ran) and the drive's wrapper reporting none of
+  // it. The drive is made again, and its own verdict is what is checked.
+  it("starts the drive again when its harness never started, in a reused scratch", () => {
+    const first = driveStandIn("opencode", {});
+    const { result, attempts } = driveStandIn(
+      "opencode",
+      { HKN_STAND_IN_MODE: "silent" },
+      { expectFailure: true, root: first.root, failedHarnessStarts: 1 },
+    );
+    expect(result.stderr).toMatch(/reported no session/);
+    expect(attempts).toBeGreaterThanOrEqual(2);
+  });
 
   it.each(standIns)("fail a %s drive whose harness wrote into a home the drive stood in for", (harness) => {
     const { result, account } = driveStandIn(harness, { HKN_STAND_IN_MODE: "outer" }, { expectFailure: true });
