@@ -374,7 +374,10 @@ kill by pid of its own; node-pty keeps its retry by pid after five seconds.
     the child and the host must still end. With the probe removed, the agent
     was forked and printed `AttachConsole failed`. With the observation not
     remembered, the second chance to kill (the disconnect) probed again and
-    the agent was forked.
+    the agent was forked. The preload now records such a fork and hands
+    node-pty a stand-in agent that lists nothing, so a failing run kills no
+    pid by number. A kill message that never reaches the host fails the
+    test; only a run whose exit report came first is retried.
   - Unit tests pin the probe's scope (Windows ConPTY only) and that only
     `ESRCH` counts as gone.
   - A caller that exits as soon as the host process exists: the host is gone

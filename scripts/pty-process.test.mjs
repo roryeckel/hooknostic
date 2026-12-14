@@ -71,6 +71,10 @@ if (terminalSkip !== undefined)
 
 const made = [];
 const started = [];
+/** Drop `pid` from cleanup once a test has seen it gone, so a reused number is never killed. */
+const retire = (pid) => {
+  for (let index = started.indexOf(pid); index !== -1; index = started.indexOf(pid)) started.splice(index, 1);
+};
 /** Whether process `pid` is still running. */
 const alive = (pid) => {
   try {
@@ -545,6 +549,16 @@ const cp = require("node:child_process");
 const fork = cp.fork;
 cp.fork = function (modulePath) {
   record("fork " + String(modulePath));
+  // A console-list agent here is a failure already recorded. It is not
+  // started: node-pty gets an agent that lists nothing, so it kills no
+  // process by number, as it would 5 s after a real agent failed or was
+  // stopped (lib/windowsPtyAgent.js, _getConsoleProcessList).
+  if (/conpty_console_list_agent/.test(String(modulePath))) {
+    const agent = new (require("node:events").EventEmitter)();
+    agent.kill = () => true;
+    process.nextTick(() => agent.emit("message", { consoleProcessList: [] }));
+    return agent;
+  }
   return fork.apply(this, arguments);
 };
 if (require("node:worker_threads").isMainThread && /pty-host\\.mjs$/.test(process.argv[1] ?? "")) {
@@ -606,8 +620,13 @@ setInterval(() => {
         started.push(childPid);
         await until(() => term.pid !== undefined && !alive(term.pid), 30_000, "the program to exit");
         term.kill();
+        // Each pid stays registered for cleanup only until it is seen gone: a
+        // number Windows reuses afterwards, perhaps during a later attempt, is
+        // not this test's to kill.
         await until(() => !alive(term.hostPid), 30_000, "the host to end");
+        retire(term.hostPid);
         await until(() => !alive(childPid), 30_000, "the program's child to end with the host");
+        retire(childPid);
         const events = readFileSync(log, "utf8")
           .split("\n")
           .filter((line) => line !== "")
@@ -615,14 +634,19 @@ setInterval(() => {
         const host = events.filter((record) => record.pid === term.hostPid).map((record) => record.event);
         const killAt = host.indexOf("kill received");
         const exitAt = host.indexOf("exit reported");
-        // The exit was reported before the kill arrived: the host never had a
-        // kill to decide on, so this run shows nothing.
-        if (killAt === -1 || (exitAt !== -1 && exitAt < killAt)) return { missed: host };
-        return { events, host };
+        // Retried only when the host is seen reporting the exit before any
+        // kill arrived: it never had a kill to decide on, so the run shows
+        // nothing. A kill message that never arrived, with no exit report, is
+        // a failure, not a miss.
+        if (exitAt !== -1 && (killAt === -1 || exitAt < killAt)) return { missed: host };
+        return { events, host, killAt };
       };
       let result;
       for (let tries = 0; tries < 3 && (result === undefined || result.missed); tries += 1) result = await attempt();
       expect(result.missed, "a run in which the kill reached the host before the exit").toBeUndefined();
+      expect(result.killAt, `the kill message reached the host (host events: ${JSON.stringify(result.host)})`).not.toBe(
+        -1,
+      );
       const agentForks = result.events.filter((record) => /conpty_console_list_agent/.test(record.event));
       expect(agentForks, "console-list agent forks").toEqual([]);
       // The check was reached, found the program gone, and was not repeated.
