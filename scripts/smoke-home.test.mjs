@@ -30,6 +30,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { runInJob } from "../.capture/copilot/job-launch.mjs";
 import { canonicalPath, toolEnvironment, toolFolder } from "./isolated-launch.mjs";
 import {
   aclProblem,
@@ -750,6 +751,88 @@ setTimeout(() => process.exit(0), 200);`,
     const refused = await home.start(lingering, [], { ready, readyMs: 120_000 }).catch((error) => error);
     expect(refused).toBeInstanceOf(Error);
     expect(refused.message).toMatch(/exited \(exit 0\) (?:just after|before) it reported ready/);
+  });
+});
+
+/** A stand-in that leaves a sleeper in its job, records its pid, then exits after `exitAfterMs` (never with null), printing `say` first. */
+const lingerer = (pidFile, { say = "", exitAfterMs = 300 } = {}) =>
+  script(
+    "lingerer.cjs",
+    `const { spawn } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+// Detached: out of libuv's own kill-on-close job, so it outlives this process, but never out of the run's Job Object.
+const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore", windowsHide: true });
+writeFileSync(${JSON.stringify(pidFile)}, String(c.pid));
+process.stdout.write(${JSON.stringify(say)});
+${exitAfterMs === null ? "setInterval(() => {}, 1000);" : `setTimeout(() => process.exit(0), ${exitAfterMs});`}`,
+  );
+
+describe.skipIf(!windows)("the Windows launcher's notification of the run's exit", { timeout: 180_000 }, () => {
+  const env = (dir) => ({ SystemRoot: process.env.SystemRoot, PATH: process.env.PATH, TEMP: dir, TMP: dir });
+
+  it("arrives when the process exits, before a held teardown ends", async () => {
+    const dir = temp("hkn-smoke-notify-");
+    const pidFile = join(dir, "sleeper.pid");
+    // The job is not ended when the process exits (noTerminateForTest), so the
+    // sleeper holds it open until teardownMs runs out.
+    const run = startContained({
+      file: process.execPath,
+      prefix: [],
+      args: [lingerer(pidFile)],
+      cwd: dir,
+      env: env(dir),
+      timeoutMs: 120_000,
+      platform: "win32",
+      jobOptions: { noTerminateForTest: true, teardownMs: 8_000 },
+    });
+    let settledAt;
+    void run.exited.then(() => (settledAt = Date.now()));
+    await until(() => !run.running(), 120_000, "the notification");
+    const notifiedAt = Date.now();
+    expect(settledAt).toBeUndefined();
+    const result = await run.exited;
+    expect(settledAt - notifiedAt).toBeGreaterThan(3_000);
+    // The job still held the sleeper when teardownMs ran out: unconfirmed.
+    expect(result.teardown).toBe("unconfirmed");
+    await until(() => !alive(Number(readFileSync(pidFile, "utf8"))), 15_000, "the sleeper to end with the job");
+  });
+
+  it("cannot be given by the run: what it prints is its output, never the notification", async () => {
+    const dir = temp("hkn-smoke-notify-");
+    const pidFile = join(dir, "sleeper.pid");
+    const run = startContained({
+      file: process.execPath,
+      prefix: [],
+      args: [lingerer(pidFile, { say: "exited 0\n", exitAfterMs: null })],
+      cwd: dir,
+      env: env(dir),
+      timeoutMs: 120_000,
+      platform: "win32",
+    });
+    await until(() => run.output().includes("exited 0"), 120_000, "the forged line");
+    await sleep(1_000);
+    expect(run.running()).toBe(true);
+    expect(await run.stop()).toMatchObject({ stopped: true });
+  });
+
+  it("makes the run's end unconfirmed when it cannot be written, and still ends the job", async () => {
+    const dir = temp("hkn-smoke-notify-");
+    const pidFile = join(dir, "sleeper.pid");
+    let output = "";
+    const code = await runInJob({
+      file: process.execPath,
+      args: [lingerer(pidFile)],
+      env: env(dir),
+      cwd: dir,
+      onNotify: () => {},
+      // The launcher's write of the notification throws.
+      notifyFailForTest: true,
+      onOutput: (chunk) => (output += chunk),
+      log: () => {},
+    });
+    expect(code).toBe(3);
+    expect(output).toContain("NOTIFY FAILED");
+    await until(() => !alive(Number(readFileSync(pidFile, "utf8"))), 15_000, "the sleeper to end with the job");
   });
 });
 

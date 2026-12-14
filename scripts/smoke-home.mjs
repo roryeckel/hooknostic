@@ -36,7 +36,6 @@
 // Plain JavaScript with no side effects at import, so the tests in
 // scripts/smoke-home.test.mjs load it without a build step.
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -635,7 +634,8 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
  *   off), on the timeout or on stop(), the group gets SIGTERM, then SIGKILL,
  *   and must be empty. The streams are then waited for, at most `streamsMs`.
  *
- * `job` is for tests.
+ * `job` and `jobOptions` (more runInJob options, such as a held teardown)
+ * are for tests.
  */
 export function startContained({
   file,
@@ -648,6 +648,7 @@ export function startContained({
   goneMs = 10_000,
   streamsMs = 5_000,
   job = runInJob,
+  jobOptions = {},
 }) {
   let output = "";
   const keep = (chunk) => {
@@ -667,11 +668,16 @@ export function startContained({
     let launcherGone = false;
     let jobSettled = false;
     let ending;
-    // Where the launcher says the process itself has exited, before it
-    // empties the job (job-launch.ps1 -ExitFile): in this runner's tool
-    // folder, outside the child's environment. A file put there by anything
-    // else can only make the run look over, which fails closed.
-    const exitFile = join(toolFolder(), `hkn-smoke-exit-${randomBytes(8).toString("hex")}`);
+    // Whether the launcher has said the process itself exited, before it
+    // empties the job (job-launch.ps1 -Notify): on the launcher's own stdout,
+    // which no process in the job holds a handle to, apart from the run's
+    // output, which reaches `keep` through the launcher's stderr.
+    let notified = false;
+    let notes = "";
+    const notice = (chunk) => {
+      notes += chunk;
+      if (/^exited -?\d+\r?$/m.test(notes)) notified = true;
+    };
     // Ends the launcher, and with its handle the job, and waits to see it go.
     const endJob = () =>
       (ending ??= (async () => {
@@ -699,7 +705,8 @@ export function startContained({
         onOutput: keep,
         // The launcher's own notes are never printed.
         log: () => {},
-        exitFile,
+        onNotify: notice,
+        ...jobOptions,
       });
       timer = setTimeout(() => {
         timedOut = true;
@@ -711,7 +718,6 @@ export function startContained({
       void running.then(async (code) => {
         clearTimeout(timer);
         jobSettled = true;
-        rmSync(exitFile, { force: true });
         if (ending !== undefined) done(result(code, null, await ending));
         else done(result(code, null, launcherGone && code !== 3 ? "confirmed" : "unconfirmed"));
       });
@@ -721,14 +727,14 @@ export function startContained({
       exited,
       // The process's own exit, as the launcher writes it, not the end of the
       // job's teardown; or the launcher being gone or settled.
-      running: () => !launcherGone && !jobSettled && !existsSync(exitFile),
+      running: () => !launcherGone && !jobSettled && !notified,
       // Settles the run with what ending the launcher showed, whether or not
       // the launcher's own promise ever settles.
       stop: async () => {
         // Already over: the run keeps its own result. A process that has
         // exited while its launcher still empties the job is left to that
         // teardown, which the launcher bounds (teardownMs) and reports.
-        if (launcherGone || (!jobSettled && existsSync(exitFile))) return exited;
+        if (launcherGone || (!jobSettled && notified)) return exited;
         clearTimeout(timer);
         // A job settled without its launcher's exit is ended all the same.
         if (!jobSettled) stopped = true;

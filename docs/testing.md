@@ -1433,9 +1433,18 @@ into the scratch home:
   two writes is never read short. The server must still be running a moment
   after it reports. That is judged by the server process's own exit, not by
   the end of its teardown, which a descendant can delay. On Windows the job
-  launcher writes that exit to a file in the runner's tool folder
-  (`job-launch.ps1 -ExitFile`) before it empties the job. If it exits or
-  reports nothing first, nothing is posted.
+  launcher reports that exit on a channel no process in the job can write
+  to (`job-launch.ps1 -Notify`), before it empties the job:
+  - its own stdout carries `exited <code>`;
+  - the run's stdout and stderr both go to the launcher's stderr;
+  - the run inherits exactly its stdin and stderr
+    (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), so it holds no handle to that
+    stdout.
+
+  A notification the launcher cannot write makes the run's teardown
+  unconfirmed. The job is ended and checked whatever happens once the run
+  has started. If the server exits or reports nothing first, nothing is
+  posted.
 
 Nothing is ever written to the real home: not `~/.codex/config.toml` (the
 Codex smoke test used to append a trust entry there), and not `~/.claude`,

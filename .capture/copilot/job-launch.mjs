@@ -37,9 +37,13 @@ function helperEnvironment() {
  * when the run exits and confirms it empty within `teardownMs` (else 3). If the
  * launcher itself has not finished within `timeoutMs`, it is ended, which
  * closes the job's only handle and so ends the tree, and the result is 3,
- * labelled; the wait for it to go is bounded too. With `exitFile`, the
- * launcher writes the process's exit code there as soon as the process exits,
- * before it empties the job.
+ * labelled; the wait for it to go is bounded too.
+ *
+ * With `onNotify` (job-launch.ps1 -Notify), the run's stdout and stderr both
+ * reach `onOutput` (through the launcher's stderr), and the launcher's own
+ * stdout, which no process in the job holds a handle to, reaches `onNotify`:
+ * "exited <code>" as soon as the run's process exits, before the job is
+ * emptied. Without it nothing changes.
  */
 export function runInJob({
   file,
@@ -52,7 +56,8 @@ export function runInJob({
   noTerminateForTest = false,
   noKillOnCloseForTest = false,
   jobName,
-  exitFile,
+  onNotify,
+  notifyFailForTest = false,
   onLauncher,
   spawn = childSpawn,
   log = (line) => console.error(line),
@@ -70,20 +75,23 @@ export function runInJob({
       ...(jobName ? ["-JobName", jobName] : []),
       ...(noTerminateForTest ? ["-NoTerminateForTest"] : []),
       ...(noKillOnCloseForTest ? ["-NoKillOnCloseForTest"] : []),
-      ...(exitFile ? ["-ExitFile", exitFile] : []),
+      ...(onNotify ? ["-Notify"] : []),
+      ...(notifyFailForTest ? ["-NotifyFailForTest"] : []),
     ],
     {
       cwd: toolFolder(),
       env: helperEnvironment(),
       // The run inside shares these; a test reads them through onOutput.
-      stdio: onOutput === undefined ? ["pipe", "inherit", "inherit"] : ["pipe", "pipe", "pipe"],
+      stdio:
+        onOutput === undefined && onNotify === undefined
+          ? ["pipe", "inherit", "inherit"]
+          : ["pipe", onNotify || onOutput ? "pipe" : "inherit", onOutput ? "pipe" : "inherit"],
       windowsHide: true,
     },
   );
-  if (onOutput !== undefined) {
-    launcher.stdout.setEncoding("utf8").on("data", onOutput);
-    launcher.stderr.setEncoding("utf8").on("data", onOutput);
-  }
+  if (onNotify !== undefined) launcher.stdout.setEncoding("utf8").on("data", onNotify);
+  else if (onOutput !== undefined) launcher.stdout.setEncoding("utf8").on("data", onOutput);
+  if (onOutput !== undefined) launcher.stderr.setEncoding("utf8").on("data", onOutput);
   onLauncher?.(launcher);
   launcher.stdin.end(JSON.stringify({ file, args, cwd, env, teardownMs }));
   return new Promise((done) => {
