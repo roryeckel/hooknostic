@@ -1224,29 +1224,64 @@ anything is created.
 the installed harnesses and a real model, with the account's own login. Only
 the owner starts them: they spend model credits.
 
-**Where they run.** Each test builds its harness's launch with
-`smokeHome` (`scripts/smoke-home.mjs`). The launch is `caseLaunch` from
-`scripts/isolated-launch.mjs`, in a private folder made for the run:
-`hkn-smoke-home-<harness>-XXXXXX` under the system temporary folder.
+**Where they run.** Each test builds its harness's launch with `smokeHome`
+(`scripts/smoke-home.mjs`). The launch is `caseLaunch` from
+`scripts/isolated-launch.mjs`, in a folder made for the run,
+`hkn-smoke-home-<harness>-XXXXXX`.
 
-- The folder is mode 0700 on Linux and macOS. On Windows it inherits the
-  temporary folder's ACL, which is private to the account.
-- The launch gives the harness its own home, application data, temp, git
-  config, XDG folders and state folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or
-  `COPILOT_HOME`).
-- Every inherited credential, harness setting and session marker is removed,
-  as in "How a launch is isolated".
-- The project the session works in is a folder in the same scratch, not
-  `.capture/` in the checkout.
-- Every harness process and `git init` a smoke test starts gets that
-  environment. The lookup tools (`npm root -g`, `taskkill`) get
-  `toolEnvironment()`.
+- **A private root.** Every smoke home is made in
+  `hkn-smoke-homes-<user>` under the system temporary folder, and that root
+  is checked before any login is copied. Linux and macOS: the root must be
+  this user's, mode 0700, and not a link. Windows: it must not be a link or a
+  junction, must be owned by the user, and must have inheritance from its
+  parent cut. Its one access rule is full control for the user, which
+  everything inside inherits. A root a run makes is given exactly that
+  (`scripts/smoke-home-acl.ps1`). A root that fails the check is refused,
+  and nothing is copied.
+- **Its own folders.** The launch gives the harness its own home,
+  application data, temp, git config, XDG folders and state folder
+  (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `COPILOT_HOME`). The project the
+  session works in is in the same folder, not `.capture/` in the checkout.
+- **An allowlisted environment.** A child gets nothing inherited unless it is
+  on the list:
+  - `toolEnvironment()`'s names (`PATH`, `PATHEXT` and the Windows system
+    folders);
+  - `SYSTEM_NAMES`: locale, terminal, time zone, the account's name, and
+    Windows' machine-wide folders and processor facts;
+  - the names a harness needs (`CLAUDE_CODE_GIT_BASH_PATH`, Copilot's BYOK
+    variables);
+  - the launch's own values and the harness's settings.
+
+  So no shell startup file (`BASH_ENV`, `ENV`), package-tool setting
+  (`npm_config_*`, `BUN_INSTALL_CACHE_DIR`), Node preload or tool home
+  reaches it.
+- **Programs from `PATH`.** Each program is found on the child's `PATH`. A
+  Windows npm `.cmd` shim is replaced by the script it starts, so no
+  `cmd.exe` stands between the run and its Job Object. Copilot is found the
+  same way, or through `COPILOT_BINARY`. No npm configuration is read.
+- **Contained processes.** Every process a smoke test starts, `git` included,
+  is started by the smoke home's `run` or `start`, and runs contained.
+  - On Windows it is created inside a kill-on-close Job Object that allows no
+    breakaway (`.capture/copilot/job-launch.mjs`). The job is ended when the
+    process exits, on its timeout, or when the run is stopped.
+  - Elsewhere it leads a process group of its own. That group gets `SIGTERM`,
+    then `SIGKILL`, and is confirmed empty.
+  - A run resolves only after its whole tree is gone.
+- **No output in test results.** What a process prints stays in memory for
+  marker checks (`check`, which returns marker booleans and a status such as
+  `exit 0` or `timed out`). It never goes into an error, a summary or an
+  assertion message. A credential a harness, provider or tool echoes
+  therefore never reaches the test output. The OpenCode stop test reduces
+  the session it reads to booleans too.
 
 **What is copied from the real home.** One file, the harness's credential,
 from where the harness's own documentation or source says it keeps it. It is
-copied just before the harness starts and removed as soon as it exits, also
-when the session fails. Where the OS has modes, the copy is mode 0600. Nothing
-else is copied or read: no settings, sessions or other files.
+copied just before the harness starts. It is removed only after every process
+of the home is confirmed gone, so no process outlives the copy or writes it
+back afterwards. That holds when the session fails too. Where the OS has
+modes, the copy is mode 0600. Besides the credential, nothing is read from
+the home: no settings, sessions or npm configuration. The programs come from
+`PATH`.
 
 | Harness | Copied from | To, in the scratch home | Source |
 | --- | --- | --- | --- |
@@ -1266,60 +1301,99 @@ scratch home:
   (`[projects.'<project>'] trust_level = "trusted"`), so its repository hooks
   load. It sets `cli_auth_credentials_store = "file"`, so Codex reads the
   copied `auth.json` and never the OS credential store. On Windows it also
-  sets `[windows] sandbox = "unelevated"`.
+  sets `[windows] sandbox = "unelevated"`. The prompt goes as an argument,
+  so stdin is at its end from the start.
 - **Copilot:** trusts the folder with `--trust-folder`. The test sets
   `COPILOT_OFFLINE=true`, so no GitHub authentication is attempted (GitHub's
   Copilot CLI docs, "Offline mode"; doc-derived).
 - **Claude Code:** the test sets `DISABLE_AUTOUPDATER=1`. Its hooks go in the
   scratch project's `.claude/settings.json`.
-- **OpenCode:** the test sets `PWD` to the project.
+- **OpenCode:** the test sets `PWD` to the project, and `OPENCODE_TEST_HOME`
+  to the scratch home. OpenCode 1.x takes its home from that variable before
+  the OS's (`packages/core/src/global.ts`, v1.18.18). Before the login is
+  copied, `prepareOpenCodeV1` checks three things:
+  - `git init` succeeded and `git rev-parse --show-toplevel` names the
+    project, so the `.opencode` walk stops there.
+  - Every folder OpenCode 1.x reads configuration from or installs into is
+    in the scratch home. These are `ConfigPaths.directories` in
+    `packages/opencode/src/config/paths.ts` (v1.18.18): its config folder,
+    each `.opencode` up to the worktree root, the home's `.opencode`, and
+    `OPENCODE_CONFIG_DIR`, with its data, cache and state folders.
+  - The `opencode` that will run (the same resolved file every later run
+    uses) reports a 1.x version.
+
+  The stop test runs `opencode serve --hostname 127.0.0.1 --port 0` and talks
+  only to the address that server reports (`opencode server listening on
+  http://...`, `packages/opencode/src/cli/cmd/serve.ts`). If the server exits
+  or reports nothing first, nothing is posted.
 
 Nothing is ever written to the real home: not `~/.codex/config.toml` (the
 Codex smoke test used to append a trust entry there), and not `~/.claude`,
-`~/.copilot` or OpenCode's folders. `scripts/smoke-home.test.mjs` pins this.
-It points every home and state variable of a fake account at a fake real
-home, runs a stand-in harness in each smoke home that writes into every
-location its environment names, and requires the fake home to come out
-byte-identical. It also reads each smoke test's source: every process start
-must pass an environment, and the source must not name the real home.
+`~/.copilot` or OpenCode's folders. `scripts/smoke-home.test.mjs` pins this
+with stand-in harnesses started through the smoke home's own `run`.
 
-**Which harnesses are skipped, and why.** A login that is not a file cannot be
-copied, so the test is skipped. It prints `[smoke] <harness> skipped:` with
-the reason and what would enable it, and starts nothing.
+- One points every home and state variable of a fake account at a fake real
+  home. It then writes into every location its environment names, and the
+  fake home must come out byte-identical.
+- One prints a sentinel secret on both streams. It must not appear in any
+  summary or error.
+- One leaves a grandchild that keeps rewriting the credential copy. The
+  grandchild must be gone, and the copy must stay gone, when the run ends.
+  That holds on its timeout too, and when the owning process exits or, on
+  Linux and macOS, is sent `SIGTERM` or `SIGINT` mid-run.
 
-- **Claude Code on macOS** keeps its login in the Keychain, keyed to its config
-  dir. To run there, the test would have to hand the session Claude Code's own
+The same file also reads each smoke test's source. It must start nothing
+itself, read no process's streams, and not name the real home.
+
+**Which harnesses are skipped, and why.** The test is skipped when the login
+is not a credential file it copies. It prints `[smoke] <harness> skipped:`
+with the reason and what would enable it, and starts nothing.
+
+- **Claude Code on macOS** keeps its login in the Keychain, keyed to its
+  config dir. It writes `~/.claude/.credentials.json` only as a fallback when
+  the Keychain rejects the write. Whether a session with another config dir
+  reads that fallback is not documented, so nothing is copied. To run there,
+  the test would have to hand the session Claude Code's own
   `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`). It does not today.
 - **Codex** keeps `auth.json` only with `cli_auth_credentials_store = "file"`,
   or with `auto` where there is no OS credential store. Otherwise its login is
   in the OS credential store. To enable it, set
   `cli_auth_credentials_store = "file"` in `~/.codex/config.toml` and run
   `codex login` again.
-- **GitHub Copilot CLI** keeps its GitHub login in the OS keychain: Credential
-  Manager, Keychain Access or Secret Service. GitHub's [authentication
+- **GitHub Copilot CLI** keeps its GitHub login in the OS keychain:
+  Credential Manager, Keychain Access or Secret Service. Only without a
+  keychain does it store the token as plaintext in `~/.copilot/config.json`,
+  a file that also holds the CLI's settings, which the test does not copy.
+  GitHub's [authentication
   docs](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli),
-  "How Copilot CLI stores credentials", say so. So the test is skipped unless
-  Copilot's own BYOK variables are set: `COPILOT_PROVIDER_BASE_URL` and
-  `COPILOT_MODEL`, with `COPILOT_PROVIDER_API_KEY` if the provider needs one.
-  Those `COPILOT_PROVIDER_*` and `COPILOT_MODEL` names are the only ones passed
-  through. With them, the session uses that provider and no GitHub login. The
-  Windows stored-login limit under "How a launch is isolated" still applies:
-  run it only under a user with no stored login.
+  "How Copilot CLI stores credentials", describe this.
+  - The test is skipped unless Copilot's own BYOK variables are set:
+    `COPILOT_PROVIDER_BASE_URL` and `COPILOT_MODEL`, with
+    `COPILOT_PROVIDER_API_KEY` if the provider needs one.
+  - Those `COPILOT_PROVIDER_*` and `COPILOT_MODEL` names are the only ones
+    passed through. With them, the session uses that provider and no GitHub
+    login.
+  - The Windows stored-login limit under "How a launch is isolated" still
+    applies: run it only under a user with no stored login.
 - **OpenCode** without `auth.json`: connect the provider with
   `opencode auth login`. OpenCode 2.x keeps its logins in a SQLite database
-  (`opencode.ai/docs/cli/providers`, "Storage") and is not covered by this
-  smoke test.
+  (`opencode.ai/docs/cli/providers`, "Storage"). It is refused by the version
+  check, and not covered by this smoke test.
 
 **When the scratch home is removed.**
 
-- After each test, pass or fail (`afterEach`).
-- When the process exits.
-- On `SIGINT`, `SIGTERM` and `SIGHUP`.
+- After each test, pass or fail (`afterEach`), once its processes are gone.
+- When the process exits, and on `SIGINT`, `SIGTERM` and `SIGHUP`. The home's
+  processes are ended first: on Windows by closing their job, elsewhere with
+  `SIGKILL` to their group.
 - A run killed outright, or a Vitest worker ended without an `exit` event,
   leaves its folder, credential copy included, until the next smoke run.
-  That run removes every `hkn-smoke-home-*` folder whose `owner.json` names a
-  process that is no longer alive. To remove one sooner, delete it once no
-  smoke test is running.
+  - On Windows its processes end with it: the job launcher dies with its
+    parent, and the job's processes with the launcher.
+  - The next smoke run removes every `hkn-smoke-home-*` folder in the private
+    root whose `owner.json` names a process that is no longer alive. Nothing
+    outside the private root is swept.
+  - To remove one sooner, delete it once no smoke test is running.
 
 **Limits.**
 
@@ -1327,10 +1401,14 @@ the reason and what would enable it, and starts nothing.
   during the run writes the new token into the copy, and the copy is
   discarded. Where the provider rotates refresh tokens, the real home's login
   can then need a fresh sign-in. Nothing here writes back to the real home.
+- **Process groups are weaker than a job.** On Linux and macOS, a descendant
+  that starts a session of its own (`setsid`) leaves the group and is not
+  ended with it. A test process killed with `SIGKILL` leaves its group
+  running.
 - **What a launch cannot redirect** (the section of that name above) applies
-  here too: Codex on Windows reads the account's `.agents\skills`, and OpenCode
-  1.x reads `.opencode` folders above the project. The smoke tests print the
-  same `[launch] limit:` lines.
+  here too: Codex on Windows reads the account's `.agents\skills`. The smoke
+  home prints the same `[launch] limit:` lines for Codex and OpenCode before
+  the session.
 
 ## Marketplace release gates
 

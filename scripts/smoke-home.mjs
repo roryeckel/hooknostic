@@ -4,55 +4,117 @@
 // account's own login, so it needs that login, and nothing else from the
 // account:
 //
+// - Every smoke home is made in a private root, verified private before any
+//   login is copied (privateRoot: mode 0700 and the user's own on Linux and
+//   macOS; on Windows owned by the user, inheritance cut, and one rule, the
+//   user's), and the stale-home sweep looks only there.
 // - The harness runs in a launch built by scripts/isolated-launch.mjs
 //   (caseLaunch): its own home, application data, temp, git config, XDG
-//   folders and harness state folder, all in a private folder made for this
-//   run, and none of the inherited credentials, harness or host settings.
-// - The one thing taken from the real home is a copy of the harness's
-//   credential file, read from where the harness's own documentation or
-//   source says it keeps it (SMOKE_HARNESSES). The copy is made just before
-//   the harness starts and removed as soon as it exits.
-// - The settings the session needs (Codex's project trust, ...) are written
-//   into the scratch home. Nothing is ever written to the real home.
-// - A harness whose login is not a file (an OS keychain or credential store)
-//   is skipped, with the reason and what would enable it (smokeAvailability).
-// - The scratch folder is removed when the run ends: by the test (dispose),
-//   when the process exits, on SIGINT, SIGTERM and SIGHUP, and, for a run that
-//   was killed outright, by the next smoke run (sweepStaleSmokeHomes).
+//   folders and harness state folder. Its environment is an allowlist: the
+//   system names a program needs to run (SYSTEM_NAMES), the launch's own
+//   values, and the settings each harness needs by name. Nothing else
+//   inherited reaches it.
+// - The one thing read from the real home is a copy of the harness's
+//   credential file, from where the harness's own documentation or source
+//   says it keeps it (SMOKE_HARNESSES). The program itself is found on PATH.
+// - Every process runs contained: on Windows in a Job Object from its
+//   creation (.capture/copilot/job-launch.mjs), elsewhere in a process group
+//   of its own. A run ends, by itself or on its timeout, only once its whole
+//   tree is confirmed gone, and the credential copy is removed only after
+//   every process of the home is.
+// - What a process prints is kept in memory for marker checks and never put
+//   in an error or a result's summary (check), so a credential a harness or
+//   provider echoes never reaches the test output.
+// - The scratch folder is removed when the test ends (dispose), when the
+//   process exits, on SIGINT, SIGTERM and SIGHUP (each ending the home's
+//   processes first), and, for a run killed outright, by the next smoke run
+//   (sweepStaleSmokeHomes).
 //
 // Plain JavaScript with no side effects at import, so the tests in
 // scripts/smoke-home.test.mjs load it without a build step.
-import { chmodSync, constants, copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { homedir, tmpdir, userInfo } from "node:os";
+import { basename, dirname, isAbsolute, join, posix, win32 } from "node:path";
+import { clearTimeout, setTimeout } from "node:timers";
 
+import { runInJob } from "../.capture/copilot/job-launch.mjs";
+import { resolveExecutable } from "./harness-launch.mjs";
 import {
   assertCaseLaunch,
   assertInside,
+  canonicalPath,
   caseEnvironment,
   caseLaunch,
   makeFolderInside,
   readSetting,
+  reportProfileLimit,
+  toolEnvironment,
+  toolFolder,
   writeFileInside,
 } from "./isolated-launch.mjs";
 
-/** The prefix of every smoke home folder, under the system temporary folder. */
+/** The prefix of every smoke home folder, in the private root. */
 export const SMOKE_PREFIX = "hkn-smoke-home-";
 
 /** The file in a smoke home naming the process that owns it, for the sweep. */
 export const OWNER_FILE = "owner.json";
 
 /**
+ * The inherited names a smoke child keeps, besides what toolEnvironment()
+ * keeps (PATH, PATHEXT and the Windows system folders): locale, terminal and
+ * time zone, the account's name, and Windows' machine-wide folders and
+ * processor facts. None locates a home, a configuration or a credential.
+ */
+export const SYSTEM_NAMES = Object.freeze([
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "TZ",
+  "USER",
+  "LOGNAME",
+  "USERNAME",
+  "USERDOMAIN",
+  "COMPUTERNAME",
+  "OS",
+  "PROCESSOR_ARCHITECTURE",
+  "PROCESSOR_IDENTIFIER",
+  "NUMBER_OF_PROCESSORS",
+  "PROGRAMFILES",
+  "PROGRAMFILES(X86)",
+  "PROGRAMW6432",
+  "COMMONPROGRAMFILES",
+  "COMMONPROGRAMFILES(X86)",
+  "COMMONPROGRAMW6432",
+  "PROGRAMDATA",
+  "ALLUSERSPROFILE",
+]);
+
+/**
  * What each smoke test's harness needs, and where its login lives. Each
  * credential location cites its source; none is guessed.
  *
  * - `own`: the harness's state folder, made in the case (caseLaunch).
- * - `keep`: inherited names the launch keeps (never a credential).
- * - `extra`: settings every session of the harness gets.
- * - `credential.source(env, platform, home)`: the real file, or `{ skip }`
- *   where the login is not a file on that platform.
+ * - `keep`: inherited names passed by name (never a credential).
+ * - `extra(values)`: settings every process of the home gets, from the
+ *   launch's values.
+ * - `credential.source(env, platform, home)`: the real file, or `{ skip }`.
  * - `credential.target`: where the copy goes, as [launch value name, ...path].
  * - `seed`: settings the session needs, written into the scratch home.
+ * - `limit`: the profileReadLimit harness name, printed before a session.
  */
 export const SMOKE_HARNESSES = Object.freeze({
   claude: {
@@ -60,23 +122,26 @@ export const SMOKE_HARNESSES = Object.freeze({
     // Locates Git Bash on Windows: the host's shell, not a session's state.
     keep: ["CLAUDE_CODE_GIT_BASH_PATH"],
     // Claude Code's own updater would otherwise update the global install.
-    extra: { DISABLE_AUTOUPDATER: "1" },
+    extra: () => ({ DISABLE_AUTOUPDATER: "1" }),
     credential: {
       // Claude Code's authentication docs, "Credential management" (fetched
       // 2026-12-13, https://code.claude.com/docs/en/authentication): on Linux
       // `~/.claude/.credentials.json` (mode 0600), on Windows
       // `%USERPROFILE%\.claude\.credentials.json`, and under CLAUDE_CONFIG_DIR
       // instead when that is set; on macOS the encrypted Keychain, keyed to
-      // the config dir, with the file only as a fallback when the Keychain
+      // the config dir, with that file only as a fallback when the Keychain
       // rejects the write.
       describe: "~/.claude/.credentials.json (or $CLAUDE_CONFIG_DIR/.credentials.json)",
       source(env, platform, home) {
         if (platform === "darwin") {
           return {
             skip:
-              "Claude Code keeps its login in the macOS Keychain, keyed to its config dir, so it cannot be copied as a file " +
-              "(https://code.claude.com/docs/en/authentication, Credential management). To run it on macOS, the smoke test " +
-              "would have to hand the session Claude Code's own CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`); it does not today.",
+              "on macOS Claude Code keeps its login in the Keychain, keyed to its config dir, and writes " +
+              "~/.claude/.credentials.json only as a fallback when the Keychain rejects the write " +
+              "(https://code.claude.com/docs/en/authentication, Credential management). Whether a session with another " +
+              "config dir reads that fallback is not documented, so the smoke test copies nothing there. To run it on " +
+              "macOS, the test would have to hand the session Claude Code's own CLAUDE_CODE_OAUTH_TOKEN (from " +
+              "`claude setup-token`); it does not today.",
           };
         }
         return join(readSetting(env, "CLAUDE_CONFIG_DIR", platform) || join(home, ".claude"), ".credentials.json");
@@ -88,7 +153,8 @@ export const SMOKE_HARNESSES = Object.freeze({
   codex: {
     own: { CODEX_HOME: "codex-home" },
     keep: [],
-    extra: {},
+    extra: () => ({}),
+    limit: "codex",
     credential: {
       // Codex's authentication docs, "Login caching" and "Credential storage"
       // (fetched 2026-12-13, https://developers.openai.com/codex/auth):
@@ -102,8 +168,8 @@ export const SMOKE_HARNESSES = Object.freeze({
         return join(readSetting(env, "CODEX_HOME", platform) || join(home, ".codex"), "auth.json");
       },
       missing:
-        'Codex keeps its login there only with cli_auth_credentials_store = "file" (or "auto" where no OS credential store ' +
-        "is available); otherwise the login is in the OS credential store, which cannot be copied as a file " +
+        'Codex keeps its login there only with cli_auth_credentials_store = "file" (or "auto" where no OS credential ' +
+        "store is available); otherwise the login is in the OS credential store, which cannot be copied as a file " +
         '(https://developers.openai.com/codex/auth, Credential storage). Set cli_auth_credentials_store = "file" in ' +
         "~/.codex/config.toml and run `codex login` again",
       target: ["CODEX_HOME", "auth.json"],
@@ -135,23 +201,24 @@ export const SMOKE_HARNESSES = Object.freeze({
     // home (Windows Credential Manager, docs/testing.md "Known limit") is not
     // used. GitHub's Copilot CLI authentication docs, "Offline mode" (fetched
     // 2026-12-13): doc-derived, not captured.
-    extra: { COPILOT_OFFLINE: "true" },
+    extra: () => ({ COPILOT_OFFLINE: "true" }),
     credential: {
       // GitHub's Copilot CLI authentication docs, "How Copilot CLI stores
       // credentials" (fetched 2026-12-13,
       // https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli):
       // the OAuth token is in the OS keychain (Keychain Access, Credential
       // Manager, Secret Service); only where no keychain is available is it
-      // stored in ~/.copilot/config.json, which also holds settings. BYOK
-      // provider variables need no GitHub login at all.
+      // stored as plaintext in ~/.copilot/config.json, a file that also holds
+      // the CLI's settings. BYOK provider variables need no GitHub login.
       describe: "the OS keychain",
       source() {
         return {
           skip:
-            "Copilot CLI keeps its GitHub login in the OS keychain (Credential Manager, Keychain Access or Secret Service), " +
-            "which cannot be copied as a file. To run it, set Copilot's own BYOK variables (COPILOT_PROVIDER_BASE_URL and " +
-            "COPILOT_MODEL, with COPILOT_PROVIDER_API_KEY if the provider needs one); the session then uses that provider " +
-            "and no GitHub login",
+            "Copilot CLI keeps its GitHub login in the OS keychain (Credential Manager, Keychain Access or Secret " +
+            "Service), which cannot be copied as a file; only without a keychain does it store the token in " +
+            "~/.copilot/config.json, which also holds the CLI's settings, and the smoke test copies a credential file " +
+            "only. To run it, set Copilot's own BYOK variables (COPILOT_PROVIDER_BASE_URL and COPILOT_MODEL, with " +
+            "COPILOT_PROVIDER_API_KEY if the provider needs one); the session then uses that provider and no GitHub login",
         };
       },
       missing: "",
@@ -163,7 +230,12 @@ export const SMOKE_HARNESSES = Object.freeze({
   opencode: {
     own: {},
     keep: [],
-    extra: {},
+    // OpenCode 1.x's Global.Path.home is OPENCODE_TEST_HOME, else
+    // os.homedir() (packages/core/src/global.ts, v1.18.18): pinned to the
+    // scratch home, so the `~/.opencode` its config discovery reads
+    // (opencodeV1Discovery) is the scratch one whatever the OS reports.
+    extra: (values) => ({ OPENCODE_TEST_HOME: values.HOME }),
+    limit: "opencode-v1",
     credential: {
       // OpenCode 1.x source (v1.18.18): packages/opencode/src/auth/index.ts
       // keeps saved logins in `path.join(Global.Path.data, "auth.json")`, and
@@ -186,17 +258,14 @@ export const SMOKE_HARNESSES = Object.freeze({
   },
 });
 
-/**
- * The names in `env` that `patterns` match, as a child on `platform` reads
- * them: in any spelling on Windows (passed in upper case), exactly elsewhere.
- */
-function passedNames(env, patterns, platform) {
-  const passed = {};
+/** `env`'s values for `names`, as a child on `platform` reads them: any spelling on Windows (passed in upper case), exact elsewhere. */
+function pick(env, matches, platform) {
+  const picked = {};
   for (const [name, value] of Object.entries(env)) {
     const read = platform === "win32" ? name.toUpperCase() : name;
-    if (value !== undefined && value !== "" && patterns.some((pattern) => pattern.test(read))) passed[read] = value;
+    if (value !== undefined && value !== "" && matches(read)) picked[read] = value;
   }
-  return passed;
+  return picked;
 }
 
 /**
@@ -213,7 +282,11 @@ export function smokeAvailability(harness, { env = process.env, platform = proce
   const plan = SMOKE_HARNESSES[harness];
   if (plan === undefined) throw new Error(`no smoke plan for ${harness}`);
   if (plan.byok !== undefined && readSetting(env, "COPILOT_PROVIDER_BASE_URL", platform)) {
-    return { run: true, source: undefined, pass: passedNames(env, plan.byok, platform) };
+    return {
+      run: true,
+      source: undefined,
+      pass: pick(env, (name) => plan.byok.some((pattern) => pattern.test(name)), platform),
+    };
   }
   const source = plan.credential.source(env, platform, home);
   if (typeof source !== "string") return { run: false, reason: source.skip };
@@ -229,6 +302,93 @@ export function smokeAvailability(harness, { env = process.env, platform = proce
   return { run: true, source, pass: {} };
 }
 
+/** Windows PowerShell, from the system folder. */
+function powershell() {
+  const root = readSetting(process.env, "SystemRoot", "win32") ?? "C:\\Windows";
+  return join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+
+/** The access control of `path` on Windows, read (and with `set`, first made private) by smoke-home-acl.ps1. */
+export function windowsAcl(path, { set = false } = {}) {
+  const script = join(import.meta.dirname, "smoke-home-acl.ps1");
+  const result = spawnSync(
+    powershell(),
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      script,
+      "-Path",
+      path,
+      ...(set ? ["-Set"] : []),
+    ],
+    {
+      cwd: toolFolder(),
+      env: { ...toolEnvironment(), TEMP: toolFolder(), TMP: toolFolder() },
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
+  if (result.status !== 0) throw new Error(`could not read the access control of ${path} (exit ${result.status})`);
+  return JSON.parse(result.stdout.trim());
+}
+
+/** Why `acl` (windowsAcl) is not private to its user, or undefined. */
+export function aclProblem(acl) {
+  if (acl.owner !== acl.user) return `it is owned by ${acl.owner}, not by ${acl.user}`;
+  if (acl.protected !== true) return "it inherits access rules from its parent";
+  if (acl.rules.length === 0) return "it has no access rule for its user";
+  const other = acl.rules.find((rule) => rule.sid !== acl.user || rule.type !== "Allow");
+  if (other !== undefined) return `it has a ${other.type} rule for ${other.sid}`;
+  return undefined;
+}
+
+/**
+ * The private folder every smoke home is made in: `hkn-smoke-homes-<user>` in
+ * `base` (the system temporary folder), made if absent and then verified
+ * before it is used. Refused when it is a link or junction, or not private:
+ * on Linux and macOS not this user's or not mode 0700 (one this run makes is
+ * made 0700); on Windows not owned by the user, inheriting its parent's
+ * rules, or with a rule for anyone else (one this run makes is given exactly
+ * that, smoke-home-acl.ps1). Nothing is copied into a folder that fails.
+ *
+ * @param {{ base?: string, platform?: string, acl?: typeof windowsAcl }} [options]
+ */
+export function privateRoot({ base = tmpdir(), platform = process.platform, acl = windowsAcl } = {}) {
+  const account = userInfo();
+  const who = platform === "win32" ? account.username : `${account.username}-${account.uid}`;
+  const root = join(base, `hkn-smoke-homes-${who.replace(/[^\w.-]/g, "_")}`);
+  let made = false;
+  try {
+    mkdirSync(root, { mode: 0o700 });
+    made = true;
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+  const stat = lstatSync(root);
+  if (
+    !stat.isDirectory() ||
+    stat.isSymbolicLink() ||
+    canonicalPath(root) !== join(canonicalPath(base), basename(root))
+  ) {
+    throw new Error(`refusing the smoke root ${root}: it is a link, a junction or not a folder`);
+  }
+  if (platform === "win32") {
+    const problem = aclProblem(acl(root, { set: made }));
+    if (problem !== undefined) throw new Error(`refusing the smoke root ${root}: it is not private (${problem})`);
+  } else {
+    if (made) chmodSync(root, 0o700);
+    const now = statSync(root);
+    if (now.uid !== process.getuid?.()) throw new Error(`refusing the smoke root ${root}: it is not this user's`);
+    if ((now.mode & 0o077) !== 0) {
+      throw new Error(`refusing the smoke root ${root}: its mode ${(now.mode & 0o777).toString(8)} is not 700`);
+    }
+  }
+  return root;
+}
+
 /** Whether a process with `pid` is alive (EPERM: alive, someone else's). */
 function pidAlive(pid) {
   try {
@@ -240,26 +400,27 @@ function pidAlive(pid) {
 }
 
 /**
- * Removes smoke homes in `base` left by a run that was killed before it could
- * remove its own, so a credential copy does not outlive it: a folder named
- * with {@link SMOKE_PREFIX} whose {@link OWNER_FILE} names a process that is
- * no longer alive. A folder without a readable owner file, or whose owner is
- * alive or this process, is left. Returns the folders removed.
+ * Removes smoke homes in `root` (the private root) left by a run that was
+ * killed before it could remove its own, so a credential copy does not outlive
+ * it: a folder named with {@link SMOKE_PREFIX} whose {@link OWNER_FILE} names
+ * a process that is no longer alive. A folder without a readable owner file,
+ * or whose owner is alive or this process, is left. Returns the folders
+ * removed.
  *
- * @param {string} base
+ * @param {string} root
  * @param {{ alive?: (pid: number) => boolean }} [options]
  */
-export function sweepStaleSmokeHomes(base, { alive = pidAlive } = {}) {
+export function sweepStaleSmokeHomes(root, { alive = pidAlive } = {}) {
   const removed = [];
   let names = [];
   try {
-    names = readdirSync(base);
+    names = readdirSync(root);
   } catch {
     return removed;
   }
   for (const name of names) {
     if (!name.startsWith(SMOKE_PREFIX)) continue;
-    const folder = join(base, name);
+    const folder = join(root, name);
     let owner;
     try {
       owner = JSON.parse(readFileSync(join(folder, OWNER_FILE), "utf8"));
@@ -273,7 +434,214 @@ export function sweepStaleSmokeHomes(base, { alive = pidAlive } = {}) {
   return removed;
 }
 
-/** The smoke homes this process has made and not yet removed. */
+/**
+ * The file and leading arguments that start `command`, found on the child's
+ * PATH (resolveExecutable) or given as a path. A `.js`/`.mjs`/`.cjs` file runs
+ * with this Node. A Windows npm `.cmd` shim (cmd-shim's form, which ends with
+ * `"%dp0%\<target>" %*`) is replaced by its target, so no cmd.exe stands
+ * between the run and its Job Object, and the arguments reach the program
+ * unparsed by a shell; a `.cmd` of any other form is refused.
+ */
+export function resolveCommand(command, { env, cwd, platform = process.platform }) {
+  const file = resolveExecutable(command, { env, cwd, platform });
+  if (file === undefined) throw new Error(`${command} is not on the smoke home's PATH`);
+  return programFor(file, platform);
+}
+
+function programFor(file, platform) {
+  if (/\.[cm]?js$/i.test(file)) return { file: process.execPath, prefix: [file] };
+  if (platform === "win32" && /\.(?:cmd|bat)$/i.test(file)) {
+    const shim = readFileSync(file, "utf8");
+    const target = /"%~?dp0%?\\([^"]+)"\s+%\*/.exec(shim)?.[1];
+    if (target === undefined) throw new Error(`${file} is not an npm command shim; put the program it starts on PATH`);
+    return programFor(join(dirname(file), target), platform);
+  }
+  return { file, prefix: [] };
+}
+
+/** The most output a run keeps, for its marker checks. */
+const OUTPUT_LIMIT = 16 * 1024 * 1024;
+
+/** Sleeps synchronously, for the teardown on the way out of a process. */
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Whether any process of the POSIX process group `pgid` remains. */
+function groupAlive(pgid) {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+/**
+ * Starts `file prefix args` contained, and returns its handle at once:
+ * `{ output(), exited, stop(), stopSync() }`. `exited` resolves, never
+ * rejects, to `{ code, signal, timedOut, teardown }` once the whole tree is
+ * confirmed gone (`teardown: "confirmed"`), or could not be
+ * (`"unconfirmed"`). On Windows the process is created in a kill-on-close Job
+ * Object (runInJob), which is ended when the process exits, on the timeout,
+ * or when stop() ends the launcher that holds the job's only handle. Elsewhere
+ * it leads a process group of its own, which is ended (SIGTERM, then SIGKILL)
+ * the same way, and confirmed empty.
+ */
+function startContained({ file, prefix, args, cwd, env, timeoutMs, platform }) {
+  let output = "";
+  const keep = (chunk) => {
+    if (output.length < OUTPUT_LIMIT) output += chunk;
+  };
+  let timedOut = false;
+  if (platform === "win32") {
+    let launcher;
+    let launcherTimedOut = false;
+    const exited = runInJob({
+      file,
+      args: [...prefix, ...args],
+      env,
+      cwd,
+      timeoutMs,
+      onLauncher: (spawned) => (launcher = spawned),
+      onOutput: keep,
+      // The launcher's own notes: never printed, only read for the timeout.
+      log: (line) => {
+        if (/TEARDOWN TIMED OUT: the job launcher had not finished/.test(line)) launcherTimedOut = true;
+      },
+    }).then((code) => {
+      timedOut ||= launcherTimedOut;
+      // 3 with the launcher's note: the job still held processes after the run.
+      const teardown = code === 3 && /TEARDOWN TIMED OUT/.test(output) ? "unconfirmed" : "confirmed";
+      return { code: timedOut ? null : code, signal: null, timedOut, teardown };
+    });
+    return {
+      output: () => output,
+      exited,
+      // Ending the launcher closes the job's only handle: kill-on-close ends the tree.
+      stop: async () => {
+        launcher?.kill();
+        return exited;
+      },
+      // On the way out of the process: the job's members end with its handle;
+      // a moment for Windows to let go of their files before the folder goes.
+      stopSync: () => {
+        if (launcher?.kill()) sleepSync(1_000);
+      },
+    };
+  }
+  const child = spawn(file, [...prefix, ...args], { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  child.stdout.setEncoding("utf8").on("data", keep);
+  child.stderr.setEncoding("utf8").on("data", keep);
+  const pgid = child.pid;
+  const endGroup = async () => {
+    if (pgid === undefined) return "confirmed";
+    for (const [signal, waitMs] of [
+      ["SIGTERM", 5_000],
+      ["SIGKILL", 10_000],
+    ]) {
+      try {
+        process.kill(-pgid, signal);
+      } catch {
+        // Already gone.
+      }
+      const deadline = Date.now() + waitMs;
+      while (groupAlive(pgid) && Date.now() < deadline) await new Promise((done) => setTimeout(done, 50));
+      if (!groupAlive(pgid)) return "confirmed";
+    }
+    return "unconfirmed";
+  };
+  const exited = new Promise((done) => {
+    const timer = setTimeout(() => {
+      timedOut = true;
+      void endGroup();
+    }, timeoutMs);
+    child.once("error", () => {
+      clearTimeout(timer);
+      done({ code: null, signal: null, timedOut, teardown: "confirmed" });
+    });
+    child.once("close", async (code, signal) => {
+      clearTimeout(timer);
+      // The leader is gone; whatever it left in its group goes now.
+      const teardown = await endGroup();
+      done({ code: timedOut ? null : code, signal: timedOut ? null : signal, timedOut, teardown });
+    });
+  });
+  return {
+    output: () => output,
+    exited,
+    stop: async () => {
+      await endGroup();
+      return exited;
+    },
+    stopSync: () => {
+      if (pgid === undefined) return;
+      try {
+        process.kill(-pgid, "SIGKILL");
+      } catch {
+        return;
+      }
+      for (let waited = 0; groupAlive(pgid) && waited < 2_000; waited += 50) sleepSync(50);
+    },
+  };
+}
+
+/** A run's status in words, from its result alone: never its output. */
+function statusOf(result) {
+  const status = result.timedOut
+    ? "timed out"
+    : result.signal
+      ? `ended by ${result.signal}`
+      : result.code === null
+        ? "did not start"
+        : `exit ${result.code}`;
+  return result.teardown === "confirmed" ? status : `${status}, teardown unconfirmed`;
+}
+
+/**
+ * The version OpenCode reports in `versionOutput` (`opencode --version`), if it
+ * is a 1.x build; throws otherwise. The smoke test's adapter targets OpenCode
+ * 1 (recommendedRange), and its credential is OpenCode 1's auth.json.
+ */
+export function opencodeV1Version(versionOutput) {
+  const version = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(versionOutput);
+  if (version === null) throw new Error("opencode --version reported no version: refusing to give it the login");
+  if (version[1] !== "1") {
+    throw new Error(`the opencode on PATH reports ${version[0]}, not OpenCode 1.x: refusing to give it the login`);
+  }
+  return version[0];
+}
+
+/**
+ * Every folder OpenCode 1.x reads configuration from, or installs into, for a
+ * session in `project` whose worktree root is `worktree`
+ * (ConfigPaths.directories, packages/opencode/src/config/paths.ts, v1.18.18):
+ * Global.Path.config (XDG_CONFIG_HOME/opencode), each `.opencode` from the
+ * project up to the worktree root, `.opencode` in Global.Path.home
+ * (OPENCODE_TEST_HOME, else the OS home), and OPENCODE_CONFIG_DIR; with its
+ * data, cache and state folders (packages/core/src/global.ts).
+ */
+export function opencodeV1Discovery({ env, project, worktree, platform = process.platform }) {
+  const { dirname, join } = platform === "win32" ? win32 : posix;
+  const read = (name) => readSetting(env, name, platform);
+  const home = read("OPENCODE_TEST_HOME") ?? (platform === "win32" ? read("USERPROFILE") : read("HOME"));
+  const walked = [];
+  for (let dir = project; ; dir = dirname(dir)) {
+    walked.push(join(dir, ".opencode"));
+    if (dir === worktree || dirname(dir) === dir) break;
+  }
+  return [
+    join(read("XDG_CONFIG_HOME"), "opencode"),
+    join(read("XDG_DATA_HOME"), "opencode"),
+    join(read("XDG_CACHE_HOME"), "opencode"),
+    join(read("XDG_STATE_HOME"), "opencode"),
+    ...walked,
+    join(home, ".opencode"),
+    ...(read("OPENCODE_CONFIG_DIR") ? [read("OPENCODE_CONFIG_DIR")] : []),
+  ];
+}
+
+/** The live smoke homes of this process. */
 const live = new Set();
 let armed = false;
 
@@ -287,11 +655,13 @@ function disposeAll() {
   }
 }
 
-/** Removes every live smoke home when the process exits or is interrupted. */
+/** Ends every live home's processes and removes the homes when the process exits or is interrupted. */
 function arm() {
   if (armed) return;
   armed = true;
-  process.once("exit", disposeAll);
+  // First of all exit listeners: another that throws (toolFolder's removal
+  // fails while a job launcher still works in that folder) would skip the rest.
+  process.prependOnceListener("exit", disposeAll);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.once(signal, () => {
       disposeAll();
@@ -308,39 +678,64 @@ function arm() {
 }
 
 /**
- * A smoke home for `harness`: a private folder under `base` (made 0700 where
- * the OS has modes; on Windows it inherits the temporary folder's ACL, private
- * to the account), a launch in it (caseLaunch: home, application data, temp,
- * git config, XDG folders and the harness's state folder), a project folder,
- * and the harness's settings written there. Throws when
- * {@link smokeAvailability} says it cannot run.
+ * A smoke home for `harness`: a folder in the private root (privateRoot), a
+ * launch in it (caseLaunch), a project folder, and the harness's settings
+ * written there. Throws when {@link smokeAvailability} says it cannot run.
  *
- * - `environment(cwd, extra)`: the child environment, checked (assertCaseLaunch).
- * - `withCredential(fn)`: copies the credential into the place the harness
- *   reads it in the scratch home (0600 where the OS has modes), runs `fn`,
- *   and removes the copy, whatever `fn` does.
- * - `dispose()`: removes the whole folder.
+ * - `environment(cwd, extra)`: the allowlisted child environment, checked
+ *   (assertCaseLaunch).
+ * - `run(command, args, { cwd, timeoutMs, extra })`: runs a program contained
+ *   and resolves to `{ code, signal, timedOut, teardown, output }` once its
+ *   tree is confirmed gone; `output` is for check() only.
+ * - `start(command, args, { cwd, ready, readyMs, extra })`: starts a server
+ *   and resolves once its output matches `ready`, with `{ match, stop }`; it
+ *   is stopped, and the start refused, if it exits or times out first.
+ * - `check(result, markers)`: `{ status, markers }`, whether each marker
+ *   string is in the output, and the status in words; nothing of the output.
+ * - `initRepository()`: `git init` in the project, refused unless git says
+ *   the project is its worktree root.
+ * - `withCredential(fn)`: copies the credential in (0600 where the OS has
+ *   modes), runs `fn`, then ends every process of the home and only then
+ *   removes the copy, whatever `fn` does.
+ * - `dispose()`: ends every process of the home and removes the folder.
  *
  * @param {keyof typeof SMOKE_HARNESSES} harness
- * @param {{ env?: Record<string, string | undefined>, platform?: string, home?: string, base?: string }} [options]
+ * @param {{ env?: Record<string, string | undefined>, platform?: string, home?: string, base?: string,
+ *   print?: (line: string) => void }} [options]
  */
 export function smokeHome(
   harness,
-  { env = process.env, platform = process.platform, home = homedir(), base = tmpdir() } = {},
+  {
+    env = process.env,
+    platform = process.platform,
+    home = homedir(),
+    base = tmpdir(),
+    print = (line) => process.stderr.write(`${line}\n`),
+  } = {},
 ) {
   const available = smokeAvailability(harness, { env, platform, home });
   if (!available.run) throw new Error(`the ${harness} smoke test cannot run: ${available.reason}`);
   const plan = SMOKE_HARNESSES[harness];
-  sweepStaleSmokeHomes(base);
-  const scratch = mkdtempSync(join(base, `${SMOKE_PREFIX}${harness}-`));
+  arm();
+  const root = privateRoot({ base, platform });
+  sweepStaleSmokeHomes(root);
+  const scratch = mkdtempSync(join(root, `${SMOKE_PREFIX}${harness}-`));
+  const running = new Set();
+  const programs = new Map();
   let disposed = false;
   const smoke = {
     harness,
+    root,
     scratch,
     project: join(scratch, "project"),
     launch: undefined,
     credentialTarget: undefined,
     environment,
+    run,
+    start,
+    check,
+    initRepository,
+    prepareOpenCodeV1,
     withCredential,
     dispose,
   };
@@ -357,6 +752,7 @@ export function smokeHome(
       assertInside(smoke.credentialTarget, scratch);
     }
     plan.seed?.({ launch: smoke.launch, project: smoke.project, platform, scratch });
+    if (plan.limit !== undefined) reportProfileLimit(plan.limit, smoke.project, print);
   } catch (error) {
     dispose();
     throw error;
@@ -364,13 +760,117 @@ export function smokeHome(
   return smoke;
 
   /**
-   * The environment a child of this smoke home starts with in `cwd`: the
-   * launch's, with the harness's settings, Copilot's BYOK names and `extra`.
+   * The environment a child of this smoke home starts with in `cwd`: only
+   * SYSTEM_NAMES and toolEnvironment()'s names from `env`, the names `keep`
+   * passes, the launch's values, the harness's settings, Copilot's BYOK names
+   * and `extra`; checked against the launch.
    */
   function environment(cwd = smoke.project, extra = {}) {
-    const { env: child, expected } = caseEnvironment(smoke.launch, { ...plan.extra, ...available.pass, ...extra }, env);
+    const allowed = new Set([...SYSTEM_NAMES, ...plan.keep]);
+    const base = { ...toolEnvironment(env), ...pick(env, (name) => allowed.has(name.toUpperCase()), platform) };
+    const { env: child, expected } = caseEnvironment(
+      smoke.launch,
+      { ...plan.extra(smoke.launch.values), ...available.pass, ...extra },
+      base,
+    );
     assertCaseLaunch(smoke.launch, cwd, child, expected);
     return child;
+  }
+
+  function program(command, childEnv, cwd) {
+    if (!programs.has(command)) programs.set(command, resolveCommand(command, { env: childEnv, cwd, platform }));
+    return programs.get(command);
+  }
+
+  function contained(command, args, { cwd = smoke.project, timeoutMs, extra = {} }) {
+    if (disposed) throw new Error("this smoke home was removed");
+    const childEnv = environment(cwd, extra);
+    const { file, prefix } = program(command, childEnv, cwd);
+    const handle = startContained({ file, prefix, args, cwd, env: childEnv, timeoutMs, platform });
+    running.add(handle);
+    void handle.exited.then(() => running.delete(handle));
+    return handle;
+  }
+
+  async function run(command, args, { cwd, timeoutMs = 280_000, extra } = {}) {
+    const handle = contained(command, args, { cwd, timeoutMs, extra });
+    const result = await handle.exited;
+    return { ...result, output: handle.output() };
+  }
+
+  async function start(command, args, { cwd, ready, readyMs = 60_000, timeoutMs = 30 * 60_000, extra } = {}) {
+    const handle = contained(command, args, { cwd, timeoutMs, extra });
+    const deadline = Date.now() + readyMs;
+    let ended = false;
+    void handle.exited.then(() => (ended = true));
+    for (;;) {
+      const match = ready.exec(handle.output());
+      if (match !== null) return { match, stop: () => handle.stop() };
+      if (ended || Date.now() > deadline) {
+        const exitedFirst = ended;
+        const result = await handle.stop();
+        throw new Error(
+          `${command} ${exitedFirst ? `exited (${statusOf(result)})` : `was not ready within ${readyMs} ms`} before it reported ready`,
+        );
+      }
+      await new Promise((done) => setTimeout(done, 100));
+    }
+  }
+
+  function check(result, markers) {
+    const output = result.output ?? "";
+    return {
+      status: statusOf(result),
+      markers: Object.fromEntries(Object.entries(markers).map(([name, text]) => [name, output.includes(text)])),
+    };
+  }
+
+  async function initRepository({ git = "git" } = {}) {
+    const init = await run(git, ["init", "-q"], { timeoutMs: 60_000 });
+    if (init.code !== 0 || init.teardown !== "confirmed") throw new Error(`git init failed (${statusOf(init)})`);
+    if (!existsSync(join(smoke.project, ".git"))) throw new Error("git init made no .git in the smoke project");
+    const top = await run(git, ["rev-parse", "--show-toplevel"], { timeoutMs: 60_000 });
+    const reported = top.output.trim().split(/\r?\n/).pop() ?? "";
+    if (top.code !== 0 || !isAbsolute(reported) || canonicalPath(reported) !== canonicalPath(smoke.project)) {
+      throw new Error(`git does not report the smoke project as its worktree root (${statusOf(top)}): ${reported}`);
+    }
+  }
+
+  /**
+   * Before OpenCode 1.x gets the login: the project is its own verified Git
+   * worktree root, so the `.opencode` walk stops there; every folder OpenCode
+   * 1.x reads configuration from or installs into (opencodeV1Discovery) is in
+   * the scratch home; and the `opencode` that will run (the same resolved
+   * file every later run uses) reports a 1.x version.
+   */
+  async function prepareOpenCodeV1({ opencode = "opencode", git = "git" } = {}) {
+    await initRepository({ git });
+    const outside = opencodeV1Discovery({
+      env: environment(),
+      project: smoke.project,
+      worktree: smoke.project,
+      platform,
+    }).filter((path) => {
+      try {
+        assertInside(path, scratch);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    if (outside.length > 0) {
+      throw new Error(`OpenCode 1.x would read or install outside the smoke home: ${outside.join(", ")}`);
+    }
+    const version = await run(opencode, ["--version"], { timeoutMs: 120_000 });
+    if (version.code !== 0 || version.teardown !== "confirmed") {
+      throw new Error(`opencode --version failed (${statusOf(version)}): refusing to give it the login`);
+    }
+    return opencodeV1Version(version.output);
+  }
+
+  async function stopAll() {
+    const results = await Promise.all([...running].map((handle) => handle.stop()));
+    return results.every((result) => result.teardown === "confirmed");
   }
 
   async function withCredential(fn) {
@@ -387,17 +887,34 @@ export function smokeHome(
         throw new Error(`could not copy ${plan.credential.describe} into the smoke home (${error.code ?? "error"})`);
       }
     }
+    let confirmed = true;
     try {
       return await fn();
     } finally {
+      // Every process of the home ends, confirmed, before the copy goes.
+      confirmed = await stopAll();
       if (target !== undefined) rmSync(target, { force: true, maxRetries: 5, retryDelay: 200 });
+      if (!confirmed) {
+        // eslint-disable-next-line no-unsafe-finally
+        throw new Error("a smoke process outlived its run: its tree could not be confirmed gone");
+      }
     }
   }
 
   function dispose() {
     if (disposed) return;
-    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     disposed = true;
+    for (const handle of running) handle.stopSync();
+    // Windows refuses to remove a file an ending process still holds: retry
+    // for a while, the last failure thrown.
+    for (const deadline = Date.now() + 15_000; ; sleepSync(250)) {
+      try {
+        rmSync(scratch, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+      }
+    }
     live.delete(smoke);
   }
 }

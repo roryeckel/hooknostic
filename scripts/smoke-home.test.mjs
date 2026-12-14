@@ -1,13 +1,15 @@
 // The scratch home the opt-in smoke tests run their real harness in
 // (scripts/smoke-home.mjs; docs/testing.md, "Live smoke tests"). No harness
-// runs here: a fake "real home" holds fake credential files, and a stand-in
-// Node script plays the harness, writing to every home and state folder its
-// environment names. The fake real home must come out byte-identical, the
-// stand-in must find the credential copy where the harness reads it, and the
-// scratch home must be gone afterwards.
-import { spawn } from "node:child_process";
+// runs here. A fake "real home" holds fake credential files, and stand-in Node
+// scripts, started through the smoke home's own run() as a harness is, play
+// the harness: they write into every home their environment names, print a
+// sentinel secret, leave a grandchild behind, or hang. The fake real home must
+// come out byte-identical, nothing a process prints may reach a result's
+// summary or an error, and no process of a run may outlive it.
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,38 +18,59 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { canonicalPath, toolEnvironment } from "./isolated-launch.mjs";
+import { canonicalPath, toolEnvironment, toolFolder } from "./isolated-launch.mjs";
 import {
+  aclProblem,
+  opencodeV1Discovery,
+  opencodeV1Version,
   OWNER_FILE,
+  privateRoot,
+  resolveCommand,
   SMOKE_HARNESSES,
   SMOKE_PREFIX,
   smokeAvailability,
   smokeHome,
   sweepStaleSmokeHomes,
+  SYSTEM_NAMES,
+  windowsAcl,
 } from "./smoke-home.mjs";
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const MODULE = pathToFileURL(fileURLToPath(new URL("./smoke-home.mjs", import.meta.url))).href;
+const windows = process.platform === "win32";
+/** Generous: on Windows every contained run first starts PowerShell and compiles the Job Object helper. */
+const SLOW = { timeout: 240_000 };
+const SECRET = "hkn-sentinel-secret-7f3a91";
 
 const temps = [];
 const homes = [];
 afterEach(() => {
   for (const home of homes.splice(0)) home.dispose();
-  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 function temp(prefix) {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   temps.push(dir);
   return dir;
+}
+
+/** A Node script in a folder of its own, outside every home; executable, so PATH lookup would take it on POSIX too. */
+function script(name, source) {
+  const path = join(temp("hkn-smoke-script-"), name);
+  writeFileSync(path, source);
+  chmodSync(path, 0o755);
+  return path;
 }
 
 /** Where each harness keeps its login under a real home, as SMOKE_HARNESSES cites it. */
@@ -64,11 +87,22 @@ const READ_AT = {
   opencode: (env) => join(env.XDG_DATA_HOME, "opencode", "auth.json"),
 };
 
+/** Inherited names no smoke child may get: shell and package-tool settings that reach outside the scratch home. */
+const STEERING = {
+  BASH_ENV: "/account/.bashrc",
+  ENV: "/account/.shrc",
+  BUN_INSTALL_CACHE_DIR: "/account/.bun/cache",
+  NODE_OPTIONS: "--require /account/preload.js",
+  npm_config_prefix: "/account/npm",
+  PYTHONSTARTUP: "/account/startup.py",
+  SOME_TOOL_HOME: "/account/tool",
+};
+
 /**
  * A fake real home with every harness's credential file, and an inherited
  * environment that points every home, state folder and XDG folder at it and
- * carries credentials and Copilot's BYOK settings: whatever a launch fails to
- * replace leads the child into the fake home.
+ * carries credentials, shell and package-tool settings, and Copilot's BYOK
+ * settings: whatever the smoke home fails to replace or drop reaches the child.
  */
 function fakeAccount({ byok = false } = {}) {
   const home = temp("hkn-smoke-real-");
@@ -92,11 +126,14 @@ function fakeAccount({ byok = false } = {}) {
     CLAUDE_CONFIG_DIR: join(home, ".claude"),
     CODEX_HOME: join(home, ".codex"),
     COPILOT_HOME: join(home, ".copilot"),
+    OPENCODE_CONFIG_DIR: join(home, ".config", "opencode"),
     GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
     OPENAI_API_KEY: "inherited-openai-key",
     ANTHROPIC_API_KEY: "inherited-anthropic-key",
     COPILOT_GITHUB_TOKEN: "inherited-github-token",
     GH_TOKEN: "inherited-gh-token",
+    LANG: "C.UTF-8",
+    ...STEERING,
     ...(byok
       ? {
           COPILOT_PROVIDER_BASE_URL: "http://127.0.0.1:9/v1",
@@ -132,9 +169,26 @@ function inside(path, root) {
 
 function make(harness, account, options = {}) {
   const base = temp("hkn-smoke-base-");
-  const home = smokeHome(harness, { env: account.env, home: account.home, base, ...options });
+  const home = smokeHome(harness, { env: account.env, home: account.home, base, print: () => {}, ...options });
   homes.push(home);
   return home;
+}
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+async function until(condition, ms, what) {
+  const deadline = Date.now() + ms;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
 }
 
 /** The harnesses whose smoke test can run on this platform with a copied file. */
@@ -155,7 +209,6 @@ describe("where each harness's credential is read from", () => {
         join(home, ".local", "share", "opencode", "auth.json"),
       );
     }
-    // The real environment's own locations win, as each harness reads them.
     const moved = temp("hkn-smoke-moved-");
     for (const [name, harness, parts] of [
       ["CLAUDE_CONFIG_DIR", "claude", [".credentials.json"]],
@@ -173,12 +226,13 @@ describe("where each harness's credential is read from", () => {
     }
   });
 
-  it("skips, with the reason and no resolved path, where the login is not a file", () => {
+  it("skips, with the precise reason and no resolved path, where the login is not a file it copies", () => {
     const { home, env } = fakeAccount();
     const empty = temp("hkn-smoke-empty-");
     const claude = smokeAvailability("claude", { env, home, platform: "darwin" });
     expect(claude.run).toBe(false);
-    expect(claude.reason).toMatch(/macOS Keychain/);
+    expect(claude.reason).toMatch(/Keychain/);
+    expect(claude.reason).toMatch(/only as a fallback/);
     const codex = smokeAvailability("codex", { env: toolEnvironment(process.env), home: empty, platform: "linux" });
     expect(codex.run).toBe(false);
     expect(codex.reason).toMatch(/OS credential store/);
@@ -193,6 +247,7 @@ describe("where each harness's credential is read from", () => {
     const copilot = smokeAvailability("copilot", { env, home, platform: "win32" });
     expect(copilot.run).toBe(false);
     expect(copilot.reason).toMatch(/keychain/);
+    expect(copilot.reason).toMatch(/config\.json, which also holds the CLI's settings/);
     expect(copilot.reason).toMatch(/COPILOT_PROVIDER_BASE_URL/);
     for (const { reason } of [claude, codex, opencode, copilot]) {
       expect(reason).not.toContain(home);
@@ -202,8 +257,7 @@ describe("where each harness's credential is read from", () => {
 
   it("runs Copilot only on its BYOK variables, which are all it passes", () => {
     const { home, env } = fakeAccount({ byok: true });
-    const copilot = smokeAvailability("copilot", { env, home, platform: "linux" });
-    expect(copilot).toEqual({
+    expect(smokeAvailability("copilot", { env, home, platform: "linux" })).toEqual({
       run: true,
       source: undefined,
       pass: {
@@ -215,15 +269,67 @@ describe("where each harness's credential is read from", () => {
   });
 });
 
+describe("the private root", () => {
+  it("is made private, and every smoke home goes in it", () => {
+    const base = temp("hkn-smoke-base-");
+    const root = privateRoot({ base });
+    expect(dirname(root)).toBe(base);
+    if (windows) expect(aclProblem(windowsAcl(root))).toBeUndefined();
+    else expect(statSync(root).mode & 0o777).toBe(0o700);
+    expect(privateRoot({ base })).toBe(root);
+    const home = make("codex", fakeAccount(), { base });
+    expect(dirname(home.scratch)).toBe(root);
+  });
+
+  it("is refused, with nothing copied, when someone else can reach it", () => {
+    const base = temp("hkn-smoke-base-");
+    const root = privateRoot({ base });
+    if (windows) {
+      const granted = spawnSync("icacls", [root, "/grant", "*S-1-1-0:(R)"], {
+        cwd: toolFolder(),
+        env: toolEnvironment(),
+        windowsHide: true,
+      });
+      expect(granted.status).toBe(0);
+    } else chmodSync(root, 0o755);
+    expect(() => privateRoot({ base })).toThrow(/is not private|is not 700/);
+    expect(() =>
+      smokeHome("codex", { env: fakeAccount().env, home: fakeAccount().home, base, print: () => {} }),
+    ).toThrow(/not private|is not 700/);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("is refused when it is a link or a junction", () => {
+    const base = temp("hkn-smoke-base-");
+    const elsewhere = temp("hkn-smoke-elsewhere-");
+    const name = basename(privateRoot({ base: temp("hkn-smoke-probe-") }));
+    symlinkSync(elsewhere, join(base, name), windows ? "junction" : "dir");
+    expect(() => privateRoot({ base })).toThrow(/link, a junction/);
+  });
+
+  it("reads a Windows ACL as private only when the user alone has an allow rule and nothing is inherited", () => {
+    const user = "S-1-5-21-1-2-3-1001";
+    const own = { sid: user, type: "Allow", inherited: false };
+    expect(aclProblem({ user, owner: user, protected: true, rules: [own] })).toBeUndefined();
+    expect(aclProblem({ user, owner: "S-1-5-32-544", protected: true, rules: [own] })).toMatch(/owned by/);
+    expect(aclProblem({ user, owner: user, protected: false, rules: [own] })).toMatch(/inherits/);
+    expect(aclProblem({ user, owner: user, protected: true, rules: [] })).toMatch(/no access rule/);
+    expect(aclProblem({ user, owner: user, protected: true, rules: [own, { sid: "S-1-1-0", type: "Allow" }] })).toMatch(
+      /S-1-1-0/,
+    );
+    expect(aclProblem({ user, owner: user, protected: true, rules: [{ ...own, type: "Deny" }] })).toMatch(/Deny/);
+  });
+});
+
 describe("the launch each smoke test builds", () => {
   it.each([...FILE_HARNESSES, "copilot"])(
-    "%s: every home, temp, XDG and state location is in the private scratch folder",
+    "%s: every location is in the scratch home, and only allowed names pass",
     (harness) => {
       const account = fakeAccount({ byok: harness === "copilot" });
       const home = make(harness, account);
-      if (process.platform !== "win32") expect(statSync(home.scratch).mode & 0o777).toBe(0o700);
+      if (!windows) expect(statSync(home.scratch).mode & 0o777).toBe(0o700);
       const env = home.environment();
-      const names = [
+      const locations = [
         "HOME",
         "USERPROFILE",
         "APPDATA",
@@ -238,17 +344,35 @@ describe("the launch each smoke test builds", () => {
         "XDG_STATE_HOME",
         ...Object.keys(SMOKE_HARNESSES[harness].own),
       ];
-      for (const name of names) {
+      for (const name of locations) {
         expect(inside(env[name], home.scratch), `${name}=${env[name]}`).toBe(true);
         expect(inside(env[name], account.home), name).toBe(false);
       }
-      // Each other harness's state variable is gone, not left at the real home.
+      // An allowlist: the tool names, SYSTEM_NAMES, the launch's own values and
+      // the harness's settings, and nothing else inherited.
+      const allowed = new Set([
+        ...Object.keys(toolEnvironment(process.env)).map((name) => name.toUpperCase()),
+        ...SYSTEM_NAMES,
+        ...SMOKE_HARNESSES[harness].keep,
+        ...Object.keys(home.launch.values).map((name) => name.toUpperCase()),
+        ...Object.keys(SMOKE_HARNESSES[harness].extra(home.launch.values)),
+        ...(harness === "copilot" ? ["COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_API_KEY", "COPILOT_MODEL"] : []),
+      ]);
+      for (const name of Object.keys(env)) expect(allowed.has(name.toUpperCase()), name).toBe(true);
+      for (const name of [
+        ...Object.keys(STEERING),
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "COPILOT_GITHUB_TOKEN",
+        "GH_TOKEN",
+        "OPENCODE_CONFIG_DIR",
+      ]) {
+        expect(env[name], name).toBeUndefined();
+      }
       for (const other of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"]) {
         if (!(other in SMOKE_HARNESSES[harness].own)) expect(env[other], other).toBeUndefined();
       }
-      for (const name of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "COPILOT_GITHUB_TOKEN", "GH_TOKEN"]) {
-        expect(env[name], name).toBeUndefined();
-      }
+      expect(env.LANG).toBe("C.UTF-8");
       expect(inside(home.project, home.scratch)).toBe(true);
       if (harness === "copilot") {
         expect(env.COPILOT_OFFLINE).toBe("true");
@@ -259,6 +383,7 @@ describe("the launch each smoke test builds", () => {
         expect(inside(home.credentialTarget, home.scratch)).toBe(true);
         expect(home.credentialTarget).toBe(READ_AT[harness](env));
       }
+      if (harness === "opencode") expect(env.OPENCODE_TEST_HOME).toBe(env.HOME);
     },
   );
 
@@ -267,13 +392,13 @@ describe("the launch each smoke test builds", () => {
     const config = readFileSync(join(home.environment().CODEX_HOME, "config.toml"), "utf8");
     expect(config).toContain('cli_auth_credentials_store = "file"');
     expect(config).toContain(`[projects.'${home.project}']\ntrust_level = "trusted"`);
-    expect(config.includes('[windows]\nsandbox = "unelevated"')).toBe(process.platform === "win32");
+    expect(config.includes('[windows]\nsandbox = "unelevated"')).toBe(windows);
   });
 
   it("refuses a harness whose smoke test cannot run, creating nothing", () => {
     const base = temp("hkn-smoke-base-");
     expect(() =>
-      smokeHome("codex", { env: toolEnvironment(process.env), home: temp("hkn-smoke-empty-"), base }),
+      smokeHome("codex", { env: toolEnvironment(process.env), home: temp("hkn-smoke-empty-"), base, print: () => {} }),
     ).toThrow(/cannot run: no login file/);
     expect(readdirSync(base)).toEqual([]);
   });
@@ -290,7 +415,7 @@ describe("the credential copy", () => {
       expect(existsSync(home.credentialTarget)).toBe(false);
       await home.withCredential(async () => {
         expect(readFileSync(home.credentialTarget)).toEqual(before);
-        if (process.platform !== "win32") expect(statSync(home.credentialTarget).mode & 0o777).toBe(0o600);
+        if (!windows) expect(statSync(home.credentialTarget).mode & 0o777).toBe(0o600);
       });
       expect(existsSync(home.credentialTarget)).toBe(false);
       await expect(
@@ -306,7 +431,6 @@ describe("the credential copy", () => {
   it("reports a failed copy without the account's path", async () => {
     const account = fakeAccount();
     const home = make("codex", account);
-    // A copy is never written over: an existing file at the target refuses it.
     mkdirSync(dirname(home.credentialTarget), { recursive: true });
     writeFileSync(home.credentialTarget, "stale");
     const failure = await home.withCredential(async () => "ran").catch((error) => error);
@@ -319,17 +443,17 @@ describe("the credential copy", () => {
 /**
  * A stand-in harness: writes a marker into every home, temp, XDG and state
  * folder its environment names, and into ~/.codex and ~/.claude under its
- * home as the OS reports it, then reports the SHA-256 of the credential where
+ * home as the OS reports it, then prints the SHA-256 of the credential where
  * the harness reads it (never its contents).
  */
-const STAND_IN = `
+const WRITER = `
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 const names = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "XDG_CONFIG_HOME",
-  "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"];
+  "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME", "OPENCODE_TEST_HOME"];
 const wrote = [];
 for (const name of names) {
   const dir = process.env[name];
@@ -344,40 +468,26 @@ for (const dir of [join(homedir(), ".codex"), join(homedir(), ".claude")]) {
 }
 const read = process.argv[2];
 const credential = read && existsSync(read) ? createHash("sha256").update(readFileSync(read)).digest("hex") : null;
-process.stdout.write(JSON.stringify({ wrote, credential }));
+process.stdout.write("\\n" + JSON.stringify({ wrote, credential }) + "\\n");
 `;
 
-function runStandIn(script, env, cwd, read) {
-  return new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, [script, ...(read ? [read] : [])], {
-      cwd,
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
-    child.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
-    child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolvePromise(JSON.parse(stdout)) : reject(new Error(stderr))));
-  });
-}
+const lastJson = (output) => JSON.parse(output.trim().split(/\r?\n/).filter(Boolean).pop());
 
-describe("a stand-in harness in the smoke home", () => {
+describe("a stand-in harness started through the smoke home", () => {
   it.each([...FILE_HARNESSES, "copilot"])(
     "%s: writes only into the scratch home, finds the copy, and leaves the real home byte-identical",
+    SLOW,
     async (harness) => {
       const account = fakeAccount({ byok: harness === "copilot" });
-      const script = join(temp("hkn-smoke-stand-in-"), "stand-in.mjs");
-      writeFileSync(script, STAND_IN);
+      const writer = script("writer.mjs", WRITER);
       const before = snapshot(account.home);
       const home = make(harness, account);
-      const env = home.environment();
-      const read = harness === "copilot" ? undefined : READ_AT[harness](env);
-      const report = await home.withCredential(() => runStandIn(script, env, home.project, read));
+      const read = harness === "copilot" ? [] : [READ_AT[harness](home.environment())];
+      const result = await home.withCredential(() => home.run(writer, read, { timeoutMs: 120_000 }));
+      expect(home.check(result, {}).status).toBe("exit 0");
+      const report = lastJson(result.output);
       expect(snapshot(account.home)).toEqual(before);
-      expect(report.wrote.length).toBeGreaterThanOrEqual(10);
+      expect(report.wrote.length).toBeGreaterThanOrEqual(11);
       for (const dir of report.wrote) expect(inside(dir, home.scratch), dir).toBe(true);
       if (harness !== "copilot") {
         const source = join(account.home, ...CREDENTIAL_AT[harness]);
@@ -390,17 +500,131 @@ describe("a stand-in harness in the smoke home", () => {
   );
 });
 
-/** Runs a Node process that makes a smoke home for `harness`, copies its credential, prints the folder, then `then`. */
-function startOwner(account, base, then) {
-  const code = `
-    const { smokeHome } = await import(${JSON.stringify(MODULE)});
-    const home = smokeHome("codex", { env: ${JSON.stringify(account.env)}, home: ${JSON.stringify(account.home)}, base: ${JSON.stringify(base)} });
+/** Prints the secret on both streams, then exits with `code`, or hangs. */
+const LOUD = `
+process.stdout.write(${JSON.stringify(SECRET)} + " on stdout\\n");
+process.stderr.write(${JSON.stringify(SECRET)} + " on stderr\\n");
+const mode = process.argv[2];
+if (mode === "hang") setInterval(() => {}, 1000);
+else process.exit(Number(mode));
+`;
+
+describe("what a run reports", () => {
+  it("keeps the output for marker checks, and never puts it in a summary", SLOW, async () => {
+    const home = make("codex", fakeAccount());
+    const loud = script("loud.mjs", LOUD);
+    const exited = await home.run(loud, ["3"], { timeoutMs: 120_000 });
+    expect(exited.output).toContain(SECRET);
+    const seen = home.check(exited, { secret: SECRET, absent: "not printed" });
+    expect(seen).toEqual({ status: "exit 3", markers: { secret: true, absent: false } });
+    expect(JSON.stringify(seen)).not.toContain(SECRET);
+
+    const hung = await home.run(loud, ["hang"], { timeoutMs: windows ? 15_000 : 3_000 });
+    const timedOut = home.check(hung, { secret: SECRET });
+    expect(timedOut.status).toBe("timed out");
+    expect(JSON.stringify(timedOut)).not.toContain(SECRET);
+  });
+
+  it("refuses a server that exits or is not ready, without its output", SLOW, async () => {
+    const home = make("codex", fakeAccount());
+    const loud = script("loud.mjs", LOUD);
+    const began = Date.now();
+    const early = await home
+      .start(loud, ["0"], { ready: /listening on (\S+)/, readyMs: 180_000 })
+      .catch((error) => error);
+    // Refused as soon as it exits, not when the wait for readiness runs out.
+    expect(Date.now() - began).toBeLessThan(90_000);
+    expect(early).toBeInstanceOf(Error);
+    expect(early.message).toMatch(/exited \(exit 0\) before it reported ready/);
+    expect(early.message).not.toContain(SECRET);
+    const late = await home
+      .start(loud, ["hang"], { ready: /listening on (\S+)/, readyMs: windows ? 20_000 : 2_000 })
+      .catch((error) => error);
+    expect(late.message).toMatch(/was not ready within/);
+    expect(late.message).not.toContain(SECRET);
+  });
+});
+
+/**
+ * Starts a grandchild that records its pid and keeps writing the credential
+ * target back (as a refresh would), then exits at once or hangs. On Windows
+ * the grandchild is detached, which takes it out of a libuv job but never out
+ * of a Job Object with no breakaway.
+ */
+const PARENT = `
+import { spawn } from "node:child_process";
+const [pidFile, target, mode] = process.argv.slice(2);
+const code = "const fs = require('node:fs'); fs.writeFileSync(process.argv[1], String(process.pid));" +
+  "setInterval(() => { try { fs.writeFileSync(process.argv[2], 'refreshed'); } catch {} }, 50);";
+spawn(process.execPath, ["-e", code, pidFile, target], {
+  detached: process.platform === "win32",
+  stdio: "ignore",
+}).unref();
+if (mode === "hang") setInterval(() => {}, 1000);
+else setTimeout(() => process.exit(0), 1500);
+`;
+
+describe("no process outlives its run", () => {
+  it("ends a run's whole tree before the credential copy goes", SLOW, async () => {
+    const home = make("codex", fakeAccount());
+    const parent = script("parent.mjs", PARENT);
+    const pidFile = join(temp("hkn-smoke-pid-"), "grandchild.pid");
+    const result = await home.withCredential(() =>
+      home.run(parent, [pidFile, home.credentialTarget, "exit"], { timeoutMs: 120_000 }),
+    );
+    expect(home.check(result, {}).status).toBe("exit 0");
+    const grandchild = Number(readFileSync(pidFile, "utf8"));
+    expect(alive(grandchild)).toBe(false);
+    await sleep(500);
+    expect(existsSync(home.credentialTarget)).toBe(false);
+  });
+
+  it("ends a run still going when the session returns, before the credential copy goes", SLOW, async () => {
+    const home = make("codex", fakeAccount());
+    const parent = script("parent.mjs", PARENT);
+    const pidFile = join(temp("hkn-smoke-pid-"), "grandchild.pid");
+    let pending;
     await home.withCredential(async () => {
+      pending = home.run(parent, [pidFile, home.credentialTarget, "hang"], { timeoutMs: 600_000 });
+      await until(() => existsSync(pidFile), 120_000, "the grandchild to start");
+    });
+    expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+    await sleep(500);
+    expect(existsSync(home.credentialTarget)).toBe(false);
+    expect((await pending).teardown).toBe("confirmed");
+  });
+
+  it("ends a hung run's whole tree on its timeout", SLOW, async () => {
+    const home = make("codex", fakeAccount());
+    const parent = script("parent.mjs", PARENT);
+    const pidFile = join(temp("hkn-smoke-pid-"), "grandchild.pid");
+    const result = await home.withCredential(() =>
+      home.run(parent, [pidFile, home.credentialTarget, "hang"], { timeoutMs: windows ? 20_000 : 4_000 }),
+    );
+    expect(home.check(result, {}).status).toBe("timed out");
+    expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+    await sleep(500);
+    expect(existsSync(home.credentialTarget)).toBe(false);
+  });
+});
+
+/** An owner process: a smoke home, the credential copied, a hung run with a grandchild; prints what to watch, then `then`. */
+function startOwner(account, base, pidFile, parent, then, before = "") {
+  const code = `
+    import { existsSync } from "node:fs";
+    ${before}
+    const { smokeHome } = await import(${JSON.stringify(MODULE)});
+    const home = smokeHome("codex", { env: ${JSON.stringify(account.env)}, home: ${JSON.stringify(account.home)}, base: ${JSON.stringify(base)}, print: () => {} });
+    await home.withCredential(async () => {
+      const run = home.run(${JSON.stringify(parent)}, [${JSON.stringify(pidFile)}, home.credentialTarget, "hang"], { timeoutMs: 600000 });
+      while (!existsSync(${JSON.stringify(pidFile)})) await new Promise((done) => setTimeout(done, 100));
       process.stdout.write(home.scratch + "\\n");
       ${then}
+      await run;
     });
   `;
-  return spawn(process.execPath, ["--input-type=module", "-e", code], {
+  const owner = script("owner.mjs", code);
+  return spawn(process.execPath, [owner], {
     cwd: base,
     env: toolEnvironment(process.env),
     stdio: ["ignore", "pipe", "pipe"],
@@ -415,7 +639,7 @@ function firstLine(child) {
     child.stderr.setEncoding("utf8").on("data", (chunk) => (err += chunk));
     child.stdout.setEncoding("utf8").on("data", (chunk) => {
       out += chunk;
-      if (out.includes("\n")) resolvePromise(out.split("\n")[0]);
+      if (out.includes("\n")) resolvePromise(out.split("\n")[0].trim());
     });
     child.on("close", () => reject(new Error(`exited before reporting its folder: ${err}`)));
   });
@@ -424,45 +648,166 @@ function firstLine(child) {
 const closed = (child) => new Promise((resolvePromise) => child.on("close", resolvePromise));
 
 describe("removing the smoke home", () => {
-  it("happens when the process exits with the session still running", async () => {
+  it("ends the run's tree and removes the home when the process exits mid-run", SLOW, async () => {
     const base = temp("hkn-smoke-base-");
-    const child = startOwner(fakeAccount(), base, "process.exit(3);");
-    const scratch = await firstLine(child).catch(() => undefined);
-    expect(await closed(child)).toBe(3);
-    expect(scratch).toBeDefined();
+    const pidFile = join(temp("hkn-smoke-pid-"), "grandchild.pid");
+    const owner = startOwner(fakeAccount(), base, pidFile, script("parent.mjs", PARENT), "process.exit(3);");
+    const scratch = await firstLine(owner);
+    expect(await closed(owner)).toBe(3);
+    await until(() => !alive(Number(readFileSync(pidFile, "utf8"))), 15_000, "the grandchild to end");
     expect(existsSync(scratch)).toBe(false);
-    expect(readdirSync(base)).toEqual([]);
   });
 
-  it.skipIf(process.platform === "win32")("happens on SIGTERM and SIGINT", async () => {
+  it("does so first, even when another exit listener registered earlier throws", SLOW, async () => {
+    const base = temp("hkn-smoke-base-");
+    const pidFile = join(temp("hkn-smoke-pid-"), "grandchild.pid");
+    const owner = startOwner(
+      fakeAccount(),
+      base,
+      pidFile,
+      script("parent.mjs", PARENT),
+      "process.exit(3);",
+      'process.on("exit", () => { throw new Error("another exit listener failed"); });',
+    );
+    const scratch = await firstLine(owner);
+    expect(await closed(owner)).not.toBe(0);
+    await until(() => !alive(Number(readFileSync(pidFile, "utf8"))), 15_000, "the grandchild to end");
+    expect(existsSync(scratch)).toBe(false);
+  });
+
+  it.skipIf(windows)("ends the run's tree and removes the home on SIGTERM and SIGINT", SLOW, async () => {
     for (const signal of ["SIGTERM", "SIGINT"]) {
       const base = temp("hkn-smoke-base-");
-      const child = startOwner(fakeAccount(), base, "await new Promise(() => setInterval(() => {}, 1000));");
-      const scratch = await firstLine(child);
+      const pidFile = join(temp("hkn-smoke-pid-"), "grandchild.pid");
+      const owner = startOwner(fakeAccount(), base, pidFile, script("parent.mjs", PARENT), "");
+      const scratch = await firstLine(owner);
       expect(existsSync(scratch)).toBe(true);
-      child.kill(signal);
-      await closed(child);
+      owner.kill(signal);
+      await closed(owner);
+      await until(() => !alive(Number(readFileSync(pidFile, "utf8"))), 15_000, `the grandchild to end on ${signal}`);
       expect(existsSync(scratch), signal).toBe(false);
     }
   });
 
-  it("happens on the next run for a run that was killed outright", () => {
+  it("happens on the next run for a run killed outright, only in the private root", () => {
     const base = temp("hkn-smoke-base-");
-    const make = (name, owner) => {
-      const dir = join(base, name);
+    const root = privateRoot({ base });
+    const folder = (where, name, owner) => {
+      const dir = join(where, name);
       mkdirSync(dir);
       writeFileSync(join(dir, "auth.json"), "{}");
       if (owner !== undefined) writeFileSync(join(dir, OWNER_FILE), JSON.stringify(owner));
       return dir;
     };
-    const dead = make(`${SMOKE_PREFIX}codex-dead`, { pid: 999_999 });
-    const living = make(`${SMOKE_PREFIX}codex-living`, { pid: 4242 });
-    const mine = make(`${SMOKE_PREFIX}codex-mine`, { pid: process.pid });
-    const unowned = make(`${SMOKE_PREFIX}codex-unowned`);
-    const other = make("hkn-tool-other", { pid: 999_999 });
-    const removed = sweepStaleSmokeHomes(base, { alive: (pid) => pid === 4242 });
-    expect(removed).toEqual([dead]);
-    for (const kept of [living, mine, unowned, other]) expect(existsSync(kept), kept).toBe(true);
+    const dead = folder(root, `${SMOKE_PREFIX}codex-dead`, { pid: 999_999 });
+    const living = folder(root, `${SMOKE_PREFIX}codex-living`, { pid: 4242 });
+    const mine = folder(root, `${SMOKE_PREFIX}codex-mine`, { pid: process.pid });
+    const unowned = folder(root, `${SMOKE_PREFIX}codex-unowned`);
+    const other = folder(root, "hkn-tool-other", { pid: 999_999 });
+    const shared = folder(base, `${SMOKE_PREFIX}codex-shared`, { pid: 999_999 });
+    expect(sweepStaleSmokeHomes(root, { alive: (pid) => pid === 4242 })).toEqual([dead]);
+    for (const kept of [living, mine, unowned, other, shared]) expect(existsSync(kept), kept).toBe(true);
+    // A new smoke home sweeps its own root, and never the shared folder above it.
+    make("codex", fakeAccount(), { base });
+    expect(existsSync(shared)).toBe(true);
+  });
+});
+
+/** A stand-in git: `fail` exits 1; `nogit` succeeds but makes nothing; `elsewhere` makes .git but names another root. */
+const git = (mode) =>
+  script(
+    "git.mjs",
+    `
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+const mode = ${JSON.stringify(mode)};
+const [command] = process.argv.slice(2);
+if (mode === "fail") process.exit(1);
+if (command === "init" && mode !== "nogit") mkdirSync(join(process.cwd(), ".git"), { recursive: true });
+if (command === "rev-parse") process.stdout.write((mode === "elsewhere" ? ${JSON.stringify(tmpdir())} : process.cwd()) + "\\n");
+`,
+  );
+
+describe("the Git root a session runs in", () => {
+  it("is the project, as git itself reports it", SLOW, async () => {
+    const home = make("codex", fakeAccount());
+    await home.initRepository();
+    expect(existsSync(join(home.project, ".git"))).toBe(true);
+  });
+
+  it.each([
+    ["fail", /git init failed \(exit 1\)/],
+    ["nogit", /made no \.git/],
+    ["elsewhere", /does not report the smoke project as its worktree root/],
+  ])("is refused when git %s", SLOW, async (mode, refusal) => {
+    const home = make("codex", fakeAccount());
+    await expect(home.initRepository({ git: git(mode) })).rejects.toThrow(refusal);
+  });
+});
+
+/** A stand-in opencode that reports `version`. */
+const opencodeReporting = (version) =>
+  script("opencode.mjs", `process.stdout.write(${JSON.stringify(`${version}\n`)});`);
+
+describe("OpenCode 1.x before it gets the login", () => {
+  it("needs a verified root, every discovery folder in the scratch home, and a 1.x opencode", SLOW, async () => {
+    const home = make("opencode", fakeAccount());
+    expect(await home.prepareOpenCodeV1({ opencode: opencodeReporting("1.18.18") })).toBe("1.18.18");
+    const env = home.environment();
+    for (const path of opencodeV1Discovery({ env, project: home.project, worktree: home.project })) {
+      expect(inside(path, home.scratch), path).toBe(true);
+    }
+  });
+
+  it("refuses an opencode that is not 1.x, before any login is copied", SLOW, async () => {
+    const home = make("opencode", fakeAccount());
+    await expect(home.prepareOpenCodeV1({ opencode: opencodeReporting("2.0.17") })).rejects.toThrow(
+      /reports 2\.0\.17, not OpenCode 1\.x/,
+    );
+    expect(existsSync(home.credentialTarget)).toBe(false);
+    expect(() => opencodeV1Version("no version here")).toThrow(/reported no version/);
+  });
+
+  it("walks .opencode up to the worktree root, and reads the home's and the config dir", () => {
+    const env = {
+      XDG_CONFIG_HOME: "/s/c",
+      XDG_DATA_HOME: "/s/d",
+      XDG_CACHE_HOME: "/s/k",
+      XDG_STATE_HOME: "/s/t",
+      HOME: "/os-home",
+    };
+    const walk = (worktree, extra = {}) =>
+      opencodeV1Discovery({ env: { ...env, ...extra }, project: "/s/p/a", worktree, platform: "linux" });
+    expect(walk("/s/p/a")).toEqual([
+      "/s/c/opencode",
+      "/s/d/opencode",
+      "/s/k/opencode",
+      "/s/t/opencode",
+      "/s/p/a/.opencode",
+      "/os-home/.opencode",
+    ]);
+    expect(walk("/s")).toContain("/s/p/.opencode");
+    expect(walk("/s/p/a", { OPENCODE_TEST_HOME: "/s/h", OPENCODE_CONFIG_DIR: "/x" })).toEqual(
+      expect.arrayContaining(["/s/h/.opencode", "/x"]),
+    );
+  });
+});
+
+describe.skipIf(!windows)("finding a program on Windows", () => {
+  it("runs an npm command shim's target, and refuses any other .cmd", () => {
+    const dir = temp("hkn-smoke-shim-");
+    const target = join(dir, "node_modules", "tool", "bin", "tool.js");
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, "");
+    writeFileSync(
+      join(dir, "tool.cmd"),
+      "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n" +
+        'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\tool\\bin\\tool.js" %*\r\n',
+    );
+    writeFileSync(join(dir, "other.cmd"), "@echo off\r\nnode something %*\r\n");
+    const env = { ...toolEnvironment(process.env), PATH: dir };
+    expect(resolveCommand("tool", { env, cwd: toolFolder() })).toEqual({ file: process.execPath, prefix: [target] });
+    expect(() => resolveCommand("other", { env, cwd: toolFolder() })).toThrow(/not an npm command shim/);
   });
 });
 
@@ -474,42 +819,37 @@ describe("the smoke tests", () => {
     opencode: "packages/adapter-opencode/src/smoke.test.ts",
   };
 
-  /** Each call of `callee` in `source`, from its name to its closing parenthesis, strings skipped. */
-  function calls(source, callee) {
-    const found = [];
-    const pattern = new RegExp(`\\b${callee}\\(`, "g");
-    for (let match = pattern.exec(source); match !== null; match = pattern.exec(source)) {
-      let depth = 0;
-      let quote;
-      let end = match.index + match[0].length - 1;
-      for (; end < source.length; end += 1) {
-        const char = source[end];
-        if (quote !== undefined) {
-          if (char === "\\") end += 1;
-          else if (char === quote) quote = undefined;
-        } else if (char === '"' || char === "'" || char === "`") quote = char;
-        else if (char === "(") depth += 1;
-        else if (char === ")" && --depth === 0) break;
-      }
-      found.push(source.slice(match.index, end + 1));
-    }
-    return found;
-  }
-
   it.each(Object.entries(files))(
-    "%s: runs every process in its smoke home and never names the real home",
+    "%s: starts every process through its smoke home and reports no output",
     (harness, file) => {
       const source = readFileSync(join(REPO, file), "utf8");
-      expect(source).toContain(`smokeAvailability("${harness}")`);
-      expect(source).toContain(`smokeHome("${harness}")`);
-      for (const forbidden of ["homedir", "appendFile", ".capture", "tmpdir", "...process.env", "env: process.env"]) {
+      for (const needed of [
+        `smokeAvailability("${harness}")`,
+        `smokeHome("${harness}")`,
+        ".withCredential(",
+        ".check(",
+      ]) {
+        expect(source.includes(needed), needed).toBe(true);
+      }
+      for (const forbidden of [
+        "node:child_process",
+        "homedir",
+        "appendFile",
+        ".capture",
+        "tmpdir",
+        "process.env,",
+        "...process.env",
+        ".output",
+        "toContain(",
+      ]) {
         expect(source.includes(forbidden), forbidden).toBe(false);
       }
-      const starts = ["spawn", "execFile", "execFileSync", "execFileAsync", "execSync", "exec"].flatMap((callee) =>
-        calls(source, callee),
-      );
-      expect(starts.length).toBeGreaterThan(0);
-      for (const start of starts) expect(start, start).toMatch(/\benv:/);
+      // A process's streams are never read or destructured; the one stream
+      // used is this process's stderr, for the skip reason.
+      expect(source).not.toMatch(/(?<!\bprocess)\.std(?:out|err)\b|\{[^}]*\bstd(?:out|err)\b[^}]*\}\s*=/);
+      expect(source.match(/process\.stderr\.write\(/g) ?? []).toHaveLength(1);
+      expect(source).toContain(`process.stderr.write(\`[smoke] ${harness} skipped: \${availability.reason}\\n\`)`);
+      if (harness === "opencode") expect(source).toContain(".prepareOpenCodeV1()");
     },
   );
 });

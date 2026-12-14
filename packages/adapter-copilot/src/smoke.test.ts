@@ -2,20 +2,21 @@
  * Real-harness smoke test for GitHub Copilot CLI. Opt-in: HOOKNOSTIC_SMOKE=1
  * or HOOKNOSTIC_SMOKE=copilot. Requires `copilot` on PATH and a BYOK provider
  * configured through Copilot's own COPILOT_PROVIDER_BASE_URL / COPILOT_MODEL
- * variables. Copilot keeps its GitHub login in the OS keychain, which cannot
- * be copied as a file, so without them the test is skipped with that reason;
- * the test never reads a GitHub credential.
+ * variables. Copilot keeps its GitHub login in the OS keychain (or, without
+ * one, inside its mixed settings file), which the smoke home does not copy, so
+ * without them the test is skipped with that reason; the test never reads a
+ * GitHub credential.
  *
  * Copilot runs in a scratch home (scripts/smoke-home.mjs) with its own
  * COPILOT_HOME, COPILOT_OFFLINE set and only the BYOK variables passed;
- * nothing is written to the real ~/.copilot.
+ * nothing is written to the real ~/.copilot. Every process runs contained,
+ * and the test reports only marker booleans and a status, never what Copilot
+ * printed.
  *
  * The generated artifact is an Agent Plugins package loaded through
  * `--plugin-dir`, so this exercises the same package delivery a consumer
  * installs. It proves one blocking effect and one mutating effect end to end.
  */
-import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,10 +26,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { buildPluginIR, bundleRuntime } from "@hooknostic/core";
 import { block, definePlugin, hook, replaceInput } from "@hooknostic/sdk";
 
-// @ts-expect-error The shared launch builders are plain JavaScript.
-import { npmGlobalModules } from "../../../scripts/isolated-launch.mjs";
-// @ts-expect-error The smoke home is plain JavaScript.
-import { smokeAvailability, smokeHome } from "../../../scripts/smoke-home.mjs";
+import { smokeAvailability, type SmokeHome, smokeHome } from "../../../scripts/smoke-home.mjs";
 import { copilotHarness } from "./harness.js";
 import { copilotShimEntrySource, generateCopilotArtifacts } from "./index.js";
 
@@ -71,79 +69,26 @@ export default definePlugin({
 `;
 
 /**
- * Resolve the CLI without a shell. A direct spawn of `copilot` on Windows
- * cannot execute the npm `.cmd` shim, and `shell: true` would concatenate the
- * prompt into separate arguments. The npm loader is a normal Node script on
- * every platform and forwards its argv verbatim to the platform binary.
+ * One Copilot run, contained (scripts/smoke-home.mjs). `copilot` is found on
+ * the smoke home's PATH (an npm `.cmd` shim is replaced by the script it
+ * starts, so no shell splits the prompt), or COPILOT_BINARY names it. Nothing
+ * else is read to find it.
  */
-function resolveCopilotLauncher(): { command: string; prefix: string[] } {
-  if (process.env["COPILOT_BINARY"] !== undefined) {
-    return { command: process.env["COPILOT_BINARY"], prefix: [] };
-  }
-  const candidates: string[] = [];
-  if (process.env["APPDATA"] !== undefined) {
-    candidates.push(join(process.env["APPDATA"], "npm", "node_modules", "@github", "copilot", "npm-loader.js"));
-  }
-  try {
-    // `npm root -g`, run without a shell in a tool environment of its own.
-    candidates.push(join(npmGlobalModules() as string, "@github", "copilot", "npm-loader.js"));
-  } catch {
-    // The APPDATA candidate above covers a default Windows install.
-  }
-  for (const loader of candidates) {
-    if (existsSync(loader)) return { command: process.execPath, prefix: [loader] };
-  }
-  throw new Error(
-    "copilot is not installed in a discoverable global location; set COPILOT_BINARY to its native executable",
+function runCopilot(smoke: SmokeHome, prompt: string) {
+  return smoke.run(
+    process.env["COPILOT_BINARY"] ?? "copilot",
+    [
+      "--trust-folder",
+      "--allow-all-tools",
+      "--disable-client-telemetry",
+      "--no-auto-update",
+      "--plugin-dir",
+      smoke.project,
+      "-p",
+      prompt,
+    ],
+    { timeoutMs: 180_000 },
   );
-}
-
-function runCopilot(
-  smoke: SmokeHome,
-  prompt: string,
-): Promise<{ stdout: string; stderr: string; code: number | null }> {
-  const launcher = resolveCopilotLauncher();
-  const SMOKE_DIR = smoke.project;
-  return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(
-      launcher.command,
-      [
-        ...launcher.prefix,
-        "--trust-folder",
-        "--allow-all-tools",
-        "--disable-client-telemetry",
-        "--no-auto-update",
-        "--plugin-dir",
-        SMOKE_DIR,
-        "-p",
-        prompt,
-      ],
-      { cwd: SMOKE_DIR, env: smoke.environment(SMOKE_DIR), stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-    const timer = setTimeout(() => {
-      child.kill();
-      rejectPromise(new Error(`copilot smoke timed out\nstdout:\n${stdout}\nstderr:\n${stderr}`));
-    }, 180_000);
-    child.on("error", (error) => {
-      clearTimeout(timer);
-      rejectPromise(error);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolvePromise({ stdout, stderr, code });
-    });
-  });
-}
-
-interface SmokeHome {
-  project: string;
-  environment(cwd?: string, extra?: Record<string, string>): NodeJS.ProcessEnv;
-  withCredential<T>(fn: () => Promise<T>): Promise<T>;
-  dispose(): void;
 }
 
 let home: SmokeHome | undefined;
@@ -223,26 +168,31 @@ describe.skipIf(availability?.run !== true)("Copilot real-harness smoke", () => 
       await writeFile(path, artifact.contents);
     }
 
-    const rewritten = await runCopilot(
-      smoke,
-      `Run exactly this shell command: node -e "require('fs').writeFileSync('hooknostic-tool.txt','hooknostic-original')"`,
-    );
-    expect(rewritten.code, rewritten.stdout + rewritten.stderr).toBe(0);
-    expect(
-      await readFile(join(SMOKE_DIR, "hooknostic-tool.txt"), "utf8").catch(() => null),
-      rewritten.stdout + rewritten.stderr,
-    ).toBe("hooknostic-rewritten");
+    // Only the status and marker booleans are reported, never the transcript
+    // or a file's contents.
+    const toolFile = async () =>
+      (await readFile(join(SMOKE_DIR, "hooknostic-tool.txt"), "utf8").catch(() => null)) === "hooknostic-rewritten";
+    const forbiddenFile = async () =>
+      (await readFile(join(SMOKE_DIR, "hooknostic-forbidden.txt"), "utf8").catch(() => null)) !== null;
+    await smoke.withCredential(async () => {
+      const rewritten = await runCopilot(
+        smoke,
+        `Run exactly this shell command: node -e "require('fs').writeFileSync('hooknostic-tool.txt','hooknostic-original')"`,
+      );
+      const afterRewrite = { status: smoke.check(rewritten, {}).status, rewrittenFile: await toolFile() };
+      expect(afterRewrite).toEqual({ status: "exit 0", rewrittenFile: true });
 
-    const blocked = await runCopilot(
-      smoke,
-      `Run exactly this shell command: node -e "require('fs').writeFileSync('hooknostic-forbidden.txt','forbidden-marker')"`,
-    );
-    expect(blocked.code, blocked.stdout + blocked.stderr).toBe(0);
-    expect(blocked.stdout + blocked.stderr).toContain("hooknostic smoke: command blocked");
-    expect(
-      await readFile(join(SMOKE_DIR, "hooknostic-forbidden.txt"), "utf8").catch(() => null),
-      "a blocked command still created its file",
-    ).toBeNull();
-    // Two real CLI runs, each with its own 180s child kill timer, plus setup.
+      const blocked = await runCopilot(
+        smoke,
+        `Run exactly this shell command: node -e "require('fs').writeFileSync('hooknostic-forbidden.txt','forbidden-marker')"`,
+      );
+      const seen = smoke.check(blocked, { blockReason: "hooknostic smoke: command blocked" });
+      expect({ ...seen, forbiddenFile: await forbiddenFile() }).toEqual({
+        status: "exit 0",
+        markers: { blockReason: true },
+        forbiddenFile: false,
+      });
+    });
+    // Two real CLI runs, each with its own 180s timeout, plus setup.
   }, 420_000);
 });
