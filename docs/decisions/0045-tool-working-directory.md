@@ -683,3 +683,144 @@ rewrite; a relative `workdir` on OpenCode 2.x, and OpenCode 2.0.29 to 2.1.x;
 and migration timing. No
 playback lane drives Codex 0.175.0 with a target of that range, so the Codex
 mapping is checked against fixtures only.
+
+## Amendment, 2026-12-14: a standing rule for later Codex builds
+
+The exception to ADR-0043 names 0.175.0 alone. So a later build whose payloads
+and source match 0.175.0's still left its targets without `tool.cwd`, and each
+new build reopened the same decision. On 2026-12-14 the owner decided to
+replace that case-by-case decision with a standing rule, and to apply it first
+to 0.177.4.
+
+**The rule.** A Codex build after 0.175.0 qualifies for the `tool.cwd` rating
+when **both** of these hold:
+
+- **(a) A full route re-read** of its source at its release tag
+  (`rust-v<version>`). "Full" means every route below, read at that tag and
+  recorded with the files and lines read. A comparison with an earlier tag is
+  not enough.
+  - **R1, the entry points.** Every non-test caller of
+    `run_pre_tool_use_hooks` and `run_post_tool_use_hooks` in
+    `codex-rs/core/src` (in `hook_runtime.rs` at 0.175.0), listed by search
+    at the tag. Also every caller of the functions through which those calls
+    are reached: the registry's `apply_pre_tool_use` and
+    `apply_post_tool_use`, and `prepare_intercepted_patch`.
+  - **R2, how stdin is built.** `codex-rs/hooks/src/events/pre_tool_use.rs`
+    and `post_tool_use.rs` (`command_input`), and `events/common.rs`
+    (`command_input_cwd`). This covers how `cwd`, `tool_target_is_remote`,
+    `parent_tool_use_id`, `workspace_cwd` and `review_only` are set.
+  - **R3, the host's directory.** `tool_hook_cwd`.
+  - **R4, the remote marker.** `tool_target_is_remote`, and the filter that
+    drops the tool's directory when it is `true`, in both hook functions. Also
+    `ToolEnvironments::hook_ids` and `single_id` (`tools/context.rs`).
+  - **R5, the environment resolved before each hook.** Registry dispatch
+    (`live_environment_resolver`, else `environments_for_input`, before
+    `apply_pre_tool_use`), the guardian's recorded call, and the intercepted
+    patch's named environment. Then `exec_command`'s and `write_stdin`'s
+    selection, and the registry's default.
+  - **R6, the routes into the registry.** `tools/router.rs`
+    `dispatch_tool_call_with_state`, `tools/parallel.rs`
+    `handle_tool_call_with_source`, `tools/code_mode/mod.rs`
+    `submit_nested_tool`, and any new caller of these.
+  - **R7, `cwd` on each route.** For `exec_command`: `pre_tool_use_cwd`
+    with `resolve_cwd`, and the PostToolUse payload with the stored
+    `tool_cwd` (foreground, and through a `write_stdin` poll). For the
+    intercepted patch: `patch_cwd` before and after. For the default:
+    `pre_tool_use_cwd`, and what a direct `apply_patch` reports.
+  - **R8, rewrites.** `exec_command`'s and the intercepted patch's
+    `with_updated_hook_input`, for the record.
+
+  A route renamed or moved at the tag is re-read under its new name. A new
+  route that reaches R1 is added to the list in the record.
+
+  The re-read must reach 0.175.0's conclusions:
+  - every route that fires a `Bash` PreToolUse or PostToolUse, or an
+    intercepted `apply_patch` pair, resolves one environment first;
+  - a call whose target resolves to a remote environment carries
+    `tool_target_is_remote: true`, and its directory is dropped;
+  - an unmarked `Bash` event, and an intercepted pair marked `false`, report
+    the call's local directory.
+- **(b) A loopback capture matching the 0.175.0 observations.** These are the
+  runs of `.capture/codex-hook-ask/drive.mjs` that
+  `.capture/codex-tool-cwd` records for 0.175.0 and 0.177.4, on the exec
+  surface, each the `none` variant. Each runs a scratch install over the
+  playback model:
+  - `--workdir sub`;
+  - `--workdir omit`;
+  - `--call patch`;
+  - `--call background`.
+
+  "Matching" means the same keys and directories on every tool event:
+  - the call's directory as `cwd` on `Bash` PreToolUse and PostToolUse, with
+    and without a `workdir` and on the background completion;
+  - no marker field on a local `Bash` event;
+  - `parent_tool_use_id` and `tool_target_is_remote: false` on the
+    intercepted pair, with its `cwd` the patch's directory;
+  - each call's marker file landing in the `cwd` its events reported.
+
+**What a qualifying build gets.** Its own captured fixtures, promoted from that
+capture under `fixtures/codex/<dir>`, with a provenance README and decoder
+tests that fill `tool.cwd` for that build. Its re-read is recorded in
+`.capture/codex-tool-cwd`, and named in a profile note. The build then joins
+`CODEX_TOOL_CWD_RANGE` as a singleton, `>=X <=X`, and the field's rationale
+and evidence name it.
+
+**What does not qualify.** A build that fails either condition stays
+unrated, and so does a build that has not been checked. Builds between
+qualifying builds are not rated by interpolation. A range such as
+`>=0.175.0 <=0.177.4` would rate 0.176.x, which nobody read or captured, so the
+range is a union of singletons. Rating a span instead would need an argument
+for why that is sound, and the owner's approval first.
+
+**What the rule does not change.**
+
+- **The exception's nature.** The remote-marker guarantee stays source-read
+  for each build, never captured or live-probed, until a remote executor is
+  captured. The exception to ADR-0043 reaches each qualifying build only
+  through its own re-read. It still covers only `tool.cwd` on unmarked `Bash`
+  PreToolUse and PostToolUse and the intercepted pair marked local, and no
+  other field, event, tool or harness.
+- **Approvals.** PermissionRequest stays unrated: approvals carry no
+  locality marker.
+- **Rewrites.** `tool.cwd` stays omitted after a rewrite until a rewritten
+  call is captured. The R8 read is a record, not evidence for keeping it.
+- **Reviews.** A `review_only: true` event stays without `tool.cwd`.
+- **`session.cwd`.** Unchanged everywhere.
+- **`session.root`.** It stays out (step 3; the owner's 2026-12-13 decision).
+  The host's directory, and `workspace_cwd` taken from it, follow the turn.
+- **Tooling.** The rule is procedural. `decode.test.ts` holds the range to
+  its traces: the range must be a union of `>=X <=X` singletons, and each build
+  must have a captured fixture directory whose README names it as captured, a
+  captured profile record of that directory, and a source-read profile note at
+  `rust-v<build>`. The test cannot check that a re-read was full. Review does.
+
+**First use: 0.177.4.**
+
+- **(a)** The full route re-read at `rust-v0.177.4` is recorded in
+  `.capture/codex-tool-cwd` (README, "2026-12-14: the full route re-read at
+  rust-v0.177.4"). Every route reaches 0.175.0's conclusions. Upstream changed
+  three things in those routes, none on a rated path's directory or marker:
+  - `patch_cwd` is now checked against the filesystem (`checked_patch_cwd`);
+  - the deny message no longer quotes the command;
+  - the default function-tool PostToolUse now fires only on success and only
+    when a hook matches.
+- **(b)** The four drives ran on Windows on 2026-12-14 and match 0.175.0's
+  observations (README, "2026-12-14: the same four runs on 0.177.4").
+- **Fixtures:** `fixtures/codex/0.177`, seven payloads from those runs. Each
+  `Bash` pair comes from one session, so this build needs no projected
+  fixture.
+- **Ranges:**
+  - `CODEX_TOOL_CWD_RANGE` becomes `>=0.175.0 <=0.175.0 || >=0.177.4 <=0.177.4`;
+  - the profile beside it becomes
+    `>=0.171 <0.175.0 || >0.175.0 <0.177.4 || >0.177.4 <1`.
+
+  A target gets the field only with a range within those two builds, such as
+  `0.177.4` itself. A range reaching 0.176.x, or any other build, resolves
+  it absent.
+- **Records:** the 0.177.4 capture record made before the build qualified
+  moves to the rated profile unchanged. Its text says that `tool.cwd` was
+  unrated at the time, which was true then.
+
+Still not established on 0.177.4: macOS and Linux, a remote executor, a
+`review_only` review, an empty `workdir`, an MCP call, and a direct
+`apply_patch`.

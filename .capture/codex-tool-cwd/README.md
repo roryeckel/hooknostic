@@ -418,3 +418,55 @@ tarballs of both tags were compared under `codex-rs/core/src` and
 Not established: macOS and Linux, a remote executor, a `review_only` review,
 an MCP call or direct `apply_patch` on 0.177.4, and the default
 function-tool PostToolUse checks at `rust-v0.177.4`.
+
+## 2026-12-14: the full route re-read at rust-v0.177.4
+
+The owner decided that a Codex build after 0.175.0 qualifies for the
+`tool.cwd` rating when two things hold: a full route re-read of its source at
+its release tag, and a loopback capture matching 0.175.0's (ADR-0045,
+2026-12-14 amendment, which lists the routes R1 to R8). The capture is the
+2026-12-14 section above. This section is the re-read for 0.177.4. It
+replaces the partial comparison above as the source evidence; that section
+stays as written.
+
+**Method.** I read the source tarball of tag `rust-v0.177.4`
+(`gh api repos/openai/codex/tarball/rust-v0.177.4`, commit
+`14cc20e95e9a22439fdd9a5ae1a52a6b3269263e`) under `codex-rs/core/src` and
+`codex-rs/hooks/src`. Callers were listed by searching the tag's non-test
+sources for each entry point. This is source-read evidence, not captured or
+live-probed, and no remote executor was driven. Paths are relative to
+`codex-rs/core/src` unless they start with `hooks/`. Line numbers are at the
+tag.
+
+| Route | What the tag does | Holds as on 0.175.0 |
+| --- | --- | --- |
+| R1, the entry points | `run_pre_tool_use_hooks` (`hook_runtime.rs:222`) is called from `tools/registry.rs:1232` (`apply_pre_tool_use`) and `tools/handlers/apply_patch.rs:537` (`prepare_intercepted_patch`). `run_post_tool_use_hooks` (`hook_runtime.rs:378`) is called from `tools/registry.rs:1275` (`apply_post_tool_use`). `apply_pre_tool_use` is called from the registry's dispatch (`registry.rs:916`) and the guardian's recorded call (`guardian/recorded_tool_call.rs:172`). `apply_post_tool_use` is called from the registry's dispatch alone (`registry.rs:1103`). `prepare_intercepted_patch` is called from `intercept_apply_patch` (`apply_patch.rs:455`, which `exec_command`'s handler calls at `handlers/unified_exec/exec_command.rs:229`) and from the recorded call (`recorded_tool_call.rs:215`). | yes: the same callers |
+| R2, how stdin is built | `hooks/src/events/pre_tool_use.rs` `command_input` (190-212) and `post_tool_use.rs` set `cwd` through `hooks/src/events/common.rs` `command_input_cwd`: the tool's directory where one is given, else the host's. They set `tool_target_is_remote` and `parent_tool_use_id` as handed in, `workspace_cwd` to the host's directory only when `parent_tool_use_id` is set (207-210), and `review_only` on PreToolUse alone (211). | yes: these four files are byte for byte the 0.175.0 ones |
+| R3, the host's directory | `tool_hook_cwd` (`hook_runtime.rs:307-312`) is the turn's local environment directory, else the turn's directory. | yes |
+| R4, the remote marker | `tool_target_is_remote` (`hook_runtime.rs:314-327`) is `None` unless the call names exactly one environment. For one environment it is `Some(remote)` when the environment is remote or the tool is `apply_patch`. Both hook functions drop the tool's directory when it is `Some(true)` (`hook_runtime.rs:252`, `400-402`). The environments come from `ToolEnvironments::hook_ids` (`tools/context.rs:107-118`), and `single_id` (`92-105`) returns one id for a single-executor selection and for a terminal session. | yes: the function and both filters are unchanged |
+| R5, the environment resolved before each hook | Registry dispatch sets `invocation.environments` from the tool's `live_environment_resolver`, else `environments_for_input` (`registry.rs:908-915`), before `apply_pre_tool_use` (`916`). The recorded call does the same through `environments_for_input` (`recorded_tool_call.rs:168-171`). `exec_command` selects one executor (`exec_command.rs:395-400`, through `function_tool_environment`, `tools/handlers/mod.rs:192-207`). `write_stdin` takes its terminal session's environment (`handlers/unified_exec/write_stdin.rs:137-139`, `terminal_session_for_input` at `handlers/unified_exec.rs:31`). The intercepted patch names the shell call's environment (`apply_patch.rs:535`). The registry's default stays `ToolEnvironments::All` (`registry.rs:114-119`), which names no environment, so a tool keeping it carries no marker. | yes, for every route that fires a `Bash` or intercepted `apply_patch` hook |
+| R6, the routes into the registry | Code Mode's nested calls go `submit_nested_tool` (`tools/code_mode/mod.rs:356`) to `handle_tool_call_with_source` (`436`; `tools/parallel.rs:191`) to `dispatch_tool_call_with_state` (`parallel.rs:400`; `tools/router.rs:418`) to `dispatch_any_with_state` (`router.rs:502`; `registry.rs:782`). Direct calls enter `handle_tool_call_with_source` from `parallel.rs:156`. No route reaches a hook entry point other than through R1. | yes |
+| R7, `cwd` on each route | **`Bash` PreToolUse:** `exec_command`'s `pre_tool_use_cwd` (`exec_command.rs:419-435`) takes the selected executor and `resolve_cwd` (`handlers/unified_exec.rs:102-111`: `workdir` joined to the environment's directory, else that directory when it is absent or empty), and returns none for a remote environment. **`Bash` PostToolUse,** foreground and through `write_stdin`: `post_unified_exec_tool_use_payload` (`handlers/unified_exec.rs:132-156`) takes `ExecCommandToolOutput.tool_cwd` (`tools/context.rs:535-537`). That is set to the call's directory only for a local environment (`exec_command.rs:285-286`; `unified_exec/process_manager.rs:988-989`), and for a stored session only for the local environment id (`process_manager.rs:1345-1346`). `write_stdin` fires no PreToolUse (`write_stdin.rs:145-150`) and reports the original command's PostToolUse (`152-160`). **Intercepted `apply_patch`:** PreToolUse gets `patch_cwd` (`apply_patch.rs:529-534`, now from `checked_patch_cwd`) with `parent_tool_use_id` set to the shell call (`541`). PostToolUse gets the same directory (`exec_command.rs:264`, `101-103`), the name `apply_patch` (`93-95`) and that parent (`handlers/unified_exec.rs:152`). **Other tools:** the default `pre_tool_use_cwd` is none (`registry.rs:172-177`). A direct `apply_patch` sets no per-call directory before the hook, and `ApplyPatchToolOutput` defines no `post_tool_use_cwd` of its own; the trait's default is outside `core/src` and was not re-read. Registry dispatch hands a PostToolUse payload on only for a successful result (`registry.rs:1098-1102`). | yes, for `Bash` and the intercepted patch; the default function-tool payload changed (the comparison above), which touches no rated tool |
+| R8, rewrites (for the record) | `exec_command`'s `with_updated_hook_input` replaces only `cmd` (`exec_command.rs:437-455`). The intercepted patch keeps `patch_cwd` and refuses a rewrite naming another environment (`apply_patch.rs:563-581`). | yes. This does not lift "omitted after a rewrite", which needs a capture |
+
+Two things the re-read found that sit outside the rated routes:
+
+- **Environment hooks** (`hook_environment_executor.rs`,
+  `hooks/src/engine/discovery.rs` `append_environment_hooks`) are hooks that
+  an environment's own configuration requires. They load as managed
+  requirements and run inside that environment
+  (`hooks/src/engine/command_runner.rs:251`) with the same stdin. Hooknostic
+  delivers project and plugin hooks, not environment requirements, so its hook
+  runs on the host. These hooks exist at `rust-v0.175.0` too.
+- **PermissionRequest** (`hook_runtime.rs:332`, called from
+  `tools/approvals.rs:606`) still carries no locality marker, so `tool.cwd`
+  stays unrated there.
+
+**What this settles.** At `rust-v0.177.4` every route that fires a `Bash`
+PreToolUse or PostToolUse, or an intercepted `apply_patch` pair, resolves one
+environment first. A call whose target resolves to a remote environment
+carries `tool_target_is_remote: true`, and its directory is dropped. An
+unmarked `Bash` event, and an intercepted pair marked `false`, report the
+call's local directory. These are the same conclusions ADR-0045 drew at
+`rust-v0.175.0`. With the capture above, 0.177.4 meets both conditions of the
+standing rule (source-read and live-probe, respectively).
