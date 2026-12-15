@@ -1405,6 +1405,103 @@ policy that was not:
   settings, so they are recorded as doc-derived prerequisites in
   `docs/installing-artifacts.md` and `docs/project-integration.md`.
 
+## Linux cache folder
+
+**Drift run 49413878041, 1.0.126, Linux, 2026-12-14.** The playback drive's
+session ran, and its hooks recorded all seven events. Then the drive failed
+(exit 6) because Copilot had written into the launch's XDG folder, which the
+drive watches as the account's (`sentinelFolders` in
+`scripts/drive-capture-session.mjs`). The error listed ten files relative to
+that folder and cut the rest:
+
+- `cache/Microsoft/DeveloperTools/deviceid`
+- `cache/copilot/marketplaces/.auto-update.lock`
+- `cache/copilot/pkg/linux-x64/.session-operation-locks/1.0.126.lock`
+- `cache/copilot/pkg/linux-x64/1.0.126/.extraction-complete`, and the first
+  files of the unpacked runtime beside it (`LICENSE.md`,
+  `animations/banner.json.gz`, `app.js`, `assets/copilot.*`)
+
+Which other files followed, there or in the XDG config, data or state folders,
+is not known. The error now counts them and names their folders.
+
+**The unpacked runtime is not new in 1.0.126.** This comes from the published
+package source, which is weaker provenance than a capture. The npm launcher
+`@github/copilot` only starts the platform package's native binary. In the
+loader inside that binary, `@github/copilot-linux-x64` 1.0.122 and 1.0.126 use
+the same rule. The cache root is:
+
+- `~/Library/Caches/copilot` on macOS;
+- `%LOCALAPPDATA%\copilot` on Windows (`~/.cache/copilot` without it);
+- `${XDG_CACHE_HOME:-~/.cache}/copilot` elsewhere.
+
+The runtime goes in `<root>/pkg/<platform>-<arch>/<version>/`, ending with
+`.extraction-complete`. `COPILOT_PKG_CACHE_HOME` or `COPILOT_CACHE_HOME` moves
+`pkg`, but no drive sets either. It was first seen here because no Linux
+Copilot drift had run since the drive began watching the XDG folder. The last
+one before was run 48382602688, on 1.0.124, and its drive completed.
+
+**Not established:**
+- whether earlier builds wrote the marketplaces lock or the device id on Linux.
+  Both come from the binary's compressed application payload, which was not
+  read.
+- whether Copilot writes the device id through `@vscode/deviceid`. The path
+  matches that package's rule (0.1.6, published source):
+  `${XDG_CACHE_HOME:-$HOME/.cache}/Microsoft/DeveloperTools/deviceid` on Linux,
+  and a registry value under the current user on Windows, not a file. If
+  Copilot uses it, a Windows run writes the id into the running account's
+  registry, which no environment variable moves.
+
+The id was written with `--disable-client-telemetry` in effect. It is not
+Copilot's own cache: the same file is shared by any tool that follows that rule.
+
+**What the drive does now.** On Linux, `$XDG_CACHE_HOME/copilot` is Copilot's
+own cache folder (`copilotCacheFolder`), as `%LOCALAPPDATA%\copilot` is on
+Windows. The drive requires a cache there, and the sentinel leaves that one
+folder to Copilot. The rest of the XDG folder is still watched, so the device
+id still fails the drive. macOS has no drive run and keeps the strict rule.
+
+**The shapes.** The drive's own flatten and comparator were run offline on
+this run's seven captured payloads, against `fixtures/copilot`. The verdict
+was `clean`.
+
+**The device id: the owner decided on 2026-12-14.** The drive allows exactly
+one file: `$XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid`, in the launch's
+XDG cache folder (`copilotDeviceIdFiles`). This replaces the earlier rule
+above that the device id still fails the drive. The exemption has the same
+shape as PowerShell's startup-cache files (`shellStateFiles`):
+
+- Only Copilot's drive by the Linux rule gets it. Copilot by the macOS or
+  Windows rule fails on the file, and so do Claude Code and Codex, whose
+  drives watch the launch's XDG folder. OpenCode's drive does not watch that
+  folder at all: its XDG folders are its own, and its sentinel is only
+  `home/AppData`.
+- It holds only for a regular file at that path that resolves where it is
+  spelled. Anything else there is still a write:
+  - another file in `DeveloperTools`, or a sibling name such as `deviceid2` or
+    `deviceid.tmp`;
+  - a folder named `deviceid`, empty or not;
+  - a link named `deviceid`;
+  - `DeveloperTools` as a link.
+
+Provenance:
+- **Observed write:** drift run 49413878041 (CI, Linux, 1.0.126), the error
+  quoted above.
+- **What writes it:** weaker provenance only. The path matches
+  `@vscode/deviceid` 0.1.6 (published package source). Copilot's use of that
+  package is inferred from the path, not established.
+- **Windows:** not verified. That package keeps the id in a registry value
+  under the current user, not in a file. If Copilot uses it on Windows, the
+  drive cannot see the write: no sentinel folder holds it, and no environment
+  variable moves it, so a Windows run writes to the running account's
+  registry. Windows is unchanged.
+- **macOS:** no drive run, and the rule stays strict.
+
+The ten-file limit belonged to the old report, which named the first ten
+writes and dropped the rest. The exemption covers only what that report showed.
+A fresh drive checks the whole tree of every watched folder, so a drift run
+on 1.0.126 may still find writes that report did not show, there or in the XDG
+config, data or state folders.
+
 ## Declined events
 
 - `errorOccurred` and `userPromptTransformed` are captured and declined: no
