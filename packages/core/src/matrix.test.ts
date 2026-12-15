@@ -228,6 +228,32 @@ describe("a field rating scoped within its profile (ADR-0049)", () => {
     }
   });
 
+  it("proves the scope within each intersecting profile, even where another overlapping one rates the rest", () => {
+    // A covers >=1 <3 but rates the field only on >=2 <3; B overlaps it and
+    // rates the field throughout >=1 <2.5. B covering 1.5.0 says nothing of A's
+    // 1.5.0, which A does not rate (review of 0f3f6d79).
+    const field = { level: "exact" as const, sources: ["Pre"] };
+    const broad: CapabilityProfile = {
+      range: ">=1 <3",
+      matrix: {},
+      fields: { "tool.before.model.id": { ...field, range: ">=2 <3" } },
+      source: { date: "2026-12-15", validatedOn: [] },
+    };
+    const exact: CapabilityProfile = {
+      range: ">=1 <2.5",
+      matrix: {},
+      fields: { "tool.before.model.id": field },
+      source: { date: "2026-12-15", validatedOn: [] },
+    };
+    const rated = (range: string) =>
+      resolveCapabilityMatrix("fake", [broad, exact], range).fields?.["tool.before.model.id"];
+    expect(rated("1.5.0")).toBeUndefined();
+    expect(rated(">=1.5 <2.2")).toBeUndefined();
+    expect(rated(">=1 <2.5")).toBeUndefined();
+    expect(rated(">=2 <2.5")).toMatchObject({ level: "exact", sources: ["Pre"] });
+    expect(rated("2.1.0")).toMatchObject({ level: "exact" });
+  });
+
   it("leaves the profile's capabilities, other fields and diagnostics as they are", () => {
     const unscoped: CapabilityProfile = {
       ...scoped,

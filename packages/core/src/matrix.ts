@@ -240,7 +240,7 @@ export function resolveCapabilityMatrix(
 
   // Each profile's fields as this range sees them: a rating scoped to part of
   // its profile counts only where the range stays within that part (ADR-0049).
-  const scoped = used.map((profile) => scopedFields(profile, used, requestedRange, rangeOptions));
+  const scoped = used.map((profile) => scopedFields(profile, requestedRange, rangeOptions));
 
   if (used.length === 1) {
     return { matrix: used[0]!.matrix, fields: scoped[0]!, profilesUsed: [...used], diagnostics };
@@ -259,38 +259,50 @@ export function resolveCapabilityMatrix(
 
 /**
  * `profile`'s field ratings for `requestedRange`. A rating with its own range
- * stays only when the builds the requested range reaches in this profile are
- * shown to be within it: the requested range is covered by that range and the
- * other intersecting profiles, which share no build with this one. When that
- * cannot be shown (a range reaching other builds of the profile, or an explicit
- * prerelease range the resolver cannot prove included), the field is left
- * out, which reads as never produced; the profile's capabilities are untouched.
+ * stays only when every build of the requested range that falls in THIS
+ * profile is proved to be within that range. Each intersecting profile is
+ * judged on its own builds, so another profile covering the rest of the
+ * request, even overlapping this one, never vouches for it. When that cannot
+ * be proved (a range reaching other builds of the profile, or an explicit
+ * prerelease range the resolver cannot prove included), this profile's entry
+ * is left out, which reads as never produced and resolves the field to the
+ * least capable; the profile's capabilities are untouched.
  */
 function scopedFields(
   profile: CapabilityProfile,
-  used: readonly CapabilityProfile[],
   requestedRange: string,
   rangeOptions: { includePrerelease: boolean } | undefined,
 ): FieldMatrix {
   const fields = profile.fields ?? {};
   if (Object.values(fields).every((entry) => entry?.range === undefined)) return fields;
-  const others = used.filter((candidate) => candidate !== profile).map((candidate) => candidate.range);
   const result: FieldMatrix = {};
   for (const [id, entry] of Object.entries(fields) as [EventFieldId, NonNullable<FieldMatrix[EventFieldId]>][]) {
-    if (entry.range === undefined || withinScope(requestedRange, entry.range, others, rangeOptions)) result[id] = entry;
+    if (entry.range === undefined || withinScope(requestedRange, profile.range, entry.range, rangeOptions)) {
+      result[id] = entry;
+    }
   }
   return result;
 }
 
+/**
+ * Whether (requested ∩ profile) ⊆ scope. The intersection is written out as
+ * the pairwise conjunction of the two ranges' comparator sets, and an
+ * unsatisfiable pair is an empty set, which node-semver's subset treats as
+ * contained.
+ */
 function withinScope(
   requestedRange: string,
+  profileRange: string,
   scope: string,
-  others: readonly string[],
   rangeOptions: { includePrerelease: boolean } | undefined,
 ): boolean {
-  // Builds of the requested range inside this profile must all satisfy the scope.
-  if (!semver.intersects(scope, requestedRange, rangeOptions)) return false;
-  return isRangeFullyCovered(requestedRange, [scope, ...others]);
+  const comparators = (set: readonly semver.Comparator[]) => set.map((c) => c.value).filter((value) => value !== "");
+  const requested = new semver.Range(requestedRange, rangeOptions);
+  const profile = new semver.Range(profileRange, rangeOptions);
+  const intersection = requested.set
+    .flatMap((a) => profile.set.map((b) => [...comparators(a), ...comparators(b)].join(" ") || "*"))
+    .join(" || ");
+  return semver.subset(intersection, scope, rangeOptions);
 }
 
 /** Whether two semver ranges share a build, prereleases included. */

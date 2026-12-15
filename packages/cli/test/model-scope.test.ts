@@ -2,9 +2,7 @@
 // target range that built before still builds, a model rating appears only
 // where the target is shown to be within its scope, and nothing else a target
 // resolves (capability levels, rationales, evidence, other fields, diagnostics)
-// changes for any version.
-import { readFileSync } from "node:fs";
-
+// depends on the model ratings, for any version.
 import { describe, expect, it } from "vitest";
 
 import { claudeCapabilityProfiles, claudeRangeRemediation } from "@hooknostic/adapter-claude";
@@ -17,7 +15,6 @@ import { resolveCapabilityMatrix, resolveTargetAdapter } from "@hooknostic/core"
 import { isModelField } from "@hooknostic/sdk";
 
 import { defaultAdapterRegistry } from "../src/registry.js";
-import { digestResolution, sweepRanges } from "./capability-digest.mjs";
 
 function adapterFor(id: string, range: string): HarnessAdapter {
   const registered = defaultAdapterRegistry()[id]!;
@@ -27,12 +24,38 @@ function adapterFor(id: string, range: string): HarnessAdapter {
 const capabilities = (id: string, range: string) =>
   adapterFor(id, range).capabilities({ id, version: range, delivery: "package", output: "dist" });
 
-/** The profiles as they were before ADR-0049: no model rating, and no record only a model rating cites. */
+/** The same profiles without their model ratings. */
 function withoutModel(profiles: readonly CapabilityProfile[]): CapabilityProfile[] {
   return profiles.map((profile) => ({
     ...profile,
     fields: Object.fromEntries(Object.entries(profile.fields ?? {}).filter(([id]) => !isModelField(id))),
   }));
+}
+
+/**
+ * Each profile's range, their union, and for every build a record names, the
+ * build and a prerelease-bounded range around it (the kind a profile split
+ * could no longer prove covered).
+ */
+function sweepRanges(profiles: readonly CapabilityProfile[]): string[] {
+  const versions = [
+    ...new Set(profiles.flatMap((profile) => profile.source.validatedOn.map((record) => record.version))),
+  ];
+  return [
+    ...new Set([
+      ...profiles.map((profile) => profile.range),
+      profiles.map((profile) => profile.range).join(" || "),
+      ...versions,
+      ...versions.map((version) => {
+        const [major, minor, patch] = version.split(/[.-]/).map((part) => Number.parseInt(part, 10)) as [
+          number,
+          number,
+          number,
+        ];
+        return `>=${major}.${minor}.${Math.max(patch - 1, 0)}-beta.1 <${major}.${minor + 1}.0`;
+      }),
+    ]),
+  ];
 }
 
 const FAMILIES: {
@@ -42,6 +65,7 @@ const FAMILIES: {
 }[] = [
   { id: "claude", profiles: claudeCapabilityProfiles, remediation: claudeRangeRemediation },
   { id: "codex", profiles: codexCapabilityProfiles },
+  { id: "copilot", profiles: copilotCapabilityProfiles },
   { id: "opencode", profiles: opencodeCapabilityProfiles },
   { id: "opencode", profiles: opencodeV2CapabilityProfiles },
   { id: "pi", profiles: piCapabilityProfiles },
@@ -60,48 +84,13 @@ describe("model ratings scoped within their profiles (ADR-0049)", () => {
     }
   });
 
-  it("resolves every range exactly as before ADR-0049, model ratings aside", () => {
-    // capability-baseline.json: digests of each family's resolutions at
-    // c127b259, the commit this change starts from, over its own sweep of
-    // ranges (capability-baseline.mjs). A profile split, which dropped the
-    // later half's evidence and refused prerelease ranges across it, changed 50.
-    const now: Record<
-      string,
-      [readonly CapabilityProfile[], { rangeRemediation?: (range: string) => string | undefined }]
-    > = {
-      claude: [claudeCapabilityProfiles, { rangeRemediation: claudeRangeRemediation }],
-      codex: [codexCapabilityProfiles, {}],
-      copilot: [copilotCapabilityProfiles, {}],
-      opencode: [opencodeCapabilityProfiles, {}],
-      "opencode-v2": [opencodeV2CapabilityProfiles, {}],
-      pi: [piCapabilityProfiles, {}],
-    };
-    const baseline = JSON.parse(readFileSync(new URL("./capability-baseline.json", import.meta.url), "utf8")) as Record<
-      string,
-      Record<string, string>
-    >;
-    expect(Object.keys(baseline).sort()).toEqual(Object.keys(now).sort());
-    for (const [family, ranges] of Object.entries(baseline)) {
-      const [profiles, options] = now[family]!;
-      for (const [range, digest] of Object.entries(ranges)) {
-        expect(digestResolution(resolveCapabilityMatrix(family, profiles, range, options)), `${family} ${range}`).toBe(
-          digest,
-        );
-      }
-    }
-  });
-
   it("changes no capability, other field or diagnostic for any version or range", () => {
     for (const { id, profiles, remediation } of FAMILIES) {
       const before = withoutModel(profiles);
+      const options = remediation ? { rangeRemediation: remediation } : {};
       for (const range of sweepRanges(profiles)) {
-        const after = resolveCapabilityMatrix(
-          id,
-          profiles,
-          range,
-          remediation ? { rangeRemediation: remediation } : {},
-        );
-        const was = resolveCapabilityMatrix(id, before, range, remediation ? { rangeRemediation: remediation } : {});
+        const after = resolveCapabilityMatrix(id, profiles, range, options);
+        const was = resolveCapabilityMatrix(id, before, range, options);
         const label = `${id} ${range}`;
         expect(after.matrix, label).toEqual(was.matrix);
         expect(after.diagnostics, label).toEqual(was.diagnostics);

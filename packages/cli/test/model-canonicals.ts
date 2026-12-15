@@ -23,7 +23,6 @@ import { CLAUDE_MODEL_RANGE } from "@hooknostic/adapter-claude";
 import {
   CODEX_LEGACY_RANGE,
   CODEX_MODEL_0175_RANGE,
-  CODEX_MODEL_0177_RANGE,
   CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
   CODEX_TOOL_CWD_RANGE,
 } from "@hooknostic/adapter-codex";
@@ -114,14 +113,6 @@ export const MODEL_CANONICALS: Readonly<Record<string, readonly ModelCanonicalSe
         "pre-tool-apply-patch-intercepted",
         "post-tool-apply-patch-intercepted",
       ],
-    },
-    {
-      // The "from 0.171 except 0.175.0" row's approval on 0.177.4: its retained
-      // payload is 0.174.0's, decoded for 0.177.4.
-      dir: at("codex/0.177/model"),
-      range: CODEX_MODEL_0177_RANGE,
-      inputDir: at("codex/0.148"),
-      stems: ["permission-request-workdir"],
     },
   ],
   "OpenCode v2": [

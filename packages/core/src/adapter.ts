@@ -442,6 +442,13 @@ export interface RuntimeAdapter {
    * registered the entry for; most adapters ignore it, while a harness whose
    * camelCase payload omits its own event name requires the caller to supply
    * it. A payload that states its event still wins over the hint.
+   *
+   * One hint is portable rather than native: OpenCode 2.x registers its
+   * `compaction` callback for `model.request.before` hooks as well as
+   * `context.compact.before` ones, so `"model.request.before"` given for a
+   * `compaction` payload decodes it as that event, as the shim does for such a
+   * hook (its `model` then follows that event's sources, ADR-0049). Without it
+   * the payload decodes as `context.compact.before`.
    */
   decode(nativeEvent: unknown, invocation: InvocationContext, nativeEventName?: string): Promise<HookEvent>;
   apply(result: HookResult, nativeEvent: unknown, invocation: InvocationContext): Promise<NativeHookResult>;

@@ -273,6 +273,20 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
             if (isModelField(id) && entry.level !== "unsupported") {
               expect(entry.sources?.length ?? 0, `${label}: a rated model field names its sources`).toBeGreaterThan(0);
               expect(new Set(entry.sources).size, `${label}: sources are listed once each`).toBe(entry.sources!.length);
+              // ADR-0049 decision 6 with ADR-0043 decision 2: an exact model
+              // rating rests on a retained payload, cited as a captured record of
+              // its own profile; a record of another profile backs nothing here.
+              if (entry.level === "exact") {
+                const cited = (entry.evidence ?? []).flatMap((reference) =>
+                  "record" in reference ? [reference.record] : [],
+                );
+                expect(
+                  profile.source.validatedOn.some(
+                    (record) => record.id !== undefined && cited.includes(record.id) && record.method === "captured",
+                  ),
+                  `${label}: an exact model rating cites a captured record of its own profile`,
+                ).toBe(true);
+              }
               // A rating's own scope narrows its profile, never reaches past it.
               if (entry.range !== undefined) {
                 expect(

@@ -16,7 +16,7 @@ import {
 import {
   CODEX_LEGACY_RANGE,
   CODEX_MODEL_0175_RANGE,
-  CODEX_MODEL_0177_RANGE,
+  codexCapabilityProfiles,
   CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
   CODEX_TOOL_CWD_RANGE,
   codexHarness,
@@ -54,6 +54,10 @@ const CLAUDE_BEFORE_MODEL = `>=${CLAUDE_EXEC_FORM_FLOOR} <${CLAUDE_MODEL_FLOOR}`
 const V2_EARLY = profileFrom(opencodeV2CapabilityProfiles, opencodeV2Harness.referenceVersion);
 const V2_MIDDLE = opencodeV2CapabilityProfiles[1]!.range;
 const V2_LATE = opencodeV2CapabilityProfiles[2]!.range;
+// Codex 0.177.4, the tool.cwd profile's later build: the build of its retained tool payloads.
+const CODEX_0177 = codexCapabilityProfiles
+  .flatMap((profile) => profile.source.validatedOn)
+  .find((record) => record.id === "codex-model-tool-0.177.4")!.version;
 // The 1.x builds before the model's scope, from the reference build.
 const PI_BEFORE_MODEL = `>=${piHarness.referenceVersion} <${PI_MODEL_FLOOR}`;
 
@@ -108,7 +112,7 @@ const FILLS: readonly Fill[] = [
   // Codex >=0.140 <0.171, retained 0.148.0.
   ...(() => {
     // Where the other profiles leave each event unrated; a range spanning them, like the recommended one, too.
-    const keyListsOnly = [codexHarness.recommendedRange, CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE, CODEX_MODEL_0177_RANGE];
+    const keyListsOnly = [codexHarness.recommendedRange, CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE, CODEX_0177];
     const notRetainedFrom0171 = [...keyListsOnly, CODEX_TOOL_CWD_RANGE];
     return (
       [
@@ -153,20 +157,10 @@ const FILLS: readonly Fill[] = [
     event: "permission.request",
     nativeEvent: "PermissionRequest",
     model: { id: "hooknostic-playback" },
-    // 0.175.0 sent the key on its approval, but no payload was retained.
-    unrated: [CODEX_MODEL_0175_RANGE, CODEX_TOOL_CWD_RANGE, codexHarness.recommendedRange],
-  },
-  {
-    // The same row's 0.177.4, a build of the tool.cwd profile (ADR-0049's table, not the profile union).
-    adapter: "codex",
-    dir: "codex/0.177/model",
-    inputDir: "codex/0.148",
-    stem: "permission-request-workdir",
-    range: CODEX_MODEL_0177_RANGE,
-    event: "permission.request",
-    nativeEvent: "PermissionRequest",
-    model: { id: "hooknostic-playback" },
-    unrated: [CODEX_MODEL_0175_RANGE, CODEX_TOOL_CWD_RANGE],
+    // 0.175.0 sent the key on its approval, but no payload was retained; 0.177.4
+    // is a build of this row, but retained no approval payload either
+    // (ADR-0049, 2026-12-15 amendment).
+    unrated: [CODEX_MODEL_0175_RANGE, CODEX_0177, CODEX_TOOL_CWD_RANGE, codexHarness.recommendedRange],
   },
   // Codex's tool.cwd profile (0.175.0 || 0.177.4).
   ...codexTools("codex/0.175", CODEX_TOOL_CWD_RANGE, [
@@ -195,12 +189,7 @@ const FILLS: readonly Fill[] = [
     model: { id: "hooknostic-playback" },
     // Key lists only on the other model-request builds, and nothing retained on
     // 0.177.4, which shares the tool.cwd profile (ADR-0049's table, not its union).
-    unrated: [
-      CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
-      codexHarness.recommendedRange,
-      CODEX_MODEL_0177_RANGE,
-      CODEX_TOOL_CWD_RANGE,
-    ],
+    unrated: [CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE, codexHarness.recommendedRange, CODEX_0177, CODEX_TOOL_CWD_RANGE],
   })),
   // OpenCode 1.x: chat.message's input.model (1.18.33 and 1.18.32).
   ...["chat-message", "chat-message-without-message-id"].map((stem) => ({
