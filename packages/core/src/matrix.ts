@@ -120,8 +120,32 @@ function containsInterval(container: StableInterval, candidate: StableInterval):
   return lowerCovered && upperCovered;
 }
 
+/**
+ * Whether a range names a prerelease, by node-semver's own parse of its
+ * comparators, so every SemVer prerelease spelling counts (`2.1.347--alpha`
+ * included, whose identifier starts with a hyphen). The `<X.Y.Z-0` bound
+ * node-semver writes for `<X` (or `<X.Y`) admits no prerelease of its own and
+ * is not one. Unparsable input is treated as naming one, the stricter answer.
+ */
 function hasExplicitPrerelease(range: string): boolean {
-  return /\d+\.\d+\.\d+-[0-9A-Za-z]/.test(range);
+  let parsed: semver.Range;
+  try {
+    parsed = new semver.Range(range);
+  } catch {
+    return true;
+  }
+  return parsed.set.some((set) =>
+    set.some(
+      (comparator) =>
+        comparator.value !== "" &&
+        comparator.semver.prerelease.length > 0 &&
+        !(
+          comparator.operator === "<" &&
+          comparator.semver.prerelease.length === 1 &&
+          comparator.semver.prerelease[0] === 0
+        ),
+    ),
+  );
 }
 
 export function isRangeFullyCovered(requestedRange: string, profileRanges: readonly string[]): boolean {
@@ -285,11 +309,21 @@ function scopedFields(
 }
 
 /**
- * Whether (requested ∩ profile) ⊆ scope. The intersection is written out as
- * the pairwise conjunction of the two ranges' comparator sets, keeping only
- * the pairs that share a build: node-semver's subset does not treat an
- * unsatisfiable set beside a satisfiable one as contained, so such a pair (a
- * requested 0.175.0 against a profile's 0.177.4 half) must not reach it.
+ * Whether every version of (requested ∩ profile) lies in `scope`, computed on
+ * intervals of the SemVer order rather than through node-semver's
+ * intersects/subset, which keep a conjunction no version satisfies (such as
+ * `>X-alpha <X-alpha.0`) and need one scope arm to cover a whole conjunction (a
+ * scope written as adjacent arms).
+ *
+ * The universe is what the request admits: with no prerelease named, only
+ * stable versions (node-semver admits a prerelease only through a comparator
+ * naming one of the same release); with one named, every version, as the
+ * resolver's includePrerelease treats it, which is a superset of the request
+ * and so the harder proof. Each conjunction of a request arm with a profile arm
+ * becomes an interval of that universe, dropped when it holds no version; the
+ * scope's arms are merged where no version of the universe lies between them;
+ * and each nonempty interval must lie inside one merged arm. Anything it cannot
+ * compute is answered false: the field is then unrated, never wrongly rated.
  */
 function withinScope(
   requestedRange: string,
@@ -297,17 +331,129 @@ function withinScope(
   scope: string,
   rangeOptions: { includePrerelease: boolean } | undefined,
 ): boolean {
-  const comparators = (set: readonly semver.Comparator[]) => set.map((c) => c.value).filter((value) => value !== "");
-  const requested = new semver.Range(requestedRange, rangeOptions);
-  const profile = new semver.Range(profileRange, rangeOptions);
-  const pairs = requested.set.flatMap((a) =>
-    profile.set
-      .map((b) => [comparators(a).join(" ") || "*", comparators(b).join(" ") || "*"] as const)
-      .filter(([a, b]) => semver.intersects(a, b, rangeOptions))
-      .map(([a, b]) => `${a} ${b}`),
-  );
-  if (pairs.length === 0) return true; // no build of the request in this profile
-  return semver.subset(pairs.join(" || "), scope, rangeOptions);
+  try {
+    const full = rangeOptions?.includePrerelease === true;
+    const arms = (range: string) => new semver.Range(range, rangeOptions).set;
+    const covering = mergeIntervals(
+      arms(scope).flatMap((arm) => normalized(intervalOf(arm), full) ?? []),
+      full,
+    );
+    for (const requested of arms(requestedRange)) {
+      for (const profile of arms(profileRange)) {
+        const both = normalized(intervalOf([...requested, ...profile]), full);
+        if (both === undefined) continue; // no version of the request in this arm of the profile
+        if (!covering.some((arm) => intervalContains(arm, both, full))) return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** An upper bound of the SemVer order; `null` is unbounded. */
+type Upper = { version: semver.SemVer; inclusive: boolean } | null;
+/** An interval of the universe, its lower bound an inclusive version of it. */
+interface Interval {
+  lower: semver.SemVer;
+  upper: Upper;
+}
+
+/** The bounds one comparator conjunction sets, before any universe. */
+function intervalOf(set: readonly semver.Comparator[]): { lower: Upper; upper: Upper } {
+  let lower: Upper = null;
+  let upper: Upper = null;
+  for (const comparator of set) {
+    if (comparator.value === "") continue; // matches anything
+    const bound = (inclusive: boolean) => ({ version: comparator.semver, inclusive });
+    const op = comparator.operator;
+    if (op === ">" || op === ">=" || op === "" || op === "=") {
+      const candidate = bound(op !== ">");
+      const order = lower === null ? 1 : semver.compare(candidate.version, lower.version);
+      if (lower === null || order > 0 || (order === 0 && !candidate.inclusive)) lower = candidate;
+    }
+    if (op === "<" || op === "<=" || op === "" || op === "=") {
+      const candidate = bound(op !== "<");
+      const order = upper === null ? -1 : semver.compare(candidate.version, upper.version);
+      if (upper === null || order < 0 || (order === 0 && !candidate.inclusive)) upper = candidate;
+    }
+  }
+  return { lower, upper };
+}
+
+const release = (version: semver.SemVer) => new semver.SemVer(`${version.major}.${version.minor}.${version.patch}`);
+
+/**
+ * The least version of the universe above `version`. Every version: a
+ * prerelease's next is the same prerelease with a `.0` identifier added, and a
+ * release's is the next patch's `-0`. Stable only: the next patch.
+ */
+function successor(version: semver.SemVer, full: boolean): semver.SemVer {
+  if (full && version.prerelease.length > 0) return new semver.SemVer(`${version.version}.0`);
+  const next = `${version.major}.${version.minor}.${version.patch + 1}`;
+  return new semver.SemVer(full ? `${next}-0` : next);
+}
+
+/** The interval in the universe, its lower bound made an inclusive version of it; undefined when it holds none. */
+function normalized(bounds: { lower: Upper; upper: Upper }, full: boolean): Interval | undefined {
+  const { lower: from } = bounds;
+  let lower: semver.SemVer;
+  if (from === null) lower = new semver.SemVer(full ? "0.0.0-0" : "0.0.0");
+  else if (full) lower = from.inclusive ? from.version : successor(from.version, true);
+  // Stable only: a prerelease bound's least stable version above is its release.
+  else if (from.version.prerelease.length > 0) lower = release(from.version);
+  else lower = from.inclusive ? from.version : successor(from.version, false);
+  let upper = bounds.upper;
+  // Stable only: a stable version is below X.Y.Z-pre exactly when it is below X.Y.Z.
+  if (upper !== null && !full && upper.version.prerelease.length > 0) {
+    upper = { version: release(upper.version), inclusive: false };
+  }
+  if (upper !== null) {
+    const order = semver.compare(lower, upper.version);
+    if (order > 0 || (order === 0 && !upper.inclusive)) return undefined;
+  }
+  return { lower, upper };
+}
+
+/** Whether the universe's versions below `upper` reach up to `version` with none missing. */
+function reaches(upper: Upper, version: semver.SemVer, full: boolean): boolean {
+  if (upper === null) return true;
+  if (upper.inclusive) return semver.compare(version, successor(upper.version, full)) <= 0;
+  return semver.compare(version, upper.version) <= 0;
+}
+
+function higherUpper(a: Upper, b: Upper): Upper {
+  if (a === null || b === null) return null;
+  const order = semver.compare(a.version, b.version);
+  if (order !== 0) return order > 0 ? a : b;
+  return a.inclusive ? a : b;
+}
+
+/** Arms merged wherever no version of the universe lies between them. */
+function mergeIntervals(intervals: readonly Interval[], full: boolean): Interval[] {
+  const sorted = [...intervals].sort((a, b) => semver.compare(a.lower, b.lower));
+  const merged: Interval[] = [];
+  for (const interval of sorted) {
+    const last = merged.at(-1);
+    if (last !== undefined && reaches(last.upper, interval.lower, full)) {
+      merged[merged.length - 1] = { lower: last.lower, upper: higherUpper(last.upper, interval.upper) };
+    } else {
+      merged.push(interval);
+    }
+  }
+  return merged;
+}
+
+/** Whether every version of `inner` lies in `outer`. */
+function intervalContains(outer: Interval, inner: Interval, full: boolean): boolean {
+  if (semver.compare(outer.lower, inner.lower) > 0) return false;
+  if (outer.upper === null) return true;
+  if (inner.upper === null) return false;
+  const order = semver.compare(inner.upper.version, outer.upper.version);
+  if (inner.upper.inclusive) return outer.upper.inclusive ? order <= 0 : order < 0;
+  // Below inner's bound, exclusive: within outer's, or just above an inclusive one.
+  if (order <= 0) return true;
+  return outer.upper.inclusive && semver.compare(inner.upper.version, successor(outer.upper.version, full)) === 0;
 }
 
 /** Whether two semver ranges share a build, prereleases included. */

@@ -5,7 +5,7 @@
 // depends on the model ratings, for any version.
 import { describe, expect, it } from "vitest";
 
-import { claudeCapabilityProfiles, claudeRangeRemediation } from "@hooknostic/adapter-claude";
+import { CLAUDE_MODEL_FLOOR, claudeCapabilityProfiles, claudeRangeRemediation } from "@hooknostic/adapter-claude";
 import { codexCapabilityProfiles } from "@hooknostic/adapter-codex";
 import { copilotCapabilityProfiles } from "@hooknostic/adapter-copilot";
 import { opencodeCapabilityProfiles, opencodeV2CapabilityProfiles } from "@hooknostic/adapter-opencode";
@@ -82,6 +82,32 @@ describe("model ratings scoped within their profiles (ADR-0049)", () => {
       expect(resolved.matrix, `${id} ${range}`).toBeDefined();
       expect(resolved.fields?.[field], `${id} ${range}`).toBeUndefined();
     }
+  });
+
+  const claudeModel = (range: string) =>
+    Object.keys(capabilities("claude", range).fields ?? {})
+      .filter(isModelField)
+      .sort();
+
+  it("counts every version a prerelease arm admits, however the prerelease is spelled", () => {
+    expect(claudeModel(CLAUDE_MODEL_FLOOR)).toEqual([
+      "tool.after.model.id",
+      "tool.before.model.id",
+      "turn.stop.model.id",
+    ]);
+    // A prerelease of the floor precedes it: `--alpha` is a valid SemVer
+    // prerelease whose identifier starts with a hyphen.
+    for (const prerelease of ["-alpha", "--alpha"]) {
+      expect(claudeModel(`${CLAUDE_MODEL_FLOOR}${prerelease} || ${CLAUDE_MODEL_FLOOR}`), prerelease).toEqual([]);
+    }
+  });
+
+  it("counts no version for an arm that admits none", () => {
+    // No version lies strictly between X-alpha and X-alpha.0, so that arm adds
+    // none, and the range resolves as the floor alone does.
+    expect(claudeModel(`${CLAUDE_MODEL_FLOOR} || >2.1.345-alpha <2.1.345-alpha.0`)).toEqual(
+      claudeModel(CLAUDE_MODEL_FLOOR),
+    );
   });
 
   it("changes no capability, other field or diagnostic for any version or range", () => {

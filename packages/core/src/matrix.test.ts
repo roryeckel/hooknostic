@@ -254,6 +254,27 @@ describe("a field rating scoped within its profile (ADR-0049)", () => {
     expect(rated("2.1.0")).toMatchObject({ level: "exact" });
   });
 
+  it("proves coverage against the whole scope, whose arms may meet without one covering the request", () => {
+    const adjacent: CapabilityProfile = {
+      range: ">=1 <4",
+      matrix: {},
+      fields: { "tool.before.model.id": { level: "exact", sources: ["Pre"], range: ">=2 <2.5 || >=2.5 <3" } },
+      source: { date: "2026-12-15", validatedOn: [] },
+    };
+    const rated = (range: string) =>
+      resolveCapabilityMatrix("fake", [adjacent], range).fields?.["tool.before.model.id"];
+    for (const range of [">=2 <3", ">=2 <2.5", ">=2.5 <3", "2.4.9", "2.5.0"]) {
+      expect(rated(range), range).toMatchObject({ level: "exact" });
+    }
+    for (const range of [">=1.9 <3", ">=2 <3.1", ">=1 <4"]) expect(rated(range), range).toBeUndefined();
+    // Arms with a version between them do not merge: 2.5.0 to 2.5.x is missing.
+    const gap: CapabilityProfile = {
+      ...adjacent,
+      fields: { "tool.before.model.id": { level: "exact", sources: ["Pre"], range: ">=2 <2.5 || >=2.6 <3" } },
+    };
+    expect(resolveCapabilityMatrix("fake", [gap], ">=2 <3").fields?.["tool.before.model.id"]).toBeUndefined();
+  });
+
   it("rates a target within one half of a union-range profile, scoped to that half", () => {
     // As Codex's tool.cwd profile, 0.175.0 || 0.177.4, scopes some ratings to
     // 0.175.0: the request's pair with the other half shares no build, and must
