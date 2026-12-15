@@ -454,3 +454,46 @@ adding one.
   the agent's.
 - A model on any Copilot hook: no surveyed payload carries one.
 - Pi 1.9.x's key, captured on no build.
+
+## Amendment, 2026-12-15: field-local scopes, and Codex 0.177.4's approvals
+
+This amendment records how the change that lands the field applies decision
+6. It decides nothing new: each point below follows from decision 6 and
+ADR-0043 decision 2 as written above.
+
+**(a) A model rating carries its own range within its profile, instead of a
+profile split.** Decision 6's table, and the Consequences above, expected
+Claude Code's and pi's profiles to split where the key starts (at 2.1.347 and
+1.10.0). The implementation does not split them. A split had two costs, both
+outside this record's scope:
+
+- a target range that reached both halves with an explicit prerelease bound,
+  such as one starting at a 2.1.346 or 1.9.9 prerelease, could no longer be
+  proved covered, so a target that built before failed with HN203;
+- each capability rating's evidence must cite a record of its own profile
+  whose build lies in that profile's range (ADR-0043 decision 2), so the later
+  half's existing capability cells lost every citation to an earlier build.
+
+Instead, a model rating may name the builds it holds for inside its profile
+(`FieldEntry.range`), and the profile itself, its capabilities and its other
+fields keep their full range and evidence. The rule a target resolves by: for
+each profile the target's range intersects, the target's builds within that
+profile must be proved to lie inside the rating's range; where that cannot be
+proved for any intersecting profile, the field is unrated for the target. An
+explicit prerelease range the resolver cannot prove included, or one reaching
+earlier builds of the profile, therefore builds as before, without `model`.
+Claude Code is rated from 2.1.347 and pi from 1.10.0 this way, and Codex's
+session, prompt, stop and model-request events are rated on 0.175.0 alone
+inside the profile that also holds 0.177.4 for `tool.cwd`: the table rates them
+from 0.175.0's retained payloads, and 0.177.4 retained none.
+
+**(b) Codex 0.177.4's `permission.request` stays unrated.** 0.177.4 is a build
+of the table's "from 0.171 except 0.175.0" row, which rates
+`permission.request` from 0.174.0's retained payload. But decision 6 rates a
+field `exact` only on a range containing a build where a payload of that native
+event was retained with the value, and the rating cites that record, which
+must be a record of the rating's own profile. 0.177.4 shares a profile with
+0.175.0, not with 0.174.0, and no 0.177.4 PermissionRequest was retained, so
+the rating does not hold there. A retained 0.177.4 PermissionRequest carrying
+`model` would qualify it. Its tool events stay rated: 0.177.4's own PreToolUse
+and PostToolUse payloads were retained with the value.
