@@ -1470,8 +1470,11 @@ XDG cache folder (`copilotDeviceIdFiles`). This replaces the earlier rule
 above that the device id still fails the drive. The exemption has the same
 shape as PowerShell's startup-cache files (`shellStateFiles`):
 
-- It holds for Copilot's drive by the Linux rule only. Other harnesses, and
-  Copilot by the macOS or Windows rule, still fail on it.
+- Only Copilot's drive by the Linux rule gets it. Copilot by the macOS or
+  Windows rule fails on the file, and so do Claude Code and Codex, whose
+  drives watch the launch's XDG folder. OpenCode's drive does not watch that
+  folder at all: its XDG folders are its own, and its sentinel is only
+  `home/AppData`.
 - It holds only for a regular file at that path that resolves where it is
   spelled. Anything else there is still a write:
   - another file in `DeveloperTools`, or a sibling name such as `deviceid2` or
@@ -1493,9 +1496,11 @@ Provenance:
   registry. Windows is unchanged.
 - **macOS:** no drive run, and the rule stays strict.
 
-Under this exemption a drift run on 1.0.126 still sees only the files the
-truncated error named. Other writes may remain, there or in the XDG config,
-data or state folders.
+The ten-file limit belonged to the old report, which named the first ten
+writes and dropped the rest. The exemption covers only what that report showed.
+A fresh drive checks the whole tree of every watched folder, so a drift run
+on 1.0.126 may still find writes that report did not show, there or in the XDG
+config, data or state folders.
 
 ## Declined events
 
