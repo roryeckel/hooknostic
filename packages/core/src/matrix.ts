@@ -1,7 +1,7 @@
 import semver from "semver";
 
 import type { CapabilityId, EventFieldId } from "@hooknostic/sdk";
-import { ALL_CAPABILITY_IDS, ALL_EVENT_FIELD_IDS, leastCapable } from "@hooknostic/sdk";
+import { ALL_CAPABILITY_IDS, ALL_EVENT_FIELD_IDS, isModelField, leastCapable } from "@hooknostic/sdk";
 
 import type { CapabilityEntry, CapabilityProfile, CapabilityResolutionResult, FieldMatrix } from "./adapter.js";
 import type { Diagnostic } from "./diagnostics.js";
@@ -247,13 +247,51 @@ export function resolveCapabilityMatrix(
       ALL_CAPABILITY_IDS,
       used.map((profile) => profile.matrix),
     ),
-    fields: leastCapableMatrix(
-      ALL_EVENT_FIELD_IDS,
+    fields: withSharedSources(
+      leastCapableMatrix(
+        ALL_EVENT_FIELD_IDS,
+        used.map((profile) => profile.fields ?? {}),
+      ) as FieldMatrix,
       used.map((profile) => profile.fields ?? {}),
-    ) as FieldMatrix,
+    ),
     profilesUsed: [...used],
     diagnostics,
   };
+}
+
+/**
+ * A field's native sources over several profiles (ADR-0049): only those every
+ * profile declares, since a shim built for the range must fill the field on
+ * every build in it. A field no profile names sources for keeps none.
+ */
+function withSharedSources(fields: FieldMatrix, matrices: readonly FieldMatrix[]): FieldMatrix {
+  const result: FieldMatrix = {};
+  for (const [id, entry] of Object.entries(fields) as [EventFieldId, NonNullable<FieldMatrix[EventFieldId]>][]) {
+    const declared = matrices.map((matrix) => matrix[id]?.sources);
+    if (declared.every((sources) => sources === undefined)) {
+      result[id] = entry;
+      continue;
+    }
+    const shared = (declared[0] ?? []).filter((source) =>
+      declared.every((sources) => sources?.includes(source) === true),
+    );
+    result[id] = { ...entry, sources: shared };
+  }
+  return result;
+}
+
+/**
+ * The native sources of each model field a resolved matrix rates (ADR-0049),
+ * keyed by field id: what an adapter hands its shim at build time, and its
+ * decoder in `hooknostic dispatch` and tests. An unrated field is left out.
+ */
+export function modelSourcesOf(fields: FieldMatrix | undefined): Record<string, readonly string[]> {
+  const sources: Record<string, readonly string[]> = {};
+  for (const [id, entry] of Object.entries(fields ?? {}) as [string, NonNullable<FieldMatrix[EventFieldId]>][]) {
+    if (entry.level === "unsupported" || entry.sources === undefined || !isModelField(id)) continue;
+    if (entry.sources.length > 0) sources[id] = entry.sources;
+  }
+  return sources;
 }
 
 /**

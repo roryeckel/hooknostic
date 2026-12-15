@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "Stop"
+  },
+  "session": {
+    "id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project"
+  },
+  "correlation": {
+    "turnId": "01a2598e-889b-71a1-9668-776b4fa7012a"
+  },
+  "event": "turn.stop",
+  "lastMessage": "ready",
+  "model": {
+    "id": "hooknostic-playback"
+  }
+}

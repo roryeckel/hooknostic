@@ -23,5 +23,8 @@
       "command": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"",
       "commandKey": "command"
     }
+  },
+  "model": {
+    "id": "hooknostic-playback"
   }
 }

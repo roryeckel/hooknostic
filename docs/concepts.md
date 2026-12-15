@@ -106,6 +106,19 @@ one fails the build with HN108 unless you accept it. On an in-process target the
 declaration is also what asks the adapter to do that work.
 ([Decision 0027](decisions/0027-event-field-fidelity.md))
 
+`model` is one of them: `{ id, provider? }`, the model the harness reports on that
+event, copied from the event's own payload exactly as the harness wrote it. It is the
+event's report and nothing more: not promised to be the session's model or the next
+request's, and it can change from one event to the next. `provider` appears only where
+the harness states one apart from the id (OpenCode and pi). It is set only on the events
+and versions where a captured payload carried it: Claude Code's tool and stop events from
+2.1.347, most Codex events, OpenCode's prompt (1.x) or request callbacks (2.x), and
+pi's `before_agent_start` from 1.10.0, never on Copilot. `hooknostic inspect <target>`
+lists each rating and the native events that fill it. A hook that reads it declares
+`fields: ["model.id"]`; it should not assume a canonical spelling, since an alias and a
+full id are different strings.
+([Decision 0049](decisions/0049-harness-reported-model.md))
+
 Deliberately, the vocabulary is small. A harness-specific event (worktree lifecycle,
 notifications, file watchers, …) only gets a normalized name once at least two
 harnesses share its meaning; until then it stays reachable through the raw payload.

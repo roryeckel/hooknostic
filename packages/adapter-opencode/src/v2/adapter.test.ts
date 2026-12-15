@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { analyzeCapabilities, buildPluginIR, resolveTargetAdapter } from "@hooknostic/core";
+import { analyzeCapabilities, buildPluginIR, modelSourcesOf, resolveTargetAdapter } from "@hooknostic/core";
 import type { HookEvent } from "@hooknostic/sdk";
 import {
   addContext,
@@ -46,6 +46,12 @@ describeAdapterContract(adapter, {
     range,
     harnessVersion: opencodeV2Harness.referenceVersion,
   })),
+  // The request, compaction and context callbacks decoded for each range that
+  // rates model (ADR-0049); packages/cli/test/model-canonicals.ts writes them.
+  modelCanonicals: [
+    { dir: `${fixtures}model-2.0.17`, range: ">=2.0.17 <2.0.29" },
+    { dir: `${fixtures}model-2.2`, range: ">=2.2.0 <3" },
+  ],
 });
 
 // #236: the shim shares its live instances through globalThis, which outlives
@@ -4234,5 +4240,36 @@ describe("v2 reloaded plugin instances (#236)", () => {
     await settle();
     await older.cleanup();
     expect(seen.map(({ by, event }) => ({ by, event }))).toEqual([{ by: "older", event: "turn.stop" }]);
+  });
+});
+
+describe("the compaction callback's model (ADR-0049)", () => {
+  // The shim runs one compaction payload as context.compact.before and, for a
+  // hook on it, as model.request.before; each takes the model only where its
+  // own event names compaction a source. On 2.2+ compaction is neither's.
+  const compaction = JSON.parse(readFileSync(`${fixtures}compaction.input.json`, "utf8")) as unknown;
+  const sourcesAt = (range: string) =>
+    modelSourcesOf(
+      resolveTargetAdapter(facade, {
+        id: "opencode",
+        version: range,
+        delivery: "project",
+        output: ".",
+      }).adapter!.capabilities({ id: "opencode", version: range, delivery: "project", output: "." }).fields,
+    );
+  const decodeAs = (range: string, modelRequest: boolean) =>
+    decodeOpenCodeV2(compaction, { targetId: "opencode" }, {}, { model: sourcesAt(range), modelRequest }) as {
+      event: string;
+      model?: unknown;
+    };
+
+  it("carries the model on both events before 2.0.29, and on neither from 2.2.0", () => {
+    const [early, late] = [">=2.0.17 <2.0.29", ">=2.2.0 <3"];
+    const model = { id: "hooknostic-playback", provider: "playback" };
+    expect(decodeAs(early, true)).toMatchObject({ event: "model.request.before", model });
+    expect(decodeAs(early, false)).toMatchObject({ event: "context.compact.before", model });
+    expect(decodeAs(late, true).event).toBe("model.request.before");
+    expect(decodeAs(late, true).model).toBeUndefined();
+    expect(decodeAs(late, false).model).toBeUndefined();
   });
 });

@@ -39,7 +39,7 @@ import type {
   PluginSpec,
   ShellDialect,
 } from "@hooknostic/sdk";
-import { fieldsForEvent, isToolScopedEvent, readEventField, SHELL_DIALECTS } from "@hooknostic/sdk";
+import { fieldsForEvent, isModelField, isToolScopedEvent, readEventField, SHELL_DIALECTS } from "@hooknostic/sdk";
 import { baseHookEventSchema } from "@hooknostic/sdk/schemas";
 
 import type { CommandIO } from "./check.js";
@@ -126,7 +126,7 @@ function objectOfOptionalStrings(keys: readonly string[]): FieldCheck {
       : `must be an object with optional string ${keys.join(" and ")}`;
 }
 
-const ENVELOPE_FIELDS = ["schemaVersion", "event", "harness", "session", "correlation", "raw"];
+const ENVELOPE_FIELDS = ["schemaVersion", "event", "harness", "session", "correlation", "model", "raw"];
 
 /**
  * Each event's own fields beyond the envelope and `tool`, mirroring its
@@ -192,6 +192,10 @@ function completeEvent(
   for (const key of ["harness", "session", "correlation", "tool"]) {
     if (value[key] !== undefined && !isRecord(value[key])) return { problem: `${key} must be an object` };
   }
+  // A decoder sets a model only with its id (ADR-0049).
+  if (value["model"] !== undefined && (!isRecord(value["model"]) || typeof value["model"]["id"] !== "string")) {
+    return { problem: "model must be an object with a string id, and an optional string provider" };
+  }
   const harness = (value["harness"] ?? {}) as Record<string, unknown>;
   if (harness["id"] !== undefined && harness["id"] !== adapter.id) {
     return {
@@ -254,6 +258,18 @@ function completeEvent(
       return {
         problem: `${id} is never produced by the ${adapter.id} decoder for this target's version range; omit it (see \`hooknostic inspect ${adapter.id}\`)`,
       };
+    }
+    // A model field is filled only from the native sources the target declares
+    // for it (ADR-0049, decision 7). An event naming no native event claims
+    // none, and is held to the rating alone.
+    const nativeEvent = envelope.data.harness.nativeEvent;
+    if (isModelField(path) && nativeEvent !== DISPATCH_NATIVE_EVENT) {
+      const sources = rating.sources ?? [];
+      if (!sources.includes(nativeEvent)) {
+        return {
+          problem: `${id} is not filled from native event ${JSON.stringify(nativeEvent)} by the ${adapter.id} decoder for this target's version range; its sources there are ${sources.map((source) => JSON.stringify(source)).join(", ") || "none"}. Name one of them, name no native event, or omit model (see \`hooknostic inspect ${adapter.id}\`)`,
+        };
+      }
     }
   }
   if (tool === undefined) return { event: event as unknown as HookEvent };

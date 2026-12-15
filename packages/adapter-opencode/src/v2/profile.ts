@@ -109,6 +109,70 @@ const opencodeV2ToolCwdFields: CapabilityProfile["fields"] = {
 
 // The matrix every v2 build shares. The 2.0.29 profile adds the cells that
 // rest on a plugin route that build introduced (.capture/opencode-v2-routes).
+/**
+ * ADR-0049 decision 13: a request callback's model is that request's. OpenCode
+ * resolves a model per request kind (title, generate, compaction, primary), so
+ * a title or compaction request may report another model than the agent's.
+ */
+const REQUEST_MODEL_NOTE =
+  "It is that request's model: OpenCode resolves a model per request kind (2.4.5 declarations), so a title, generate or " +
+  "compaction request may report one other than the agent's, and the field is still right then. Every capture used the " +
+  "one loopback model, so whether they differ is not established.";
+
+/** A `model.id` and `model.provider` pair on one event, from `sources` (ADR-0049). */
+function v2ModelPair(
+  event: string,
+  sources: readonly string[],
+  where: string,
+  record: string,
+): CapabilityProfile["fields"] {
+  const entry = (part: string) => ({
+    level: "exact" as const,
+    rationale: `The model's ${part} OpenCode states on ${where}, copied verbatim; variant stays in raw. Set only from ${sources.join(", ")}.`,
+    evidence: [{ record }],
+    sources: [...sources],
+  });
+  return { [`${event}.model.id`]: entry("id"), [`${event}.model.provider`]: entry("providerID") };
+}
+
+/**
+ * `>=2.0.17 <2.0.29`: every request callback, the compaction callback as both
+ * events the shim runs it as, and the compaction-ended bus event (emitted as
+ * `event`), each retained on 2.0.17 (context also on 2.0.22).
+ */
+const opencodeV2EarlyModelFields: CapabilityProfile["fields"] = {
+  ...v2ModelPair(
+    "model.request.before",
+    ["context", "title", "generate", "compaction"],
+    `the context, title, generate and compaction callbacks (event.model). ${REQUEST_MODEL_NOTE}`,
+    "opencode-v2-model-2.0.17",
+  ),
+  ...v2ModelPair(
+    "context.compact.before",
+    ["compaction"],
+    `the compaction callback (event.model). ${REQUEST_MODEL_NOTE}`,
+    "opencode-v2-model-2.0.17",
+  ),
+  ...v2ModelPair(
+    "context.compact.after",
+    ["event"],
+    "the session.compaction.ended bus event (event.data.model), emitted as harness.nativeEvent event, like every bus event",
+    "opencode-v2-model-2.0.17",
+  ),
+};
+
+/**
+ * `>=2.2.0 <3`: the context callback only, retained on 2.4.1 and 2.4.6. The
+ * title, generate and compaction callbacks stay unfilled until a payload of
+ * each is retained in this range, so context.compact.before carries none.
+ */
+const opencodeV2LateModelFields: CapabilityProfile["fields"] = v2ModelPair(
+  "model.request.before",
+  ["context"],
+  "the context callback (event.model). A model.request.before that the title, generate or compaction callback dispatches carries none on this range: no payload of them is retained here",
+  "opencode-v2-model-2.4.6",
+);
+
 const opencodeV2Matrix: CapabilityProfile["matrix"] = {
   "session.start.observe": {
     level: "approximate",
@@ -484,9 +548,17 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           artifact: "packages/cli/test/opencode-v2-playback.test.ts",
           what: "Windows loopback playback, isolated state: an execute.before hook answered the shell call with replaceInput(null). Before the shim refused such a rewrite it skipped it, and the original command ran unreported, under onHookError block too. Refused at dispatch as HN401: under continue the original command ran and the HN401 line reached run's stderr with --print-logs; under block the command did not run.",
         },
+        {
+          id: "opencode-v2-model-2.0.17",
+          version: "2.0.17",
+          date: "2026-10-04",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/model-2.0.17",
+          what: 'The retained context, title, generate and compaction callbacks and the session.compaction.ended bus event of 2.0.17 (Windows, 2026-09-26), and the context callback of 2.0.22 (Linux, 2026-10-04), each carry the model as {id, providerID} (generate, compaction and the bus event add variant); decoded for this range, id is model.id and providerID model.provider (ADR-0049). Every request used the one loopback model ("hooknostic-playback", provider "playback").',
+        },
       ],
     },
-    fields: opencodeV2ToolCwdFields,
+    fields: { ...opencodeV2ToolCwdFields, ...opencodeV2EarlyModelFields },
     matrix: opencodeV2Matrix,
   },
   {
@@ -885,9 +957,17 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           artifact: "fixtures/opencode/2.0/remote/observations-sse-retry.json",
           what: "Windows loopback remote MCP drives, after harness-watch dry run 48244350624 failed the SSE playback assertion. Under default protocol selection the legacy SSE endpoint gets two connection attempts, each a server/discover POST and an initialize POST answered 405, and still no fallback GET; with protocol legacy it gets one initialize, as before. Six runs agreed. 2.4.6, the build before, made one attempt (discover, initialize) and 2.0.17 one initialize. The Streamable HTTP server is initialized twice and probed once. The release notes mention remote MCP connection pooling; that it causes this is not established. No decoder, shim or capability change.",
         },
+        {
+          id: "opencode-v2-model-2.4.6",
+          version: "2.4.6",
+          date: "2026-12-14",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/model-2.2",
+          what: 'The retained context callbacks of 2.4.1 and 2.4.6 (Linux, harness-watch) carry the model as {id, providerID} ("hooknostic-playback", "playback"); decoded for this range they carry it as model.id and model.provider (ADR-0049). No title, generate or compaction callback, and no session.compaction.ended event, was retained on a build of this range, so those stay unfilled here.',
+        },
       ],
     },
-    fields: opencodeV2ToolCwdFields,
+    fields: { ...opencodeV2ToolCwdFields, ...opencodeV2LateModelFields },
     matrix: {
       ...opencodeV2Matrix,
       ...approvalCells(

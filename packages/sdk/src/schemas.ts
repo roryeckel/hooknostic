@@ -119,6 +119,14 @@ export const baseHookEventSchema = z
         parentAgentId: z.string().optional(),
       })
       .strict(),
+    // ADR-0049: an id is required whenever a model is stated.
+    model: z
+      .object({
+        id: z.string(),
+        provider: z.string().optional(),
+      })
+      .strict()
+      .optional(),
     raw: z.unknown(),
   })
   // Event-specific payload fields (tool, prompt, output, …) extend the

@@ -11,6 +11,11 @@ holds the profile's `tool.cwd` ratings to them.
   table says so.
 - `*.canonical.json` – expected canonical event from `decode()` **minus `raw`**
   and `harness.version`, which the test supplies. `tool.cwd` is stdin's `cwd`.
+  `model` is stdin's `model`, which this range also rates on tool events
+  (ADR-0049); `packages/cli/test/model-canonicals.test.ts` writes it. The
+  projected PostToolUse's `model` is another session's (below), so it backs no
+  rating; the captured ones do. `model/` holds this range's other `model`
+  canonicals.
 
 **One redaction.** The capturing machine's Windows account name is replaced with
 `user` in `cwd`, `workspace_cwd` and `transcript_path`, as in

@@ -24,5 +24,8 @@
       "commandKey": "command"
     }
   },
-  "output": "hooknostic-fixture\r\n"
+  "output": "hooknostic-fixture\r\n",
+  "model": {
+    "id": "gpt-5.3-codex-spark"
+  }
 }

@@ -160,6 +160,33 @@ for (const adapter of adapters) {
       "",
     );
   }
+  // The model the harness reports (ADR-0049): rated per profile, each rated
+  // field with the native events whose payload fills it. Most ratings sit on a
+  // profile narrower than the recommended range, so the table above can omit them.
+  const modelRows = [];
+  for (const range of adapter.supportedHarnessVersions()) {
+    const fields = adapter.capabilities({ id: adapter.id, version: range, delivery: "project", output: "." }).fields;
+    for (const [id, entry] of Object.entries(fields ?? {})) {
+      if (!/\.model\.(id|provider)$/.test(id) || entry.level === "unsupported") continue;
+      modelRows.push(
+        `| \`${tableCell(range)}\` | \`${id}\` | ${entry.level} | ` +
+          `${(entry.sources ?? []).map((source) => "`" + source + "`").join(", ")} | ${tableCell(entry.rationale ?? "—")} |`,
+      );
+    }
+  }
+  lines.push("#### Reported model", "");
+  if (modelRows.length === 0) {
+    lines.push("`model` is **never set** on this harness: no profile rates it (ADR-0049).", "");
+  } else {
+    lines.push(
+      "| Range | Field | Support | From native events | Rationale |",
+      "| --- | --- | --- | --- | --- |",
+      ...modelRows,
+      "",
+      "Elsewhere `model` is never set; the value stays in `raw`.",
+      "",
+    );
+  }
   if (adapter.agentPluginProjector) {
     lines.push("#### Agent Plugin projection", "");
     componentTables(

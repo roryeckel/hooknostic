@@ -61,7 +61,7 @@ describe("the Claude exec-form floor", () => {
         code: "HN203",
         severity: "error",
         message: expect.stringContaining(
-          `not fully covered by the adapter's validated capability data (>=${floor} <3)`,
+          `not fully covered by the adapter's validated capability data (${claudeCapabilityProfiles.map((profile) => profile.range).join(", ")})`,
         ),
       }),
     ]);

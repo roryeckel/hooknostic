@@ -28,6 +28,7 @@ import {
   scenarioById,
 } from "@hooknostic/testkit";
 
+import { modelCanonicalsFor } from "../test/model-canonicals.js";
 import { defaultAdapterRegistry } from "./registry.js";
 
 const adapters = Object.values(defaultAdapterRegistry()).flatMap((adapter) =>
@@ -162,6 +163,8 @@ for (const adapter of adapters) {
   describeAdapterContract(adapter, {
     fixturesDir: adapterFixturesDir(adapter),
     ...(Object.hasOwn(TOOL_CWD_CANONICALS, adapter.id) ? { toolCwdCanonicals: TOOL_CWD_CANONICALS[adapter.id] } : {}),
+    // Per family, by display name (ADR-0049).
+    modelCanonicals: modelCanonicalsFor(adapter.harness.displayName),
   });
   describeScenarioCoverage(adapter);
   const driver = HANDLER_ERROR_DRIVERS[adapter.harness.displayName];

@@ -10,9 +10,9 @@ import type {
   RuntimeBundle,
   TargetSpec,
 } from "@hooknostic/core";
-import { detectCommandVersion, resolveCapabilityMatrix } from "@hooknostic/core";
+import { detectCommandVersion, modelSourcesOf, resolveCapabilityMatrix } from "@hooknostic/core";
 import type { CapabilityLevels } from "@hooknostic/runtime";
-import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
+import type { ModelSources, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyCodex } from "./apply.js";
 import { decodeCodex } from "./decode.js";
@@ -78,6 +78,7 @@ export function codexShimEntrySource(options: {
   harnessVersion?: string;
   pluginRootOffset?: string;
   toolCwd?: boolean;
+  model?: ModelSources;
 }): string {
   return [
     `import { runCodexCommandShim${options.pluginRootOffset !== undefined ? ", pluginRootFrom" : ""} } from "@hooknostic/adapter-codex/shim";`,
@@ -96,6 +97,9 @@ export function codexShimEntrySource(options: {
       ? [`  pluginRoot: pluginRootFrom(import.meta.url, ${JSON.stringify(options.pluginRootOffset)}),`]
       : []),
     ...(options.toolCwd === true ? [`  toolCwd: true,`] : []),
+    ...(options.model !== undefined && Object.keys(options.model).length > 0
+      ? [`  model: ${JSON.stringify(options.model)},`]
+      : []),
     `});`,
     "",
   ].join("\n");
@@ -113,6 +117,16 @@ function toolCwdFor(range: string | undefined): boolean {
   if (range === undefined) return false;
   const fields = resolveCapabilityMatrix("codex", codexCapabilityProfiles, range).fields ?? {};
   return (["tool.before.tool.cwd", "tool.after.tool.cwd"] as const).every((id) => fields[id]?.level === "exact");
+}
+
+/**
+ * The native sources of each model field a target range rates (ADR-0049),
+ * through the same resolution a build uses: what the decoder fills `model`
+ * from. Without a range, none, as for `tool.cwd`.
+ */
+function modelFor(range: string | undefined): ModelSources | undefined {
+  if (range === undefined) return undefined;
+  return modelSourcesOf(resolveCapabilityMatrix("codex", codexCapabilityProfiles, range).fields);
 }
 
 export function codexAdapter(): HarnessAdapter {
@@ -186,7 +200,12 @@ export function codexAdapter(): HarnessAdapter {
     },
 
     shimEntry(options) {
-      return codexShimEntrySource({ ...options, toolCwd: toolCwdFor(options.targetRange) });
+      const model = modelFor(options.targetRange);
+      return codexShimEntrySource({
+        ...options,
+        toolCwd: toolCwdFor(options.targetRange),
+        ...(model === undefined ? {} : { model }),
+      });
     },
 
     shimAliases() {
@@ -240,7 +259,11 @@ export function codexAdapter(): HarnessAdapter {
 
     runtime: {
       async decode(nativeEvent, invocation) {
-        return decodeCodex(nativeEvent, invocation, { toolCwd: toolCwdFor(invocation.targetRange) });
+        const model = modelFor(invocation.targetRange);
+        return decodeCodex(nativeEvent, invocation, {
+          toolCwd: toolCwdFor(invocation.targetRange),
+          ...(model === undefined ? {} : { model }),
+        });
       },
       apply: applyCodex,
       validateEffect: validateCodexEffect,

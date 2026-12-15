@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "pi",
+    "version": "1.10.0",
+    "nativeEvent": "before_agent_start"
+  },
+  "session": {
+    "cwd": "C:\\Users\\user\\AppData\\Local\\hooknostic\\evidence\\harness-watch-drift-pi\\runs\\basic-cVEZco\\project"
+  },
+  "correlation": {},
+  "event": "prompt.before",
+  "prompt": "Run the probe command once, then reply.",
+  "model": {
+    "id": "hooknostic-playback",
+    "provider": "hooknostic-playback"
+  }
+}

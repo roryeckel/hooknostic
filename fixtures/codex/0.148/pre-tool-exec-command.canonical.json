@@ -26,5 +26,8 @@
       "commandKey": "cmd",
       "cwdKey": "workdir"
     }
+  },
+  "model": {
+    "id": "gpt-5.3-codex-spark"
   }
 }

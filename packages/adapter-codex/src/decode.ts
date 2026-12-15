@@ -1,5 +1,6 @@
 import type { InvocationContext } from "@hooknostic/core";
-import type { HookEvent } from "@hooknostic/sdk";
+import type { HookEvent, ModelSources } from "@hooknostic/sdk";
+import { withReportedModel } from "@hooknostic/sdk";
 
 import { classifyCodexTool } from "./toolmap.js";
 
@@ -21,6 +22,7 @@ interface CodexPayload {
   reason?: string;
   trigger?: string;
   last_assistant_message?: string | null;
+  model?: unknown;
   [key: string]: unknown;
 }
 
@@ -73,7 +75,18 @@ function statedToolCwd(payload: CodexPayload, nativeName: string): string | unde
 export function decodeCodex(
   nativeEvent: unknown,
   invocation: InvocationContext,
-  options: { toolCwd?: boolean } = {},
+  options: { toolCwd?: boolean; model?: ModelSources } = {},
+): HookEvent {
+  const event = decodeCodexEvent(nativeEvent, invocation, options);
+  // ADR-0049: stdin's top-level `model`, verbatim, on the events the target's
+  // range names as its sources. Codex states no provider.
+  return withReportedModel(event, options.model, { id: (nativeEvent as CodexPayload).model });
+}
+
+function decodeCodexEvent(
+  nativeEvent: unknown,
+  invocation: InvocationContext,
+  options: { toolCwd?: boolean },
 ): HookEvent {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new CodexDecodeError("native event is not an object");
@@ -175,8 +188,8 @@ export function decodeCodex(
       };
     // Before each observed sampling or auto-compaction request attempt
     // (`kind`; memory-consolidation requests run no project or plugin hooks);
-    // the payload's request_id, attempt_number and model stay in raw
-    // (fixtures/codex/0.171).
+    // the payload's request_id and attempt_number stay in raw, and its model
+    // is `model` only where the target's range rates it (fixtures/codex/0.171).
     case "PreModelRequest":
       return { ...base, event: "model.request.before" };
     // The outcome of a request attempt (status, error, token_usage,

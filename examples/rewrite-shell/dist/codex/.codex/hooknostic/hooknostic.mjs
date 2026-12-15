@@ -176,26 +176,27 @@ function isEventFieldId(value) {
 function canonicalField(event, key) {
   return isEventFieldId(key) ? key : `${event}.${key}`;
 }
-var OPTIONAL_EVENT_FIELDS, CORRELATION_FIELDS, TOOL_CORRELATION_FIELD, ALL_EVENT_FIELD_IDS, FIELD_SET;
+var MODEL_FIELDS, OPTIONAL_EVENT_FIELDS, CORRELATION_FIELDS, TOOL_CORRELATION_FIELD, ALL_EVENT_FIELD_IDS, FIELD_SET;
 var init_fields = __esm({
   "../../packages/sdk/dist/fields.js"() {
     "use strict";
     init_events();
+    MODEL_FIELDS = ["model.id", "model.provider"];
     OPTIONAL_EVENT_FIELDS = {
-      "session.start": ["how"],
-      "session.end": ["reason"],
-      "prompt.before": [],
-      "model.request.before": [],
+      "session.start": ["how", ...MODEL_FIELDS],
+      "session.end": ["reason", ...MODEL_FIELDS],
+      "prompt.before": [...MODEL_FIELDS],
+      "model.request.before": [...MODEL_FIELDS],
       // tool.cwd: the call's working directory, where established (ADR-0045).
-      "tool.before": ["tool.cwd"],
-      "tool.after": ["tool.cwd"],
-      "tool.error": ["error.message", "tool.cwd"],
-      "permission.request": ["tool.cwd"],
-      "context.compact.before": ["trigger"],
-      "context.compact.after": [],
-      "agent.start": ["agent.id", "agent.type"],
-      "agent.stop": ["agent.id", "agent.type", "lastMessage"],
-      "turn.stop": ["lastMessage"]
+      "tool.before": ["tool.cwd", ...MODEL_FIELDS],
+      "tool.after": ["tool.cwd", ...MODEL_FIELDS],
+      "tool.error": ["error.message", "tool.cwd", ...MODEL_FIELDS],
+      "permission.request": ["tool.cwd", ...MODEL_FIELDS],
+      "context.compact.before": ["trigger", ...MODEL_FIELDS],
+      "context.compact.after": [...MODEL_FIELDS],
+      "agent.start": ["agent.id", "agent.type", ...MODEL_FIELDS],
+      "agent.stop": ["agent.id", "agent.type", "lastMessage", ...MODEL_FIELDS],
+      "turn.stop": ["lastMessage", ...MODEL_FIELDS]
     };
     CORRELATION_FIELDS = ["correlation.turnId", "correlation.agentId", "correlation.parentAgentId"];
     TOOL_CORRELATION_FIELD = "correlation.toolCallId";
@@ -626,6 +627,24 @@ var init_json = __esm({
   }
 });
 
+// ../../packages/sdk/dist/model.js
+function withReportedModel(event, sources, stated) {
+  if (sources === void 0 || stated === void 0)
+    return event;
+  const filledFrom = (path) => sources[`${event.event}.${path}`]?.includes(event.harness.nativeEvent) === true;
+  const { id, provider } = stated;
+  if (typeof id !== "string" || !filledFrom("model.id"))
+    return event;
+  const model = { id, ...typeof provider === "string" && filledFrom("model.provider") ? { provider } : {} };
+  const { raw, ...rest } = event;
+  return { ...rest, model, raw };
+}
+var init_model = __esm({
+  "../../packages/sdk/dist/model.js"() {
+    "use strict";
+  }
+});
+
 // ../../packages/sdk/dist/plugin.js
 function definePlugin(spec) {
   return spec;
@@ -813,6 +832,7 @@ var init_dist = __esm({
     init_fields();
     init_hook();
     init_json();
+    init_model();
     init_plugin();
     init_process();
     init_result();
@@ -7204,6 +7224,11 @@ var baseHookEventSchema = object({
     agentId: string2().optional(),
     parentAgentId: string2().optional()
   }).strict(),
+  // ADR-0049: an id is required whenever a model is stated.
+  model: object({
+    id: string2(),
+    provider: string2().optional()
+  }).strict().optional(),
   raw: unknown()
 }).passthrough();
 var jsonValueSchema = unknown().superRefine((value, ctx) => {
@@ -7557,6 +7582,7 @@ import { Console } from "node:console";
 import { writeSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { Writable } from "node:stream";
+init_dist();
 init_dist();
 function errorMessage(error2) {
   try {
@@ -8425,6 +8451,10 @@ function statedToolCwd(payload, nativeName) {
   return void 0;
 }
 function decodeCodex(nativeEvent, invocation, options = {}) {
+  const event = decodeCodexEvent(nativeEvent, invocation, options);
+  return withReportedModel(event, options.model, { id: nativeEvent.model });
+}
+function decodeCodexEvent(nativeEvent, invocation, options) {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new CodexDecodeError("native event is not an object");
   }
@@ -8521,8 +8551,8 @@ function decodeCodex(nativeEvent, invocation, options = {}) {
       };
     // Before each observed sampling or auto-compaction request attempt
     // (`kind`; memory-consolidation requests run no project or plugin hooks);
-    // the payload's request_id, attempt_number and model stay in raw
-    // (fixtures/codex/0.171).
+    // the payload's request_id and attempt_number stay in raw, and its model
+    // is `model` only where the target's range rates it (fixtures/codex/0.171).
     case "PreModelRequest":
       return { ...base, event: "model.request.before" };
     // The outcome of a request attempt (status, error, token_usage,
@@ -8582,7 +8612,10 @@ async function runCodexCommandShim(source, options) {
       targetId: "codex",
       ...options.harnessVersion !== void 0 ? { harnessVersion: options.harnessVersion } : {}
     };
-    const event = decodeCodex(nativeEvent, invocation, { toolCwd: options.toolCwd === true });
+    const event = decodeCodex(nativeEvent, invocation, {
+      toolCwd: options.toolCwd === true,
+      ...options.model === void 0 ? {} : { model: options.model }
+    });
     trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "codex",
@@ -8617,7 +8650,8 @@ await runCodexCommandShim(() => Promise.resolve().then(() => (init_hooks(), hook
   targetId: "codex",
   capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "approximate", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "exact", "model.request.before.context.add": "unsupported", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "unsupported", "tool.before.input.replace": "exact", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "unsupported", "tool.after.blockContinuation": "exact", "tool.after.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "context.compact.before.block": "approximate", "context.compact.after.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "exact", "agent.stop.notify": "unsupported", "turn.stop.observe": "exact", "turn.stop.prevent": "exact", "turn.stop.notify": "approximate" },
   minimumCapabilityLevel: "emulated",
-  policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 }
+  policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
+  model: { "tool.before.model.id": ["PreToolUse"], "tool.after.model.id": ["PostToolUse"] }
 });
 /*!
 Bundled package notices

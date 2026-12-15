@@ -1,6 +1,6 @@
 import type { CapabilityLevels } from "@hooknostic/runtime";
 import { dispatch, isInstance, reportInternalError } from "@hooknostic/runtime";
-import type { HookEvent, HookEventName, PluginSpec, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
+import type { HookEvent, HookEventName, ModelSources, PluginSpec, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 // Value imports must stay on the SDK/runtime: pulling `@hooknostic/core` into
 // the shim bundles esbuild into every generated artifact (see docs/design.md).
 import { copyJsonValue, DEFAULT_RUNTIME, hookAppliesToTarget } from "@hooknostic/sdk";
@@ -32,6 +32,11 @@ export interface OpenCodeShimOptions {
    * settled at build time, as the shim bundles no semver library.
    */
   toolCwd?: boolean;
+  /**
+   * The native sources of each model field the build's target range rates
+   * (ADR-0049), settled at build time like `toolCwd`. Absent: no model.
+   */
+  model?: ModelSources;
 }
 
 /** Long enough to read a toast; the duration the capture rendered. */
@@ -220,7 +225,12 @@ export function createHooknosticHooks(
     const shellDialect = dialectOfStatedShell(enrichment.shell);
     let event;
     try {
-      event = decodeOpenCode(native, invocation, enrichment);
+      event = decodeOpenCode(
+        native,
+        invocation,
+        enrichment,
+        options.model === undefined ? {} : { model: options.model },
+      );
     } catch (error) {
       if (isInstance(error, OpenCodeDecodeError)) return; // fail-open
       throw error;

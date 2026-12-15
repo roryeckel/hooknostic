@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "PermissionRequest"
+  },
+  "session": {
+    "id": "01a2587d-3bd0-7733-8fa6-818a4f0d311b",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-tui-native-F9ruFX\\project"
+  },
+  "correlation": {
+    "turnId": "01a2587d-533b-7720-a214-7c94ff3a4df4"
+  },
+  "event": "permission.request",
+  "tool": {
+    "kind": "shell",
+    "nativeName": "Bash",
+    "input": {
+      "command": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"",
+      "description": "HKN native approval control"
+    },
+    "shell": {
+      "command": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"",
+      "commandKey": "command"
+    }
+  },
+  "model": {
+    "id": "hooknostic-playback"
+  }
+}

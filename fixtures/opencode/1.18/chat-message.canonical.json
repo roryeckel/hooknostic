@@ -12,5 +12,9 @@
     "turnId": "msg_0ea9dc62a001TWymgII5bO1qB2"
   },
   "event": "prompt.before",
-  "prompt": "\"Use the shell tool exactly once to print the word drift-probe, then stop.\""
+  "prompt": "\"Use the shell tool exactly once to print the word drift-probe, then stop.\"",
+  "model": {
+    "id": "hooknostic-playback",
+    "provider": "drift"
+  }
 }

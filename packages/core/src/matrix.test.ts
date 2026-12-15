@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { CapabilityProfile } from "./adapter.js";
-import { resolveCapabilityMatrix } from "./matrix.js";
+import { modelSourcesOf, resolveCapabilityMatrix } from "./matrix.js";
 
 // Synthetic profiles need a syntactically valid source; provenance is
 // meaningless for a fake harness, so one shared stub keeps the noise down.
@@ -152,5 +152,38 @@ describe("resolveCapabilityMatrix", () => {
   it("reports HN203 for an invalid semver range", () => {
     const result = resolveCapabilityMatrix("fake", [older], "not-a-range");
     expect(result.diagnostics[0]).toMatchObject({ code: "HN203", severity: "error" });
+  });
+});
+
+describe("model field sources (ADR-0049)", () => {
+  const profile = (range: string, sources?: readonly string[]): CapabilityProfile => ({
+    range,
+    matrix: {},
+    ...(sources === undefined
+      ? {}
+      : { fields: { "model.request.before.model.id": { level: "exact", sources: [...sources] } } }),
+    source: { date: "2026-12-15", validatedOn: [] },
+  });
+
+  it("keeps only the sources every profile a range spans declares", () => {
+    const profiles = [profile(">=1.0 <1.5", ["context", "title"]), profile(">=1.5 <2", ["context"])];
+    expect(resolveCapabilityMatrix("fake", profiles, ">=1.0 <1.5").fields?.["model.request.before.model.id"]).toEqual({
+      level: "exact",
+      sources: ["context", "title"],
+    });
+    expect(resolveCapabilityMatrix("fake", profiles, ">=1.0 <2").fields?.["model.request.before.model.id"]).toEqual({
+      level: "exact",
+      sources: ["context"],
+    });
+    expect(modelSourcesOf(resolveCapabilityMatrix("fake", profiles, ">=1.0 <2").fields)).toEqual({
+      "model.request.before.model.id": ["context"],
+    });
+  });
+
+  it("names no source where a profile the range spans does not rate the field", () => {
+    const profiles = [profile(">=1.0 <1.5", ["context"]), profile(">=1.5 <2")];
+    const fields = resolveCapabilityMatrix("fake", profiles, ">=1.0 <2").fields;
+    expect(fields?.["model.request.before.model.id"]).toBeUndefined();
+    expect(modelSourcesOf(fields)).toEqual({});
   });
 });

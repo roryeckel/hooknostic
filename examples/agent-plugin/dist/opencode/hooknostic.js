@@ -126,21 +126,22 @@ function isToolScopedEvent(event) {
 }
 
 // ../../packages/sdk/dist/fields.js
+var MODEL_FIELDS = ["model.id", "model.provider"];
 var OPTIONAL_EVENT_FIELDS = {
-  "session.start": ["how"],
-  "session.end": ["reason"],
-  "prompt.before": [],
-  "model.request.before": [],
+  "session.start": ["how", ...MODEL_FIELDS],
+  "session.end": ["reason", ...MODEL_FIELDS],
+  "prompt.before": [...MODEL_FIELDS],
+  "model.request.before": [...MODEL_FIELDS],
   // tool.cwd: the call's working directory, where established (ADR-0045).
-  "tool.before": ["tool.cwd"],
-  "tool.after": ["tool.cwd"],
-  "tool.error": ["error.message", "tool.cwd"],
-  "permission.request": ["tool.cwd"],
-  "context.compact.before": ["trigger"],
-  "context.compact.after": [],
-  "agent.start": ["agent.id", "agent.type"],
-  "agent.stop": ["agent.id", "agent.type", "lastMessage"],
-  "turn.stop": ["lastMessage"]
+  "tool.before": ["tool.cwd", ...MODEL_FIELDS],
+  "tool.after": ["tool.cwd", ...MODEL_FIELDS],
+  "tool.error": ["error.message", "tool.cwd", ...MODEL_FIELDS],
+  "permission.request": ["tool.cwd", ...MODEL_FIELDS],
+  "context.compact.before": ["trigger", ...MODEL_FIELDS],
+  "context.compact.after": [...MODEL_FIELDS],
+  "agent.start": ["agent.id", "agent.type", ...MODEL_FIELDS],
+  "agent.stop": ["agent.id", "agent.type", "lastMessage", ...MODEL_FIELDS],
+  "turn.stop": ["lastMessage", ...MODEL_FIELDS]
 };
 var CORRELATION_FIELDS = ["correlation.turnId", "correlation.agentId", "correlation.parentAgentId"];
 var TOOL_CORRELATION_FIELD = "correlation.toolCallId";
@@ -560,6 +561,19 @@ function copyJsonValue(value, options2) {
   } catch {
     throw new TypeError(`not a JSON value at ${state.stoppedAt ?? "$"}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
   }
+}
+
+// ../../packages/sdk/dist/model.js
+function withReportedModel(event, sources, stated2) {
+  if (sources === void 0 || stated2 === void 0)
+    return event;
+  const filledFrom = (path) => sources[`${event.event}.${path}`]?.includes(event.harness.nativeEvent) === true;
+  const { id, provider } = stated2;
+  if (typeof id !== "string" || !filledFrom("model.id"))
+    return event;
+  const model = { id, ...typeof provider === "string" && filledFrom("model.provider") ? { provider } : {} };
+  const { raw, ...rest } = event;
+  return { ...rest, model, raw };
 }
 
 // ../../packages/sdk/dist/plugin.js
@@ -7080,6 +7094,11 @@ var baseHookEventSchema = object({
     agentId: string2().optional(),
     parentAgentId: string2().optional()
   }).strict(),
+  // ADR-0049: an id is required whenever a model is stated.
+  model: object({
+    id: string2(),
+    provider: string2().optional()
+  }).strict().optional(),
   raw: unknown()
 }).passthrough();
 var jsonValueSchema = unknown().superRefine((value, ctx) => {
@@ -8097,6 +8116,13 @@ function turnFields2(execution) {
   };
 }
 function decodeOpenCodeV2(raw, invocation, enrichment = {}, options2 = {}) {
+  const event = decodeOpenCodeV2Event(raw, invocation, enrichment, options2);
+  const native = record2(raw);
+  const payload = record2(native.event);
+  const model = record2((native.hook === "event" ? record2(payload.data) : payload).model);
+  return withReportedModel(event, options2.model, { id: model.id, provider: model.providerID });
+}
+function decodeOpenCodeV2Event(raw, invocation, enrichment, options2) {
   const native = record2(raw);
   if (typeof native.hook !== "string" || typeof native.directory !== "string" || !native.event)
     throw new OpenCodeV2DecodeError("v2 invocation requires hook, directory and event");
@@ -8145,7 +8171,8 @@ function decodeOpenCodeV2(raw, invocation, enrichment = {}, options2 = {}) {
       prompt: String(record2(event.prompt).text ?? "")
     };
   if (["context", "title", "generate"].includes(native.hook)) return { ...base, event: "model.request.before" };
-  if (native.hook === "compaction") return { ...base, event: "context.compact.before" };
+  if (native.hook === "compaction")
+    return { ...base, event: options2.modelRequest === true ? "model.request.before" : "context.compact.before" };
   if (native.hook === "evaluate" && event.effect === "ask")
     return {
       ...base,
@@ -8447,13 +8474,17 @@ async function setupOpenCodeV2(plugin, options2, ctx) {
           ...subagent ? { subagent } : {},
           ...toolCall ? { toolInput: { value: handedInput } } : {}
         },
-        { toolCwd: options2.toolCwd === true }
+        {
+          toolCwd: options2.toolCwd === true,
+          ...options2.model === void 0 ? {} : { model: options2.model },
+          // The decoder names the event, so a model is filled from that event's sources (ADR-0049).
+          ...modelRequest ? { modelRequest: true } : {}
+        }
       );
     } catch (error2) {
       if (isInstance(error2, OpenCodeV2DecodeError)) return;
       throw error2;
     }
-    if (modelRequest) event = { ...event, event: "model.request.before" };
     if (!events.has(event.event)) return;
     const result = await dispatch(plugin.hooks, event, {
       targetId,

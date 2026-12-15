@@ -16,6 +16,7 @@ import { generatePiArtifacts } from "./generate.js";
 import { piHarness } from "./harness.js";
 import { piAdapter, piNativeMcp } from "./index.js";
 import {
+  PI_BEFORE_MODEL_RANGE,
   PI_LEGACY_RANGE,
   PI_RANGE,
   piCapabilityProfiles,
@@ -32,17 +33,29 @@ const INVOCATION = { targetId: "pi", harnessVersion: piHarness.referenceVersion 
  * validatedOn record names it, decoded as that record's build on that
  * profile's MCP line. The 0.84 line still ships, so its captures still replay.
  */
-const LINES = piCapabilityProfiles.map((profile) => {
-  const captured = profile.source.validatedOn.find(
+const capturedIn = (profile: (typeof piCapabilityProfiles)[number]) =>
+  profile.source.validatedOn.find(
     (record) => record.method === "captured" && record.artifact?.startsWith("fixtures/pi/") === true,
   )!;
-  return {
-    range: profile.range,
-    dir: captured.artifact!.slice("fixtures/pi/".length),
-    invocation: { targetId: "pi", harnessVersion: captured.version },
-    options: { nativeMcp: piNativeMcp(profile.range) },
-  };
-});
+/**
+ * Once per fixture directory: the 1.x line is split where the model starts
+ * (ADR-0049), and both halves' captures are fixtures/pi/1.3, decoded as the
+ * earlier half's build. The later half's model canonicals are fixtures/pi/1.3/model.
+ */
+const LINES = piCapabilityProfiles
+  .filter(
+    (profile, index, all) =>
+      all.findIndex((other) => capturedIn(other).artifact === capturedIn(profile).artifact) === index,
+  )
+  .map((profile) => {
+    const captured = capturedIn(profile);
+    return {
+      range: profile.range,
+      dir: captured.artifact!.slice("fixtures/pi/".length),
+      invocation: { targetId: "pi", harnessVersion: captured.version },
+      options: { nativeMcp: piNativeMcp(profile.range) },
+    };
+  });
 
 /**
  * A fixture's enrichment file, split into the build it states (a later-build
@@ -58,7 +71,7 @@ function splitEnrichment(
   return { invocation: { ...invocation, harnessVersion: harnessVersion ?? invocation.harnessVersion }, enrichment };
 }
 
-describe.each(LINES)("decodePi $dir fixtures ($range)", ({ range, dir, invocation, options }) => {
+describe.each(LINES)("decodePi $dir fixtures ($range)", ({ dir, invocation, options }) => {
   const stems = readdirSync(fixturePath("pi", dir, "."))
     .filter((file) => file.endsWith(".canonical.json"))
     .map((file) => file.slice(0, -".canonical.json".length));
@@ -75,8 +88,10 @@ describe.each(LINES)("decodePi $dir fixtures ($range)", ({ range, dir, invocatio
   });
 
   it("records a later-build fixture's own build, which a captured record of this line covers", () => {
-    const profile = piCapabilityProfiles.find((candidate) => candidate.range === range)!;
-    const captured = profile.source.validatedOn
+    // Every profile whose captures are this directory: the line's halves (ADR-0049).
+    const captured = piCapabilityProfiles
+      .filter((profile) => capturedIn(profile).artifact === `fixtures/pi/${dir}`)
+      .flatMap((profile) => profile.source.validatedOn)
       .filter((record) => record.method === "captured")
       .map((record) => record.version);
     const inputs = readdirSync(fixturePath("pi", dir, "."))
@@ -642,7 +657,8 @@ describe("pi capability evidence (ADR-0043)", () => {
       "a prompt (stale-prompt), tree navigation (stale-tree) or new_session (stale-session) arrived while the stop hooks ran",
     );
     expect(legacy.rationale).not.toContain("awaits");
-    const current = rating(PI_RANGE);
+    // The 1.x line's first half, which holds the probes' builds (ADR-0049 split it at the model).
+    const current = rating(PI_BEFORE_MODEL_RANGE);
     expect(current.level).toBe("approximate");
     expect(current.rationale).toContain(`verified by effect on ${piFeatureValidation.version}`);
     expect(current.rationale).toContain("Approximate because the continuation can run after another run");

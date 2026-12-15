@@ -11,9 +11,9 @@ import type {
   RuntimeBundle,
   TargetSpec,
 } from "@hooknostic/core";
-import { detectCommandVersion, mcpIdentityApplies, resolveCapabilityMatrix } from "@hooknostic/core";
+import { detectCommandVersion, mcpIdentityApplies, modelSourcesOf, resolveCapabilityMatrix } from "@hooknostic/core";
 import type { CapabilityLevels } from "@hooknostic/runtime";
-import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
+import type { ModelSources, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyPi } from "./apply.js";
 import { decodePi } from "./decode.js";
@@ -27,7 +27,7 @@ import { classifyPiTool, PI_FILE_SHAPES, PI_SHELL_SHAPES, piFileCodec, piShellCo
 import { validatePiEffect } from "./validate.js";
 
 export { piHarness } from "./harness.js";
-export { piCapabilityProfiles } from "./profile.js";
+export { PI_MODEL_RANGE, piCapabilityProfiles } from "./profile.js";
 export { piAgentPluginProjector } from "./project-agent-plugin.js";
 export { projectComponents, projectComponentProfiles, projectIntegration } from "./project.js";
 export { applyPi, planPiApplication, serializePiOutput } from "./apply.js";
@@ -94,6 +94,7 @@ export function piShimEntrySource(options: {
   harnessVersion?: string;
   pluginRootOffset?: string;
   nativeMcp?: boolean;
+  model?: ModelSources;
 }): string {
   return [
     `import plugin from ${JSON.stringify(options.entryImportPath)};`,
@@ -113,10 +114,22 @@ export function piShimEntrySource(options: {
     ...(options.pluginRootOffset !== undefined
       ? [`  pluginRoot: pluginRootFrom(import.meta.url, ${JSON.stringify(options.pluginRootOffset)}),`]
       : []),
+    ...(options.model !== undefined && Object.keys(options.model).length > 0
+      ? [`  model: ${JSON.stringify(options.model)},`]
+      : []),
     `});`,
     `export default extension;`,
     "",
   ].join("\n");
+}
+
+/**
+ * The native sources of each model field a target range rates (ADR-0049),
+ * through the same resolution a build uses. Without a range, none.
+ */
+function modelFor(range: string | undefined): ModelSources | undefined {
+  if (range === undefined) return undefined;
+  return modelSourcesOf(resolveCapabilityMatrix("pi", piCapabilityProfiles, range).fields);
 }
 
 export function piAdapter(): HarnessAdapter {
@@ -178,9 +191,11 @@ export function piAdapter(): HarnessAdapter {
 
     shimEntry(options) {
       const { targetRange, ...entry } = options;
+      const model = modelFor(targetRange);
       return piShimEntrySource({
         ...entry,
         ...(targetRange === undefined ? {} : { nativeMcp: piNativeMcp(targetRange) }),
+        ...(model === undefined ? {} : { model }),
       });
     },
 
@@ -268,7 +283,8 @@ export function piAdapter(): HarnessAdapter {
 
     runtime: {
       async decode(nativeEvent, invocation) {
-        return decodePi(nativeEvent, invocation);
+        const model = modelFor(invocation.targetRange);
+        return decodePi(nativeEvent, invocation, {}, model === undefined ? {} : { model });
       },
       apply: applyPi,
       validateEffect: validatePiEffect,

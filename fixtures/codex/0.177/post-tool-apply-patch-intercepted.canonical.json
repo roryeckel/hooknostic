@@ -27,5 +27,8 @@
     },
     "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-zn3hKS\\project\\sub"
   },
-  "output": "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nA hkn-ask-marker.txt\n"
+  "output": "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nA hkn-ask-marker.txt\n",
+  "model": {
+    "id": "hooknostic-playback"
+  }
 }

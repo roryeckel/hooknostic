@@ -1,5 +1,6 @@
 import type { InvocationContext } from "@hooknostic/core";
-import type { HookEvent } from "@hooknostic/sdk";
+import type { HookEvent, ModelSources } from "@hooknostic/sdk";
+import { withReportedModel } from "@hooknostic/sdk";
 
 import { classifyClaudeTool } from "./toolmap.js";
 
@@ -22,6 +23,7 @@ interface ClaudePayload {
   error?: string;
   agent_type?: string;
   last_assistant_message?: string;
+  model?: unknown;
   [key: string]: unknown;
 }
 
@@ -30,7 +32,19 @@ interface ClaudePayload {
  * only the fields the canonical event needs, preserves everything (known and
  * unknown) in `raw`, and never invents identifiers.
  */
-export function decodeClaude(nativeEvent: unknown, invocation: InvocationContext): HookEvent {
+export function decodeClaude(
+  nativeEvent: unknown,
+  invocation: InvocationContext,
+  options: { model?: ModelSources } = {},
+): HookEvent {
+  const event = decodeClaudeEvent(nativeEvent, invocation);
+  // ADR-0049: stdin's top-level `model`, verbatim, on the events the target's
+  // range names as its sources. Claude states no provider, and its
+  // `context_window` and `effort` stay in raw.
+  return withReportedModel(event, options.model, { id: (nativeEvent as ClaudePayload).model });
+}
+
+function decodeClaudeEvent(nativeEvent: unknown, invocation: InvocationContext): HookEvent {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new ClaudeDecodeError("native event is not an object");
   }

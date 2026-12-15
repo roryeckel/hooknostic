@@ -126,21 +126,22 @@ function isToolScopedEvent(event) {
 }
 
 // ../../packages/sdk/dist/fields.js
+var MODEL_FIELDS = ["model.id", "model.provider"];
 var OPTIONAL_EVENT_FIELDS = {
-  "session.start": ["how"],
-  "session.end": ["reason"],
-  "prompt.before": [],
-  "model.request.before": [],
+  "session.start": ["how", ...MODEL_FIELDS],
+  "session.end": ["reason", ...MODEL_FIELDS],
+  "prompt.before": [...MODEL_FIELDS],
+  "model.request.before": [...MODEL_FIELDS],
   // tool.cwd: the call's working directory, where established (ADR-0045).
-  "tool.before": ["tool.cwd"],
-  "tool.after": ["tool.cwd"],
-  "tool.error": ["error.message", "tool.cwd"],
-  "permission.request": ["tool.cwd"],
-  "context.compact.before": ["trigger"],
-  "context.compact.after": [],
-  "agent.start": ["agent.id", "agent.type"],
-  "agent.stop": ["agent.id", "agent.type", "lastMessage"],
-  "turn.stop": ["lastMessage"]
+  "tool.before": ["tool.cwd", ...MODEL_FIELDS],
+  "tool.after": ["tool.cwd", ...MODEL_FIELDS],
+  "tool.error": ["error.message", "tool.cwd", ...MODEL_FIELDS],
+  "permission.request": ["tool.cwd", ...MODEL_FIELDS],
+  "context.compact.before": ["trigger", ...MODEL_FIELDS],
+  "context.compact.after": [...MODEL_FIELDS],
+  "agent.start": ["agent.id", "agent.type", ...MODEL_FIELDS],
+  "agent.stop": ["agent.id", "agent.type", "lastMessage", ...MODEL_FIELDS],
+  "turn.stop": ["lastMessage", ...MODEL_FIELDS]
 };
 var CORRELATION_FIELDS = ["correlation.turnId", "correlation.agentId", "correlation.parentAgentId"];
 var TOOL_CORRELATION_FIELD = "correlation.toolCallId";
@@ -560,6 +561,19 @@ function copyJsonValue(value, options) {
   } catch {
     throw new TypeError(`not a JSON value at ${state.stoppedAt ?? "$"}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
   }
+}
+
+// ../../packages/sdk/dist/model.js
+function withReportedModel(event, sources, stated) {
+  if (sources === void 0 || stated === void 0)
+    return event;
+  const filledFrom = (path) => sources[`${event.event}.${path}`]?.includes(event.harness.nativeEvent) === true;
+  const { id, provider } = stated;
+  if (typeof id !== "string" || !filledFrom("model.id"))
+    return event;
+  const model = { id, ...typeof provider === "string" && filledFrom("model.provider") ? { provider } : {} };
+  const { raw, ...rest } = event;
+  return { ...rest, model, raw };
 }
 
 // ../../packages/sdk/dist/plugin.js
@@ -7080,6 +7094,11 @@ var baseHookEventSchema = object({
     agentId: string2().optional(),
     parentAgentId: string2().optional()
   }).strict(),
+  // ADR-0049: an id is required whenever a model is stated.
+  model: object({
+    id: string2(),
+    provider: string2().optional()
+  }).strict().optional(),
   raw: unknown()
 }).passthrough();
 var jsonValueSchema = unknown().superRefine((value, ctx) => {
@@ -8030,6 +8049,17 @@ function piReportedMcp(details) {
   return typeof server === "string" && typeof tool === "string" ? { mcp: { server, tool } } : void 0;
 }
 function decodePi(nativeEvent, invocation, enrichment = {}, options = {}) {
+  const event = decodePiEvent(nativeEvent, invocation, enrichment, options);
+  const stated = objectAt(objectAt(nativeEvent.event)["systemPromptOptions"])["model"];
+  return withReportedModel(event, options.model, {
+    id: objectAt(stated)["id"],
+    provider: objectAt(stated)["provider"]
+  });
+}
+function objectAt(value) {
+  return typeof value === "object" && value !== null ? value : {};
+}
+function decodePiEvent(nativeEvent, invocation, enrichment, options) {
   const nativeMcp = options.nativeMcp ?? true;
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new PiDecodeError("native event is not an object");
@@ -8274,12 +8304,10 @@ function createHooknosticExtension(plugin, options) {
   const run = async (native, enrichment, settledRun) => {
     let event;
     try {
-      event = decodePi(
-        native,
-        invocation,
-        enrichment,
-        options.nativeMcp === void 0 ? {} : { nativeMcp: options.nativeMcp }
-      );
+      event = decodePi(native, invocation, enrichment, {
+        ...options.nativeMcp === void 0 ? {} : { nativeMcp: options.nativeMcp },
+        ...options.model === void 0 ? {} : { model: options.model }
+      });
     } catch (error2) {
       if (isInstance(error2, PiDecodeError)) return { result: void 0, application: {} };
       throw error2;
@@ -8458,7 +8486,7 @@ function createHooknosticExtension(plugin, options) {
 // hooknostic-shim-entry.ts
 var extension = createHooknosticExtension(hooks_default, {
   targetId: "pi",
-  capabilities: { "session.start.observe": "exact", "prompt.before.observe": "exact", "prompt.before.context.add": "exact", "model.request.before.observe": "exact", "model.request.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.error.observe": "emulated", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "turn.stop.observe": "emulated", "turn.stop.prevent": "approximate", "session.end.observe": "emulated", "session.start.notify": "approximate" },
+  capabilities: { "session.start.observe": "exact", "session.start.notify": "approximate", "session.end.observe": "emulated", "prompt.before.observe": "exact", "prompt.before.context.add": "exact", "model.request.before.observe": "exact", "model.request.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.error.observe": "emulated", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "turn.stop.observe": "emulated", "turn.stop.prevent": "approximate" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
   pluginRoot: pluginRootFrom(import.meta.url, "package")

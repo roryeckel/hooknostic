@@ -263,6 +263,14 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/opencode-dispose",
           what: "@opencode-ai/plugin dist/index.d.ts still declares Hooks.dispose?: () => Promise<void> at the latest 1.x, as at 1.18.18 and 1.18.33.",
         },
+        {
+          id: "opencode-model-1.18.33",
+          version: "1.18.33",
+          date: "2026-12-14",
+          method: "captured",
+          artifact: "fixtures/opencode/1.18",
+          what: 'The retained chat.message envelopes of 1.18.33 (chat-message, the Linux drift lane) and 1.18.32 (chat-message-without-message-id, Windows) carry input.model as {providerID, modelID} ({"providerID":"drift","modelID":"hooknostic-playback"} on 1.18.33); decoded for this range they carry modelID as model.id and providerID as model.provider (ADR-0049). experimental.chat.system.transform\'s input.model in its fixture is type-derived, so it backs no rating.',
+        },
       ],
       notes: [
         "https://opencode.ai/docs/plugins (fetched 2026-08-20); that page now documents v2, and the v1 plugin docs are at https://opencode.ai/v1/docs/plugins/ (read 2026-12-08)",
@@ -280,6 +288,21 @@ export const opencodeCapabilityProfiles: CapabilityProfile[] = [
         level: "exact",
         rationale:
           "the id of the user message chat.message creates (output.message.id), which every assistant message of the turn names as its parentID. Not input.messageID: that is the caller-supplied id, absent in the 1.18.32 capture.",
+      },
+      // ADR-0049: chat.message's own input.model, verbatim.
+      "prompt.before.model.id": {
+        level: "exact",
+        rationale:
+          "chat.message's input.model.modelID, copied verbatim: the model OpenCode reports for the prompt (the loopback model in every capture). Only on prompt.before; experimental.chat.system.transform's input.model is not captured, so model.request.before carries none.",
+        evidence: [{ record: "opencode-model-1.18.33" }],
+        sources: ["chat.message"],
+      },
+      "prompt.before.model.provider": {
+        level: "exact",
+        rationale:
+          "chat.message's input.model.providerID, copied verbatim: the provider OpenCode states apart from the model id, set only beside model.id.",
+        evidence: [{ record: "opencode-model-1.18.33" }],
+        sources: ["chat.message"],
       },
       "turn.stop.lastMessage": {
         level: "emulated",

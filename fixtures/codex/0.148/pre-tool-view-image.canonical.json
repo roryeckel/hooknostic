@@ -25,5 +25,8 @@
       ],
       "pathKey": "path"
     }
+  },
+  "model": {
+    "id": "hooknostic-playback"
   }
 }

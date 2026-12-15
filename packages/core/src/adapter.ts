@@ -215,7 +215,20 @@ export type CapabilityMatrix = Partial<Record<CapabilityId, CapabilityEntry>>;
  * rationale when the adapter derives it. A field absent from the matrix is
  * never produced. Contract-audited against the adapter's fixtures.
  */
-export type FieldMatrix = Partial<Record<EventFieldId, CapabilityEntry>>;
+export type FieldMatrix = Partial<Record<EventFieldId, FieldEntry>>;
+
+/** One event field's rating on a target range (ADR-0027). */
+export interface FieldEntry extends CapabilityEntry {
+  /**
+   * For a rated `model.id` or `model.provider` (ADR-0049, decision 7): the
+   * native sources whose own payload fills it on this range, each named as
+   * the decoder emits it in `harness.nativeEvent`. The decoder fills the field
+   * from these only, `hooknostic dispatch` refuses a stated model whose named
+   * native event is not one of them, and `inspect` prints them. Required on
+   * every rated model field, and only there (the contract suite).
+   */
+  sources?: readonly string[];
+}
 
 /**
  * Per-harness version metadata: the single source the rest of the repository

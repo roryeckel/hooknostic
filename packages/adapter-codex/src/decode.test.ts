@@ -60,10 +60,16 @@ const MODEL_REQUEST_CASES = [
 
 describe("decodeCodex fixtures", () => {
   for (const name of CASES) {
-    it(`decodes ${name} to its canonical event`, () => {
+    // As the shipped decoder decodes for the recommended range, the one the
+    // contract reads this directory against: model on the tool events, which
+    // every profile rates (ADR-0049), and nothing forced.
+    it(`decodes ${name} to its canonical event for the recommended range`, async () => {
       const input = loadFixture("codex", "0.148", `${name}.input.json`);
       const canonical = loadFixture<Record<string, unknown>>("codex", "0.148", `${name}.canonical.json`);
-      const decoded = decodeCodex(input, INVOCATION);
+      const decoded = await codexAdapter().runtime.decode(input, {
+        ...INVOCATION,
+        targetRange: codexHarness.recommendedRange,
+      });
       expect(decoded).toEqual({
         ...canonical,
         harness: { ...(canonical["harness"] as object), version: codexHarness.referenceVersion },

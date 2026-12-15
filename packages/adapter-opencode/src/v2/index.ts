@@ -1,5 +1,6 @@
 import type { HarnessAdapter, ShimEntryOptions } from "@hooknostic/core";
-import { detectCommandVersion, resolveCapabilityMatrix } from "@hooknostic/core";
+import { detectCommandVersion, modelSourcesOf, resolveCapabilityMatrix } from "@hooknostic/core";
+import type { ModelSources } from "@hooknostic/sdk";
 
 import { generateOpenCodeArtifacts, opencodeHookRuntimePath } from "../generate.js";
 import { validateOpenCodeDispatchEffect } from "../validate.js";
@@ -36,11 +37,21 @@ function toolCwdFor(range: string | undefined): boolean {
   return (["tool.before.tool.cwd", "tool.after.tool.cwd"] as const).every((id) => fields[id]?.level === "exact");
 }
 
+/**
+ * The native sources of each model field a target range rates (ADR-0049),
+ * through the same resolution a build uses. Without a range, none.
+ */
+function modelFor(range: string | undefined): ModelSources | undefined {
+  if (range === undefined) return undefined;
+  return modelSourcesOf(resolveCapabilityMatrix("opencode", opencodeV2CapabilityProfiles, range).fields);
+}
+
 export function opencodeV2ShimEntrySource(options: ShimEntryOptions): string {
+  const model = modelFor(options.targetRange);
   return [
     `import plugin from ${JSON.stringify(options.entryImportPath)};`,
     `import { setupOpenCodeV2${options.pluginRootOffset !== undefined ? ", pluginRootFrom" : ""} } from "@hooknostic/adapter-opencode/shim";`,
-    `const options = ${JSON.stringify({ targetId: options.targetId, capabilities: options.capabilities, policy: options.policy, minimumCapabilityLevel: options.minimumCapabilityLevel, harnessVersion: options.harnessVersion, ...(toolCwdFor(options.targetRange) ? { toolCwd: true } : {}) })};`,
+    `const options = ${JSON.stringify({ targetId: options.targetId, capabilities: options.capabilities, policy: options.policy, minimumCapabilityLevel: options.minimumCapabilityLevel, harnessVersion: options.harnessVersion, ...(toolCwdFor(options.targetRange) ? { toolCwd: true } : {}), ...(model !== undefined && Object.keys(model).length > 0 ? { model } : {}) })};`,
     ...(options.pluginRootOffset !== undefined
       ? [`options.pluginRoot = pluginRootFrom(import.meta.url, ${JSON.stringify(options.pluginRootOffset)});`]
       : []),
@@ -114,8 +125,15 @@ export function opencodeV2Adapter(
       return artifacts;
     },
     runtime: {
-      decode: async (raw, invocation) =>
-        decodeOpenCodeV2(raw, invocation, {}, { toolCwd: toolCwdFor(invocation.targetRange) }),
+      decode: async (raw, invocation) => {
+        const model = modelFor(invocation.targetRange);
+        return decodeOpenCodeV2(
+          raw,
+          invocation,
+          {},
+          { toolCwd: toolCwdFor(invocation.targetRange), ...(model === undefined ? {} : { model }) },
+        );
+      },
       apply: async (result) => ({ body: planOpenCodeV2Application(result) }),
       validateEffect: validateOpenCodeDispatchEffect,
     },

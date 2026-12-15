@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { analyzeCapabilities, buildPluginIR } from "@hooknostic/core";
+import { analyzeCapabilities, buildPluginIR, modelSourcesOf } from "@hooknostic/core";
 import type { HookResult } from "@hooknostic/sdk";
 import { definePlugin, hook, replaceOutput } from "@hooknostic/sdk";
 import { fixturePath, loadFixture } from "@hooknostic/testkit";
@@ -16,6 +16,14 @@ import { opencodeV1Adapter as opencodeAdapter } from "./index.js";
 import { classifyOpenCodeTool } from "./toolmap.js";
 
 const INVOCATION = { targetId: "opencode", harnessVersion: opencodeHarness.referenceVersion };
+const RECOMMENDED_MODEL = modelSourcesOf(
+  opencodeAdapter().capabilities({
+    id: "opencode",
+    version: opencodeHarness.recommendedRange,
+    delivery: "project",
+    output: ".",
+  }).fields,
+);
 
 describe("decodeOpenCode fixtures", () => {
   const CASES = [
@@ -52,7 +60,10 @@ describe("decodeOpenCode fixtures", () => {
       const enrichment = existsSync(fixturePath("opencode", "1.18", `${name}.enrichment.json`))
         ? loadFixture<OpenCodeEnrichment>("opencode", "1.18", `${name}.enrichment.json`)
         : {};
-      const decoded = decodeOpenCode(input, INVOCATION, enrichment);
+      // The model sources a shim built for the recommended range receives, as
+      // its resolution gives them (ADR-0049): the range the contract reads
+      // these canonicals against.
+      const decoded = decodeOpenCode(input, INVOCATION, enrichment, { model: RECOMMENDED_MODEL });
       expect(decoded).toEqual({
         ...canonical,
         harness: { ...(canonical["harness"] as object), version: opencodeHarness.referenceVersion },
