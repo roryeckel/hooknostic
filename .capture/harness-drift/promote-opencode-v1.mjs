@@ -8,6 +8,9 @@
 //
 // Only for a playback-transport artifact a human has reviewed: the envelopes
 // are the harness's own, the model side (and so argument values) is scripted.
+//
+// `--recheck` instead decodes the committed inputs the same way and exits 1
+// unless each canonical comes out byte for byte as committed.
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { homedir, tmpdir, userInfo } from "node:os";
@@ -18,11 +21,42 @@ import { capturingHomes, redactHomes, unredactedHomes } from "../../scripts/reda
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { decodeOpenCode } = await import("../../packages/adapter-opencode/src/decode.ts");
+const { opencodeAdapter } = await import("../../packages/adapter-opencode/src/index.ts");
 const { opencodeHarness } = await import("../../packages/adapter-opencode/src/harness.ts");
+const { resolveTargetAdapter } = await import("../../packages/core/src/index.ts");
+
+const STEMS = ["chat-message", "session-created", "session-idle", "tool-before", "tool-after"];
+
+// fixtures/opencode/1.18 is decoded for the recommended range, the range the
+// adapter contract reads it against, as a shim built for it decodes: the model
+// sources included (ADR-0049).
+const RANGE = opencodeHarness.recommendedRange;
+const v1 = resolveTargetAdapter(opencodeAdapter(), { id: "opencode", version: RANGE, delivery: "project", output: "." })
+  .adapter;
+const decode = (row) =>
+  v1.runtime.decode(row, { targetId: "opencode", harnessVersion: opencodeHarness.referenceVersion, targetRange: RANGE });
+
+async function canonicalText(input) {
+  const { raw, ...canonical } = await decode(input);
+  void raw;
+  delete canonical.harness.version;
+  return JSON.stringify(canonical, null, 2) + "\n";
+}
+
+if (process.argv[2] === "--recheck") {
+  const fixtures = join(REPO, "fixtures/opencode/1.18");
+  let differs = false;
+  for (const stem of STEMS) {
+    const input = JSON.parse(readFileSync(join(fixtures, `${stem}.input.json`), "utf8"));
+    const same = (await canonicalText(input)) === readFileSync(join(fixtures, `${stem}.canonical.json`), "utf8");
+    console.log(`${same ? "same" : "DIFFERS"} fixtures/opencode/1.18/${stem}.canonical.json`);
+    differs ||= !same;
+  }
+  process.exit(differs ? 1 : 0);
+}
 
 const artifact = process.argv[2];
-if (artifact === undefined) throw new Error("usage: promote-opencode-v1.mjs <downloaded artifact dir>");
+if (artifact === undefined) throw new Error("usage: promote-opencode-v1.mjs <downloaded artifact dir> | --recheck");
 const CAPTURED = join(resolve(artifact), "captured-opencode-v1");
 const homes = capturingHomes({ home: homedir(), temp: tmpdir(), realpath: realpathSync.native });
 const username = userInfo().username;
@@ -59,24 +93,23 @@ function first(file, predicate) {
   return row;
 }
 
-const decode = (row) => decodeOpenCode(row, { targetId: "opencode", harnessVersion: opencodeHarness.referenceVersion });
-
 // Select, redact, and decode every case before writing anything, so a missing
 // capture or a decode failure leaves the fixtures untouched rather than an
 // input paired with a stale canonical or a partly promoted set.
-const staged = [
-  ["chat-message", "chat.message.jsonl", () => true],
-  ["session-created", "event.jsonl", (r) => r.input?.event?.type === "session.created"],
-  ["session-idle", "event.jsonl", (r) => r.input?.event?.type === "session.idle"],
-  ["tool-before", "tool.execute.before.jsonl", (r) => r.input?.tool === "bash"],
-  ["tool-after", "tool.execute.after.jsonl", (r) => r.input?.tool === "bash"],
-].map(([stem, file, predicate]) => {
-  const input = redact(JSON.stringify(first(file, predicate), null, 2), stem) + "\n";
-  const { raw, ...canonical } = decode(JSON.parse(input));
-  void raw;
-  delete canonical.harness.version;
-  return { stem, input, canonical: JSON.stringify(canonical, null, 2) + "\n" };
-});
+const selected = {
+  "chat-message": ["chat.message.jsonl", () => true],
+  "session-created": ["event.jsonl", (r) => r.input?.event?.type === "session.created"],
+  "session-idle": ["event.jsonl", (r) => r.input?.event?.type === "session.idle"],
+  "tool-before": ["tool.execute.before.jsonl", (r) => r.input?.tool === "bash"],
+  "tool-after": ["tool.execute.after.jsonl", (r) => r.input?.tool === "bash"],
+};
+const staged = await Promise.all(
+  STEMS.map(async (stem) => {
+    const [file, predicate] = selected[stem];
+    const input = redact(JSON.stringify(first(file, predicate), null, 2), stem) + "\n";
+    return { stem, input, canonical: await canonicalText(JSON.parse(input)) };
+  }),
+);
 
 for (const { stem, input, canonical } of staged) {
   writeFileSync(join(REPO, "fixtures/opencode/1.18", `${stem}.input.json`), input, "utf8");

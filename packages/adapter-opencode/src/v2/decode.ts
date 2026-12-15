@@ -1,5 +1,6 @@
 import type { InvocationContext } from "@hooknostic/core";
-import type { HookEvent } from "@hooknostic/sdk";
+import type { HookEvent, ModelSources } from "@hooknostic/sdk";
+import { withReportedModel } from "@hooknostic/sdk";
 
 import { dialectOfStatedShell } from "../shell-statement.js";
 import { clone } from "../validate.js";
@@ -99,8 +100,32 @@ export function decodeOpenCodeV2(
   /**
    * `toolCwd`: whether the target's range rates `tool.cwd` (ADR-0045), so a
    * shell call's fully qualified `workdir` is set there. The caller settles it.
+   *
+   * `model`: the native sources of each model field the target's range rates
+   * (ADR-0049). `modelRequest`: the `compaction` callback is being run as
+   * `model.request.before`, as the shim runs it for a hook on that event
+   * besides `context.compact.before`, so that event's sources apply.
    */
-  options: { toolCwd?: boolean } = {},
+  options: { toolCwd?: boolean; model?: ModelSources; modelRequest?: boolean } = {},
+): HookEvent {
+  const event = decodeOpenCodeV2Event(raw, invocation, enrichment, options);
+  // ADR-0049: the callback's own `model` ({id, providerID}), or a bus event's
+  // `data.model`, verbatim, where the target's range names the emitted native
+  // event a source. `variant` stays in raw. The live callback object is read
+  // only once the event is eligible.
+  const model = () => {
+    const native = record(raw);
+    const payload = record(native.event);
+    return record((native.hook === "event" ? record(payload.data) : payload).model);
+  };
+  return withReportedModel(event, options.model, { id: () => model().id, provider: () => model().providerID });
+}
+
+function decodeOpenCodeV2Event(
+  raw: unknown,
+  invocation: InvocationContext,
+  enrichment: OpenCodeV2Enrichment,
+  options: { toolCwd?: boolean; modelRequest?: boolean },
 ): HookEvent {
   const native = record(raw);
   if (typeof native.hook !== "string" || typeof native.directory !== "string" || !native.event)
@@ -153,7 +178,8 @@ export function decodeOpenCodeV2(
       prompt: String(record(event.prompt).text ?? ""),
     };
   if (["context", "title", "generate"].includes(native.hook)) return { ...base, event: "model.request.before" };
-  if (native.hook === "compaction") return { ...base, event: "context.compact.before" };
+  if (native.hook === "compaction")
+    return { ...base, event: options.modelRequest === true ? "model.request.before" : "context.compact.before" };
   if (native.hook === "evaluate" && event.effect === "ask")
     return {
       ...base,

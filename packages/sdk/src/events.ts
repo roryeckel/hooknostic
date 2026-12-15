@@ -75,6 +75,25 @@ export interface BaseHookEvent {
     parentAgentId?: string;
   };
 
+  /**
+   * The model the harness reports on this event, where its own payload states
+   * one (ADR-0049). Only that: not promised to be the session's model, the
+   * next request's, or the one that produced a tool call's arguments, and it
+   * may change from one event to the next. Both strings are the harness's,
+   * copied verbatim: never trimmed, resolved from an alias, mapped to a
+   * canonical id or joined. `provider` is present only where the event states
+   * one apart from the model's id (OpenCode, pi).
+   *
+   * Absent means only "not reported": the harness sent none on this event, or
+   * the target's range has no captured evidence for it. A hook that reads it
+   * lists `fields: ["model.id"]`, and `HN108` names the targets that never
+   * produce it. Display names, variants and context windows stay in `raw`.
+   */
+  model?: {
+    id: string;
+    provider?: string;
+  };
+
   /** The unmodified native payload (escape hatch). */
   raw: unknown;
 }

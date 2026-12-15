@@ -7,10 +7,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
-import { claudeHarness } from "@hooknostic/adapter-claude";
+import { CLAUDE_MODEL_RANGE, claudeHarness } from "@hooknostic/adapter-claude";
 import { CODEX_PLUGIN_MODE_RANGE, CODEX_TOOL_CWD_RANGE, codexHarness } from "@hooknostic/adapter-codex";
 import { COPILOT_TOOL_CALL_ID_RANGE, copilotHarness } from "@hooknostic/adapter-copilot";
-import { opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
+import { opencodeHarness, opencodeV2CapabilityProfiles, opencodeV2Harness } from "@hooknostic/adapter-opencode";
 import {
   createHooknosticExtension,
   piCapabilityProfiles,
@@ -138,6 +138,10 @@ function captureIO() {
     err: () => err.join("\n"),
   };
 }
+
+/** The inspect command a refusal points at: the target's range and the refused field. */
+const inspectHint = (adapter: string, version: string, field: string) =>
+  `\`hooknostic inspect ${adapter} --version ${JSON.stringify(version)} --field ${field}\``;
 
 const toolBefore = (nativeName: string, input: Record<string, unknown>) => ({
   event: "tool.before",
@@ -946,13 +950,13 @@ export default definePlugin({
       return outcome.ok ? [] : outcome.errors;
     };
     expect(await refused("claude", [{ event: "turn.stop", correlation: { parentAgentId: "a" } }])).toEqual([
-      "event 1: turn.stop.correlation.parentAgentId is never produced by the claude decoder for this target's version range; omit it (see `hooknostic inspect claude`)",
+      `event 1: turn.stop.correlation.parentAgentId is never produced by the claude decoder for this target's version range; omit it (see ${inspectHint("claude", claudeHarness.recommendedRange, "turn.stop.correlation.parentAgentId")})`,
     ]);
     expect(await refused("claude", [{ event: "turn.stop", correlation: { toolCallId: "t" } }])).toEqual([
       'event 1: turn.stop has no field "correlation.toolCallId"',
     ]);
     expect(await refused("codex", [{ event: "session.start", correlation: { turnId: "t" } }])).toEqual([
-      "event 1: session.start.correlation.turnId is never produced by the codex decoder for this target's version range; omit it (see `hooknostic inspect codex`)",
+      `event 1: session.start.correlation.turnId is never produced by the codex decoder for this target's version range; omit it (see ${inspectHint("codex", codexHarness.recommendedRange, "session.start.correlation.turnId")})`,
     ]);
     const turn = { event: "turn.stop", lastMessage: "done", correlation: { turnId: "msg_1" } };
     expect(await refused("claude", [turn])).toEqual([]);
@@ -989,7 +993,7 @@ export default definePlugin({
       return outcome.ok ? [] : outcome.errors;
     };
     const expected = [
-      "event 1: turn.stop.lastMessage is never produced by the claude decoder for this target's version range; omit it (see `hooknostic inspect claude`)",
+      `event 1: turn.stop.lastMessage is never produced by the claude decoder for this target's version range; omit it (see ${inspectHint("claude", claudeHarness.recommendedRange, "turn.stop.lastMessage")})`,
     ];
     expect(await refused(undefined)).toEqual(expected);
     expect(await refused("unsupported")).toEqual(expected);
@@ -1051,7 +1055,7 @@ export default definePlugin({
         evaluate: EVALUATE,
       });
       expect(outcome.ok ? [] : outcome.errors).toEqual([
-        `event 1: ${event}.correlation.toolCallId is never produced by the copilot decoder for this target's version range; omit it (see \`hooknostic inspect copilot\`)`,
+        `event 1: ${event}.correlation.toolCallId is never produced by the copilot decoder for this target's version range; omit it (see ${inspectHint("copilot", copilotHarness.recommendedRange, `${event}.correlation.toolCallId`)})`,
       ]);
     }
     // The refusal is the field's: without it, the recommended range takes the call.
@@ -1125,8 +1129,138 @@ export default definePlugin({
       "event 1: tool.cwd is not what the codex target would give view_image: it takes none for that tool; omit it",
     ]);
     expect(await refusal("codex", call("Bash", { command: "ls" }, "C:\\project\\sub"))).toEqual([
-      "event 1: tool.before.tool.cwd is never produced by the codex decoder for this target's version range; omit it (see `hooknostic inspect codex`)",
+      `event 1: tool.before.tool.cwd is never produced by the codex decoder for this target's version range; omit it (see ${inspectHint("codex", codexHarness.recommendedRange, "tool.before.tool.cwd")})`,
     ]);
+  });
+
+  it("takes a stated model only on a rated event, and from a named native event only where it is a declared source (ADR-0049)", async () => {
+    // The build the ADR names: OpenCode 2.4.6 rates model.request.before's
+    // model from the context callback, and title is not a source there.
+    const v2Build = opencodeV2CapabilityProfiles
+      .flatMap((profile) => profile.source.validatedOn)
+      .find((record) => record.id === "opencode-v2-model-2.4.6")!.version;
+    const claudeModelRange = CLAUDE_MODEL_RANGE;
+    const dir = await project(
+      `
+import { addContext, block, definePlugin, hook } from "@hooknostic/sdk";
+
+export default definePlugin({
+  name: "dispatch-model",
+  hooks: [
+    hook("tool.before", {
+      id: "tool-model",
+      capabilities: { "tool.before.block": "required" },
+      run(event) {
+        return block("model " + JSON.stringify(event.model ?? null) + " from " + event.harness.nativeEvent);
+      },
+    }),
+    hook("model.request.before", {
+      id: "request-model",
+      targets: { include: ["v2"] },
+      capabilities: { "model.request.before.context.add": "optional" },
+      run(event, ctx) {
+        if (ctx.capabilities.has("model.request.before.context.add"))
+          return addContext("model " + JSON.stringify(event.model ?? null) + " from " + event.harness.nativeEvent);
+      },
+    }),
+  ],
+});
+`,
+      `{
+  claude: { version: ${JSON.stringify(claudeHarness.recommendedRange)}, delivery: "package", output: "./dist/claude" },
+  claudeModel: { adapter: "claude", version: ${JSON.stringify(claudeModelRange)}, delivery: "package", output: "./dist/claude-model" },
+  codex: { version: ${JSON.stringify(codexHarness.recommendedRange)}, delivery: "project", output: "./dist/codex" },
+  v2: {
+    adapter: "opencode",
+    version: ${JSON.stringify(v2Build)},
+    delivery: "project",
+    output: "./dist/v2",
+    compatibility: { minimum: "approximate" },
+  },
+}`,
+    );
+    const refusal = async (target: string, event: unknown) => {
+      const outcome = await dispatchEvents({
+        config: join(dir, "hooknostic.config.ts"),
+        target,
+        events: [event],
+        registry: defaultAdapterRegistry(),
+        evaluate: EVALUATE,
+      });
+      return outcome.ok ? [] : outcome.errors;
+    };
+    const request = (nativeEvent: string | undefined, model?: unknown) => ({
+      event: "model.request.before",
+      session: { id: "s" },
+      ...(nativeEvent === undefined ? {} : { harness: { nativeEvent } }),
+      ...(model === undefined ? {} : { model }),
+    });
+    const bash = (nativeEvent: string | undefined, model?: unknown) => ({
+      ...toolBefore("Bash", { command: "ls" }),
+      ...(nativeEvent === undefined ? {} : { harness: { nativeEvent } }),
+      ...(model === undefined ? {} : { model }),
+    });
+    const model = { id: "hooknostic-playback", provider: "playback" };
+
+    // OpenCode 2.4.6: context is a source, title is not, and neither is a name
+    // the adapter does not know; one naming none claims no source.
+    const [context, synthetic, titleWithout] = await dispatched(dir, "v2", [
+      request("context", model),
+      request(undefined, model),
+      request("title"),
+    ]);
+    const contextOf = (result: DispatchResult | undefined) => result!.effects.map((applied) => applied.effect);
+    expect(contextOf(context)).toEqual([
+      { kind: "addContext", context: `model ${JSON.stringify(model)} from context` },
+    ]);
+    expect(contextOf(synthetic)).toEqual([
+      { kind: "addContext", context: `model ${JSON.stringify(model)} from ${DISPATCH_NATIVE_EVENT}` },
+    ]);
+    // A named native event with no model needs no source lookup.
+    expect(contextOf(titleWithout)).toEqual([{ kind: "addContext", context: "model null from title" }]);
+    expect(await refusal("v2", request("title", model))).toEqual([
+      `event 1: model.request.before.model.id is not filled from native event "title" by the opencode decoder for this target's version range; its sources there are "context". Name one of them, name no native event, or omit model (see ${inspectHint("opencode", v2Build, "model.request.before.model.id")})`,
+    ]);
+    expect(await refusal("v2", request("bogus", { id: "x" }))).toEqual([
+      `event 1: model.request.before.model.id is not filled from native event "bogus" by the opencode decoder for this target's version range; its sources there are "context". Name one of them, name no native event, or omit model (see ${inspectHint("opencode", v2Build, "model.request.before.model.id")})`,
+    ]);
+
+    // Claude: rated only from 2.1.347, on PreToolUse for tool.before; a model
+    // without an id, or with a key no decoder sets, is refused everywhere.
+    const [claudeStated, claudeSynthetic] = await dispatched(dir, "claudeModel", [
+      bash("PreToolUse", { id: "hooknostic-drift" }),
+      bash(undefined, { id: "hooknostic-drift" }),
+    ]);
+    expect(claudeStated!.effects[0]!.effect).toEqual({
+      kind: "block",
+      reason: 'model {"id":"hooknostic-drift"} from PreToolUse',
+    });
+    expect(claudeSynthetic!.effects[0]!.effect).toEqual({
+      kind: "block",
+      reason: `model {"id":"hooknostic-drift"} from ${DISPATCH_NATIVE_EVENT}`,
+    });
+    expect(await refusal("claudeModel", bash("PostToolUse", { id: "hooknostic-drift" }))).toEqual([
+      `event 1: tool.before.model.id is not filled from native event "PostToolUse" by the claude decoder for this target's version range; its sources there are "PreToolUse". Name one of them, name no native event, or omit model (see ${inspectHint("claude", claudeModelRange, "tool.before.model.id")})`,
+    ]);
+    expect(await refusal("claudeModel", bash(undefined, { id: "x", provider: "y" }))).toEqual([
+      `event 1: tool.before.model.provider is never produced by the claude decoder for this target's version range; omit it (see ${inspectHint("claude", claudeModelRange, "tool.before.model.provider")})`,
+    ]);
+    expect(await refusal("claude", bash(undefined, { id: "hooknostic-drift" }))).toEqual([
+      `event 1: tool.before.model.id is never produced by the claude decoder for this target's version range; omit it (see ${inspectHint("claude", claudeHarness.recommendedRange, "tool.before.model.id")})`,
+    ]);
+    expect(await refusal("claudeModel", bash(undefined, { provider: "y" }))).toEqual([
+      "event 1: model must be an object with a string id, and an optional string provider",
+    ]);
+    expect(await refusal("claudeModel", bash(undefined, { id: "x", name: "y" }))).toEqual([
+      expect.stringContaining("event 1: model: Unrecognized key"),
+    ]);
+
+    // Codex at its recommended range: every profile rates tool.before's model.
+    const [codex] = await dispatched(dir, "codex", [bash(undefined, { id: "gpt-5.3-codex-spark" })]);
+    expect(codex!.effects[0]!.effect).toEqual({
+      kind: "block",
+      reason: `model {"id":"gpt-5.3-codex-spark"} from ${DISPATCH_NATIVE_EVENT}`,
+    });
   });
 
   it("derives OpenCode 2.x's tool.cwd from an absolute workdir, and never takes one a test states", async () => {

@@ -26,5 +26,8 @@
       "patchKey": "command"
     }
   },
-  "output": "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nA added.txt\n"
+  "output": "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nA added.txt\n",
+  "model": {
+    "id": "hooknostic-playback"
+  }
 }

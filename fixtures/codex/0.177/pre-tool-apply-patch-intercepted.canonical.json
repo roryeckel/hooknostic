@@ -26,5 +26,8 @@
       "patchKey": "command"
     },
     "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-zn3hKS\\project\\sub"
+  },
+  "model": {
+    "id": "hooknostic-playback"
   }
 }

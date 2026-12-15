@@ -13,6 +13,7 @@ export * from "./hook.js";
 // By name: json.ts also holds findNonJsonPathWithSlotChecks, which is internal.
 export type { JsonPrimitive, JsonValue } from "./json.js";
 export { copyJsonValue, findNonJsonPath, isJsonValue } from "./json.js";
+export * from "./model.js";
 export * from "./plugin.js";
 export * from "./process.js";
 export * from "./result.js";

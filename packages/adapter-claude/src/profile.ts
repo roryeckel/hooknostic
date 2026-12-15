@@ -8,6 +8,34 @@ import type { CapabilityProfile } from "@hooknostic/core";
 export const CLAUDE_EXEC_FORM_FLOOR = "2.1.139";
 
 /**
+ * The first Claude Code build whose hook payloads are captured carrying the
+ * model (ADR-0049, decision 11): 2.1.347, the `claude-model-2.1.347` record
+ * below; 2.1.337 is captured without it. The bound moves down to 2.1.345, the
+ * build the CHANGELOG names, only after a loopback capture there.
+ */
+export const CLAUDE_MODEL_FLOOR = "2.1.347";
+/** The builds the model ratings hold for, inside the one profile. */
+export const CLAUDE_MODEL_RANGE = `>=${CLAUDE_MODEL_FLOOR} <3`;
+
+/**
+ * `model.id` on an event captured carrying it (ADR-0049, decision 6), from the
+ * hook named `source`: stdin's top-level `model`, verbatim. Scoped to
+ * {@link CLAUDE_MODEL_RANGE}; the profile's other ratings keep its full range.
+ */
+const claudeModelField = (source: string) => ({
+  level: "exact" as const,
+  rationale:
+    "Stdin's top-level model, copied verbatim: in the capture, the --model name the drive passed. Whether an alias such " +
+    "as sonnet is reported as given or resolved is not established. Claude states no provider, and context_window and " +
+    "effort stay in raw. Only from 2.1.347 (2.1.337 sent none), and only on the events a payload with the value was " +
+    "retained for: the same session's SessionStart, UserPromptSubmit and SessionEnd carried none, and PermissionRequest, " +
+    "SubagentStop and a SessionStart that carries one are not captured (ADR-0049).",
+  evidence: [{ record: "claude-model-2.1.347" }],
+  sources: [source],
+  range: CLAUDE_MODEL_RANGE,
+});
+
+/**
  * Claude Code capability data. Non-exact levels carry rationale; per-fixture
  * provenance (captured vs doc-derived cells) lives in
  * fixtures/claude/2.1/README.md. Version facts live in `source.validatedOn`,
@@ -500,6 +528,14 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: "fixtures/claude/2.1",
           what: "The drift lane's headless loopback session on Linux (harness-watch run 49413878041): PreToolUse, PostToolUse and Stop add model (the --model name) and context_window.context_window_size beside the 2.1.238 keys, which the decoder leaves in raw; SessionStart, UserPromptSubmit and SessionEnd carry neither and keep the 2.1.238 shapes.",
         },
+        {
+          id: "claude-model-2.1.347",
+          version: CLAUDE_MODEL_FLOOR,
+          date: "2026-12-14",
+          method: "captured",
+          artifact: "fixtures/claude/2.1/model",
+          what: 'The same session\'s PreToolUse, PostToolUse and Stop payloads (pre-tool-bash-model, post-tool-bash-model, stop-model), decoded for 2.1.347 on: model is the --model name ("hooknostic-drift"), as model.id, and no provider (ADR-0049).',
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
@@ -543,6 +579,9 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "agent.stop.correlation.agentId": { level: "exact" },
       "turn.stop.lastMessage": { level: "exact" },
       "turn.stop.correlation.turnId": { level: "exact" },
+      "tool.before.model.id": claudeModelField("PreToolUse"),
+      "tool.after.model.id": claudeModelField("PostToolUse"),
+      "turn.stop.model.id": claudeModelField("Stop"),
     },
     matrix: {
       "session.start.observe": { level: "exact" },

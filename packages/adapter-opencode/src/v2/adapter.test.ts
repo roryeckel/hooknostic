@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { analyzeCapabilities, buildPluginIR, resolveTargetAdapter } from "@hooknostic/core";
+import { analyzeCapabilities, buildPluginIR, modelSourcesOf, resolveTargetAdapter } from "@hooknostic/core";
 import type { HookEvent } from "@hooknostic/sdk";
 import {
   addContext,
@@ -23,6 +23,7 @@ import { opencodeAdapter } from "../index.js";
 import { decodeOpenCodeV2 } from "./decode.js";
 import { opencodeV2Harness } from "./harness.js";
 import { opencodeV2ShimEntrySource } from "./index.js";
+import { opencodeV2CapabilityProfiles } from "./profile.js";
 import {
   APPROVAL_CONFIRM_MS,
   openCodeV2PluginId,
@@ -38,6 +39,10 @@ const target = { id: "modern", version: opencodeV2Harness.recommendedRange, deli
 const facade = opencodeAdapter();
 const adapter = resolveTargetAdapter(facade, target).adapter!;
 const fixtures = fileURLToPath(new URL("../../../../fixtures/opencode/2.0/", import.meta.url));
+/** The profiles rating model.request.before's model (ADR-0049): before 2.0.29, and from 2.2.0. */
+const V2_MODEL_RANGES = opencodeV2CapabilityProfiles
+  .filter((profile) => profile.fields?.["model.request.before.model.id"] !== undefined)
+  .map((profile) => profile.range) as [string, string];
 describeAdapterContract(adapter, {
   fixturesDir: fixtures,
   // The captured workdir calls, decoded for each range that rates tool.cwd (ADR-0045).
@@ -46,6 +51,16 @@ describeAdapterContract(adapter, {
     range,
     harnessVersion: opencodeV2Harness.referenceVersion,
   })),
+  // The request, compaction and context callbacks decoded for each range that
+  // rates model (ADR-0049); packages/cli/test/model-canonicals.ts writes them.
+  modelCanonicals: [
+    {
+      dir: `${fixtures}model-2.0.17`,
+      range: V2_MODEL_RANGES[0],
+      inputs: { "compaction-model-request": "compaction" },
+    },
+    { dir: `${fixtures}model-2.2`, range: V2_MODEL_RANGES[1] },
+  ],
 });
 
 // #236: the shim shares its live instances through globalThis, which outlives
@@ -4234,5 +4249,36 @@ describe("v2 reloaded plugin instances (#236)", () => {
     await settle();
     await older.cleanup();
     expect(seen.map(({ by, event }) => ({ by, event }))).toEqual([{ by: "older", event: "turn.stop" }]);
+  });
+});
+
+describe("the compaction callback's model (ADR-0049)", () => {
+  // The shim runs one compaction payload as context.compact.before and, for a
+  // hook on it, as model.request.before; each takes the model only where its
+  // own event names compaction a source. On 2.2+ compaction is neither's.
+  const compaction = JSON.parse(readFileSync(`${fixtures}compaction.input.json`, "utf8")) as unknown;
+  const sourcesAt = (range: string) =>
+    modelSourcesOf(
+      resolveTargetAdapter(facade, {
+        id: "opencode",
+        version: range,
+        delivery: "project",
+        output: ".",
+      }).adapter!.capabilities({ id: "opencode", version: range, delivery: "project", output: "." }).fields,
+    );
+  const decodeAs = (range: string, modelRequest: boolean) =>
+    decodeOpenCodeV2(compaction, { targetId: "opencode" }, {}, { model: sourcesAt(range), modelRequest }) as {
+      event: string;
+      model?: unknown;
+    };
+
+  it("carries the model on both events before 2.0.29, and on neither from 2.2.0", () => {
+    const [early, late] = V2_MODEL_RANGES;
+    const model = { id: "hooknostic-playback", provider: "playback" };
+    expect(decodeAs(early, true)).toMatchObject({ event: "model.request.before", model });
+    expect(decodeAs(early, false)).toMatchObject({ event: "context.compact.before", model });
+    expect(decodeAs(late, true).event).toBe("model.request.before");
+    expect(decodeAs(late, true).model).toBeUndefined();
+    expect(decodeAs(late, false).model).toBeUndefined();
   });
 });

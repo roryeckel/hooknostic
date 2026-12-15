@@ -15,6 +15,13 @@ in). `*.output.json` files hold the expected `planOpenCodeApplication` result
 (throw/mutation plan), since native application is object mutation rather than
 a serialized response.
 
+The canonicals are decoded for the recommended range, so the captured
+`chat.message` ones (`chat-message`, 1.18.33, and
+`chat-message-without-message-id`, 1.18.32) carry `input.model`'s `modelID`
+and `providerID` as `model.id` and `model.provider` (ADR-0049).
+`system-transform`'s `input.model` is type-derived, so `model.request.before`
+is not rated and its canonical carries none.
+
 **One redaction.** The capturing machine's Windows account name is replaced with
 `user` throughout — in the envelope's `directory` and in the `cwd` derived from
 it. Nothing else was altered: these stay Windows paths with their real drive

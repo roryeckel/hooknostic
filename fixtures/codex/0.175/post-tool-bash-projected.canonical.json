@@ -25,5 +25,8 @@
     },
     "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project\\sub"
   },
-  "output": ""
+  "output": "",
+  "model": {
+    "id": "hooknostic-playback"
+  }
 }

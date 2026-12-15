@@ -206,12 +206,21 @@ interface BaseHookEvent {
     parentAgentId?: string;
   };
 
+  // The model the harness reports on this event, verbatim from its own payload
+  // (ADR-0049). Rated per event and target as model.id and model.provider.
+  model?: {
+    id: string;
+    provider?: string;
+  };
+
   raw: unknown;
 }
 ```
 
 Optional identifiers are intentional; adapters must not invent IDs the native harness
-does not provide.
+does not provide. `model` follows the same rule: an adapter sets it only from the
+event's own payload, from the native events its profile declares as that field's
+sources for the target's range, and never from configuration, another event or the host.
 
 ### 6.3 Tool invocation normalization
 

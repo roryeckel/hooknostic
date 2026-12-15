@@ -25,5 +25,8 @@
     },
     "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-oZIxBn\\project\\sub"
   },
-  "output": ""
+  "output": "",
+  "model": {
+    "id": "hooknostic-playback"
+  }
 }

@@ -21,7 +21,9 @@ against the reference build, where the field is never produced.
 - `*.input.json`: native hook stdin payload.
 - `*.canonical.json`: the expected canonical event from `decode()` for a
   0.177.4 target, **minus `raw`** and `harness.version`, which the test
-  supplies. `tool.cwd` is stdin's `cwd`.
+  supplies. `tool.cwd` is stdin's `cwd`. `model` is stdin's `model`
+  (`"hooknostic-playback"`), which `CODEX_TOOL_CWD_RANGE` rates on tool events
+  (ADR-0049); `packages/cli/test/model-canonicals.test.ts` writes it.
 
 **One redaction.** The capturing machine's Windows account name is replaced with
 `user` in `cwd`, `workspace_cwd` and `transcript_path`, as in

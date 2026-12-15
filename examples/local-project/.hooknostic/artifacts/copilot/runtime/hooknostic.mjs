@@ -173,26 +173,27 @@ function isEventFieldId(value) {
 function canonicalField(event, key) {
   return isEventFieldId(key) ? key : `${event}.${key}`;
 }
-var OPTIONAL_EVENT_FIELDS, CORRELATION_FIELDS, TOOL_CORRELATION_FIELD, ALL_EVENT_FIELD_IDS, FIELD_SET;
+var MODEL_FIELDS, OPTIONAL_EVENT_FIELDS, CORRELATION_FIELDS, TOOL_CORRELATION_FIELD, ALL_EVENT_FIELD_IDS, FIELD_SET;
 var init_fields = __esm({
   "../../packages/sdk/dist/fields.js"() {
     "use strict";
     init_events();
+    MODEL_FIELDS = ["model.id", "model.provider"];
     OPTIONAL_EVENT_FIELDS = {
-      "session.start": ["how"],
-      "session.end": ["reason"],
-      "prompt.before": [],
-      "model.request.before": [],
+      "session.start": ["how", ...MODEL_FIELDS],
+      "session.end": ["reason", ...MODEL_FIELDS],
+      "prompt.before": [...MODEL_FIELDS],
+      "model.request.before": [...MODEL_FIELDS],
       // tool.cwd: the call's working directory, where established (ADR-0045).
-      "tool.before": ["tool.cwd"],
-      "tool.after": ["tool.cwd"],
-      "tool.error": ["error.message", "tool.cwd"],
-      "permission.request": ["tool.cwd"],
-      "context.compact.before": ["trigger"],
-      "context.compact.after": [],
-      "agent.start": ["agent.id", "agent.type"],
-      "agent.stop": ["agent.id", "agent.type", "lastMessage"],
-      "turn.stop": ["lastMessage"]
+      "tool.before": ["tool.cwd", ...MODEL_FIELDS],
+      "tool.after": ["tool.cwd", ...MODEL_FIELDS],
+      "tool.error": ["error.message", "tool.cwd", ...MODEL_FIELDS],
+      "permission.request": ["tool.cwd", ...MODEL_FIELDS],
+      "context.compact.before": ["trigger", ...MODEL_FIELDS],
+      "context.compact.after": [...MODEL_FIELDS],
+      "agent.start": ["agent.id", "agent.type", ...MODEL_FIELDS],
+      "agent.stop": ["agent.id", "agent.type", "lastMessage", ...MODEL_FIELDS],
+      "turn.stop": ["lastMessage", ...MODEL_FIELDS]
     };
     CORRELATION_FIELDS = ["correlation.turnId", "correlation.agentId", "correlation.parentAgentId"];
     TOOL_CORRELATION_FIELD = "correlation.toolCallId";
@@ -623,6 +624,13 @@ var init_json = __esm({
   }
 });
 
+// ../../packages/sdk/dist/model.js
+var init_model = __esm({
+  "../../packages/sdk/dist/model.js"() {
+    "use strict";
+  }
+});
+
 // ../../packages/sdk/dist/plugin.js
 function definePlugin(spec) {
   return spec;
@@ -810,6 +818,7 @@ var init_dist = __esm({
     init_fields();
     init_hook();
     init_json();
+    init_model();
     init_plugin();
     init_process();
     init_result();
@@ -7192,6 +7201,11 @@ var baseHookEventSchema = object({
     agentId: string2().optional(),
     parentAgentId: string2().optional()
   }).strict(),
+  // ADR-0049: an id is required whenever a model is stated.
+  model: object({
+    id: string2(),
+    provider: string2().optional()
+  }).strict().optional(),
   raw: unknown()
 }).passthrough();
 var jsonValueSchema = unknown().superRefine((value, ctx) => {

@@ -1,5 +1,6 @@
 import type { InvocationContext } from "@hooknostic/core";
-import type { HookEvent } from "@hooknostic/sdk";
+import type { HookEvent, ModelSources } from "@hooknostic/sdk";
+import { withReportedModel } from "@hooknostic/sdk";
 
 import { dialectOfStatedShell } from "./shell-statement.js";
 import { classifyOpenCodeTool } from "./toolmap.js";
@@ -118,6 +119,25 @@ export function decodeOpenCode(
   nativeEvent: unknown,
   invocation: InvocationContext,
   enrichment: OpenCodeEnrichment = {},
+  /** `model`: the native sources of each model field the target's range rates (ADR-0049). */
+  options: { model?: ModelSources } = {},
+): HookEvent {
+  const event = decodeOpenCodeEvent(nativeEvent, invocation, enrichment);
+  // ADR-0049: the callback input's own `model`, `{providerID, modelID}` on
+  // chat.message, verbatim, where the target's range names the callback a
+  // source. output.message.model is the created message's, not read. The live
+  // callback input is read only once the event is eligible.
+  const model = () => record(record((nativeEvent as OpenCodeNativeEvent).input)["model"]);
+  return withReportedModel(event, options.model, {
+    id: () => model()["modelID"],
+    provider: () => model()["providerID"],
+  });
+}
+
+function decodeOpenCodeEvent(
+  nativeEvent: unknown,
+  invocation: InvocationContext,
+  enrichment: OpenCodeEnrichment,
 ): HookEvent {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new OpenCodeDecodeError("native event is not an object");

@@ -5,6 +5,7 @@
 import semver from "semver";
 
 import type { CapabilityProfile, ValidationRecord } from "@hooknostic/core";
+import type { HookEventName } from "@hooknostic/sdk";
 
 /**
  * Whether `version` satisfies `range`, prereleases included: core's
@@ -332,6 +333,103 @@ const CODEX_MATRIX: CapabilityProfile["matrix"] = {
       "A SubagentStop systemMessage rendered in neither the interactive TUI nor codex exec on 0.148.0, though the hook ran and " +
       "a Stop systemMessage rendered in the same TUI session (.capture/codex-stop-notice).",
   },
+};
+
+/**
+ * `model.id` ratings (ADR-0049) for one profile: stdin's top-level `model`,
+ * from the hook named for each event, citing the record of that profile's
+ * retained payloads. Codex states no provider, so `model.provider` is never
+ * rated. An event left out has no retained in-range payload with the value.
+ */
+function codexModelFields(
+  sources: Partial<Record<HookEventName, string>>,
+  records: readonly string[],
+  retained: string,
+  range?: string,
+): CapabilityProfile["fields"] {
+  return Object.fromEntries(
+    Object.entries(sources).map(([event, source]) => [
+      `${event}.model.id`,
+      {
+        level: "exact" as const,
+        rationale:
+          `Stdin's top-level model on ${source}, copied verbatim: the model name Codex reports (the configured one in every ` +
+          `capture; whether an alias is resolved is not established). Codex states no provider. Retained on ${retained}. ` +
+          "It is set only on the events and builds rated here; elsewhere, including SessionEnd, it stays absent (ADR-0049).",
+        evidence: records.map((record) => ({ record })),
+        sources: [source],
+        ...(range === undefined ? {} : { range }),
+      },
+    ]),
+  );
+}
+
+/**
+ * 0.175.0 within {@link CODEX_TOOL_CWD_RANGE}: the build whose session, prompt,
+ * stop and model-request payloads were retained (ADR-0049's 0.175.0 row). Model
+ * eligibility is the ADR's own table, independent of which builds share the
+ * tool.cwd profile.
+ */
+export const CODEX_MODEL_0175_RANGE = ">=0.175.0 <=0.175.0";
+
+/** {@link CODEX_LEGACY_RANGE}: retained 0.148.0 payloads (ADR-0049, decision 6). */
+const CODEX_LEGACY_MODEL = codexModelFields(
+  {
+    "session.start": "SessionStart",
+    "prompt.before": "UserPromptSubmit",
+    "tool.before": "PreToolUse",
+    "tool.after": "PostToolUse",
+    "permission.request": "PermissionRequest",
+    "context.compact.before": "PreCompact",
+    "context.compact.after": "PostCompact",
+    "turn.stop": "Stop",
+  },
+  ["codex-model-0.148.0"],
+  "0.148.0 (fixtures/codex/0.148/model-0.148)",
+);
+
+/**
+ * {@link CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE}: retained 0.174.0 payloads. Its
+ * session, prompt, stop and model-request events carry the key on 0.174.0 by
+ * key lists only, which back no rating.
+ */
+const CODEX_LATER_MODEL = codexModelFields(
+  { "tool.before": "PreToolUse", "tool.after": "PostToolUse", "permission.request": "PermissionRequest" },
+  ["codex-model-0.174.0"],
+  "0.174.0 (fixtures/codex/0.148/model-0.174)",
+);
+
+/**
+ * {@link CODEX_TOOL_CWD_RANGE} (0.175.0 and 0.177.4), rated by ADR-0049's table
+ * build by build, not by the tool.cwd union:
+ *
+ * - tool events on both builds: both rows rate them, and both builds' payloads
+ *   were retained;
+ * - session, prompt, stop and model-request on 0.175.0 only, whose payloads were
+ *   retained; 0.177.4 retained none;
+ * - permission.request on neither. 0.175.0 sent the key, but no payload was
+ *   retained. 0.177.4 falls under the "from 0.171 except 0.175.0" row, but
+ *   decision 6 needs a value retained inside the rated range, and no 0.177.4
+ *   PermissionRequest was retained (ADR-0049, 2026-12-15 amendment). One that
+ *   carries model would qualify it.
+ */
+const CODEX_TOOL_CWD_MODEL: CapabilityProfile["fields"] = {
+  ...codexModelFields(
+    {
+      "session.start": "SessionStart",
+      "prompt.before": "UserPromptSubmit",
+      "turn.stop": "Stop",
+      "model.request.before": "PreModelRequest",
+    },
+    ["codex-model-0.175.0"],
+    "0.175.0 (fixtures/codex/0.175/model); not on 0.177.4, which retained no such payload",
+    CODEX_MODEL_0175_RANGE,
+  ),
+  ...codexModelFields(
+    { "tool.before": "PreToolUse", "tool.after": "PostToolUse" },
+    ["codex-model-tool-0.175.0", "codex-model-tool-0.177.4"],
+    "0.175.0 (fixtures/codex/0.175) and 0.177.4 (fixtures/codex/0.177)",
+  ),
 };
 
 /** The optional event fields every build of {@link CODEX_MODEL_REQUEST_RANGE} produces. */
@@ -681,10 +779,22 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           artifact: ".capture/codex-reply-acceptance",
           what: "Reply acceptance under Unicode: a PreToolUse deny or UserPromptSubmit block whose reason was U+0085 alone was Failed and dropped (the call ran, the prompt reached the model), as an empty reason is, while a U+FEFF reason blocked; Codex trims by Rust's White_Space rule. additionalContext carrying an unpaired surrogate escape was Failed and never reached the model; the same text with a whole pair was accepted. With an unpaired surrogate in a deny's reason the reply was Failed and the call ran; in an updatedInput command it was Failed and the original call ran. A deny reason or context with U+FFFD in its place was accepted: the call was blocked with the reason intact, and the context reached the model.",
         },
+        {
+          id: "codex-model-0.148.0",
+          version: "0.148.0",
+          date: "2026-12-09",
+          method: "captured",
+          artifact: "fixtures/codex/0.148/model-0.148",
+          what:
+            "The retained 0.148.0 payloads of SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and Stop (2026-08-20, " +
+            "headless), PermissionRequest (2026-12-08, TUI) and the auto PreCompact and PostCompact (2026-12-09) each carry a " +
+            'top-level model string, the configured name ("gpt-5.3-codex-spark", or "hooknostic-playback" over the loopback ' +
+            "model), and no provider; decoded for this range they carry it as model.id (ADR-0049).",
+        },
       ],
       notes: CODEX_NOTES,
     },
-    fields: CODEX_FIELDS,
+    fields: { ...CODEX_FIELDS, ...CODEX_LEGACY_MODEL },
     matrix: {
       ...CODEX_MATRIX,
       // The shared cells, citing this profile's records (ADR-0043).
@@ -803,13 +913,25 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           what: "scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified",
         },
         // scheduled-playback:end
+        {
+          id: "codex-model-0.174.0",
+          version: "0.174.0",
+          date: "2026-12-08",
+          method: "captured",
+          artifact: "fixtures/codex/0.148/model-0.174",
+          what:
+            "The retained 0.174.0 PreToolUse, PostToolUse and PermissionRequest payloads (the workdir drive over the loopback " +
+            'model) each carry a top-level model string ("hooknostic-playback") and no provider; decoded for this range they ' +
+            "carry it as model.id (ADR-0049). The key lists of .capture/codex-tool-cwd also record model on this build's " +
+            "SessionStart, UserPromptSubmit and Stop, without values, which back no rating.",
+        },
       ],
       notes: [
         ...CODEX_NOTES,
         "https://github.com/openai/codex/pull/55144 (PreModelRequest/PostModelRequest; read 2026-12-08)",
       ],
     },
-    fields: CODEX_MODEL_REQUEST_FIELDS,
+    fields: { ...CODEX_MODEL_REQUEST_FIELDS, ...CODEX_LATER_MODEL },
     matrix: CODEX_MODEL_REQUEST_MATRIX,
   },
   {
@@ -1018,6 +1140,42 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
             "from one session (with and without a workdir), the background command's PostToolUse, and the intercepted apply_patch " +
             "pair; decoded for this build, tool.cwd is each payload's cwd.",
         },
+        {
+          id: "codex-model-tool-0.175.0",
+          version: "0.175.0",
+          date: "2026-12-09",
+          method: "captured",
+          artifact: "fixtures/codex/0.175",
+          what:
+            "The captured 0.175.0 PreToolUse (pre-tool-bash, pre-tool-apply-patch-intercepted) and PostToolUse " +
+            '(post-tool-apply-patch-intercepted) payloads carry a top-level model string ("hooknostic-playback") and no ' +
+            "provider; decoded for this build they carry it as model.id (ADR-0049). post-tool-bash-projected's model is " +
+            "another session's, as its README says, and is not this evidence.",
+        },
+        {
+          id: "codex-model-0.175.0",
+          version: "0.175.0",
+          date: "2026-12-09",
+          method: "captured",
+          artifact: "fixtures/codex/0.175/model",
+          what:
+            "The retained 0.175.0 SessionStart, UserPromptSubmit and Stop payloads (.capture/interrupt, the normal case, " +
+            "interactive TUI) and PreModelRequest payloads (fixtures/codex/0.171, .capture/codex-model-request) each carry a " +
+            'top-level model string ("hooknostic-playback") and no provider; decoded for this build they carry it as model.id ' +
+            "(ADR-0049).",
+        },
+        {
+          id: "codex-model-tool-0.177.4",
+          version: "0.177.4",
+          date: "2026-12-14",
+          method: "captured",
+          artifact: "fixtures/codex/0.177",
+          what:
+            "The seven captured 0.177.4 PreToolUse and PostToolUse payloads each carry a top-level model string " +
+            '("hooknostic-playback") and no provider; decoded for this range they carry it as model.id (ADR-0049). No ' +
+            "0.177.4 SessionStart, UserPromptSubmit, Stop or PreModelRequest payload was retained, so those events carry " +
+            "no model on 0.177.4.",
+        },
       ],
       notes: [
         ...CODEX_NOTES,
@@ -1028,6 +1186,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
     },
     fields: {
       ...CODEX_MODEL_REQUEST_FIELDS,
+      ...CODEX_TOOL_CWD_MODEL,
       "tool.before.tool.cwd": {
         level: "exact",
         rationale: TOOL_CWD,

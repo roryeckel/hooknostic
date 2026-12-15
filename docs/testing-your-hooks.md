@@ -38,6 +38,7 @@ filled in for you:
 | `event` | Required: the portable event name. |
 | `session` | `{ "cwd": <the CLI's working directory> }`. Add `id` when a hook reads it. |
 | `correlation` | `{}` |
+| `model` | Absent. Supply `{ "id": …, "provider"?: … }` if a hook reads it, on a target that rates it. |
 | `raw` | `null`. Supply one if a hook reads the native payload. |
 | `harness` | `id` is always the target's adapter. `nativeEvent` is `"hooknostic.dispatch"` unless you name one. |
 | `schemaVersion` | `1` |
@@ -51,6 +52,16 @@ field the target's decoder never produces is refused: a `turn.stop` with
 target derives rather than receives, such as OpenCode's `lastMessage`, is accepted. A field the
 event does not declare is rejected, so a misspelling fails instead of being
 ignored.
+
+A stated `model` (ADR-0049) needs a string `id`, and is accepted only on an event
+whose `model.id` (and `model.provider`, if stated) the target's range rates. A
+target can fill it from only some of an event's native events: on OpenCode 2.4.6,
+`model.request.before` takes it from the `context` callback, not from `title`. So
+an event that names its native event in `harness.nativeEvent` must name one the
+target declares as a source, spelled as the decoder emits it (`hooknostic inspect`
+lists them); `title` is refused there, as is a name the adapter does not know. An
+event that names none stays `hooknostic.dispatch`, claims no source, and is held
+to the rating alone. An event that names one and states no `model` needs no source.
 
 **Tool events** (`tool.before`, `tool.after`, `tool.error`, `permission.request`)
 need a `tool` holding `nativeName` and `input`. Other events refuse one.

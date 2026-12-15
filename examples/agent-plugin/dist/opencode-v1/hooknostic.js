@@ -126,21 +126,22 @@ function isToolScopedEvent(event) {
 }
 
 // ../../packages/sdk/dist/fields.js
+var MODEL_FIELDS = ["model.id", "model.provider"];
 var OPTIONAL_EVENT_FIELDS = {
-  "session.start": ["how"],
-  "session.end": ["reason"],
-  "prompt.before": [],
-  "model.request.before": [],
+  "session.start": ["how", ...MODEL_FIELDS],
+  "session.end": ["reason", ...MODEL_FIELDS],
+  "prompt.before": [...MODEL_FIELDS],
+  "model.request.before": [...MODEL_FIELDS],
   // tool.cwd: the call's working directory, where established (ADR-0045).
-  "tool.before": ["tool.cwd"],
-  "tool.after": ["tool.cwd"],
-  "tool.error": ["error.message", "tool.cwd"],
-  "permission.request": ["tool.cwd"],
-  "context.compact.before": ["trigger"],
-  "context.compact.after": [],
-  "agent.start": ["agent.id", "agent.type"],
-  "agent.stop": ["agent.id", "agent.type", "lastMessage"],
-  "turn.stop": ["lastMessage"]
+  "tool.before": ["tool.cwd", ...MODEL_FIELDS],
+  "tool.after": ["tool.cwd", ...MODEL_FIELDS],
+  "tool.error": ["error.message", "tool.cwd", ...MODEL_FIELDS],
+  "permission.request": ["tool.cwd", ...MODEL_FIELDS],
+  "context.compact.before": ["trigger", ...MODEL_FIELDS],
+  "context.compact.after": [...MODEL_FIELDS],
+  "agent.start": ["agent.id", "agent.type", ...MODEL_FIELDS],
+  "agent.stop": ["agent.id", "agent.type", "lastMessage", ...MODEL_FIELDS],
+  "turn.stop": ["lastMessage", ...MODEL_FIELDS]
 };
 var CORRELATION_FIELDS = ["correlation.turnId", "correlation.agentId", "correlation.parentAgentId"];
 var TOOL_CORRELATION_FIELD = "correlation.toolCallId";
@@ -560,6 +561,22 @@ function copyJsonValue(value, options) {
   } catch {
     throw new TypeError(`not a JSON value at ${state.stoppedAt ?? "$"}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
   }
+}
+
+// ../../packages/sdk/dist/model.js
+function withReportedModel(event, sources, read) {
+  if (sources === void 0)
+    return event;
+  const filledFrom = (path) => sources[`${event.event}.${path}`]?.includes(event.harness.nativeEvent) === true;
+  if (!filledFrom("model.id"))
+    return event;
+  const id = read.id();
+  if (typeof id !== "string")
+    return event;
+  const provider = read.provider !== void 0 && filledFrom("model.provider") ? read.provider() : void 0;
+  const model = { id, ...typeof provider === "string" ? { provider } : {} };
+  const { raw, ...rest } = event;
+  return { ...rest, model, raw };
 }
 
 // ../../packages/sdk/dist/plugin.js
@@ -7080,6 +7097,11 @@ var baseHookEventSchema = object({
     agentId: string2().optional(),
     parentAgentId: string2().optional()
   }).strict(),
+  // ADR-0049: an id is required whenever a model is stated.
+  model: object({
+    id: string2(),
+    provider: string2().optional()
+  }).strict().optional(),
   raw: unknown()
 }).passthrough();
 var jsonValueSchema = unknown().superRefine((value, ctx) => {
@@ -8136,7 +8158,15 @@ function turnFields(messages) {
     ...turnId !== void 0 ? { turnId } : {}
   };
 }
-function decodeOpenCode(nativeEvent, invocation, enrichment = {}) {
+function decodeOpenCode(nativeEvent, invocation, enrichment = {}, options = {}) {
+  const event = decodeOpenCodeEvent(nativeEvent, invocation, enrichment);
+  const model = () => record2(record2(nativeEvent.input)["model"]);
+  return withReportedModel(event, options.model, {
+    id: () => model()["modelID"],
+    provider: () => model()["providerID"]
+  });
+}
+function decodeOpenCodeEvent(nativeEvent, invocation, enrichment) {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new OpenCodeDecodeError("native event is not an object");
   }
@@ -8334,7 +8364,12 @@ function createHooknosticHooks(plugin, options, pluginInput) {
     const shellDialect = dialectOfStatedShell(enrichment.shell);
     let event;
     try {
-      event = decodeOpenCode(native, invocation, enrichment);
+      event = decodeOpenCode(
+        native,
+        invocation,
+        enrichment,
+        options.model === void 0 ? {} : { model: options.model }
+      );
     } catch (error2) {
       if (isInstance(error2, OpenCodeDecodeError)) return;
       throw error2;
@@ -8540,7 +8575,8 @@ var HooknosticPlugin = async (input) => createHooknosticHooks(hooks_default, {
   capabilities: { "session.start.observe": "emulated", "session.start.notify": "approximate", "session.end.observe": "approximate", "prompt.before.observe": "emulated", "model.request.before.observe": "exact", "model.request.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "permission.request.observe": "emulated", "permission.request.block": "approximate", "context.compact.before.observe": "exact", "context.compact.before.context.add": "exact", "context.compact.after.observe": "emulated", "turn.stop.observe": "approximate", "turn.stop.prevent": "approximate", "turn.stop.notify": "approximate" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
-  pluginRoot: pluginRootFrom(import.meta.url, "package")
+  pluginRoot: pluginRootFrom(import.meta.url, "package"),
+  model: { "prompt.before.model.id": ["chat.message"], "prompt.before.model.provider": ["chat.message"] }
 }, input);
 var hooknostic_shim_entry_default = HooknosticPlugin;
 export {

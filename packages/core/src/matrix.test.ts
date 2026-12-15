@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { CapabilityProfile } from "./adapter.js";
-import { resolveCapabilityMatrix } from "./matrix.js";
+import { modelSourcesOf, resolveCapabilityMatrix } from "./matrix.js";
 
 // Synthetic profiles need a syntactically valid source; provenance is
 // meaningless for a fake harness, so one shared stub keeps the noise down.
@@ -152,5 +152,177 @@ describe("resolveCapabilityMatrix", () => {
   it("reports HN203 for an invalid semver range", () => {
     const result = resolveCapabilityMatrix("fake", [older], "not-a-range");
     expect(result.diagnostics[0]).toMatchObject({ code: "HN203", severity: "error" });
+  });
+});
+
+describe("model field sources (ADR-0049)", () => {
+  const profile = (range: string, sources?: readonly string[]): CapabilityProfile => ({
+    range,
+    matrix: {},
+    ...(sources === undefined
+      ? {}
+      : { fields: { "model.request.before.model.id": { level: "exact", sources: [...sources] } } }),
+    source: { date: "2026-12-15", validatedOn: [] },
+  });
+
+  it("keeps only the sources every profile a range spans declares", () => {
+    const profiles = [profile(">=1.0 <1.5", ["context", "title"]), profile(">=1.5 <2", ["context"])];
+    expect(resolveCapabilityMatrix("fake", profiles, ">=1.0 <1.5").fields?.["model.request.before.model.id"]).toEqual({
+      level: "exact",
+      sources: ["context", "title"],
+    });
+    expect(resolveCapabilityMatrix("fake", profiles, ">=1.0 <2").fields?.["model.request.before.model.id"]).toEqual({
+      level: "exact",
+      sources: ["context"],
+    });
+    expect(modelSourcesOf(resolveCapabilityMatrix("fake", profiles, ">=1.0 <2").fields)).toEqual({
+      "model.request.before.model.id": ["context"],
+    });
+  });
+
+  it("resolves a field whose profiles share no source as unsupported, not exact with none", () => {
+    const profiles = [profile(">=1.0 <1.5", ["context"]), profile(">=1.5 <2", ["title"])];
+    const fields = resolveCapabilityMatrix("fake", profiles, ">=1.0 <2").fields;
+    expect(fields?.["model.request.before.model.id"]).toBeUndefined();
+    expect(modelSourcesOf(fields)).toEqual({});
+    // Each profile alone still rates it, from its own source.
+    expect(modelSourcesOf(resolveCapabilityMatrix("fake", profiles, ">=1.5 <2").fields)).toEqual({
+      "model.request.before.model.id": ["title"],
+    });
+  });
+
+  it("names no source where a profile the range spans does not rate the field", () => {
+    const profiles = [profile(">=1.0 <1.5", ["context"]), profile(">=1.5 <2")];
+    const fields = resolveCapabilityMatrix("fake", profiles, ">=1.0 <2").fields;
+    expect(fields?.["model.request.before.model.id"]).toBeUndefined();
+    expect(modelSourcesOf(fields)).toEqual({});
+  });
+});
+
+describe("a field rating scoped within its profile (ADR-0049)", () => {
+  const scoped: CapabilityProfile = {
+    range: ">=1.0 <2",
+    matrix: { "tool.before.observe": { level: "exact", evidence: [{ record: "r" }] } },
+    fields: {
+      "tool.before.correlation.turnId": { level: "exact" },
+      "tool.before.model.id": { level: "exact", sources: ["Pre"], range: ">=1.5.0 <2" },
+    },
+    source: { date: "2026-12-15", validatedOn: [] },
+  };
+  const next: CapabilityProfile = { range: ">=2.0 <3", matrix: {}, source: { date: "2026-12-15", validatedOn: [] } };
+  const resolve = (range: string) => resolveCapabilityMatrix("fake", [scoped, next], range);
+
+  it("rates the field only where the target's builds in the profile are within its range", () => {
+    for (const range of [">=1.5.0 <2", "1.5.3", ">=1.6 <1.8"]) {
+      expect(resolve(range).fields?.["tool.before.model.id"], range).toMatchObject({ level: "exact" });
+    }
+    for (const range of [
+      ">=1.0 <2",
+      ">=1.4 <1.6",
+      "1.4.9",
+      ">=1.5.0 <3",
+      ">=1.4.9-beta.1 <1.6.0",
+      ">=1.5.0-beta.1 <1.6.0",
+    ]) {
+      expect(resolve(range).fields?.["tool.before.model.id"], range).toBeUndefined();
+    }
+  });
+
+  it("proves the scope within each intersecting profile, even where another overlapping one rates the rest", () => {
+    // A covers >=1 <3 but rates the field only on >=2 <3; B overlaps it and
+    // rates the field throughout >=1 <2.5. B covering 1.5.0 says nothing of A's
+    // 1.5.0, which A does not rate (review of 0f3f6d79).
+    const field = { level: "exact" as const, sources: ["Pre"] };
+    const broad: CapabilityProfile = {
+      range: ">=1 <3",
+      matrix: {},
+      fields: { "tool.before.model.id": { ...field, range: ">=2 <3" } },
+      source: { date: "2026-12-15", validatedOn: [] },
+    };
+    const exact: CapabilityProfile = {
+      range: ">=1 <2.5",
+      matrix: {},
+      fields: { "tool.before.model.id": field },
+      source: { date: "2026-12-15", validatedOn: [] },
+    };
+    const rated = (range: string) =>
+      resolveCapabilityMatrix("fake", [broad, exact], range).fields?.["tool.before.model.id"];
+    expect(rated("1.5.0")).toBeUndefined();
+    expect(rated(">=1.5 <2.2")).toBeUndefined();
+    expect(rated(">=1 <2.5")).toBeUndefined();
+    expect(rated(">=2 <2.5")).toMatchObject({ level: "exact", sources: ["Pre"] });
+    expect(rated("2.1.0")).toMatchObject({ level: "exact" });
+  });
+
+  it("proves coverage against the whole scope, whose arms may meet without one covering the request", () => {
+    const adjacent: CapabilityProfile = {
+      range: ">=1 <4",
+      matrix: {},
+      fields: { "tool.before.model.id": { level: "exact", sources: ["Pre"], range: ">=2 <2.5 || >=2.5 <3" } },
+      source: { date: "2026-12-15", validatedOn: [] },
+    };
+    const rated = (range: string) =>
+      resolveCapabilityMatrix("fake", [adjacent], range).fields?.["tool.before.model.id"];
+    for (const range of [">=2 <3", ">=2 <2.5", ">=2.5 <3", "2.4.9", "2.5.0"]) {
+      expect(rated(range), range).toMatchObject({ level: "exact" });
+    }
+    for (const range of [">=1.9 <3", ">=2 <3.1", ">=1 <4"]) expect(rated(range), range).toBeUndefined();
+    // Arms with a version between them do not merge: 2.5.0 to 2.5.x is missing.
+    const gap: CapabilityProfile = {
+      ...adjacent,
+      fields: { "tool.before.model.id": { level: "exact", sources: ["Pre"], range: ">=2 <2.5 || >=2.6 <3" } },
+    };
+    expect(resolveCapabilityMatrix("fake", [gap], ">=2 <3").fields?.["tool.before.model.id"]).toBeUndefined();
+  });
+
+  it("leaves the model unrated for a target admitting a prerelease the scope may not admit", () => {
+    // Under node-semver's default rules 2.1.0-alpha satisfies this profile (an
+    // arm names it) and the request, but not the scope, whose comparators name
+    // no 2.1.0 prerelease (review of 2887e95c). Any prerelease target is unrated.
+    const profile: CapabilityProfile = {
+      range: ">=1.0.0 <3.0.0 || 2.1.0-alpha",
+      matrix: { "tool.before.observe": { level: "exact" } },
+      fields: { "tool.before.model.id": { level: "exact", sources: ["Pre"], range: ">=2.0.0 <2.2.0" } },
+      source: { date: "2026-12-15", validatedOn: [] },
+    };
+    const resolved = (range: string) => resolveCapabilityMatrix("fake", [profile], range);
+    expect(resolved("2.1.0-alpha").fields?.["tool.before.model.id"]).toBeUndefined();
+    expect(resolved("2.1.0-alpha").diagnostics).toEqual([]);
+    expect(resolved("2.1.0-alpha").matrix).toEqual(profile.matrix);
+    // The stable build is rated.
+    expect(resolved("2.1.0").fields?.["tool.before.model.id"]).toMatchObject({ level: "exact" });
+  });
+
+  it("rates a target within one half of a union-range profile, scoped to that half", () => {
+    // As Codex's tool.cwd profile, 0.175.0 || 0.177.4, scopes some ratings to
+    // 0.175.0: the request's pair with the other half shares no build, and must
+    // not count as a build outside the scope.
+    const union: CapabilityProfile = {
+      range: ">=1.0.0 <=1.0.0 || >=1.2.0 <=1.2.0",
+      matrix: {},
+      fields: { "tool.before.model.id": { level: "exact", sources: ["Pre"], range: ">=1.0.0 <=1.0.0" } },
+      source: { date: "2026-12-15", validatedOn: [] },
+    };
+    const rated = (range: string) => resolveCapabilityMatrix("fake", [union], range).fields?.["tool.before.model.id"];
+    expect(rated(">=1.0.0 <=1.0.0")).toMatchObject({ level: "exact" });
+    expect(rated("1.0.0")).toMatchObject({ level: "exact" });
+    expect(rated("1.2.0")).toBeUndefined();
+    expect(rated(union.range)).toBeUndefined();
+  });
+
+  it("leaves the profile's capabilities, other fields and diagnostics as they are", () => {
+    const unscoped: CapabilityProfile = {
+      ...scoped,
+      fields: { "tool.before.correlation.turnId": { level: "exact" } },
+    };
+    for (const range of [">=1.0 <2", "1.5.3", ">=1.4.9-beta.1 <1.6.0", ">=1.0 <3"]) {
+      const withModel = resolve(range);
+      const without = resolveCapabilityMatrix("fake", [unscoped, next], range);
+      expect(withModel.matrix, range).toEqual(without.matrix);
+      expect(withModel.diagnostics, range).toEqual(without.diagnostics);
+      expect(withModel.fields?.["tool.before.correlation.turnId"], range).toEqual(
+        without.fields?.["tool.before.correlation.turnId"],
+      );
+    }
   });
 });

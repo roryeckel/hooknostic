@@ -13,7 +13,7 @@ import {
   loadCommandPlugin,
   writeHandlerErrors,
 } from "@hooknostic/runtime";
-import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
+import type { ModelSources, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyCodex } from "./apply.js";
 import { CodexDecodeError, decodeCodex } from "./decode.js";
@@ -36,6 +36,11 @@ export interface CodexShimOptions {
    * (ADR-0045; settled at build time, as the shim bundles no semver library).
    */
   toolCwd?: boolean;
+  /**
+   * The native sources of each model field the build's target range rates
+   * (ADR-0049; settled at build time like `toolCwd`). Absent: no model.
+   */
+  model?: ModelSources;
 }
 
 async function readStdin(): Promise<string> {
@@ -82,7 +87,10 @@ export async function runCodexCommandShim(source: CommandPluginSource, options: 
     };
     // No toolCwd deriver goes to dispatch: Codex states the directory beside
     // the call, so a rewrite drops it (ADR-0045).
-    const event = decodeCodex(nativeEvent, invocation, { toolCwd: options.toolCwd === true });
+    const event = decodeCodex(nativeEvent, invocation, {
+      toolCwd: options.toolCwd === true,
+      ...(options.model === undefined ? {} : { model: options.model }),
+    });
     trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "codex",

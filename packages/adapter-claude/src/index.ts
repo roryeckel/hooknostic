@@ -10,9 +10,9 @@ import type {
   RuntimeBundle,
   TargetSpec,
 } from "@hooknostic/core";
-import { detectCommandVersion, isRangeFullyCovered, resolveCapabilityMatrix } from "@hooknostic/core";
+import { detectCommandVersion, isRangeFullyCovered, modelSourcesOf, resolveCapabilityMatrix } from "@hooknostic/core";
 import type { CapabilityLevels } from "@hooknostic/runtime";
-import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
+import type { ModelSources, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyClaude } from "./apply.js";
 import { decodeClaude } from "./decode.js";
@@ -42,7 +42,7 @@ export {
   claudeSessionEndBudgetBuilds,
   generateClaudeArtifacts,
 } from "./generate.js";
-export { CLAUDE_EXEC_FORM_FLOOR, claudeCapabilityProfiles } from "./profile.js";
+export { CLAUDE_EXEC_FORM_FLOOR, CLAUDE_MODEL_FLOOR, CLAUDE_MODEL_RANGE, claudeCapabilityProfiles } from "./profile.js";
 
 /**
  * What HN203 adds for a Claude target range that reaches below the exec-form
@@ -95,6 +95,7 @@ export function claudeShimEntrySource(options: {
   minimumCapabilityLevel?: SupportLevel;
   harnessVersion?: string;
   pluginRootOffset?: string;
+  model?: ModelSources;
 }): string {
   return [
     // The /shim subpath keeps compile-time-only machinery (core, esbuild)
@@ -114,9 +115,21 @@ export function claudeShimEntrySource(options: {
     ...(options.pluginRootOffset !== undefined
       ? [`  pluginRoot: pluginRootFrom(import.meta.url, ${JSON.stringify(options.pluginRootOffset)}),`]
       : []),
+    ...(options.model !== undefined && Object.keys(options.model).length > 0
+      ? [`  model: ${JSON.stringify(options.model)},`]
+      : []),
     `});`,
     "",
   ].join("\n");
+}
+
+/**
+ * The native sources of each model field a target range rates (ADR-0049),
+ * through the same resolution a build uses. Without a range, none.
+ */
+function modelFor(range: string | undefined): ModelSources | undefined {
+  if (range === undefined) return undefined;
+  return modelSourcesOf(resolveCapabilityMatrix("claude", claudeCapabilityProfiles, range).fields);
 }
 
 export function claudeAdapter(): HarnessAdapter {
@@ -178,7 +191,8 @@ export function claudeAdapter(): HarnessAdapter {
     },
 
     shimEntry(options) {
-      return claudeShimEntrySource(options);
+      const model = modelFor(options.targetRange);
+      return claudeShimEntrySource({ ...options, ...(model === undefined ? {} : { model }) });
     },
 
     shimAliases() {
@@ -231,7 +245,8 @@ export function claudeAdapter(): HarnessAdapter {
 
     runtime: {
       async decode(nativeEvent, invocation) {
-        return decodeClaude(nativeEvent, invocation);
+        const model = modelFor(invocation.targetRange);
+        return decodeClaude(nativeEvent, invocation, model === undefined ? {} : { model });
       },
       apply: applyClaude,
       validateEffect: validateClaudeEffect,

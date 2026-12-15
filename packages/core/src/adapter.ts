@@ -215,7 +215,29 @@ export type CapabilityMatrix = Partial<Record<CapabilityId, CapabilityEntry>>;
  * rationale when the adapter derives it. A field absent from the matrix is
  * never produced. Contract-audited against the adapter's fixtures.
  */
-export type FieldMatrix = Partial<Record<EventFieldId, CapabilityEntry>>;
+export type FieldMatrix = Partial<Record<EventFieldId, FieldEntry>>;
+
+/** One event field's rating on a target range (ADR-0027). */
+export interface FieldEntry extends CapabilityEntry {
+  /**
+   * For a rated `model.id` or `model.provider` (ADR-0049, decision 7): the
+   * native sources whose own payload fills it on this range, each named as
+   * the decoder emits it in `harness.nativeEvent`. The decoder fills the field
+   * from these only, `hooknostic dispatch` refuses a stated model whose named
+   * native event is not one of them, and `inspect` prints them. Required on
+   * every rated model field, and only there (the contract suite).
+   */
+  sources?: readonly string[];
+  /**
+   * The builds of its profile this rating holds for, where narrower than the
+   * profile's range (ADR-0049: a model rating needs a retained payload of a
+   * build in its range). A target resolves the field only where every build it
+   * reaches in this profile is shown to be within it; elsewhere, an explicit
+   * prerelease target the resolver cannot prove included, the field is
+   * unrated. The profile's capabilities and other fields keep its full range.
+   */
+  range?: string;
+}
 
 /**
  * Per-harness version metadata: the single source the rest of the repository
@@ -420,6 +442,13 @@ export interface RuntimeAdapter {
    * registered the entry for; most adapters ignore it, while a harness whose
    * camelCase payload omits its own event name requires the caller to supply
    * it. A payload that states its event still wins over the hint.
+   *
+   * One hint is portable rather than native: OpenCode 2.x registers its
+   * `compaction` callback for `model.request.before` hooks as well as
+   * `context.compact.before` ones, so `"model.request.before"` given for a
+   * `compaction` payload decodes it as that event, as the shim does for such a
+   * hook (its `model` then follows that event's sources, ADR-0049). Without it
+   * the payload decodes as `context.compact.before`.
    */
   decode(nativeEvent: unknown, invocation: InvocationContext, nativeEventName?: string): Promise<HookEvent>;
   apply(result: HookResult, nativeEvent: unknown, invocation: InvocationContext): Promise<NativeHookResult>;

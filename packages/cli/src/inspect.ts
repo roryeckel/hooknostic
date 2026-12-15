@@ -151,6 +151,11 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
       field: id,
       level: entry?.level ?? "unsupported",
       ...(entry?.rationale !== undefined ? { rationale: entry.rationale } : {}),
+      // The native events whose payload fills a model field (ADR-0049), as
+      // emitted in harness.nativeEvent: what dispatch accepts a stated model from.
+      ...(entry?.sources !== undefined && entry.level !== "unsupported" ? { sources: [...entry.sources] } : {}),
+      // A rating scoped within its profile: the builds it holds for (ADR-0049).
+      ...(entry?.range !== undefined && entry.level !== "unsupported" ? { ratedFor: entry.range } : {}),
       ...byProfile((profile) => profile.fields?.[id]),
     };
   });
@@ -275,7 +280,9 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
     options.io.stdout("");
     for (const row of shownFields) {
       options.io.stdout(
-        `${row.level.padEnd(12)} ${row.field}${row.rationale ? `\n             ${row.rationale}` : ""}${profileNote(row)}`,
+        `${row.level.padEnd(12)} ${row.field}${row.rationale ? `\n             ${row.rationale}` : ""}${
+          row.sources === undefined ? "" : `\n             from native events: ${row.sources.join(", ") || "none"}`
+        }${row.ratedFor === undefined ? "" : `\n             rated for builds ${row.ratedFor}`}${profileNote(row)}`,
       );
     }
     if (options.field === undefined) options.io.stdout("Other optional event fields are never produced (ADR-0027).");

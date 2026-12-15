@@ -97,6 +97,11 @@ export function assertCapabilityEvidence(
           `${label}: a playback record is cited by its scenario, not directly (${record.artifact})`,
         ).toBe(false);
         expect(rangeCoversVersion(profile.range, record.version), `${label}: outside ${profile.range}`).toBe(true);
+        // A field rated for part of its profile cites a build of that part (ADR-0049).
+        const scope = kind === "field" ? (entry as { range?: string }).range : undefined;
+        if (scope !== undefined) {
+          expect(rangeCoversVersion(scope, record.version), `${label}: outside the rating's range ${scope}`).toBe(true);
+        }
         expect(artifactExists(record.artifact!, options), `${label}: the artifact does not exist`).toBe(true);
       }
     }

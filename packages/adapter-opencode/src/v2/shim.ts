@@ -590,13 +590,17 @@ export async function setupOpenCodeV2(
           ...(subagent ? { subagent } : {}),
           ...(toolCall ? { toolInput: { value: handedInput } } : {}),
         },
-        { toolCwd: options.toolCwd === true },
+        {
+          toolCwd: options.toolCwd === true,
+          ...(options.model === undefined ? {} : { model: options.model }),
+          // The decoder names the event, so a model is filled from that event's sources (ADR-0049).
+          ...(modelRequest ? { modelRequest: true } : {}),
+        },
       );
     } catch (error) {
       if (isInstance(error, OpenCodeV2DecodeError)) return;
       throw error;
     }
-    if (modelRequest) event = { ...event, event: "model.request.before" };
     if (!events.has(event.event)) return;
     const result = await dispatch(plugin.hooks, event, {
       targetId,

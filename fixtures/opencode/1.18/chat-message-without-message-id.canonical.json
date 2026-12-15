@@ -12,5 +12,9 @@
   "correlation": {
     "turnId": "msg_0e9be5601001jU9sKIkSP3X0wQ"
   },
-  "prompt": "\"Use the shell once, then answer.\""
+  "prompt": "\"Use the shell once, then answer.\"",
+  "model": {
+    "id": "hooknostic-playback",
+    "provider": "drift"
+  }
 }

@@ -23,5 +23,8 @@
       "command": "echo hooknostic-fixture",
       "commandKey": "command"
     }
+  },
+  "model": {
+    "id": "gpt-5.3-codex-spark"
   }
 }

@@ -24,5 +24,8 @@
       "commandKey": "command"
     },
     "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-NpkIUA\\project"
+  },
+  "model": {
+    "id": "hooknostic-playback"
   }
 }

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "SessionStart"
+  },
+  "session": {
+    "id": "01a021d8-1568-7ac0-9db2-a7013528de23",
+    "cwd": "C:\\Users\\user\\source\\repos\\hooknostic\\.capture\\codex"
+  },
+  "correlation": {},
+  "event": "session.start",
+  "how": "startup",
+  "model": {
+    "id": "gpt-5.3-codex-spark"
+  }
+}

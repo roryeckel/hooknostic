@@ -13,7 +13,7 @@ import {
   loadCommandPlugin,
   writeHandlerErrors,
 } from "@hooknostic/runtime";
-import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
+import type { ModelSources, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyClaude } from "./apply.js";
 import { ClaudeDecodeError, decodeClaude } from "./decode.js";
@@ -32,6 +32,11 @@ export interface ClaudeShimOptions {
    * (ADR-0020). The generated entry resolves it from its own location.
    */
   pluginRoot?: string;
+  /**
+   * The native sources of each model field the build's target range rates
+   * (ADR-0049), settled at build time: the shim bundles no semver library.
+   */
+  model?: ModelSources;
 }
 
 async function readStdin(): Promise<string> {
@@ -77,7 +82,7 @@ export async function runClaudeCommandShim(source: CommandPluginSource, options:
       targetId: "claude",
       ...(options.harnessVersion !== undefined ? { harnessVersion: options.harnessVersion } : {}),
     };
-    const event = decodeClaude(nativeEvent, invocation);
+    const event = decodeClaude(nativeEvent, invocation, options.model === undefined ? {} : { model: options.model });
     trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "claude",

@@ -8,7 +8,10 @@ in the codex binary (`*.command.input` / `*.command.output`, draft-07,
 
 - `*.input.json` — native hook stdin payload.
 - `*.canonical.json` — expected canonical event from `decode()` **minus `raw`**
-  (tests splice `raw: input` back in).
+  (tests splice `raw: input` back in). Decoded for the recommended range, so a
+  tool event carries stdin's `model` as `model`, which every profile rates
+  there (ADR-0049); the other events' `model` canonicals are in `model-0.148`
+  and `model-0.174`, decoded for the profiles that rate them.
 - `*.output.json` — expected native result from `apply()`.
 
 **One redaction.** The capturing machine's Windows account name is replaced with

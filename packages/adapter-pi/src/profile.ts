@@ -9,6 +9,29 @@ export const PI_LEGACY_RANGE = ">=0.84 <1";
  */
 export const PI_RANGE = ">=1 <2";
 
+/**
+ * The first pi build whose before_agent_start is captured carrying the model
+ * (ADR-0049): 1.10.0. The changelog adds the field in 1.9.1, but also says
+ * 1.10.0 fixed it reporting the last reload's model after a switch, so 1.9.x
+ * is not rated (decision 5), and no 1.9.x build is captured.
+ */
+export const PI_MODEL_FLOOR = "1.10.0";
+/** The builds the model ratings hold for, inside the {@link PI_RANGE} profile. */
+export const PI_MODEL_RANGE = `>=${PI_MODEL_FLOOR} <2`;
+
+/** `prompt.before.model.*` (ADR-0049, decision 6): before_agent_start's own systemPromptOptions.model. */
+const piModelField = (part: "id" | "provider") => ({
+  level: "exact" as const,
+  rationale:
+    `before_agent_start's systemPromptOptions.model.${part}, copied verbatim; its display name stays in raw, and nothing ` +
+    "is read from the extension context. Only from 1.10.0: the 1.10.0 changelog says that build fixed the event " +
+    "reporting the last reload's model after a switch, and no 1.9.x build is captured. A custom-message run is declined, " +
+    "so it carries none.",
+  evidence: [{ record: "pi-model-1.10.0" }],
+  sources: ["before_agent_start"],
+  range: PI_MODEL_RANGE,
+});
+
 /** The 0.84.4 feature probes; profiles for `>=0.84 <1` cite them. */
 export const piLegacyFeatureValidation = {
   version: "0.84.4",
@@ -525,13 +548,25 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           artifact: "fixtures/pi/1.3/README.md",
           what: "installed 1.10.0 dist/core/system-prompt.d.ts adds the optional BuildSystemPromptOptions.model (SystemPromptModel {id, name, provider}), and dist/core/extensions/types.d.ts declares the before_agent_start union exactly as 1.3.0 does",
         },
+        {
+          id: "pi-model-1.10.0",
+          version: PI_MODEL_FLOOR,
+          date: "2026-12-14",
+          method: "captured",
+          artifact: "fixtures/pi/1.3/model",
+          what: 'before-agent-start-1.10 and before-agent-start-isolated-1.10 (Windows loopback sessions; the Linux drift capture matched the isolated one): systemPromptOptions.model is {id, name, provider}, each "hooknostic-playback"; decoded for 1.10.0 on, id is model.id and provider model.provider, and name stays in raw (ADR-0049).',
+        },
       ],
       notes: [
         "Installed package CHANGELOG.md and dist/core/extensions/types.d.ts (read 2026-10-19) are the schema-derived source; 1.2.0 made before_agent_start a messageType union",
         "pi coerces tool arguments against the tool's JSON Schema before tool_call, MCP tools included, so tool.input is the coerced value rather than the model's text, and a call 1.3.0 rejected in validation now reaches the hooks (live-probe comparing 1.3.0 with 1.8.0, .capture/pi-mcp/README.md). That the change arrived in 1.5.0, for plain JSON Schema tools (numeric strings to numbers, a single value to an array), is changelog-derived",
       ],
     },
-    fields: piFields,
+    fields: {
+      ...piFields,
+      "prompt.before.model.id": piModelField("id"),
+      "prompt.before.model.provider": piModelField("provider"),
+    },
     matrix: citing(
       piMatrix("1.3.0", "1.3", {
         "session.start.notify": {
