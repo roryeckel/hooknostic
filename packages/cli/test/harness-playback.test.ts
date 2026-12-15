@@ -57,10 +57,13 @@ import { defaultAdapterRegistry } from "../src/registry.js";
 import {
   assertPlaybackLaunch,
   assertScratchEnv,
+  assertScratchFile,
   buildPlaybackArtifact,
   canonicalLocation,
   codexFailedHooks,
   codexHookTimeouts,
+  codexListsSkill,
+  codexSkillListingPaths,
   copilotAccountEnv,
   describeTimeout,
   expectOpenCodeShellDialect,
@@ -1017,6 +1020,15 @@ async function waitForTraceEvent(path: string, event: HookEventName, timeoutMs =
   return events;
 }
 
+/**
+ * Codex's user-layer setting that keeps skill descriptions in the model's
+ * skill list. From 0.176 the default list names each skill and its path alone
+ * (.capture/codex-skill-descriptions). The reference build has no such
+ * feature: it ignores the key, with no word in `codex exec`'s output, and
+ * lists descriptions anyway.
+ */
+const CODEX_SKILL_DESCRIPTIONS = "[features]\nomit_skill_descriptions = false\n";
+
 /** Options the effect scenarios pass through to the per-harness drives. */
 interface DriveOptions {
   /** Comma-separated PlaybackEffects the generated artifact should emit. */
@@ -1053,6 +1065,13 @@ interface DriveOptions {
    * an unauthenticated custom provider (see `playbackModelInfo`).
    */
   modelCatalog?: string;
+  /**
+   * Codex only: TOML the drive appends to its launch's scratch
+   * CODEX_HOME/config.toml, Codex's user layer, before the session starts.
+   * Never the project's .codex/config.toml: that file is the artifact under
+   * test, and it outranks this layer.
+   */
+  codexHomeConfig?: string;
   /**
    * opencode-serve lane only: a hook event the drive must observe in the trace
    * BEFORE it tears the server down.
@@ -1428,6 +1447,21 @@ async function runCodexPlaybackDrive(
   output: { text: string },
 ): Promise<void> {
   const launch = codexLaunch(build.artifactDir);
+  if (options.codexHomeConfig !== undefined) {
+    // After codexLaunch's account-skill rules, which end the file with a line
+    // break; a table header here starts a table of its own.
+    const config = join(launch.values["CODEX_HOME"]!, "config.toml");
+    // Before reading it too: a link would read, and then write, another file.
+    assertScratchFile(config, launch.root);
+    let existing = "";
+    try {
+      existing = await readFile(config, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const separator = existing === "" || existing.endsWith("\n") ? "" : "\n";
+    writeScratchFile(config, existing + separator + options.codexHomeConfig, launch.root);
+  }
   await runLaunched(launch, "git", ["init"], { cwd: build.artifactDir, timeoutMs: 30_000 });
   const result = await runLaunched(launch, "codex", ["exec", "-", ...codexPlaybackOptions(build, server, options)], {
     cwd: options.harnessCwd ?? build.artifactDir,
@@ -2448,6 +2482,110 @@ describe("harness process environment", () => {
   afterAll(() => {
     vi.unstubAllEnvs();
     if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });
+  });
+
+  // Codex's skill-list forms, as captured: an absolute path on 0.148.0, and a
+  // root id resolved through the request's roots table on 0.177.4
+  // (.capture/codex-skill-descriptions).
+  describe("Codex's skill listing (codexListsSkill)", () => {
+    const project = "/tmp/hooknostic-local-playback-x/.agents/skills";
+    const table = (...rows: [string, string][]) => [
+      "### Skill roots",
+      ...rows.map(([id, folder]) => `- \`${id}\` = \`${folder}\``),
+      "### Available skills",
+    ];
+    const listing = (...lines: string[]) => ["<skills_instructions>", ...lines, "</skills_instructions>"].join("\n");
+    const lists = (text: string, roots = [project], platform: NodeJS.Platform = "linux") =>
+      codexListsSkill(text, "local-sample", roots, platform);
+
+    it("accepts the skill's own path, absolute or through a root that maps to the project", () => {
+      expect(lists(listing(`- local-sample: local-skill-marker (file: ${project}/local-sample/SKILL.md)`))).toBe(true);
+      expect(
+        lists(
+          listing(
+            ...table(["r0", "/tmp/x.homes/codex/codex-home/skills/.system"], ["r1", project]),
+            "- local-sample: (file: r1/local-sample/SKILL.md)",
+          ),
+        ),
+      ).toBe(true);
+    });
+
+    it("accepts either separator, and Windows paths without regard to case", () => {
+      const windows = "C:\\Users\\user\\AppData\\Local\\Temp\\p\\.agents\\skills";
+      expect(lists(listing(`- local-sample: (file: ${windows}\\local-sample\\SKILL.md)`), [windows], "win32")).toBe(
+        true,
+      );
+      expect(
+        lists(
+          listing(`- local-sample: d (file: c:/users/USER/AppData/Local/Temp/p/.agents/skills/local-sample/SKILL.md)`),
+          [windows],
+          "win32",
+        ),
+      ).toBe(true);
+      expect(
+        lists(
+          listing(...table(["r1", windows]), "- local-sample: (file: r1\\local-sample\\SKILL.md)"),
+          [windows],
+          "win32",
+        ),
+      ).toBe(true);
+      // Case counts off Windows.
+      expect(lists(listing(`- local-sample: (file: ${project.toUpperCase()}/local-sample/SKILL.md)`))).toBe(false);
+    });
+
+    it("keeps a `)` in a parent folder, and reads the path after the last `(file: `", () => {
+      const parent = "/tmp/a)b (c)/.agents/skills";
+      expect(lists(listing(`- local-sample: (file: ${parent}/local-sample/SKILL.md)`), [parent])).toBe(true);
+      expect(lists(listing(`- local-sample: see (file: elsewhere) (file: ${project}/local-sample/SKILL.md)`))).toBe(
+        true,
+      );
+      expect(
+        codexSkillListingPaths(listing(`- local-sample: (file: ${parent}/local-sample/SKILL.md)`), "local-sample"),
+      ).toEqual([`${parent}/local-sample/SKILL.md`]);
+    });
+
+    it("rejects another skill directory, whether its name contains the skill's or not", () => {
+      expect(lists(listing(`- local-sample: (file: ${project}/not-local-sample/SKILL.md)`))).toBe(false);
+      expect(lists(listing(`- local-sample: (file: ${project}/local-sample-2/SKILL.md)`))).toBe(false);
+      expect(lists(listing(...table(["r1", project]), "- local-sample: (file: r1/not-local-sample/SKILL.md)"))).toBe(
+        false,
+      );
+      expect(lists(listing(`- local-sample: (file: /elsewhere/.agents/skills/local-sample/SKILL.md)`))).toBe(false);
+    });
+
+    it("rejects a root id that maps elsewhere, or that the request does not declare", () => {
+      // The request names the project's root too, but the entry uses another.
+      expect(
+        lists(
+          listing(
+            ...table(["r0", "/tmp/x.homes/codex/codex-home/skills/.system"], ["r1", project]),
+            "- local-sample: (file: r0/local-sample/SKILL.md)",
+          ),
+        ),
+      ).toBe(false);
+      expect(lists(listing(`- \`r2\` = \`${project}\``, "- local-sample: (file: r1/local-sample/SKILL.md)"))).toBe(
+        false,
+      );
+    });
+
+    it("reads root rows only inside the `### Skill roots` section", () => {
+      const entry = "- local-sample: (file: r1/local-sample/SKILL.md)";
+      const row = `- \`r1\` = \`${project}\``;
+      // A matching row with no roots section at all.
+      expect(lists(listing(row, entry))).toBe(false);
+      // A matching row under another heading.
+      expect(lists(listing("### Notes", row, entry))).toBe(false);
+      // A matching row after the section has ended at the next heading.
+      expect(lists(listing(...table(["r0", "/tmp/x.homes/codex/codex-home/skills/.system"]), row, entry))).toBe(false);
+      // The same row inside the section, for contrast; an absolute entry needs no table.
+      expect(lists(listing(...table(["r1", project]), entry))).toBe(true);
+      expect(lists(listing(`- local-sample: (file: ${project}/local-sample/SKILL.md)`))).toBe(true);
+    });
+
+    it("rejects an entry for another skill name", () => {
+      expect(lists(listing(`- other-sample: (file: ${project}/local-sample/SKILL.md)`))).toBe(false);
+      expect(lists(listing(`- local-sample-2: (file: ${project}/local-sample/SKILL.md)`))).toBe(false);
+    });
   });
 
   describe("the account's Codex skills", () => {
@@ -4276,11 +4414,15 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
               },
             }
           : {}),
+        // Codex lists skills without descriptions by default from 0.176
+        // (.capture/codex-skill-descriptions); its user layer turns them back
+        // on, so the description below is model-visible. The default listing
+        // has a drive of its own.
+        ...(adapter!.id === "codex" ? { codexHomeConfig: CODEX_SKILL_DESCRIPTIONS } : {}),
         capture: ({ stdout, stderr }) => {
           harnessOutput = stdout + stderr;
         },
         verify: async ({ server }) => {
-          expect(requestContents(server.requests).join("\n")).toContain("local-skill-marker");
           {
             const environment = JSON.parse(await readFile(join(source, "mcp-environment.json"), "utf8"));
             expect(normalize(environment.pluginRoot)).toBe(normalize(source));
@@ -4292,9 +4434,10 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
             // The server above started although env_vars names a variable
             // Codex's environment does not have.
             if (adapter!.id === "codex") {
-              expect(await readFile(join(dir, ".codex/config.toml"), "utf8")).toContain(
-                '"HOOKNOSTIC_PLAYBACK_STDIO_UNSET"',
-              );
+              const projectConfig = await readFile(join(dir, ".codex/config.toml"), "utf8");
+              expect(projectConfig).toContain('"HOOKNOSTIC_PLAYBACK_STDIO_UNSET"');
+              // The description setting stays in the drive's own user layer.
+              expect(projectConfig).not.toContain("omit_skill_descriptions");
             }
             // The host-disabled server never started; the same-named enabled one
             // above was still replaced, so both layers were read.
@@ -4315,6 +4458,9 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
               expect(transports.counts.ssePost).toBeGreaterThan(0);
             }
           }
+          // Last, so a harness that stops sending descriptions cannot hide the
+          // MCP assertions above.
+          expect(requestContents(server.requests).join("\n")).toContain("local-skill-marker");
         },
       });
     } finally {
@@ -4337,6 +4483,52 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       expect(trace).toContain('"toolKind":"mcp"');
     }
   }, 180_000);
+
+  // Under Codex's defaults, with no user-layer setting: the projected skill is
+  // listed by its name and its SKILL.md path. Whether the description comes
+  // too depends on the build (.capture/codex-skill-descriptions), so this
+  // drive does not assert it either way; the drive above turns descriptions on.
+  it.skipIf(adapter?.id !== "codex")(
+    "lists a repository-local skill by name and path under Codex's defaults",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "hooknostic-local-skill-default-"));
+      tempDirs.push(dir);
+      const skillSource = join(dir, "portable-skills/local-sample");
+      const document = "---\nname: local-sample\ndescription: local-skill-marker\n---\nSynthetic playback skill.\n";
+      await mkdir(skillSource, { recursive: true });
+      await writeFile(join(skillSource, "SKILL.md"), document);
+      const build = await buildPlaybackArtifact(adapter!, dir, {
+        delivery: "project",
+        project: true,
+        components: {
+          origin: "direct",
+          skills: [
+            {
+              name: "local-sample",
+              source: skillSource,
+              files: [{ path: "SKILL.md", mode: 0o644, contents: new TextEncoder().encode(document) }],
+            },
+          ],
+        },
+      });
+      await runInstalledHarness(build, "rewrite", {
+        verify: async ({ server }) => {
+          // `- local-sample: <description> (file: <absolute path>)` on 0.148.0,
+          // and `- local-sample: (file: r1/local-sample/SKILL.md)` on 0.177.4,
+          // whose roots table in the same request maps `r1` to the project's
+          // .agents/skills (codexListsSkill).
+          const skills = join(dir, ".agents", "skills");
+          const roots = [skills, realpathSync.native(skills)];
+          const texts = server.requests.map((request) => requestContents([request]).join("\n"));
+          expect(
+            texts.some((text) => codexListsSkill(text, "local-sample", roots)),
+            texts.flatMap((text) => text.split("\n").filter((line) => line.includes("local-sample"))).join("\n"),
+          ).toBe(true);
+        },
+      });
+    },
+    180_000,
+  );
 
   it("replays every captured hook payload through the generated production artifact", async () => {
     // The replay's launch makes <dir>.homes beside the project; both are removed.
