@@ -213,6 +213,30 @@ readers and the registry checks. Every `surface` was unchanged; the
 snapshots gained `toolchain`, and Codex's `sourceDiffers` became an empty
 map.
 
+### Refreshed 2026-12-14: `claude` 2.1.347
+
+Run on Windows. The result is byte-identical to the `surface-claude` artifact
+of harness-watch run 49413878041, whose six entries it takes in:
+
+- `BaseHookInput` gains optional `model` and
+  `context_window: {context_window_size}`. SessionStart's own optional
+  `model` moves there. The fixtures capture both on PreToolUse, PostToolUse
+  and Stop (`fixtures/claude/2.1`, `*-model`).
+- `ArtifactInput` gains optional `search`.
+- The `ClaudeDesign` and `SendFeedback` tool input types are gone. No adapter
+  table names any of these tools.
+
+Later refreshes:
+
+- `pi` 1.10.0 (2026-12-14): 41 events, 36 `ExtensionAPI` members, 8 tools.
+  It adds `registerPendingNamespace` and `getPendingNamespaces`, and the
+  `google-interactions` value of `provider_stream_event`'s `api`. The adapter
+  maps none of them. The file is byte-identical to harness-watch run
+  49413878041's `surface-pi` artifact. The surface lane does not expand
+  `NormalizedBuildSystemPromptOptions`, so it did not show the
+  `before_agent_start` `systemPromptOptions.model` key that the drift lane
+  found (`fixtures/pi/1.3/README.md`).
+
 ## Which builds are checked, and how they are reported
 
 `--matrix` (the `surface-detect` job) checks a lane while npm's `latest` is

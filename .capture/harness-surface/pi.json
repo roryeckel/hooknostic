@@ -6,7 +6,7 @@
         "dist/core/extensions/types.d.ts",
         "dist/core/tools/index.d.ts"
       ],
-      "package": "@earendil-works/pi-coding-agent@1.8.0",
+      "package": "@earendil-works/pi-coding-agent@1.10.0",
       "provenance": "type-derived"
     }
   ],
@@ -21,6 +21,7 @@
       "getCommands",
       "getFlag",
       "getMcpServers",
+      "getPendingNamespaces",
       "getSessionName",
       "getSettings",
       "getThinkingLevel",
@@ -31,6 +32,7 @@
       "registerMarkdownTransformer",
       "registerMcpServer",
       "registerMessageRenderer",
+      "registerPendingNamespace",
       "registerProvider",
       "registerShortcut",
       "registerTool",
@@ -1069,7 +1071,7 @@
         "event": {
           "fields": {
             "api": {
-              "type": "\"anthropic-messages\" | \"azure-openai-responses\" | \"bedrock-converse-stream\" | \"google-generative-ai\" | \"google-vertex\" | \"mistral-conversations\" | \"openai-codex-responses\" | \"openai-completions\" | \"openai-responses\" | \"pi-messages\" | string"
+              "type": "\"anthropic-messages\" | \"azure-openai-responses\" | \"bedrock-converse-stream\" | \"google-generative-ai\" | \"google-interactions\" | \"google-vertex\" | \"mistral-conversations\" | \"openai-codex-responses\" | \"openai-completions\" | \"openai-responses\" | \"pi-messages\" | string"
             },
             "data": {
               "type": "unknown"
@@ -2526,12 +2528,12 @@
   "toolchain": {
     "declarationPackages": {
       "@anthropic-ai/sdk": "0.129.0",
-      "@earendil-works/pi-agent-core": "1.8.0",
-      "@earendil-works/pi-ai": "1.8.0",
-      "@earendil-works/pi-coding-agent": "1.8.0",
-      "@earendil-works/pi-schema": "1.8.0",
-      "@earendil-works/pi-telemetry": "1.8.0",
-      "@earendil-works/pi-tui": "1.8.0",
+      "@earendil-works/pi-agent-core": "1.10.0",
+      "@earendil-works/pi-ai": "1.10.0",
+      "@earendil-works/pi-coding-agent": "1.10.0",
+      "@earendil-works/pi-schema": "1.10.0",
+      "@earendil-works/pi-telemetry": "1.10.0",
+      "@earendil-works/pi-tui": "1.10.0",
       "@google/genai": "3.6.1",
       "@types/node": "22.20.7",
       "fetch-blob": "3.2.0",
@@ -2549,5 +2551,5 @@
     },
     "typescript": "6.0.3"
   },
-  "version": "1.8.0"
+  "version": "1.10.0"
 }

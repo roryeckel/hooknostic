@@ -14,6 +14,7 @@ const CASES = [
   "session-end",
   "prompt-submit",
   "pre-tool-bash",
+  "pre-tool-bash-model",
   "pre-tool-powershell",
   "pre-tool-read",
   "pre-tool-write",
@@ -23,6 +24,7 @@ const CASES = [
   "pre-tool-monitor-ws",
   "pre-tool-mcp",
   "post-tool-bash",
+  "post-tool-bash-model",
   "post-tool-mcp",
   "post-tool-read",
   "post-tool-failure",
@@ -33,6 +35,7 @@ const CASES = [
   "subagent-start",
   "subagent-stop",
   "stop",
+  "stop-model",
 ] as const;
 
 describe("decodeClaude fixtures", () => {
@@ -79,6 +82,23 @@ describe("decodeClaude fixtures", () => {
         server: "hooknostic_fixture",
         tool: "hooknostic_echo",
       });
+    }
+  });
+
+  it("keeps model and context_window in raw and decodes the event as before", () => {
+    // Captured on 2.1.347 (harness-watch run 49413878041; Claude added both in
+    // 2.1.345). The vocabulary has no slot for either, so adopting one would be
+    // a semantic-model decision; until then they stay raw, and the decoded
+    // event is the same as for a payload without them.
+    for (const name of ["pre-tool-bash-model", "post-tool-bash-model", "stop-model"]) {
+      const input = loadFixture<Record<string, unknown>>("claude", "2.1", `${name}.input.json`);
+      const decoded = decodeClaude(input, INVOCATION);
+      expect((decoded.raw as Record<string, unknown>)["model"], name).toBe("hooknostic-drift");
+      expect((decoded.raw as Record<string, unknown>)["context_window"], name).toEqual({
+        context_window_size: 1000000,
+      });
+      const { model: _model, context_window: _window, ...without } = input;
+      expect({ ...decoded, raw: undefined }, name).toEqual({ ...decodeClaude(without, INVOCATION), raw: undefined });
     }
   });
 

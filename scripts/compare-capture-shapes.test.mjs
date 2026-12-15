@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { decodePi } from "../packages/adapter-pi/src/decode.ts";
 import {
   compareCaptures,
   EXPECTED_VARIANTS,
@@ -560,6 +561,133 @@ describe("Pi drift", () => {
     const tool = JSON.parse(JSON.stringify(fixtures.find((row) => row.event.type === "tool_call")));
     tool.event.toolName = "unfamiliar";
     expect(compare([...fixtures, tool]).verdict).toBe("drift");
+  });
+
+  // pi 1.10.0 adds systemPromptOptions.model to every before_agent_start
+  // (harness-watch run 49413878041); fixtures/pi/1.3/*-1.10 record it.
+  const readPi = (name) => JSON.parse(readFileSync(join(ROOT, FIXTURE_DIRS.pi, `${name}.input.json`), "utf8"));
+  const withModel = (row) => {
+    const copy = JSON.parse(JSON.stringify(row));
+    copy.event.systemPromptOptions.model = { id: "some-model", name: "Some Model", provider: "some-provider" };
+    return copy;
+  };
+  const others = fixtures.filter((row) => row.event.type !== "before_agent_start");
+
+  it.each(["before-agent-start-isolated", "before-agent-start", "before-agent-start-custom"])(
+    "accepts the 1.10.0 systemPromptOptions.model on %s",
+    (name) => {
+      expect(compare([...others, withModel(readPi(name))]).verdict).toBe("clean");
+    },
+  );
+
+  const MODEL_LINE =
+    '$.event.systemPromptOptions.model: NEW in capture ({"id":"<volatile>","name":"string","provider":"string"})';
+
+  it("opens a drifted capture's report with its closest fixture", () => {
+    // Without the 1.10 fixtures, the variant's three 1.3.0 fixtures are a
+    // user run, a populated user run, and a custom-message run.
+    const older = fixtures.filter(
+      (row) => row.event.type !== "before_agent_start" || !("model" in row.event.systemPromptOptions),
+    );
+    const { verdict, report } = compareCaptures({
+      harness: "pi",
+      fixtures: older,
+      captured: [...others, withModel(readPi("before-agent-start-isolated"))],
+      expectedVariants: EXPECTED_VARIANTS.pi,
+    });
+    expect(verdict).toBe("drift");
+    const lines = report.split("\n");
+    const start = lines.indexOf("variant before_agent_start: shape differs from every committed fixture");
+    expect(lines.slice(start + 1, start + 4)).toEqual([
+      "  closest fixture of 3:",
+      `  ${MODEL_LINE}`,
+      "  every difference against the variant's 3 fixtures:",
+    ]);
+  });
+
+  it("still reports a difference that the closest fixture hides", () => {
+    // A user run whose prompt became the custom run's message, plus one
+    // unrelated new field, is closest to the custom-message fixture, which
+    // has no prompt either. decodePi rejects it, so the missing prompt must
+    // stay in the report.
+    const user = readPi("before-agent-start-isolated-1.10");
+    const captured = JSON.parse(JSON.stringify(user));
+    delete captured.event.prompt;
+    captured.event.message = readPi("before-agent-start-custom-1.10").event.message;
+    captured.event.brandNew = true;
+    expect(captured.event.messageType).toBe("user");
+    expect(() => decodePi(captured, { targetId: "pi", harnessVersion: "1.10.0" })).toThrow();
+    const { verdict, report } = compare([...others, captured]);
+    expect(verdict).toBe("drift");
+    expect(report).toContain("$.event.prompt: missing in capture");
+    expect(report).toContain("$.event.brandNew: NEW in capture");
+  });
+
+  it("returns drift, rather than throwing, for a very large difference set", () => {
+    // 150,000 new keys give twice as many report lines (the summary, then
+    // every difference): far past the argument count a spread push accepts.
+    const KEYS = 150_000;
+    const user = readPi("before-agent-start-isolated-1.10");
+    const captured = JSON.parse(JSON.stringify(user));
+    for (let i = 0; i < KEYS; i += 1) captured.event[`extra${i}`] = i;
+    let result;
+    expect(() => {
+      result = compareCaptures({
+        harness: "pi",
+        fixtures: [...others, user],
+        captured: [...others, captured],
+        expectedVariants: EXPECTED_VARIANTS.pi,
+      });
+    }).not.toThrow();
+    expect(result.verdict).toBe("drift");
+    expect(result.report).toContain(`$.event.extra${KEYS - 1}: NEW in capture ("number")`);
+  });
+
+  it("keeps every distinct line the per-fixture report gave", () => {
+    const captured = withModel(readPi("before-agent-start-isolated"));
+    captured.event.brandNew = true;
+    const { report } = compare([...others, captured]);
+    const variantFixtures = fixtures.filter((row) => row.event.type === "before_agent_start");
+    for (const fixture of variantFixtures) {
+      for (const line of shapeDiff(shapeOf(captured), shapeOf(fixture))) expect(report).toContain(line);
+    }
+  });
+});
+
+describe("Claude drift", () => {
+  const fixture = (name) => JSON.parse(readFileSync(join(ROOT, FIXTURE_DIRS.claude, `${name}.input.json`), "utf8"));
+
+  it("needs the 2.1.347 model and context_window variants to compare that session clean", () => {
+    // harness-watch run 49413878041 (drift-verdict-claude): the tool and Stop
+    // payloads add model and context_window (added in 2.1.345) to the 2.1.238
+    // keys; SessionStart, UserPromptSubmit and SessionEnd do not. Built from the
+    // older fixtures plus only the two observed fields, so the verdict depends on
+    // the reference set, not on reading the new variants back.
+    const withObserved = (name) => ({
+      ...fixture(name),
+      model: "hooknostic-drift",
+      context_window: { context_window_size: 1000000 },
+    });
+    const session = [
+      fixture("session-start"),
+      fixture("prompt-submit"),
+      withObserved("pre-tool-bash"),
+      withObserved("post-tool-bash"),
+      withObserved("stop"),
+      fixture("session-end"),
+    ];
+    const NEW_VARIANTS = ["pre-tool-bash-model", "post-tool-bash-model", "stop-model"];
+    const dir = join(ROOT, FIXTURE_DIRS.claude);
+    const older = readdirSync(dir)
+      .filter((f) => f.endsWith(".input.json") && !NEW_VARIANTS.includes(f.slice(0, -".input.json".length)))
+      .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")));
+    const compare = (fixtures, captured) =>
+      compareCaptures({ harness: "claude", fixtures, captured, expectedVariants: EXPECTED_VARIANTS.claude }).verdict;
+    expect(compare(older, session)).toBe("drift");
+    expect(compare(CLAUDE_FIXTURES, session)).toBe("clean");
+    const wrongType = withObserved("stop");
+    wrongType.context_window = { context_window_size: "1000000" };
+    expect(compare(CLAUDE_FIXTURES, [...session, wrongType])).toBe("drift");
   });
 });
 

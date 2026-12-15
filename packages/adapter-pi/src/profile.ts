@@ -511,6 +511,20 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/pi/FEATURES.md",
           what: "The Windows default bash, and bash with SHELL naming Windows PowerShell, still ran Git Bash with the same process ancestry as 1.3.0",
         },
+        {
+          version: "1.10.0",
+          date: "2026-12-14",
+          method: "captured",
+          artifact: "fixtures/pi/1.3",
+          what: "before-agent-start-isolated-1.10, before-agent-start-1.10 and before-agent-start-custom-1.10: Windows loopback sessions from .capture/pi/probe-sessions.mjs; every before_agent_start adds systemPromptOptions.model {id, name, provider}, and is otherwise the 1.3.0 shape: a submitted prompt still has messageType user and prompt, a custom-message continuation still has messageType custom, its message, and no prompt; the scheduled Linux drift capture (harness-watch run 49413878041) matched the isolated one",
+        },
+        {
+          version: "1.10.0",
+          date: "2026-12-14",
+          method: "schema-derived",
+          artifact: "fixtures/pi/1.3/README.md",
+          what: "installed 1.10.0 dist/core/system-prompt.d.ts adds the optional BuildSystemPromptOptions.model (SystemPromptModel {id, name, provider}), and dist/core/extensions/types.d.ts declares the before_agent_start union exactly as 1.3.0 does",
+        },
       ],
       notes: [
         "Installed package CHANGELOG.md and dist/core/extensions/types.d.ts (read 2026-10-19) are the schema-derived source; 1.2.0 made before_agent_start a messageType union",
