@@ -182,19 +182,51 @@ export function shellStateFiles(launch) {
 }
 
 /**
+ * Copilot's own cache folder in `launch` under `platform`'s rule, where it
+ * keeps its unpacked runtime (`pkg/<platform>-<arch>/<version>/`), its
+ * marketplaces and its locks whatever COPILOT_HOME says. Windows:
+ * `%LOCALAPPDATA%\copilot`, the drive's own LOCALAPPDATA (driveCopilot), whose
+ * contents the Windows runs recorded (.capture/copilot/README.md, "Shared
+ * caches"). Linux: `$XDG_CACHE_HOME/copilot`, the launch's XDG cache folder,
+ * from the native binary's own loader in @github/copilot-linux-x64 1.0.122 and
+ * 1.0.126 (published package source), and written there by 1.0.126 in drift run
+ * 49413878041 (.capture/copilot/README.md, "Linux cache folder"). macOS
+ * (`~/Library/Caches/copilot` in that loader) has no drive run, so none: a
+ * write there is still the account's.
+ */
+export function copilotCacheFolder(launch, platform = process.platform) {
+  if (platform === "win32") return join(launch.values.LOCALAPPDATA, "copilot");
+  if (platform === "linux") return join(launch.values.XDG_CACHE_HOME, "copilot");
+  return undefined;
+}
+
+/**
  * Throws if `harness` wrote a file into a sentinel folder (sentinelFolders),
  * that is somewhere the account would have received it, other than the exact
- * files `allowed` names (shellStateFiles). A folder it only made, such as the
- * empty AppData\Roaming Codex and Copilot make in HOME, holds no state.
+ * files `allowed` names (shellStateFiles) and files inside the folders `own`
+ * names, the harness's own folders inside a sentinel (copilotCacheFolder). A
+ * folder it only made, such as the empty AppData\Roaming Codex and Copilot
+ * make in HOME, holds no state. The error names the first ten files, and how
+ * many more there were in which folders.
  */
-export function expectNoOuterWrites(harness, folders, allowed = []) {
+export function expectNoOuterWrites(harness, folders, allowed = [], own = []) {
   // Windows paths compare without case; elsewhere a differently spelled name is another file.
   const key = (path) => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
   const exempt = new Set(allowed.map(key));
+  const owned = own.map(key);
+  const ownsFile = (path) => owned.some((folder) => within(folder, key(path)));
   for (const folder of [folders].flat()) {
-    const written = filesUnder(folder).filter((file) => !exempt.has(key(join(folder, file))));
+    const written = filesUnder(folder).filter((file) => {
+      const path = join(folder, file);
+      return !exempt.has(key(path)) && !ownsFile(path);
+    });
     if (written.length > 0) {
-      throw new Error(`${harness} wrote outside its own homes, into ${folder}: ${written.slice(0, 10).join(", ")}`);
+      const rest = written.slice(10);
+      const restFolders = [...new Set(rest.map((file) => file.split(/[\\/]/).slice(0, 2).join("/")))];
+      const more = rest.length > 0 ? `, and ${rest.length} more under ${restFolders.join(", ")}` : "";
+      throw new Error(
+        `${harness} wrote outside its own homes, into ${folder}: ${written.slice(0, 10).join(", ")}${more}`,
+      );
     }
   }
 }
@@ -713,8 +745,10 @@ export async function driveCopilot(
   // user cache, managed settings, marketplaces and an unpacked runtime (about
   // 200 MB on 1.0.101) under %LOCALAPPDATA%\copilot whatever COPILOT_HOME says.
   // Elsewhere LOCALAPPDATA is the launch's, inside its home, which the sentinel
-  // watches: a Copilot writing there fails the drive. `platform` is injectable
-  // so a test can run either rule on any host.
+  // watches: a Copilot writing there fails the drive. On Linux the same cache
+  // is $XDG_CACHE_HOME/copilot, inside the launch's XDG folder, which the
+  // sentinel watches apart from that one folder (copilotCacheFolder).
+  // `platform` is injectable so a test can run each rule on any host.
   const launch = driveLaunch(scratch, "copilot", {
     own: {
       COPILOT_HOME: "copilot-home",
@@ -723,7 +757,7 @@ export async function driveCopilot(
     keep,
   });
   const copilotHome = launch.values.COPILOT_HOME;
-  const localAppData = platform === "win32" ? launch.values.LOCALAPPDATA : undefined;
+  const cache = copilotCacheFolder(launch, platform);
   const result = await runHarness(launch, "copilot", args, {
     timeoutMs: DRIVE_TIMEOUT_MS,
     extra: {
@@ -740,8 +774,8 @@ export async function driveCopilot(
     },
   });
   // After a session that ran: Copilot keeps each session its hooks reported in
-  // COPILOT_HOME's session-state/<id>/, and on Windows its cache in
-  // LOCALAPPDATA's copilot/; nothing went to the homes the drive stood in for.
+  // COPILOT_HOME's session-state/<id>/, and its cache in copilotCacheFolder
+  // (Windows and Linux); nothing else went to the homes the drive stood in for.
   if (result.code === 0) {
     for (const id of reportedIds("Copilot", join(scratch, "captured"))) {
       const session = join(copilotHome, "session-state", id);
@@ -750,10 +784,12 @@ export async function driveCopilot(
           `Copilot kept nothing of this run's session ${id} in ${session}, so it used another COPILOT_HOME`,
         );
     }
-    const cache = localAppData && join(localAppData, "copilot");
+    // A write the account would have received first: it says where the cache went.
+    expectNoOuterWrites("Copilot", sentinelFolders(launch), shellStateFiles(launch), cache ? [cache] : []);
     if (cache && filesUnder(cache).length === 0)
-      throw new Error(`Copilot kept no cache in ${cache}, so it used another LOCALAPPDATA`);
-    expectNoOuterWrites("Copilot", sentinelFolders(launch), shellStateFiles(launch));
+      throw new Error(
+        `Copilot kept no cache in ${cache}, so it used another ${platform === "win32" ? "LOCALAPPDATA" : "XDG_CACHE_HOME"}`,
+      );
   }
   return result;
 }

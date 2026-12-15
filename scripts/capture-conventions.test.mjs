@@ -176,16 +176,27 @@ if (name === "opencode") {
     if (homes.home) keep(transcript, join(day, "rollout-earlier.jsonl"));
     payload = { session_id: id, transcript_path: transcript };
   } else {
-    // Copilot keeps its cache under %LOCALAPPDATA%\\copilot on Windows only;
-    // elsewhere LOCALAPPDATA means nothing to it (HKN_STAND_IN_PLATFORM models
-    // either on any host).
-    const windows = (process.env.HKN_STAND_IN_PLATFORM ?? process.platform) === "win32";
-    homes = { home: process.env.COPILOT_HOME, ...(windows ? { localAppData: process.env.LOCALAPPDATA } : {}) };
+    // Copilot keeps its cache under %LOCALAPPDATA%\\copilot on Windows and
+    // $XDG_CACHE_HOME/copilot on Linux; LOCALAPPDATA means nothing to it
+    // elsewhere, and this stand-in keeps no cache on macOS, where no drive
+    // ran (HKN_STAND_IN_PLATFORM models each on any host). no-cache: it keeps
+    // none. cache-beside: also a file in the XDG cache folder outside copilot/.
+    const platform = process.env.HKN_STAND_IN_PLATFORM ?? process.platform;
+    const windows = platform === "win32";
+    const linux = platform === "linux";
+    homes = {
+      home: process.env.COPILOT_HOME,
+      ...(windows ? { localAppData: process.env.LOCALAPPDATA } : {}),
+      ...(linux ? { cache: process.env.XDG_CACHE_HOME } : {}),
+    };
     if (homes.home) {
       const state = join(homes.home, "session-state");
       keep(join(state, id, "events.jsonl"), join(state, "earlier", "events.jsonl"));
     }
-    if (windows && homes.localAppData) put(join(homes.localAppData, "copilot", "stand-in-cache.json"), "{}\\n");
+    const cacheRoot = windows ? homes.localAppData : linux ? homes.cache : undefined;
+    if (cacheRoot && mode !== "no-cache") put(join(cacheRoot, "copilot", "pkg", "stand-in", "app.js"), "\\n");
+    if (mode === "cache-beside" && process.env.XDG_CACHE_HOME)
+      put(join(process.env.XDG_CACHE_HOME, "copilot.other", "stand-in-cache.json"), "{}\\n");
     payload = { sessionId: id };
   }
   writeFileSync(join(process.cwd(), "stand-in-env.json"), JSON.stringify(homes));
@@ -871,10 +882,13 @@ process.exit(result.code ?? 1);
   });
 
   // Copilot's cache rule differs by platform: on Windows the drive gives it a
-  // LOCALAPPDATA of its own and requires the cache there; elsewhere
-  // LOCALAPPDATA is the launch's, inside the home the sentinel watches, and a
-  // Copilot (or stand-in) writing a cache there fails the drive. The stand-in
-  // and the drive are both told the platform, so each rule runs on this host.
+  // LOCALAPPDATA of its own and requires the cache there; on Linux the cache
+  // is $XDG_CACHE_HOME/copilot in the launch's XDG folder, required there and
+  // the one folder of it the sentinel leaves to Copilot (drift run 49413878041
+  // failed on 1.0.126's); elsewhere LOCALAPPDATA is the launch's, inside the
+  // home the sentinel watches, and a Copilot (or stand-in) writing a cache
+  // there fails the drive. The stand-in and the drive are both told the
+  // platform, so each rule runs on this host.
   it.each(["win32", "linux", "darwin"])("drive copilot by %s's cache rule, with the sentinel strict", (platform) => {
     const { scratch, result } = driveStandIn("copilot", {
       HKN_STAND_IN_PLATFORM: platform,
@@ -885,6 +899,7 @@ process.exit(result.code ?? 1);
       real({
         home: join(caseFolder(scratch, "copilot"), "copilot-home"),
         ...(platform === "win32" ? { localAppData: join(caseFolder(scratch, "copilot"), "localappdata") } : {}),
+        ...(platform === "linux" ? { cache: join(caseFolder(scratch, "copilot"), "xdg", "cache") } : {}),
       }),
     );
   });
@@ -897,7 +912,74 @@ process.exit(result.code ?? 1);
       { expectFailure: true },
     );
     expect(result.stderr).toContain("wrote outside its own homes");
+    expect(result.stderr).toContain("app.js");
+  });
+
+  // The folder left to Copilot is copilot/ itself: a file beside it in the XDG
+  // cache, here in a folder whose name only starts with copilot, is still a
+  // write the account would have received.
+  it("fail a Linux copilot drive whose harness wrote into the XDG cache outside copilot/", () => {
+    const { result } = driveStandIn(
+      "copilot",
+      { HKN_STAND_IN_PLATFORM: "linux", HKN_DRIVE_PLATFORM: "linux", HKN_STAND_IN_MODE: "cache-beside" },
+      { expectFailure: true },
+    );
+    expect(result.stderr).toContain("wrote outside its own homes");
     expect(result.stderr).toContain("stand-in-cache.json");
+  });
+
+  it.each([
+    ["win32", "LOCALAPPDATA"],
+    ["linux", "XDG_CACHE_HOME"],
+  ])("fail a %s copilot drive whose harness kept no cache where the drive put it", (platform, name) => {
+    const { result } = driveStandIn(
+      "copilot",
+      { HKN_STAND_IN_PLATFORM: platform, HKN_DRIVE_PLATFORM: platform, HKN_STAND_IN_MODE: "no-cache" },
+      { expectFailure: true },
+    );
+    expect(result.stderr).toContain(`so it used another ${name}`);
+  });
+
+  // Drift run 49413878041 named ten files and stopped, so a write further down
+  // the list was invisible. The error says how many more there were, and in
+  // which folders; an own folder's files and an allowed file are not counted.
+  it("name how many more files a harness wrote, and where, past the first ten", () => {
+    const folder = tempDir("hooknostic-outer-writes-");
+    const files = [
+      ...Array.from({ length: 10 }, (_, i) => join("cache", "aa", `f${i}`)),
+      join("cache", "zz", "late"),
+      join("state", "tool", "late"),
+      join("cache", "own", "inside"),
+      join("config", "allowed"),
+    ];
+    for (const file of files) {
+      mkdirSync(dirname(join(folder, file)), { recursive: true });
+      writeFileSync(join(folder, file), "");
+    }
+    const driver = pathToFileURL(join(repo, "scripts/drive-capture-session.mjs")).href;
+    const CHECK = `const { expectNoOuterWrites } = await import(process.argv[1]);
+const [folder, own, allowed] = process.argv.slice(2);
+try { expectNoOuterWrites("Stand-in", [folder], [allowed], [own]); } catch (error) { process.stdout.write(error.message); }
+`;
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--input-type=module",
+        "-e",
+        CHECK,
+        driver,
+        folder,
+        join(folder, "cache", "own"),
+        join(folder, "config", "allowed"),
+      ],
+      { encoding: "utf8", timeout: 60_000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("wrote outside its own homes");
+    expect(result.stdout).toMatch(/, and 2 more under cache\/zz, state\/tool$/);
+    expect(result.stdout).not.toContain("inside");
+    expect(result.stdout).not.toContain("allowed");
   });
 
   // `git init` runs in the drive's launch: no inherited git or Node setting
