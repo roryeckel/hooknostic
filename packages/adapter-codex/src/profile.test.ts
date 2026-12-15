@@ -57,7 +57,10 @@ describe("loading the profile as the playback recorder does", () => {
       "0.175.0+build.1",
       "0.175.1-beta.1",
       "0.175.1",
+      "0.176.0",
+      "0.177.4-alpha.1",
       "0.177.4",
+      "0.177.5",
       "0.999.0",
       "1.0.0-0",
       "1.0.0-alpha",
@@ -100,7 +103,8 @@ describe("the rolling playback record (ADR-0009)", () => {
         profile(CODEX_TOOL_CWD_RANGE, []),
       ]).map((placed) => placed.source.validatedOn.map((record) => record.version));
     expect(holder("0.175.0")).toEqual([["0.174.0"], ["0.175.0"]]);
-    expect(holder("0.177.4")).toEqual([["0.174.0", "0.177.4"], []]);
+    expect(holder("0.177.4")).toEqual([["0.174.0"], ["0.177.4"]]);
+    expect(holder("0.176.0")).toEqual([["0.174.0", "0.176.0"], []]);
     expect(holder("0.174.0")).toEqual([["0.174.0", "0.174.0"], []]);
     // A record no profile covers stays where it is; the recorder refuses one.
     expect(holder("1.2.0")).toEqual([["0.174.0", "1.2.0"], []]);

@@ -58,22 +58,25 @@ export const CODEX_MODEL_REQUEST_RANGE = ">=0.171 <1";
 /** Every build before {@link CODEX_MODEL_REQUEST_RANGE} that the adapter covers. */
 export const CODEX_LEGACY_RANGE = ">=0.140 <0.171";
 /**
- * The one build whose tool events carry `tool.cwd` (ADR-0045): 0.175.0, where
- * `tool_target_is_remote` marks a remote call and the owner's exception to
- * ADR-0043 lets the source read of that marker stand. The exception names this
- * build and no other, so a later build gets the field only once its own
- * evidence extends this range. A singleton written as two bounds, which meet
- * its neighbour's (how the repository's range tooling rejoins split profiles),
- * and which no prerelease satisfies: a target that names one, such as
- * 0.175.1-beta.1, is resolved with prereleases included, and an upper bound of
- * 0.175.1 would admit it.
+ * The builds whose tool events carry `tool.cwd` (ADR-0045): 0.175.0, and each
+ * later build that qualified under the standing rule of ADR-0045's 2026-12-14
+ * amendment (a full route re-read at its release tag, and a loopback capture
+ * matching 0.175.0's): 0.177.4. `tool_target_is_remote` marks a remote call,
+ * and the owner's exception to ADR-0043 lets each build's source read of that
+ * marker stand. One singleton per qualifying build, never an interval: a build
+ * between two of them (0.176.x, 0.177.0 to 0.177.3) was not checked, and the
+ * rule rates nothing by interpolation. Each singleton is written as two
+ * bounds, which meet its neighbours' (how the repository's range tooling
+ * rejoins split profiles), and which no prerelease satisfies: a target that
+ * names one, such as 0.175.1-beta.1, is resolved with prereleases included,
+ * and an upper bound of 0.175.1 would admit it.
  */
-export const CODEX_TOOL_CWD_RANGE = ">=0.175.0 <=0.175.0";
+export const CODEX_TOOL_CWD_RANGE = ">=0.175.0 <=0.175.0 || >=0.177.4 <=0.177.4";
 /**
  * The builds of {@link CODEX_MODEL_REQUEST_RANGE} other than
- * {@link CODEX_TOOL_CWD_RANGE}: one profile on either side of it.
+ * {@link CODEX_TOOL_CWD_RANGE}: the gaps on either side of each of its builds.
  */
-export const CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE = ">=0.171 <0.175.0 || >0.175.0 <1";
+export const CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE = ">=0.171 <0.175.0 || >0.175.0 <0.177.4 || >0.177.4 <1";
 
 /**
  * Shared by every context cell. Source-read, not live-probed: the spill is in
@@ -99,21 +102,24 @@ const COMPACT_BEFORE_BLOCK: NonNullable<CapabilityProfile["matrix"]["context.com
 /**
  * The `tool.cwd` rating on {@link CODEX_TOOL_CWD_RANGE} (ADR-0045). The local
  * value is captured; that an unmarked Bash event is local is source-read, by
- * the exception to ADR-0043 the owner approved for this build alone.
+ * the exception to ADR-0043 the owner approved for 0.175.0 and extended, by
+ * the 2026-12-14 standing rule, to each build that qualifies under it.
  */
 const TOOL_CWD =
-  "Set from stdin's cwd on Bash (exec_command) PreToolUse and PostToolUse, unless the payload carries tool_target_is_remote: " +
-  "true or review_only: true; and on an intercepted apply_patch's PreToolUse and PostToolUse only when the payload carries " +
-  "both parent_tool_use_id and tool_target_is_remote: false, and not review_only: true. Absent on every other tool (a direct " +
-  "apply_patch and MCP calls among them, whose cwd is the hook host's directory), on PermissionRequest (approvals carry no " +
-  "locality marker), and after any input rewrite (no rewritten call is captured). The local value is captured, with the " +
-  "call's marker landing in it each time: the call's workdir on 0.166.0, 0.174.0 and 0.175.0; on 0.175.0 also the " +
-  "environment's directory for a call without a workdir or with an empty one, and the workdir on a background command's " +
-  "PostToolUse through write_stdin (.capture/codex-tool-cwd, observations.json and its README's 2026-12-10 section). An " +
-  "intercepted patch's relative paths landed under it. That an unmarked Bash event is local is SOURCE-READ at " +
-  "rust-v0.175.0, not captured or live-probed: every route that fires these events resolves one environment first, and a " +
-  "call whose target resolves to a remote one carries tool_target_is_remote: true. No remote executor was driven. ADR-0045 " +
-  "accepts that as a named exception to ADR-0043, for 0.175.0 only.";
+  "On 0.175.0 and 0.177.4 only. Set from stdin's cwd on Bash (exec_command) PreToolUse and PostToolUse, unless the payload " +
+  "carries tool_target_is_remote: true or review_only: true; and on an intercepted apply_patch's PreToolUse and PostToolUse " +
+  "only when the payload carries both parent_tool_use_id and tool_target_is_remote: false, and not review_only: true. Absent " +
+  "on every other tool (a direct apply_patch and MCP calls among them, whose cwd is the hook host's directory), on " +
+  "PermissionRequest (approvals carry no locality marker), and after any input rewrite (no rewritten call is captured). The " +
+  "local value is captured on each rated build, with the call's marker landing in it each time: the call's workdir, the " +
+  "environment's directory for a call without a workdir, and the workdir on a background command's PostToolUse through " +
+  "write_stdin (on 0.175.0 also an empty workdir; .capture/codex-tool-cwd, observations.json and its README's 2026-12-10 " +
+  "and 2026-12-14 sections). An intercepted patch's relative paths landed under it. That an unmarked Bash event is local is " +
+  "SOURCE-READ at rust-v0.175.0 and rust-v0.177.4, not captured or live-probed: every route that fires these events " +
+  "resolves one environment first, and a call whose target resolves to a remote one carries tool_target_is_remote: true. " +
+  "No remote executor was driven. ADR-0045 accepts that as a named exception to ADR-0043, for each build that qualifies " +
+  "under its 2026-12-14 standing rule (a full route re-read at the build's tag and a matching loopback capture); builds " +
+  "between qualifying ones, such as 0.176.x, are not rated.";
 
 /** The upstream read behind {@link TOOL_CWD}'s remote marker, as a note: there is no ValidationMethod for source. */
 const TOOL_CWD_SOURCE_READ =
@@ -121,6 +127,16 @@ const TOOL_CWD_SOURCE_READ =
   "tools/code_mode/mod.rs, guardian/recorded_tool_call.rs, tools/context.rs and tools/handlers/mod.rs at rust-v0.175.0 " +
   "(source-read 2026-12-09, ADR-0045): every route that fires a Bash PreToolUse or PostToolUse resolves one environment " +
   "first, and a call whose target resolves to a remote one carries tool_target_is_remote: true; not captured or live-probed";
+
+/**
+ * The full route re-read that qualified 0.177.4 under ADR-0045's standing
+ * rule, as a note: there is no ValidationMethod for source.
+ */
+const TOOL_CWD_SOURCE_READ_0177 =
+  "Full route re-read at rust-v0.177.4 (source-read 2026-12-14, ADR-0045 2026-12-14 amendment, routes R1 to R8; " +
+  ".capture/codex-tool-cwd README, 2026-12-14 re-read section): the same callers of run_pre_tool_use_hooks and " +
+  "run_post_tool_use_hooks, each route resolving one environment before its hook, tool_target_is_remote and the dropping of " +
+  "a remote call's directory unchanged, and cwd set per route as on 0.175.0; not captured or live-probed";
 
 const CODEX_NOTES: string[] = [
   "https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)",
@@ -767,18 +783,6 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           artifact: ".capture/hook-on-failure",
           what: 'PreCompact on an auto-compaction over the loopback model (.capture/codex-model-request, precompact-*): a hook that exited 1, or outlived its 3 s timeout, under onFailure "block" skipped the compaction ("hook: PreCompact Blocked", "turn interrupted"): no compaction request, no PostCompact, no further request or Stop, and codex exec exited 1. Unset or "continue", the same failure let the compaction run ("hook: PreCompact Failed", "context compacted"), as did a hook that succeeded under "block".',
         },
-        {
-          version: "0.177.4",
-          date: "2026-12-14",
-          method: "live-probe",
-          artifact: ".capture/codex-tool-cwd/observations.json",
-          what:
-            "The 0.175.0 tool-cwd runs repeated over the loopback model (exec, workdir sub/, no workdir, an intercepted apply_patch " +
-            "heredoc, a background command polled by write_stdin): the same keys and directories as 0.175.0. Bash PreToolUse and " +
-            "PostToolUse cwd named the call's directory and carried no marker field; the intercepted apply_patch pair carried " +
-            "parent_tool_use_id, workspace_cwd (the project) and tool_target_is_remote false with cwd sub/; each marker landed in the " +
-            "reported cwd. tool.cwd stays unrated here: ADR-0045's exception names 0.175.0 alone (README, 2026-12-14 section).",
-        },
         // scheduled-playback: at most one rolling live-probe record, rewritten
         // in place by scripts/record-playback-validation.mjs (harness-watch
         // workflow). Git history is the audit trail; see ADR-0009 and
@@ -804,7 +808,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
   {
     range: CODEX_TOOL_CWD_RANGE,
     source: {
-      date: "2026-12-13",
+      date: "2026-12-14",
       validatedOn: [
         {
           version: "0.175.0",
@@ -939,11 +943,80 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
             "interactive interrupt capture (.capture/interrupt/observations-codex-0.175.0.json, tool-esc); decoded for this " +
             "build, tool.cwd is that cwd.",
         },
+        // Recorded 2026-12-14 in the profile for every other model-request
+        // build, before 0.177.4 qualified; moved here unchanged when this
+        // range took 0.177.4 in (ADR-0045, 2026-12-14 amendment).
+        {
+          version: "0.177.4",
+          date: "2026-12-14",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd/observations.json",
+          what:
+            "The 0.175.0 tool-cwd runs repeated over the loopback model (exec, workdir sub/, no workdir, an intercepted apply_patch " +
+            "heredoc, a background command polled by write_stdin): the same keys and directories as 0.175.0. Bash PreToolUse and " +
+            "PostToolUse cwd named the call's directory and carried no marker field; the intercepted apply_patch pair carried " +
+            "parent_tool_use_id, workspace_cwd (the project) and tool_target_is_remote false with cwd sub/; each marker landed in the " +
+            "reported cwd. tool.cwd stays unrated here: ADR-0045's exception names 0.175.0 alone (README, 2026-12-14 section).",
+        },
+        {
+          id: "codex-tool-cwd-workdir-0.177.4",
+          version: "0.177.4",
+          date: "2026-12-14",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd/workdir-sub-0.177.4.json",
+          what:
+            "An exec_command call with workdir set to the project's sub/ directory, over the loopback model: its Bash PreToolUse and " +
+            "PostToolUse cwd named sub/ while SessionStart, UserPromptSubmit and Stop named the project, the call's marker landed in " +
+            "sub/, and neither event carried a marker field.",
+        },
+        {
+          id: "codex-tool-cwd-no-workdir-0.177.4",
+          version: "0.177.4",
+          date: "2026-12-14",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd/workdir-omit-0.177.4.json",
+          what:
+            "The same call with no workdir: Bash PreToolUse and PostToolUse cwd named the project, the selected environment's " +
+            "directory, and the marker landed there; neither event carried a marker field. An empty workdir was not driven on this build.",
+        },
+        {
+          id: "codex-tool-cwd-background-0.177.4",
+          version: "0.177.4",
+          date: "2026-12-14",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd/background-0.177.4.json",
+          what:
+            "A background exec_command (workdir sub/) whose completion a write_stdin poll observed: the call returned a running session " +
+            "and fired no PostToolUse; one Bash PostToolUse came on completion, naming the original call with cwd sub/, where the " +
+            "marker landed, and no marker field.",
+        },
+        {
+          id: "codex-tool-cwd-intercepted-0.177.4",
+          version: "0.177.4",
+          date: "2026-12-14",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd/intercepted-patch-0.177.4.json",
+          what:
+            "An apply_patch heredoc in an exec_command with workdir sub/, which Codex intercepts and applies itself: its apply_patch " +
+            "PreToolUse and PostToolUse carried parent_tool_use_id (the outer call's id), workspace_cwd (the project) and " +
+            "tool_target_is_remote false, with cwd sub/, and the patch's relative path landed under sub/.",
+        },
+        {
+          version: "0.177.4",
+          date: "2026-12-14",
+          method: "captured",
+          artifact: "fixtures/codex/0.177",
+          what:
+            "Seven payloads from those four runs, verbatim apart from the account name: each Bash PreToolUse and PostToolUse pair " +
+            "from one session (with and without a workdir), the background command's PostToolUse, and the intercepted apply_patch " +
+            "pair; decoded for this build, tool.cwd is each payload's cwd.",
+        },
       ],
       notes: [
         ...CODEX_NOTES,
         "https://github.com/openai/codex/pull/55144 (PreModelRequest/PostModelRequest; read 2026-12-08)",
         TOOL_CWD_SOURCE_READ,
+        TOOL_CWD_SOURCE_READ_0177,
       ],
     },
     fields: {
@@ -955,6 +1028,9 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           { record: "codex-tool-cwd-workdir-0.175.0" },
           { record: "codex-tool-cwd-no-workdir-0.175.0" },
           { record: "codex-tool-cwd-intercepted-0.175.0" },
+          { record: "codex-tool-cwd-workdir-0.177.4" },
+          { record: "codex-tool-cwd-no-workdir-0.177.4" },
+          { record: "codex-tool-cwd-intercepted-0.177.4" },
         ],
       },
       "tool.after.tool.cwd": {
@@ -965,6 +1041,10 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           { record: "codex-tool-cwd-no-workdir-0.175.0" },
           { record: "codex-tool-cwd-background-0.175.0" },
           { record: "codex-tool-cwd-intercepted-0.175.0" },
+          { record: "codex-tool-cwd-workdir-0.177.4" },
+          { record: "codex-tool-cwd-no-workdir-0.177.4" },
+          { record: "codex-tool-cwd-background-0.177.4" },
+          { record: "codex-tool-cwd-intercepted-0.177.4" },
         ],
       },
     },
