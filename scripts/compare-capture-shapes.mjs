@@ -21,7 +21,9 @@
 //   `hook_event_name + tool_name` (claude/codex) or `hook + input.tool` plus
 //   `input.event.type` on the generic "event" bus (opencode). A capture
 //   matching no fixture is "new variant", never key-level drift against an
-//   unrelated variant's payload.
+//   unrelated variant's payload. A drifted capture's report opens with its
+//   variant's closest fixtures (fewest differing lines), then lists every
+//   distinct difference against every fixture of the variant.
 // - OpenCode bus filter: the `event` hook fires for far more than the
 //   adapter's mapped events (session.updated, message.updated, ...). The
 //   comparator's opencode input is filtered to the mapped `input.event.type`
@@ -226,6 +228,16 @@ function deepEqual(a, b) {
   return false;
 }
 
+/**
+ * Append every item to `target` one at a time. A spread (`push(...items)`)
+ * passes each item as an argument, and a large drift report exceeds the
+ * engine's argument limit (RangeError) instead of being reported.
+ */
+function append(target, items) {
+  for (const item of items) target.push(item);
+  return target;
+}
+
 /** Added/removed keys and leaf type changes between two shapes, as lines. */
 export function shapeDiff(capturedShape, fixtureShape, path = "$") {
   const lines = [];
@@ -252,7 +264,7 @@ export function shapeDiff(capturedShape, fixtureShape, path = "$") {
   }
   for (const k of capturedKeys) {
     if (fixtureKeys.has(k)) {
-      lines.push(...shapeDiff(capturedShape[k], fixtureShape[k], `${path}.${k}`));
+      append(lines, shapeDiff(capturedShape[k], fixtureShape[k], `${path}.${k}`));
     }
   }
   return lines;
@@ -350,13 +362,47 @@ export function compareCaptures({ harness, captured, fixtures, expectedVariants 
     const clean = capturedShapes.every((cs) => fixtureShapes.some((fs) => deepEqual(cs, fs)));
     if (!clean) {
       driftLines.push(`variant ${variant}: shape differs from every committed fixture`);
+      // First a summary: each unmatched instance against its closest fixtures
+      // (the fewest differing lines). A variant's fixtures can differ among
+      // themselves, such as a populated and an isolated run, or pi's user and
+      // custom-message runs, so a real change repeats once per fixture among
+      // those fixtures' own differences (the pi 1.10.0 before_agent_start
+      // hold, run 49413878041). The closest fixture is not always the right
+      // one: a user run that lost its prompt is closest to the custom-message
+      // fixture, which has none. So every distinct difference against every
+      // fixture follows the summary, as before it existed; only exact
+      // duplicates are dropped.
+      // Every append below is a loop, never a spread into arguments: a large
+      // report must be returned, not throw a RangeError (append()).
+      const summaries = new Map();
       for (const cs of capturedShapes) {
-        for (const fs of fixtureShapes) {
-          for (const line of shapeDiff(cs, fs)) {
-            driftLines.push(`  ${line}`);
+        if (fixtureShapes.some((fs) => deepEqual(cs, fs))) continue;
+        const diffs = fixtureShapes.map((fs) => shapeDiff(cs, fs));
+        const fewest = diffs.reduce((least, lines) => Math.min(least, lines.length), Infinity);
+        const closest = diffs.filter((lines) => lines.length === fewest);
+        const summary = [
+          `  closest ${closest.length === 1 ? "fixture" : `${closest.length} fixtures`} of ${fixtureShapes.length}:`,
+        ];
+        const seen = new Set();
+        for (const lines of closest) {
+          for (const line of lines) {
+            if (seen.has(line)) continue;
+            seen.add(line);
+            summary.push(`  ${line}`);
           }
         }
+        const key = summary.join("\n");
+        if (!summaries.has(key)) summaries.set(key, summary);
       }
+      for (const summary of summaries.values()) append(driftLines, summary);
+      driftLines.push(`  every difference against the variant's ${fixtureShapes.length} fixtures:`);
+      const every = new Set();
+      for (const cs of capturedShapes) {
+        for (const fs of fixtureShapes) {
+          for (const line of shapeDiff(cs, fs)) every.add(`    ${line}`);
+        }
+      }
+      append(driftLines, every);
     }
   }
 
@@ -392,7 +438,7 @@ export function compareCaptures({ harness, captured, fixtures, expectedVariants 
 
   if (driftLines.length > 0) {
     report.push("## Verdict: drift", "");
-    report.push(...driftLines);
+    append(report, driftLines);
   } else if (newVariants.length > 0) {
     report.push("## Verdict: drift (new variants need capture)", "");
     for (const v of newVariants) {

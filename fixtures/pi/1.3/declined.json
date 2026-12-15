@@ -2,5 +2,9 @@
   "before-agent-start-custom": {
     "reason": "pi 1.2 fires before_agent_start for a custom-message run with no prompt; prompt.before does not apply, so the decoder declines it",
     "error": "custom-message run"
+  },
+  "before-agent-start-custom-1.10": {
+    "reason": "the same custom-message run on pi 1.10.0, still messageType custom with no prompt; the decoder declines it",
+    "error": "custom-message run"
   }
 }
