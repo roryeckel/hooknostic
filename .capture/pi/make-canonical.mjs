@@ -19,9 +19,13 @@ const fixturesDir = join(here, "..", "..", "fixtures", "pi", piHarness.fixtureDi
 
 const INVOCATION = { targetId: "pi", harnessVersion: piHarness.referenceVersion };
 
+// An enrichment's `harnessVersion` names the build a later-build fixture was
+// captured on (fixtures/pi/1.3/README.md), as for Copilot's fixtures. It is
+// the invocation's build, not context pi reads beside the callback.
 const plan = planCanonicalFixtures({
   fixturesDir,
-  decode: (input, enrichment) => decodePi(input, INVOCATION, enrichment),
+  decode: (input, { harnessVersion, ...enrichment }) =>
+    decodePi(input, { ...INVOCATION, harnessVersion: harnessVersion ?? INVOCATION.harnessVersion }, enrichment),
   isDecline: (error) => error instanceof PiDecodeError,
 });
 applyCanonicalFixturePlan(fixturesDir, plan);

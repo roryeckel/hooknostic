@@ -6,7 +6,7 @@
         "vendor/x86_64-unknown-linux-musl/bin/codex"
       ],
       "note": "draft-07 *.command.input/output schemas embedded in the binary",
-      "package": "@openai/codex@0.174.0-linux-x64",
+      "package": "@openai/codex@0.177.4-linux-x64",
       "provenance": "schema-derived"
     },
     {
@@ -14,7 +14,7 @@
         "codex-rs/hooks/schema/generated/*.schema.json"
       ],
       "note": "the release tag's generated schemas; only differences from the binary are recorded",
-      "package": "https://github.com/openai/codex.git#rust-v0.174.0",
+      "package": "https://github.com/openai/codex.git#rust-v0.177.4",
       "provenance": "schema-derived"
     }
   ],
@@ -236,6 +236,10 @@
             "model": {
               "type": "string"
             },
+            "parent_tool_use_id": {
+              "optional": true,
+              "type": "string"
+            },
             "permission_mode": {
               "type": "\"acceptEdits\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
             },
@@ -251,6 +255,10 @@
             "tool_response": {
               "type": "unknown"
             },
+            "tool_target_is_remote": {
+              "optional": true,
+              "type": "boolean"
+            },
             "tool_use_id": {
               "type": "string"
             },
@@ -258,6 +266,10 @@
               "type": "null | string"
             },
             "turn_id": {
+              "type": "string"
+            },
+            "workspace_cwd": {
+              "optional": true,
               "type": "string"
             }
           }
@@ -389,8 +401,16 @@
             "model": {
               "type": "string"
             },
+            "parent_tool_use_id": {
+              "optional": true,
+              "type": "string"
+            },
             "permission_mode": {
               "type": "\"acceptEdits\" | \"bypassPermissions\" | \"default\" | \"dontAsk\" | \"plan\""
+            },
+            "review_only": {
+              "optional": true,
+              "type": "boolean"
             },
             "session_id": {
               "type": "string"
@@ -401,6 +421,10 @@
             "tool_name": {
               "type": "string"
             },
+            "tool_target_is_remote": {
+              "optional": true,
+              "type": "boolean"
+            },
             "tool_use_id": {
               "type": "string"
             },
@@ -408,6 +432,10 @@
               "type": "null | string"
             },
             "turn_id": {
+              "type": "string"
+            },
+            "workspace_cwd": {
+              "optional": true,
               "type": "string"
             }
           }
@@ -913,5 +941,5 @@
     "declarationPackages": {},
     "typescript": null
   },
-  "version": "0.174.0"
+  "version": "0.177.4"
 }

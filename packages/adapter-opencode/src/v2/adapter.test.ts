@@ -3758,6 +3758,31 @@ describe("v2 reloaded plugin instances (#236)", () => {
     expect(seen).toEqual([{ by: "new", event: "context.compact.after", session }]);
   });
 
+  it("R6b: an event from no session reaches no hook, and neither does env_secret.updated from a known one", async () => {
+    // env_secret.updated's data on 2.5.1 (@opencode/schema env-secret.js, type-derived, never captured): a
+    // name, a scope and an optional projectID, with no sessionID and no value. The name here is made up.
+    const secret = { name: "EXAMPLE_API_KEY", scope: "project", projectID: "prj_example" };
+    const compacted = JSON.parse(readFileSync(fixtures + "compaction-ended.input.json", "utf8")) as Row;
+    const session = data(compacted)["sessionID"] as string;
+    const seen: Seen[] = [];
+    const only = await instance("only", seen, {
+      extra: ["agent.start", "session.start", "context.compact.after"],
+      directory: compacted.directory,
+    });
+    await only.prompt({ hook: "prompt", directory: "", event: { sessionID: session } });
+    // The subscription drops an event from no session it knows before decoding, so not even a type the
+    // decoder maps gets through without one: a later mapping of env_secret.updated would stay closed.
+    only.publish({ id: "evt_secret", type: "env_secret.updated", data: secret });
+    only.publish({ id: "evt_sessionless_compaction", type: "session.compaction.ended", data: secret });
+    // Past that drop with a session it knows, an event type the decoder does not map is ignored.
+    only.publish({ id: "evt_secret_in_session", type: "env_secret.updated", data: { ...secret, sessionID: session } });
+    // The control: this instance still reports a session's compaction.
+    only.publish(compacted.event);
+    await settle();
+    await only.cleanup();
+    expect(seen).toEqual([{ by: "only", event: "context.compact.after", session }]);
+  });
+
   it("R7: a handed-over child prompted after the reload needs no lookup and keeps its running text", async () => {
     // 3a beside the handover: the old instance went while the child ran, then
     // the child's prompt reached the new one before its completion did.
