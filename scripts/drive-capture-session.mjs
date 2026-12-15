@@ -26,7 +26,18 @@
 //   LiteLLM sidecar (/v1/messages, /v1/responses, and /v1/chat/completions).
 //   What only this adds: real model tool-call emission patterns through the
 //   real provider path. Probe failure → exit 5, never a false verdict.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
@@ -159,13 +170,90 @@ function reportLimit(harness, scratch) {
   if (limit !== undefined) console.log(`[drift] ${limit}`);
 }
 
-/** Every file under `root`, relative to it. */
+/**
+ * Every entry under `root` that is not a folder, relative to it, found without
+ * following a link: a link (a junction included) is listed as itself and never
+ * entered. Node's recursive readdir is no substitute: on Windows it entered a
+ * junction and listed its target's files as if they were under `root`. `root`
+ * itself is read only if it is a real folder.
+ */
+function entriesUnder(root) {
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory() && !entry.isSymbolicLink()) walk(path);
+      else found.push({ file: relative(root, path), link: entry.isSymbolicLink(), regular: entry.isFile() });
+    }
+  };
+  if (isRealFolder(root)) walk(root);
+  return found.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+}
+
+/** Every file under `root`, relative to it, found without following a link (entriesUnder). */
 function filesUnder(root) {
-  if (!existsSync(root)) return [];
-  return readdirSync(root, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(root, join(entry.parentPath, entry.name)))
-    .sort();
+  return entriesUnder(root)
+    .filter((entry) => entry.regular)
+    .map((entry) => entry.file);
+}
+
+/** Whether `path` is a folder itself, not a link to one. */
+function isRealFolder(path) {
+  try {
+    return lstatSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+// Windows paths compare without case; elsewhere a differently spelled name is another file.
+const pathKey = (path) => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
+
+/**
+ * Whether `path` really is where it is spelled from `base`: its real location
+ * is `base`'s real location joined with the path from `base` to it, so no link
+ * between them (or at it) leads elsewhere. A path that does not resolve is not.
+ */
+function inPlace(path, base) {
+  try {
+    return pathKey(realpathSync.native(path)) === pathKey(join(realpathSync.native(base), relative(base, path)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Throws unless `folder`, a harness's own folder in the drive's launch
+ * (copilotCacheFolder), is where it is spelled from `base`, which holds it (no
+ * link at it or between them), and every link under it resolves inside it.
+ * Otherwise its files could be another folder's, and counting them as its
+ * cache, or leaving them out of the sentinel, would credit the harness with
+ * files kept elsewhere. A folder that is absent passes: the caller says so.
+ */
+export function expectOwnFolderInPlace(harness, folder, base) {
+  let present = true;
+  try {
+    lstatSync(folder);
+  } catch {
+    present = false;
+  }
+  if (!present) return;
+  if (!isRealFolder(folder) || !inPlace(folder, base)) {
+    throw new Error(`${harness}'s own folder ${folder} is not a folder there: it resolves elsewhere, through a link`);
+  }
+  const real = pathKey(realpathSync.native(folder));
+  for (const entry of entriesUnder(folder).filter((found) => found.link)) {
+    const path = join(folder, entry.file);
+    let target;
+    try {
+      target = pathKey(realpathSync.native(path));
+    } catch {
+      target = undefined;
+    }
+    if (target === undefined || (target !== real && !within(real, target))) {
+      throw new Error(`${harness} linked ${path} out of its own folder ${folder}`);
+    }
+  }
 }
 
 /**
@@ -204,22 +292,27 @@ export function copilotCacheFolder(launch, platform = process.platform) {
  * Throws if `harness` wrote a file into a sentinel folder (sentinelFolders),
  * that is somewhere the account would have received it, other than the exact
  * files `allowed` names (shellStateFiles) and files inside the folders `own`
- * names, the harness's own folders inside a sentinel (copilotCacheFolder). A
- * folder it only made, such as the empty AppData\Roaming Codex and Copilot
- * make in HOME, holds no state. The error names the first ten files, and how
- * many more there were in which folders.
+ * names, the harness's own folders inside a sentinel (copilotCacheFolder),
+ * each first checked to be where it is spelled (expectOwnFolderInPlace). A
+ * link it made there is a write too, listed as itself and never followed;
+ * the own folder itself as a link is one. A folder it only made, such as the
+ * empty AppData\Roaming Codex and Copilot make in HOME, holds no state. The
+ * error names the first ten entries, and how many more there were in which
+ * folders.
  */
 export function expectNoOuterWrites(harness, folders, allowed = [], own = []) {
-  // Windows paths compare without case; elsewhere a differently spelled name is another file.
-  const key = (path) => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
-  const exempt = new Set(allowed.map(key));
-  const owned = own.map(key);
-  const ownsFile = (path) => owned.some((folder) => within(folder, key(path)));
+  const exempt = new Set(allowed.map(pathKey));
+  const owned = own.map(pathKey);
+  const ownsEntry = (path) => owned.some((folder) => within(folder, pathKey(path)));
   for (const folder of [folders].flat()) {
-    const written = filesUnder(folder).filter((file) => {
-      const path = join(folder, file);
-      return !exempt.has(key(path)) && !ownsFile(path);
-    });
+    for (const ownFolder of own)
+      if (within(pathKey(folder), pathKey(ownFolder))) expectOwnFolderInPlace(harness, ownFolder, folder);
+    const written = entriesUnder(folder)
+      .map((entry) => entry.file)
+      .filter((file) => {
+        const path = join(folder, file);
+        return !exempt.has(pathKey(path)) && !ownsEntry(path);
+      });
     if (written.length > 0) {
       const rest = written.slice(10);
       const restFolders = [...new Set(rest.map((file) => file.split(/[\\/]/).slice(0, 2).join("/")))];
@@ -784,12 +877,13 @@ export async function driveCopilot(
           `Copilot kept nothing of this run's session ${id} in ${session}, so it used another COPILOT_HOME`,
         );
     }
-    // A write the account would have received first: it says where the cache went.
+    // The cache folder is where it is spelled, with no link out of it, before
+    // its files are counted or left out of the sentinel; then a write the
+    // account would have received, which says where the cache went.
+    if (cache) expectOwnFolderInPlace("Copilot", cache, launch.caseRoot);
     expectNoOuterWrites("Copilot", sentinelFolders(launch), shellStateFiles(launch), cache ? [cache] : []);
     if (cache && filesUnder(cache).length === 0)
-      throw new Error(
-        `Copilot kept no cache in ${cache}, so it used another ${platform === "win32" ? "LOCALAPPDATA" : "XDG_CACHE_HOME"}`,
-      );
+      throw new Error(`Copilot kept no cache in ${cache}, the folder the drive gave it for one: it is empty or absent`);
   }
   return result;
 }
