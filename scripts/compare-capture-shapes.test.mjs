@@ -566,29 +566,37 @@ describe("Pi drift", () => {
 describe("Claude drift", () => {
   const fixture = (name) => JSON.parse(readFileSync(join(ROOT, FIXTURE_DIRS.claude, `${name}.input.json`), "utf8"));
 
-  it("compares the 2.1.347 drive session clean, with its model and context_window", () => {
+  it("needs the 2.1.347 model and context_window variants to compare that session clean", () => {
     // harness-watch run 49413878041 (drift-verdict-claude): the tool and Stop
-    // payloads carry model and context_window (added in 2.1.345); SessionStart,
-    // UserPromptSubmit and SessionEnd do not, and match the 2.1.238 shapes.
+    // payloads add model and context_window (added in 2.1.345) to the 2.1.238
+    // keys; SessionStart, UserPromptSubmit and SessionEnd do not. Built from the
+    // older fixtures plus only the two observed fields, so the verdict depends on
+    // the reference set, not on reading the new variants back.
+    const withObserved = (name) => ({
+      ...fixture(name),
+      model: "hooknostic-drift",
+      context_window: { context_window_size: 1000000 },
+    });
     const session = [
       fixture("session-start"),
       fixture("prompt-submit"),
-      fixture("pre-tool-bash-model"),
-      fixture("post-tool-bash-model"),
-      fixture("stop-model"),
+      withObserved("pre-tool-bash"),
+      withObserved("post-tool-bash"),
+      withObserved("stop"),
       fixture("session-end"),
     ];
-    const compare = (captured) =>
-      compareCaptures({
-        harness: "claude",
-        fixtures: CLAUDE_FIXTURES,
-        captured,
-        expectedVariants: EXPECTED_VARIANTS.claude,
-      }).verdict;
-    expect(compare(session)).toBe("clean");
-    const wrongType = JSON.parse(JSON.stringify(fixture("stop-model")));
-    wrongType.context_window.context_window_size = "1000000";
-    expect(compare([...session, wrongType])).toBe("drift");
+    const NEW_VARIANTS = ["pre-tool-bash-model", "post-tool-bash-model", "stop-model"];
+    const dir = join(ROOT, FIXTURE_DIRS.claude);
+    const older = readdirSync(dir)
+      .filter((f) => f.endsWith(".input.json") && !NEW_VARIANTS.includes(f.slice(0, -".input.json".length)))
+      .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")));
+    const compare = (fixtures, captured) =>
+      compareCaptures({ harness: "claude", fixtures, captured, expectedVariants: EXPECTED_VARIANTS.claude }).verdict;
+    expect(compare(older, session)).toBe("drift");
+    expect(compare(CLAUDE_FIXTURES, session)).toBe("clean");
+    const wrongType = withObserved("stop");
+    wrongType.context_window = { context_window_size: "1000000" };
+    expect(compare(CLAUDE_FIXTURES, [...session, wrongType])).toBe("drift");
   });
 });
 
