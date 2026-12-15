@@ -30,9 +30,9 @@ ADR-0048.
 
 ### Why a portable field
 
-Five of the six adapter families send a model id on some events: Claude
-Code, Codex and both OpenCode families with committed fixtures, and pi with
-fixtures still pending. Codex sends one on almost every event. No surveyed
+Five of the six adapter families send a model id on some events, each with
+committed fixtures: Claude Code, Codex, both OpenCode families and pi.
+Codex sends one on almost every event. No surveyed
 Copilot payload carries one. A hook author who wants it today reads
 `event.raw` and learns each harness's key, which is the work the canonical
 event exists to remove. A portable field would serve:
@@ -78,7 +78,7 @@ observed evidence for a field. Every other class supports no rating.
 | | a child's `session.created` (`agent.start`): `event.data.model` | as `generate` | captured 2.0.17 in `session-created-child`. But `subagent-start`, also a 2.0.17 child's `session.created`, carries no `model` and no `permissions`, and neither does the child's `session.created` in `subagent-stop/events-2.3.0.jsonl`. When the key is sent is not established. |
 | | `session.step.started` (no portable event): `event.data.model` | as `context` | captured 2.0.17 and 2.3.0 (`fixtures/opencode/2.0/subagent-stop`). It is a separate bus event. The execution terminal events that decode as `turn.stop` and `agent.stop` carry no model of their own, and decision 3 forbids carrying one over from an earlier step. |
 | | prompt, tool, permission, root `session.created`, execution terminal events | none | none captured |
-| Pi 1.x | `before_agent_start` (`prompt.before`): `event.systemPromptOptions.model` | `{id, name, provider}`, strings | captured 1.10.0, Windows and Linux (harness-watch run 49413878041 for Linux). The fixtures are pending: `fixtures/pi/1.3/before-agent-start*-1.10` on branch `capture/pi-1.10.0-drift`, still under review, with no pull request yet. Declared optional in 1.10.0's `system-prompt.d.ts` (schema-derived). The changelog adds it in 1.9.1 (doc-derived); 1.9.x is not captured. |
+| Pi 1.x | `before_agent_start` (`prompt.before`): `event.systemPromptOptions.model` | `{id, name, provider}`, strings | captured 1.10.0, Windows and Linux, the Linux run in harness-watch run 49413878041 (`fixtures/pi/1.3/before-agent-start*-1.10.*`, with their `.enrichment.json` files, merged in #409). Declared optional in 1.10.0's `system-prompt.d.ts` (schema-derived). The changelog adds it in 1.9.1 (doc-derived); 1.9.x is not captured. |
 | | the extension context (`ctx`) | not established | The shim serializes only `cwd` and `mode`, and no capture records a model on `ctx`. |
 | Pi 0.84 | none | none | not captured, and earlier than the 1.9.1 changelog entry |
 
@@ -367,9 +367,9 @@ The questions the proposal left open, as the owner answered them:
   nothing until a captured payload carries a model.
 - Existing canonical fixtures change wherever the decoders start setting the
   field: most Codex canonicals, OpenCode 2.x's request and compaction
-  canonicals, OpenCode 1.x's `chat-message`, and Claude's `*-model`
-  canonicals. That is additive. Pi's rating waits for its pending fixtures on
-  branch `capture/pi-1.10.0-drift`.
+  canonicals, OpenCode 1.x's `chat-message`, Claude's `*-model` canonicals,
+  and pi's `before-agent-start-1.10` and `before-agent-start-isolated-1.10`
+  canonicals. That is additive.
 - Claude's and pi's profiles split at the build where the key starts, as
   Codex's did for `tool.cwd` (ADR-0045). The contract suite holds each rated
   cell to a fixture.
