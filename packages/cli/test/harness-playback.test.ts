@@ -115,6 +115,7 @@ import {
   writePiProviderExtension,
   writeScratchFile,
 } from "./harness-playback.js";
+import { probeDriveRecorder, readProbeObservation } from "./probe-observation.js";
 import { startProjectionMcpTransports } from "./projection-mcp-transports.js";
 import { report } from "./report.js";
 
@@ -4034,6 +4035,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       tempDirs.push(dir);
       const build = await buildPlaybackArtifact(adapter!, dir);
       await writeFile(join(dir, "interpreter.cjs"), await readFile(PiInterpreterProbePath));
+      const recorder = probeDriveRecorder();
       await runPiPlayback(build, "rewrite", {
         extraArgs: ["--tools", "powershell"],
         script: [
@@ -4044,10 +4046,16 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
           },
           { kind: "text" },
         ],
+        capture: recorder.capture,
+        verify: recorder.verify,
       });
-      const observation = JSON.parse(await readFile(join(dir, "interpreter.json"), "utf8")) as {
-        ancestry: { path: string }[];
-      };
+      const observation = readProbeObservation<{ ancestry: { path: string }[] }>({
+        dir,
+        file: "interpreter.json",
+        probe: "interpreter.cjs",
+        tracePath: build.tracePath,
+        drive: recorder.drive,
+      });
       expect(observation.ancestry[1]!.path).toMatch(/(?:pwsh|powershell)\.exe$/i);
       const calls = (await readFile(build.tracePath, "utf8"))
         .trim()
@@ -4075,6 +4083,7 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       // The Linux probe needs only node, its interpreter, and Pi, avoiding higher process ancestors.
       const probe = (await readFile(PiInterpreterProbePath, "utf8")).replaceAll("i < 5", "i < 3");
       await writeFile(join(dir, "interpreter.cjs"), probe);
+      const recorder = probeDriveRecorder();
       await runPiPlayback(build, "rewrite", {
         extraArgs: ["--tools", "bash"],
         script: [
@@ -4085,10 +4094,16 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
           },
           { kind: "text" },
         ],
+        capture: recorder.capture,
+        verify: recorder.verify,
       });
-      const observation = JSON.parse(await readFile(join(dir, "interpreter.json"), "utf8")) as {
-        ancestry: { path: string }[];
-      };
+      const observation = readProbeObservation<{ ancestry: { path: string }[] }>({
+        dir,
+        file: "interpreter.json",
+        probe: "interpreter.cjs",
+        tracePath: build.tracePath,
+        drive: recorder.drive,
+      });
       expect(observation.ancestry[1]!.path.toLowerCase()).toBe((await realpath(shellPath)).toLowerCase());
       const calls = (await readFile(build.tracePath, "utf8"))
         .trim()
