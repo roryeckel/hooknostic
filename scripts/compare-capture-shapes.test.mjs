@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
+import { decodePi } from "../packages/adapter-pi/src/decode.ts";
 import {
   compareCaptures,
   EXPECTED_VARIANTS,
@@ -579,7 +580,10 @@ describe("Pi drift", () => {
     },
   );
 
-  it("reports a drifted capture against its closest fixture only", () => {
+  const MODEL_LINE =
+    '$.event.systemPromptOptions.model: NEW in capture ({"id":"<volatile>","name":"string","provider":"string"})';
+
+  it("opens a drifted capture's report with its closest fixture", () => {
     // Without the 1.10 fixtures, the variant's three 1.3.0 fixtures are a
     // user run, a populated user run, and a custom-message run.
     const older = fixtures.filter(
@@ -592,10 +596,41 @@ describe("Pi drift", () => {
       expectedVariants: EXPECTED_VARIANTS.pi,
     });
     expect(verdict).toBe("drift");
-    expect(report.split("\n").filter((line) => line.startsWith("  "))).toEqual([
+    const lines = report.split("\n");
+    const start = lines.indexOf("variant before_agent_start: shape differs from every committed fixture");
+    expect(lines.slice(start + 1, start + 4)).toEqual([
       "  closest fixture of 3:",
-      '  $.event.systemPromptOptions.model: NEW in capture ({"id":"<volatile>","name":"string","provider":"string"})',
+      `  ${MODEL_LINE}`,
+      "  every difference against the variant's 3 fixtures:",
     ]);
+  });
+
+  it("still reports a difference that the closest fixture hides", () => {
+    // A user run whose prompt became the custom run's message, plus one
+    // unrelated new field, is closest to the custom-message fixture, which
+    // has no prompt either. decodePi rejects it, so the missing prompt must
+    // stay in the report.
+    const user = readPi("before-agent-start-isolated-1.10");
+    const captured = JSON.parse(JSON.stringify(user));
+    delete captured.event.prompt;
+    captured.event.message = readPi("before-agent-start-custom-1.10").event.message;
+    captured.event.brandNew = true;
+    expect(captured.event.messageType).toBe("user");
+    expect(() => decodePi(captured, { targetId: "pi", harnessVersion: "1.10.0" })).toThrow();
+    const { verdict, report } = compare([...others, captured]);
+    expect(verdict).toBe("drift");
+    expect(report).toContain("$.event.prompt: missing in capture");
+    expect(report).toContain("$.event.brandNew: NEW in capture");
+  });
+
+  it("keeps every distinct line the per-fixture report gave", () => {
+    const captured = withModel(readPi("before-agent-start-isolated"));
+    captured.event.brandNew = true;
+    const { report } = compare([...others, captured]);
+    const variantFixtures = fixtures.filter((row) => row.event.type === "before_agent_start");
+    for (const fixture of variantFixtures) {
+      for (const line of shapeDiff(shapeOf(captured), shapeOf(fixture))) expect(report).toContain(line);
+    }
   });
 });
 

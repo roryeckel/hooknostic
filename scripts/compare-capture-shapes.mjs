@@ -21,8 +21,9 @@
 //   `hook_event_name + tool_name` (claude/codex) or `hook + input.tool` plus
 //   `input.event.type` on the generic "event" bus (opencode). A capture
 //   matching no fixture is "new variant", never key-level drift against an
-//   unrelated variant's payload. A drifted capture is diffed against its
-//   variant's closest fixtures only (fewest differing lines).
+//   unrelated variant's payload. A drifted capture's report opens with its
+//   variant's closest fixtures (fewest differing lines), then lists every
+//   distinct difference against every fixture of the variant.
 // - OpenCode bus filter: the `event` hook fires for far more than the
 //   adapter's mapped events (session.updated, message.updated, ...). The
 //   comparator's opencode input is filtered to the mapped `input.event.type`
@@ -351,26 +352,34 @@ export function compareCaptures({ harness, captured, fixtures, expectedVariants 
     const clean = capturedShapes.every((cs) => fixtureShapes.some((fs) => deepEqual(cs, fs)));
     if (!clean) {
       driftLines.push(`variant ${variant}: shape differs from every committed fixture`);
-      // Report each unmatched instance against its closest fixtures only (the
-      // fewest differing lines). A variant's fixtures can differ among
+      // First a summary: each unmatched instance against its closest fixtures
+      // (the fewest differing lines). A variant's fixtures can differ among
       // themselves, such as a populated and an isolated run, or pi's user and
-      // custom-message runs; a diff against every one of them repeats a real
-      // change once per fixture and buries it among those fixtures' own
-      // differences (the pi 1.10.0 before_agent_start hold, run 49413878041).
-      const seen = new Set();
+      // custom-message runs, so a real change repeats once per fixture among
+      // those fixtures' own differences (the pi 1.10.0 before_agent_start
+      // hold, run 49413878041). The closest fixture is not always the right
+      // one: a user run that lost its prompt is closest to the custom-message
+      // fixture, which has none. So every distinct difference against every
+      // fixture follows the summary, as before it existed; only exact
+      // duplicates are dropped.
+      const summaries = new Set();
       for (const cs of capturedShapes) {
         if (fixtureShapes.some((fs) => deepEqual(cs, fs))) continue;
         const diffs = fixtureShapes.map((fs) => shapeDiff(cs, fs));
         const fewest = Math.min(...diffs.map((lines) => lines.length));
         const closest = diffs.filter((lines) => lines.length === fewest);
-        const key = JSON.stringify(closest);
-        if (seen.has(key)) continue;
-        seen.add(key);
-        driftLines.push(
-          `  closest ${closest.length === 1 ? "fixture" : `${closest.length} fixtures`} of ${fixtureShapes.length}:`,
-        );
-        for (const line of new Set(closest.flat())) driftLines.push(`  ${line}`);
+        const label = `closest ${closest.length === 1 ? "fixture" : `${closest.length} fixtures`} of ${fixtureShapes.length}:`;
+        summaries.add([label, ...new Set(closest.flat())].map((line) => `  ${line}`).join("\n"));
       }
+      for (const summary of summaries) driftLines.push(...summary.split("\n"));
+      driftLines.push(`  every difference against the variant's ${fixtureShapes.length} fixtures:`);
+      const every = new Set();
+      for (const cs of capturedShapes) {
+        for (const fs of fixtureShapes) {
+          for (const line of shapeDiff(cs, fs)) every.add(`    ${line}`);
+        }
+      }
+      driftLines.push(...every);
     }
   }
 
