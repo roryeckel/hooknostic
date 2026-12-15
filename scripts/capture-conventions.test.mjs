@@ -136,6 +136,36 @@ if (mode === "outer-link" && name !== "git" && process.env.APPDATA) {
   mkdirSync(process.env.APPDATA, { recursive: true });
   symlinkSync(target, join(process.env.APPDATA, "stand-in-link"), "junction");
 }
+// deviceid: ok, and the device id Copilot 1.0.126 wrote on Linux, a regular
+// file at exactly XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid.
+// deviceid+<name>: that file, and <name> beside it. deviceid-dir: an empty
+// folder of that name; deviceid-dir-file: a folder of that name holding a
+// file; deviceid-link: a link of that name (a junction on Windows) to a
+// disposable folder; deviceid-linked-folder: DeveloperTools a link to a
+// disposable folder that holds a regular deviceid.
+if (mode.startsWith("deviceid") && name !== "git" && process.env.XDG_CACHE_HOME) {
+  const tools = join(process.env.XDG_CACHE_HOME, "Microsoft", "DeveloperTools");
+  const elsewhere = () => {
+    const target = join(dirname(process.cwd()), "deviceid-target-" + process.pid);
+    mkdirSync(target, { recursive: true });
+    return target;
+  };
+  if (mode === "deviceid") put(join(tools, "deviceid"), "stand-in-id\\n");
+  else if (mode.startsWith("deviceid+")) {
+    put(join(tools, "deviceid"), "stand-in-id\\n");
+    put(join(tools, mode.slice("deviceid+".length)), "stand-in-id\\n");
+  } else if (mode === "deviceid-dir") mkdirSync(join(tools, "deviceid"), { recursive: true });
+  else if (mode === "deviceid-dir-file") put(join(tools, "deviceid", "inner"), "stand-in-id\\n");
+  else if (mode === "deviceid-link") {
+    mkdirSync(tools, { recursive: true });
+    symlinkSync(elsewhere(), join(tools, "deviceid"), "junction");
+  } else if (mode === "deviceid-linked-folder") {
+    const target = elsewhere();
+    put(join(target, "deviceid"), "stand-in-id\\n");
+    mkdirSync(dirname(tools), { recursive: true });
+    symlinkSync(target, tools, "junction");
+  }
+}
 // shell: ok, and the startup cache PowerShell writes when the harness starts it.
 if (mode === "shell" && name !== "git" && process.env.LOCALAPPDATA)
   put(join(process.env.LOCALAPPDATA, "Microsoft", "Windows", "PowerShell", "StartupProfileData-NonInteractive"), "");
@@ -989,6 +1019,59 @@ process.exit(result.code ?? 1);
       { expectFailure: true },
     );
     expect(result.stderr).toMatch(message);
+  });
+
+  // The device id Copilot wrote on Linux in drift run 49413878041, allowed by
+  // the owner's decision of 2026-12-15 as exactly one regular file at
+  // XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid, for Copilot on Linux
+  // only (.capture/copilot/README.md, "Linux cache folder").
+  const linuxCopilot = (mode) => ({
+    HKN_STAND_IN_PLATFORM: "linux",
+    HKN_DRIVE_PLATFORM: "linux",
+    HKN_STAND_IN_MODE: mode,
+  });
+
+  it("pass a Linux copilot drive whose harness wrote its device id as a regular file in the XDG cache", () => {
+    const { result } = driveStandIn("copilot", linuxCopilot("deviceid"));
+    expect(result.stderr).not.toContain("wrote outside its own homes");
+  });
+
+  // Only that name: a sibling of it, or another file in DeveloperTools, is
+  // still a write the account would have received.
+  it.each([
+    ["deviceid+deviceid2", "deviceid2"],
+    ["deviceid+deviceid.tmp", "deviceid.tmp"],
+    ["deviceid+other", "other"],
+  ])("fail a Linux copilot drive whose harness also wrote %s", (mode, name) => {
+    const { result } = driveStandIn("copilot", linuxCopilot(mode), { expectFailure: true });
+    expect(result.stderr).toContain("wrote outside its own homes");
+    expect(result.stderr).toMatch(new RegExp(`DeveloperTools[\\\\/]${name.replace(".", "\\.")}(,|$|\\s)`, "m"));
+  });
+
+  // Only as a regular file where it is spelled: a folder of that name, empty
+  // or not, a link of that name, or DeveloperTools itself a link elsewhere.
+  it.each(["deviceid-dir", "deviceid-dir-file", "deviceid-link", "deviceid-linked-folder"])(
+    "fail a Linux copilot drive whose harness wrote a %s",
+    (mode) => {
+      const { result } = driveStandIn("copilot", linuxCopilot(mode), { expectFailure: true });
+      expect(result.stderr).toContain("wrote outside its own homes");
+      expect(result.stderr).toMatch(/DeveloperTools/);
+    },
+  );
+
+  // Only Copilot's drive, and only by the Linux rule: another harness writing
+  // the same file in the launch's XDG folder fails, and so does Copilot by the
+  // macOS or Windows rule. OpenCode is not here: its XDG folders are its own
+  // (sentinelFolders), so the drive watches none of them for it.
+  it.each([
+    ["claude", {}],
+    ["codex", {}],
+    ["copilot", { HKN_STAND_IN_PLATFORM: "darwin", HKN_DRIVE_PLATFORM: "darwin" }],
+    ["copilot", { HKN_STAND_IN_PLATFORM: "win32", HKN_DRIVE_PLATFORM: "win32" }],
+  ])("fail a %s drive whose harness wrote the device id, under %j", (harness, platform) => {
+    const { result } = driveStandIn(harness, { ...platform, HKN_STAND_IN_MODE: "deviceid" }, { expectFailure: true });
+    expect(result.stderr).toContain("wrote outside its own homes");
+    expect(result.stderr).toMatch(/DeveloperTools[\\/]deviceid/);
   });
 
   // Drift run 49413878041 named ten files and stopped, so a write further down

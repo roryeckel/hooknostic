@@ -1464,6 +1464,39 @@ id still fails the drive. macOS has no drive run and keeps the strict rule.
 this run's seven captured payloads, against `fixtures/copilot`. The verdict
 was `clean`.
 
+**The device id: the owner decided on 2026-12-15.** The drive allows exactly
+one file: `$XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid`, in the launch's
+XDG cache folder (`copilotDeviceIdFiles`). This replaces the earlier rule
+above that the device id still fails the drive. The exemption has the same
+shape as PowerShell's startup-cache files (`shellStateFiles`):
+
+- It holds for Copilot's drive by the Linux rule only. Other harnesses, and
+  Copilot by the macOS or Windows rule, still fail on it.
+- It holds only for a regular file at that path that resolves where it is
+  spelled. Anything else there is still a write:
+  - another file in `DeveloperTools`, or a sibling name such as `deviceid2` or
+    `deviceid.tmp`;
+  - a folder named `deviceid`, empty or not;
+  - a link named `deviceid`;
+  - `DeveloperTools` as a link.
+
+Provenance:
+- **Observed write:** drift run 49413878041 (CI, Linux, 1.0.126), the error
+  quoted above.
+- **What writes it:** weaker provenance only. The path matches
+  `@vscode/deviceid` 0.1.6 (published package source). Copilot's use of that
+  package is inferred from the path, not established.
+- **Windows:** not verified. That package keeps the id in a registry value
+  under the current user, not in a file. If Copilot uses it on Windows, the
+  drive cannot see the write: no sentinel folder holds it, and no environment
+  variable moves it, so a Windows run writes to the running account's
+  registry. Windows is unchanged.
+- **macOS:** no drive run, and the rule stays strict.
+
+Under this exemption a drift run on 1.0.126 still sees only the files the
+truncated error named. Other writes may remain, there or in the XDG config,
+data or state folders.
+
 ## Declined events
 
 - `errorOccurred` and `userPromptTransformed` are captured and declined: no

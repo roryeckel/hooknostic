@@ -289,9 +289,25 @@ export function copilotCacheFolder(launch, platform = process.platform) {
 }
 
 /**
+ * The device id Copilot writes on Linux, which is no cache of Copilot's own:
+ * exactly `$XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid` of the launch,
+ * written by 1.0.126 in drift run 49413878041. The path is
+ * `@vscode/deviceid`'s rule on Linux (0.1.6, published package source:
+ * weaker provenance for what writes it). The owner decided on 2026-12-15 that
+ * the drive allows this one file (.capture/copilot/README.md, "Linux cache
+ * folder"). Nothing else in that folder, and nothing on another platform:
+ * macOS has no drive run, and on Windows that package keeps the id in the
+ * registry, which the drive does not see.
+ */
+export function copilotDeviceIdFiles(launch, platform = process.platform) {
+  return platform === "linux" ? [join(launch.values.XDG_CACHE_HOME, "Microsoft", "DeveloperTools", "deviceid")] : [];
+}
+
+/**
  * Throws if `harness` wrote a file into a sentinel folder (sentinelFolders),
  * that is somewhere the account would have received it, other than the exact
- * files `allowed` names (shellStateFiles) and files inside the folders `own`
+ * files `allowed` names (shellStateFiles, copilotDeviceIdFiles), each only as
+ * a regular file where it is spelled, and files inside the folders `own`
  * names, the harness's own folders inside a sentinel (copilotCacheFolder),
  * each first checked to be where it is spelled (expectOwnFolderInPlace). A
  * link it made there is a write too, listed as itself and never followed;
@@ -307,12 +323,21 @@ export function expectNoOuterWrites(harness, folders, allowed = [], own = []) {
   for (const folder of [folders].flat()) {
     for (const ownFolder of own)
       if (within(pathKey(folder), pathKey(ownFolder))) expectOwnFolderInPlace(harness, ownFolder, folder);
+    // An allowed name is exempt only as a regular file that resolves where it
+    // is spelled: a link of that name is a write, and so is a folder of that
+    // name, even an empty one, which the listing (folders being no entry)
+    // would otherwise pass over.
     const written = entriesUnder(folder)
-      .map((entry) => entry.file)
-      .filter((file) => {
-        const path = join(folder, file);
-        return !exempt.has(pathKey(path)) && !ownsEntry(path);
-      });
+      .filter((entry) => {
+        const path = join(folder, entry.file);
+        if (ownsEntry(path)) return false;
+        return !(exempt.has(pathKey(path)) && entry.regular && inPlace(path, folder));
+      })
+      .map((entry) => entry.file);
+    for (const path of allowed) {
+      if (within(pathKey(folder), pathKey(path)) && isRealFolder(path)) written.push(relative(folder, path));
+    }
+    written.sort();
     if (written.length > 0) {
       const rest = written.slice(10);
       const restFolders = [...new Set(rest.map((file) => file.split(/[\\/]/).slice(0, 2).join("/")))];
@@ -881,7 +906,12 @@ export async function driveCopilot(
     // its files are counted or left out of the sentinel; then a write the
     // account would have received, which says where the cache went.
     if (cache) expectOwnFolderInPlace("Copilot", cache, launch.caseRoot);
-    expectNoOuterWrites("Copilot", sentinelFolders(launch), shellStateFiles(launch), cache ? [cache] : []);
+    expectNoOuterWrites(
+      "Copilot",
+      sentinelFolders(launch),
+      [...shellStateFiles(launch), ...copilotDeviceIdFiles(launch, platform)],
+      cache ? [cache] : [],
+    );
     if (cache && filesUnder(cache).length === 0)
       throw new Error(`Copilot kept no cache in ${cache}, the folder the drive gave it for one: it is empty or absent`);
   }
