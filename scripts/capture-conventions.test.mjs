@@ -83,7 +83,7 @@ describe("drift driver sessions", () => {
   // A stand-in harness fires one hook, loading the tee from the scratch folder
   // the way the real harness does, in the environment the driver gave it.
   const STAND_IN = `import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 const name = process.argv[2];
@@ -128,6 +128,57 @@ if (mode === "silent" && name !== "git") process.exit(0);
 // APPDATA: a home no drive names as its harness's own, on any platform.
 if (mode === "outer" && name !== "git" && process.env.APPDATA)
   put(join(process.env.APPDATA, "stand-in-account-state"), "written outside\\n");
+// outer-link: ok, and a link (a junction on Windows) made in that home, to a
+// disposable folder beside the scratch project.
+if (mode === "outer-link" && name !== "git" && process.env.APPDATA) {
+  const target = join(dirname(process.cwd()), "outer-link-target-" + process.pid);
+  put(join(target, "kept-elsewhere"), "\\n");
+  mkdirSync(process.env.APPDATA, { recursive: true });
+  symlinkSync(target, join(process.env.APPDATA, "stand-in-link"), "junction");
+}
+// root-link, root-file, root-gone: ok, and a sentinel folder the launch made
+// (its XDG folder; for OpenCode, whose XDG folders are its own, its home's
+// AppData) replaced by a link (a junction on Windows) to a disposable folder,
+// replaced by a regular file, or removed.
+if (mode.startsWith("root-") && name !== "git") {
+  const root = name === "opencode" ? dirname(process.env.APPDATA) : dirname(process.env.XDG_CONFIG_HOME);
+  rmSync(root, { recursive: true, force: true });
+  if (mode === "root-link") {
+    const target = join(dirname(process.cwd()), "root-target-" + process.pid);
+    mkdirSync(target, { recursive: true });
+    symlinkSync(target, root, "junction");
+  } else if (mode === "root-file") writeFileSync(root, "");
+}
+// deviceid: ok, and the device id Copilot 1.0.126 wrote on Linux, a regular
+// file at exactly XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid.
+// deviceid+<name>: that file, and <name> beside it. deviceid-dir: an empty
+// folder of that name; deviceid-dir-file: a folder of that name holding a
+// file; deviceid-link: a link of that name (a junction on Windows) to a
+// disposable folder; deviceid-linked-folder: DeveloperTools a link to a
+// disposable folder that holds a regular deviceid.
+if (mode.startsWith("deviceid") && name !== "git" && process.env.XDG_CACHE_HOME) {
+  const tools = join(process.env.XDG_CACHE_HOME, "Microsoft", "DeveloperTools");
+  const elsewhere = () => {
+    const target = join(dirname(process.cwd()), "deviceid-target-" + process.pid);
+    mkdirSync(target, { recursive: true });
+    return target;
+  };
+  if (mode === "deviceid") put(join(tools, "deviceid"), "stand-in-id\\n");
+  else if (mode.startsWith("deviceid+")) {
+    put(join(tools, "deviceid"), "stand-in-id\\n");
+    put(join(tools, mode.slice("deviceid+".length)), "stand-in-id\\n");
+  } else if (mode === "deviceid-dir") mkdirSync(join(tools, "deviceid"), { recursive: true });
+  else if (mode === "deviceid-dir-file") put(join(tools, "deviceid", "inner"), "stand-in-id\\n");
+  else if (mode === "deviceid-link") {
+    mkdirSync(tools, { recursive: true });
+    symlinkSync(elsewhere(), join(tools, "deviceid"), "junction");
+  } else if (mode === "deviceid-linked-folder") {
+    const target = elsewhere();
+    put(join(target, "deviceid"), "stand-in-id\\n");
+    mkdirSync(dirname(tools), { recursive: true });
+    symlinkSync(target, tools, "junction");
+  }
+}
 // shell: ok, and the startup cache PowerShell writes when the harness starts it.
 if (mode === "shell" && name !== "git" && process.env.LOCALAPPDATA)
   put(join(process.env.LOCALAPPDATA, "Microsoft", "Windows", "PowerShell", "StartupProfileData-NonInteractive"), "");
@@ -176,16 +227,39 @@ if (name === "opencode") {
     if (homes.home) keep(transcript, join(day, "rollout-earlier.jsonl"));
     payload = { session_id: id, transcript_path: transcript };
   } else {
-    // Copilot keeps its cache under %LOCALAPPDATA%\\copilot on Windows only;
-    // elsewhere LOCALAPPDATA means nothing to it (HKN_STAND_IN_PLATFORM models
-    // either on any host).
-    const windows = (process.env.HKN_STAND_IN_PLATFORM ?? process.platform) === "win32";
-    homes = { home: process.env.COPILOT_HOME, ...(windows ? { localAppData: process.env.LOCALAPPDATA } : {}) };
+    // Copilot keeps its cache under %LOCALAPPDATA%\\copilot on Windows and
+    // $XDG_CACHE_HOME/copilot on Linux; LOCALAPPDATA means nothing to it
+    // elsewhere, and this stand-in keeps no cache on macOS, where no drive
+    // ran (HKN_STAND_IN_PLATFORM models each on any host). no-cache: it keeps
+    // none. cache-beside: also a file in the XDG cache folder outside copilot/.
+    const platform = process.env.HKN_STAND_IN_PLATFORM ?? process.platform;
+    const windows = platform === "win32";
+    const linux = platform === "linux";
+    homes = {
+      home: process.env.COPILOT_HOME,
+      ...(windows ? { localAppData: process.env.LOCALAPPDATA } : {}),
+      ...(linux ? { cache: process.env.XDG_CACHE_HOME } : {}),
+    };
     if (homes.home) {
       const state = join(homes.home, "session-state");
       keep(join(state, id, "events.jsonl"), join(state, "earlier", "events.jsonl"));
     }
-    if (windows && homes.localAppData) put(join(homes.localAppData, "copilot", "stand-in-cache.json"), "{}\\n");
+    // cache-link: the cache folder is a link (a junction on Windows, which
+    // needs no privilege) to another disposable folder holding a cache's file.
+    // cache-link-inside: a real cache, with a link in it to such a folder.
+    const cacheRoot = windows ? homes.localAppData : linux ? homes.cache : undefined;
+    const elsewhere = () => {
+      const target = join(dirname(process.cwd()), "link-target-" + process.pid);
+      put(join(target, "pkg", "stand-in", "app.js"), "\\n");
+      return target;
+    };
+    if (cacheRoot && mode === "cache-link") {
+      mkdirSync(cacheRoot, { recursive: true });
+      symlinkSync(elsewhere(), join(cacheRoot, "copilot"), "junction");
+    } else if (cacheRoot && mode !== "no-cache") put(join(cacheRoot, "copilot", "pkg", "stand-in", "app.js"), "\\n");
+    if (cacheRoot && mode === "cache-link-inside") symlinkSync(elsewhere(), join(cacheRoot, "copilot", "pkg", "linked"), "junction");
+    if (mode === "cache-beside" && process.env.XDG_CACHE_HOME)
+      put(join(process.env.XDG_CACHE_HOME, "copilot.other", "stand-in-cache.json"), "{}\\n");
     payload = { sessionId: id };
   }
   writeFileSync(join(process.cwd(), "stand-in-env.json"), JSON.stringify(homes));
@@ -807,6 +881,35 @@ process.exit(result.code ?? 1);
     expect(readdirSync(join(account, "appdata"))).toEqual([]);
   });
 
+  // A sentinel folder the launch made that the harness replaced or removed
+  // cannot be inspected, which is no evidence that nothing was written there:
+  // the drive fails. Copilot runs by the Windows rule here, whose cache is
+  // outside the XDG folder, so only the sentinel check is in play; the link is
+  // a junction on Windows (no privilege needed), so every host runs every case.
+  it.each(
+    ["root-link", "root-file", "root-gone"].flatMap((mode) => [
+      ["claude", mode, {}],
+      ["codex", mode, {}],
+      ["copilot", mode, { HKN_STAND_IN_PLATFORM: "win32", HKN_DRIVE_PLATFORM: "win32" }],
+      ["opencode", mode, {}],
+    ]),
+  )("fail a %s drive whose harness left a sentinel folder as %s", (harness, mode, platform) => {
+    const { result } = driveStandIn(harness, { ...platform, HKN_STAND_IN_MODE: mode }, { expectFailure: true });
+    expect(result.stderr).toContain("a home the launch made for the account");
+    expect(result.stderr).toMatch(
+      mode === "root-link" ? /a link \(or junction\)/ : mode === "root-file" ? /no longer a folder/ : /it is gone/,
+    );
+  });
+
+  // A link made in a home the drive stood in for is a write the account would
+  // have received, listed as itself and never followed.
+  it.each(standIns)("fail a %s drive whose harness made a link in a home the drive stood in for", (harness) => {
+    const { result } = driveStandIn(harness, { HKN_STAND_IN_MODE: "outer-link" }, { expectFailure: true });
+    expect(result.stderr).toContain("wrote outside its own homes");
+    expect(result.stderr).toContain("stand-in-link");
+    expect(result.stderr).not.toContain("kept-elsewhere");
+  });
+
   // A shell the harness starts keeps its own startup cache in the home it is
   // given: that is the launch's, and no state of the harness's.
   it.each(standIns)("pass a %s drive whose shell kept its startup cache in the launch's AppData", (harness) => {
@@ -843,6 +946,7 @@ process.exit(result.code ?? 1);
   // ~/.copilot and, on Windows, %LOCALAPPDATA%\copilot. The drive's launch
   // keeps them in its case folder beside the scratch project.
   const windows = process.platform === "win32";
+  const linux = process.platform === "linux";
   // A path a child reported, or a launch made, compared by real location: on
   // macOS the temp folder is reached through /var -> /private/var.
   const real = (paths) => Object.fromEntries(Object.entries(paths).map(([name, path]) => [name, realLocation(path)]));
@@ -856,10 +960,12 @@ process.exit(result.code ?? 1);
     ],
     [
       "copilot",
-      ["COPILOT_HOME", ...(windows ? ["LOCALAPPDATA"] : [])],
+      // On Linux its cache goes to the launch's XDG cache folder, never an inherited one.
+      ["COPILOT_HOME", ...(windows ? ["LOCALAPPDATA"] : []), ...(linux ? ["XDG_CACHE_HOME"] : [])],
       (scratch) => ({
         home: join(caseFolder(scratch, "copilot"), "copilot-home"),
         ...(windows ? { localAppData: join(caseFolder(scratch, "copilot"), "localappdata") } : {}),
+        ...(linux ? { cache: join(caseFolder(scratch, "copilot"), "xdg", "cache") } : {}),
       }),
     ],
   ])("keep %s's account state in the scratch folder, not an inherited home", (harness, names, own) => {
@@ -871,10 +977,13 @@ process.exit(result.code ?? 1);
   });
 
   // Copilot's cache rule differs by platform: on Windows the drive gives it a
-  // LOCALAPPDATA of its own and requires the cache there; elsewhere
-  // LOCALAPPDATA is the launch's, inside the home the sentinel watches, and a
-  // Copilot (or stand-in) writing a cache there fails the drive. The stand-in
-  // and the drive are both told the platform, so each rule runs on this host.
+  // LOCALAPPDATA of its own and requires the cache there; on Linux the cache
+  // is $XDG_CACHE_HOME/copilot in the launch's XDG folder, required there and
+  // the one folder of it the sentinel leaves to Copilot (drift run 49413878041
+  // failed on 1.0.126's); elsewhere LOCALAPPDATA is the launch's, inside the
+  // home the sentinel watches, and a Copilot (or stand-in) writing a cache
+  // there fails the drive. The stand-in and the drive are both told the
+  // platform, so each rule runs on this host.
   it.each(["win32", "linux", "darwin"])("drive copilot by %s's cache rule, with the sentinel strict", (platform) => {
     const { scratch, result } = driveStandIn("copilot", {
       HKN_STAND_IN_PLATFORM: platform,
@@ -885,6 +994,7 @@ process.exit(result.code ?? 1);
       real({
         home: join(caseFolder(scratch, "copilot"), "copilot-home"),
         ...(platform === "win32" ? { localAppData: join(caseFolder(scratch, "copilot"), "localappdata") } : {}),
+        ...(platform === "linux" ? { cache: join(caseFolder(scratch, "copilot"), "xdg", "cache") } : {}),
       }),
     );
   });
@@ -897,7 +1007,146 @@ process.exit(result.code ?? 1);
       { expectFailure: true },
     );
     expect(result.stderr).toContain("wrote outside its own homes");
+    expect(result.stderr).toContain("app.js");
+  });
+
+  // The folder left to Copilot is copilot/ itself: a file beside it in the XDG
+  // cache, here in a folder whose name only starts with copilot, is still a
+  // write the account would have received.
+  it("fail a Linux copilot drive whose harness wrote into the XDG cache outside copilot/", () => {
+    const { result } = driveStandIn(
+      "copilot",
+      { HKN_STAND_IN_PLATFORM: "linux", HKN_DRIVE_PLATFORM: "linux", HKN_STAND_IN_MODE: "cache-beside" },
+      { expectFailure: true },
+    );
+    expect(result.stderr).toContain("wrote outside its own homes");
     expect(result.stderr).toContain("stand-in-cache.json");
+  });
+
+  it.each(["win32", "linux"])(
+    "fail a %s copilot drive whose harness kept no cache where the drive put it",
+    (platform) => {
+      const { result } = driveStandIn(
+        "copilot",
+        { HKN_STAND_IN_PLATFORM: platform, HKN_DRIVE_PLATFORM: platform, HKN_STAND_IN_MODE: "no-cache" },
+        { expectFailure: true },
+      );
+      expect(result.stderr).toContain("the folder the drive gave it for one: it is empty or absent");
+    },
+  );
+
+  // The cache folder counts, and is left out of the sentinel, only where it is
+  // spelled: a cache folder that is a link to another folder, or a link in it
+  // to one outside it, could credit Copilot with files kept elsewhere. The
+  // links are junctions on Windows (no privilege needed), symbolic links
+  // elsewhere, so every host runs every case.
+  it.each([
+    ["win32", "cache-link", /own folder .* is not a folder there/],
+    ["linux", "cache-link", /own folder .* is not a folder there/],
+    ["win32", "cache-link-inside", /linked .*linked out of its own folder/],
+    ["linux", "cache-link-inside", /linked .*linked out of its own folder/],
+  ])("fail a %s copilot drive whose cache is a %s", (platform, mode, message) => {
+    const { result } = driveStandIn(
+      "copilot",
+      { HKN_STAND_IN_PLATFORM: platform, HKN_DRIVE_PLATFORM: platform, HKN_STAND_IN_MODE: mode },
+      { expectFailure: true },
+    );
+    expect(result.stderr).toMatch(message);
+  });
+
+  // The device id Copilot wrote on Linux in drift run 49413878041, allowed by
+  // the owner's decision of 2026-12-14 as exactly one regular file at
+  // XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid, for Copilot on Linux
+  // only (.capture/copilot/README.md, "Linux cache folder").
+  const linuxCopilot = (mode) => ({
+    HKN_STAND_IN_PLATFORM: "linux",
+    HKN_DRIVE_PLATFORM: "linux",
+    HKN_STAND_IN_MODE: mode,
+  });
+
+  it("pass a Linux copilot drive whose harness wrote its device id as a regular file in the XDG cache", () => {
+    const { result } = driveStandIn("copilot", linuxCopilot("deviceid"));
+    expect(result.stderr).not.toContain("wrote outside its own homes");
+  });
+
+  // Only that name: a sibling of it, or another file in DeveloperTools, is
+  // still a write the account would have received.
+  it.each([
+    ["deviceid+deviceid2", "deviceid2"],
+    ["deviceid+deviceid.tmp", "deviceid.tmp"],
+    ["deviceid+other", "other"],
+  ])("fail a Linux copilot drive whose harness also wrote %s", (mode, name) => {
+    const { result } = driveStandIn("copilot", linuxCopilot(mode), { expectFailure: true });
+    expect(result.stderr).toContain("wrote outside its own homes");
+    expect(result.stderr).toMatch(new RegExp(`DeveloperTools[\\\\/]${name.replace(".", "\\.")}(,|$|\\s)`, "m"));
+  });
+
+  // Only as a regular file where it is spelled: a folder of that name, empty
+  // or not, a link of that name, or DeveloperTools itself a link elsewhere.
+  it.each(["deviceid-dir", "deviceid-dir-file", "deviceid-link", "deviceid-linked-folder"])(
+    "fail a Linux copilot drive whose harness wrote a %s",
+    (mode) => {
+      const { result } = driveStandIn("copilot", linuxCopilot(mode), { expectFailure: true });
+      expect(result.stderr).toContain("wrote outside its own homes");
+      expect(result.stderr).toMatch(/DeveloperTools/);
+    },
+  );
+
+  // Only Copilot's drive, and only by the Linux rule: another harness writing
+  // the same file in the launch's XDG folder fails, and so does Copilot by the
+  // macOS or Windows rule. OpenCode is not here: its XDG folders are its own
+  // (sentinelFolders), so the drive watches none of them for it.
+  it.each([
+    ["claude", {}],
+    ["codex", {}],
+    ["copilot", { HKN_STAND_IN_PLATFORM: "darwin", HKN_DRIVE_PLATFORM: "darwin" }],
+    ["copilot", { HKN_STAND_IN_PLATFORM: "win32", HKN_DRIVE_PLATFORM: "win32" }],
+  ])("fail a %s drive whose harness wrote the device id, under %j", (harness, platform) => {
+    const { result } = driveStandIn(harness, { ...platform, HKN_STAND_IN_MODE: "deviceid" }, { expectFailure: true });
+    expect(result.stderr).toContain("wrote outside its own homes");
+    expect(result.stderr).toMatch(/DeveloperTools[\\/]deviceid/);
+  });
+
+  // Drift run 49413878041 named ten files and stopped, so a write further down
+  // the list was invisible. The error says how many more there were, and in
+  // which folders; an own folder's files and an allowed file are not counted.
+  it("name how many more files a harness wrote, and where, past the first ten", () => {
+    const folder = tempDir("hooknostic-outer-writes-");
+    const files = [
+      ...Array.from({ length: 10 }, (_, i) => join("cache", "aa", `f${i}`)),
+      join("cache", "zz", "late"),
+      join("state", "tool", "late"),
+      join("cache", "own", "inside"),
+      join("config", "allowed"),
+    ];
+    for (const file of files) {
+      mkdirSync(dirname(join(folder, file)), { recursive: true });
+      writeFileSync(join(folder, file), "");
+    }
+    const driver = pathToFileURL(join(repo, "scripts/drive-capture-session.mjs")).href;
+    const CHECK = `const { expectNoOuterWrites } = await import(process.argv[1]);
+const [folder, own, allowed] = process.argv.slice(2);
+try { expectNoOuterWrites("Stand-in", [folder], [allowed], [own]); } catch (error) { process.stdout.write(error.message); }
+`;
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--input-type=module",
+        "-e",
+        CHECK,
+        driver,
+        folder,
+        join(folder, "cache", "own"),
+        join(folder, "config", "allowed"),
+      ],
+      { encoding: "utf8", timeout: 60_000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("wrote outside its own homes");
+    expect(result.stdout).toMatch(/, and 2 more under cache\/zz, state\/tool$/);
+    expect(result.stdout).not.toContain("inside");
+    expect(result.stdout).not.toContain("allowed");
   });
 
   // `git init` runs in the drive's launch: no inherited git or Node setting

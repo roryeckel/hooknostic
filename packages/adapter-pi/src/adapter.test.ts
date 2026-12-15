@@ -44,25 +44,70 @@ const LINES = piCapabilityProfiles.map((profile) => {
   };
 });
 
-describe.each(LINES)("decodePi $dir fixtures ($range)", ({ dir, invocation, options }) => {
+/**
+ * A fixture's enrichment file, split into the build it states (a later-build
+ * fixture's `harnessVersion`, as for Copilot's fixtures) and the context pi
+ * reads beside the callback.
+ */
+type FixtureEnrichment = PiEnrichment & { harnessVersion?: string };
+function splitEnrichment(
+  value: FixtureEnrichment,
+  invocation: { targetId: string; harnessVersion: string },
+): { invocation: { targetId: string; harnessVersion: string }; enrichment: PiEnrichment } {
+  const { harnessVersion, ...enrichment } = value;
+  return { invocation: { ...invocation, harnessVersion: harnessVersion ?? invocation.harnessVersion }, enrichment };
+}
+
+describe.each(LINES)("decodePi $dir fixtures ($range)", ({ range, dir, invocation, options }) => {
   const stems = readdirSync(fixturePath("pi", dir, "."))
     .filter((file) => file.endsWith(".canonical.json"))
     .map((file) => file.slice(0, -".canonical.json".length));
+  const enrichmentFile = (name: string): FixtureEnrichment =>
+    existsSync(fixturePath("pi", dir, `${name}.enrichment.json`))
+      ? loadFixture<FixtureEnrichment>("pi", dir, `${name}.enrichment.json`)
+      : {};
 
   it.each(stems)("decodes %s to its canonical event", (name) => {
     const input = loadFixture("pi", dir, `${name}.input.json`);
     const canonical = loadFixture<Record<string, unknown>>("pi", dir, `${name}.canonical.json`);
-    const enrichment = existsSync(fixturePath("pi", dir, `${name}.enrichment.json`))
-      ? loadFixture<PiEnrichment>("pi", dir, `${name}.enrichment.json`)
-      : {};
-    expect(decodePi(input, invocation, enrichment, options)).toEqual({ ...canonical, raw: input });
+    const split = splitEnrichment(enrichmentFile(name), invocation);
+    expect(decodePi(input, split.invocation, split.enrichment, options)).toEqual({ ...canonical, raw: input });
+  });
+
+  it("records a later-build fixture's own build, which a captured record of this line covers", () => {
+    const profile = piCapabilityProfiles.find((candidate) => candidate.range === range)!;
+    const captured = profile.source.validatedOn
+      .filter((record) => record.method === "captured")
+      .map((record) => record.version);
+    const inputs = readdirSync(fixturePath("pi", dir, "."))
+      .filter((file) => file.endsWith(".input.json"))
+      .map((file) => file.slice(0, -".input.json".length));
+    for (const name of inputs) {
+      // A `-<major>.<minor>` suffix names a later build (promote-sessions.mjs --later).
+      const suffix = /-(\d+\.\d+)$/.exec(name)?.[1];
+      const stated = enrichmentFile(name).harnessVersion;
+      if (suffix === undefined) {
+        expect(stated, name).toBeUndefined();
+        continue;
+      }
+      expect(stated, name).toBeDefined();
+      expect(stated!.startsWith(`${suffix}.`), name).toBe(true);
+      expect(captured, name).toContain(stated);
+      if (stems.includes(name)) {
+        const canonical = loadFixture<{ harness: { version?: string } }>("pi", dir, `${name}.canonical.json`);
+        expect(canonical.harness.version, name).toBe(stated);
+      }
+    }
   });
 
   it("holds a current canonical for every input except the declined ones", () => {
     const fixturesDir = fixturePath("pi", dir, ".");
     const plan = planCanonicalFixtures({
       fixturesDir,
-      decode: (input, enrichment) => decodePi(input, invocation, enrichment as PiEnrichment, options),
+      decode: (input, enrichment) => {
+        const split = splitEnrichment(enrichment as FixtureEnrichment, invocation);
+        return decodePi(input, split.invocation, split.enrichment, options);
+      },
       isDecline: (error) => error instanceof PiDecodeError,
     });
     expect(plan.stale).toEqual([]);
@@ -126,19 +171,21 @@ describe("decodePi fixtures", () => {
     expect(decoded.correlation.toolCallId).toBe(input.event.toolCallId);
   });
 
-  it("declines before_agent_start for a captured custom-message run", () => {
+  // "" is the reference build's capture; "-1.10" is pi 1.10.0's, which adds
+  // systemPromptOptions.model and keeps the messageType union.
+  it.each(["", "-1.10"])("declines before_agent_start for a captured custom-message run (%s)", (build) => {
     // A sendMessage({triggerTurn: true}) continuation submits no user prompt.
     const input = loadFixture<{ event: Record<string, unknown> }>(
       "pi",
       piHarness.fixtureDir,
-      "before-agent-start-custom.input.json",
+      `before-agent-start-custom${build}.input.json`,
     );
     expect(input.event["messageType"]).toBe("custom");
     expect(() => decodePi(input, INVOCATION)).toThrow(/custom-message run/);
     const user = loadFixture<{ event: Record<string, unknown> }>(
       "pi",
       piHarness.fixtureDir,
-      "before-agent-start-isolated.input.json",
+      `before-agent-start-isolated${build}.input.json`,
     );
     expect(user.event["messageType"]).toBe("user");
     expect(decodePi(user, INVOCATION).event).toBe("prompt.before");

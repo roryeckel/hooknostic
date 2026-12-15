@@ -26,11 +26,22 @@
 //   LiteLLM sidecar (/v1/messages, /v1/responses, and /v1/chat/completions).
 //   What only this adds: real model tool-call emission patterns through the
 //   real provider path. Probe failure → exit 5, never a false verdict.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
@@ -159,13 +170,90 @@ function reportLimit(harness, scratch) {
   if (limit !== undefined) console.log(`[drift] ${limit}`);
 }
 
-/** Every file under `root`, relative to it. */
+/**
+ * Every entry under `root` that is not a folder, relative to it, found without
+ * following a link: a link (a junction included) is listed as itself and never
+ * entered. Node's recursive readdir is no substitute: on Windows it entered a
+ * junction and listed its target's files as if they were under `root`. `root`
+ * itself is read only if it is a real folder.
+ */
+function entriesUnder(root) {
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory() && !entry.isSymbolicLink()) walk(path);
+      else found.push({ file: relative(root, path), link: entry.isSymbolicLink(), regular: entry.isFile() });
+    }
+  };
+  if (isRealFolder(root)) walk(root);
+  return found.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+}
+
+/** Every file under `root`, relative to it, found without following a link (entriesUnder). */
 function filesUnder(root) {
-  if (!existsSync(root)) return [];
-  return readdirSync(root, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(root, join(entry.parentPath, entry.name)))
-    .sort();
+  return entriesUnder(root)
+    .filter((entry) => entry.regular)
+    .map((entry) => entry.file);
+}
+
+/** Whether `path` is a folder itself, not a link to one. */
+function isRealFolder(path) {
+  try {
+    return lstatSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+// Windows paths compare without case; elsewhere a differently spelled name is another file.
+const pathKey = (path) => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
+
+/**
+ * Whether `path` really is where it is spelled from `base`: its real location
+ * is `base`'s real location joined with the path from `base` to it, so no link
+ * between them (or at it) leads elsewhere. A path that does not resolve is not.
+ */
+function inPlace(path, base) {
+  try {
+    return pathKey(realpathSync.native(path)) === pathKey(join(realpathSync.native(base), relative(base, path)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Throws unless `folder`, a harness's own folder in the drive's launch
+ * (copilotCacheFolder), is where it is spelled from `base`, which holds it (no
+ * link at it or between them), and every link under it resolves inside it.
+ * Otherwise its files could be another folder's, and counting them as its
+ * cache, or leaving them out of the sentinel, would credit the harness with
+ * files kept elsewhere. A folder that is absent passes: the caller says so.
+ */
+export function expectOwnFolderInPlace(harness, folder, base) {
+  let present = true;
+  try {
+    lstatSync(folder);
+  } catch {
+    present = false;
+  }
+  if (!present) return;
+  if (!isRealFolder(folder) || !inPlace(folder, base)) {
+    throw new Error(`${harness}'s own folder ${folder} is not a folder there: it resolves elsewhere, through a link`);
+  }
+  const real = pathKey(realpathSync.native(folder));
+  for (const entry of entriesUnder(folder).filter((found) => found.link)) {
+    const path = join(folder, entry.file);
+    let target;
+    try {
+      target = pathKey(realpathSync.native(path));
+    } catch {
+      target = undefined;
+    }
+    if (target === undefined || (target !== real && !within(real, target))) {
+      throw new Error(`${harness} linked ${path} out of its own folder ${folder}`);
+    }
+  }
 }
 
 /**
@@ -182,19 +270,112 @@ export function shellStateFiles(launch) {
 }
 
 /**
+ * Copilot's own cache folder in `launch` under `platform`'s rule, where it
+ * keeps its unpacked runtime (`pkg/<platform>-<arch>/<version>/`), its
+ * marketplaces and its locks whatever COPILOT_HOME says. Windows:
+ * `%LOCALAPPDATA%\copilot`, the drive's own LOCALAPPDATA (driveCopilot), whose
+ * contents the Windows runs recorded (.capture/copilot/README.md, "Shared
+ * caches"). Linux: `$XDG_CACHE_HOME/copilot`, the launch's XDG cache folder,
+ * from the native binary's own loader in @github/copilot-linux-x64 1.0.122 and
+ * 1.0.126 (published package source), and written there by 1.0.126 in drift run
+ * 49413878041 (.capture/copilot/README.md, "Linux cache folder"). macOS
+ * (`~/Library/Caches/copilot` in that loader) has no drive run, so none: a
+ * write there is still the account's.
+ */
+export function copilotCacheFolder(launch, platform = process.platform) {
+  if (platform === "win32") return join(launch.values.LOCALAPPDATA, "copilot");
+  if (platform === "linux") return join(launch.values.XDG_CACHE_HOME, "copilot");
+  return undefined;
+}
+
+/**
+ * The device id Copilot writes on Linux, which is no cache of Copilot's own:
+ * exactly `$XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid` of the launch,
+ * written by 1.0.126 in drift run 49413878041. The path is
+ * `@vscode/deviceid`'s rule on Linux (0.1.6, published package source:
+ * weaker provenance for what writes it). The owner decided on 2026-12-14 that
+ * the drive allows this one file (.capture/copilot/README.md, "Linux cache
+ * folder"). Nothing else in that folder, and nothing on another platform:
+ * macOS has no drive run, and on Windows that package keeps the id in the
+ * registry, which the drive does not see.
+ */
+export function copilotDeviceIdFiles(launch, platform = process.platform) {
+  return platform === "linux" ? [join(launch.values.XDG_CACHE_HOME, "Microsoft", "DeveloperTools", "deviceid")] : [];
+}
+
+/**
+ * Throws unless the sentinel folder `folder`, which the launch made, can be
+ * checked: it is still there, still a folder and not a link (or junction) to
+ * another one, where it is spelled from `base` (the launch's case folder), and
+ * readable. A folder that cannot be inspected is no evidence that nothing was
+ * written: a link in its place could send writes elsewhere, and a file in its
+ * place, or no folder at all, means the harness replaced it.
+ */
+export function expectSentinelRoot(harness, folder, base) {
+  const fail = (reason) => {
+    throw new Error(`${harness}'s drive cannot check ${folder}, a home the launch made for the account: ${reason}`);
+  };
+  let stat;
+  try {
+    stat = lstatSync(folder);
+  } catch (error) {
+    fail(error.code === "ENOENT" ? "it is gone" : `it cannot be read (${error.code ?? error.message})`);
+  }
+  if (stat.isSymbolicLink()) fail("it is a link (or junction) in place of the folder");
+  if (!stat.isDirectory()) fail("it is no longer a folder");
+  if (!inPlace(folder, base)) fail("it resolves elsewhere, through a link");
+  try {
+    readdirSync(folder);
+  } catch (error) {
+    fail(`it cannot be read (${error.code ?? error.message})`);
+  }
+}
+
+/**
  * Throws if `harness` wrote a file into a sentinel folder (sentinelFolders),
  * that is somewhere the account would have received it, other than the exact
- * files `allowed` names (shellStateFiles). A folder it only made, such as the
- * empty AppData\Roaming Codex and Copilot make in HOME, holds no state.
+ * files `allowed` names (shellStateFiles, copilotDeviceIdFiles), each only as
+ * a regular file where it is spelled, and files inside the folders `own`
+ * names, the harness's own folders inside a sentinel (copilotCacheFolder),
+ * each first checked to be where it is spelled (expectOwnFolderInPlace). A
+ * link it made there is a write too, listed as itself and never followed;
+ * the own folder itself as a link is one. A folder it only made, such as the
+ * empty AppData\Roaming Codex and Copilot make in HOME, holds no state. The
+ * error names the first ten entries, and how many more there were in which
+ * folders. Each sentinel folder is checked first (expectSentinelRoot) against
+ * `base`, the launch's case folder (by default the folder's parent): one that
+ * is gone, replaced or unreadable fails, never counts as empty.
  */
-export function expectNoOuterWrites(harness, folders, allowed = []) {
-  // Windows paths compare without case; elsewhere a differently spelled name is another file.
-  const key = (path) => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
-  const exempt = new Set(allowed.map(key));
+export function expectNoOuterWrites(harness, folders, allowed = [], own = [], { base } = {}) {
+  const exempt = new Set(allowed.map(pathKey));
+  const owned = own.map(pathKey);
+  const ownsEntry = (path) => owned.some((folder) => within(folder, pathKey(path)));
   for (const folder of [folders].flat()) {
-    const written = filesUnder(folder).filter((file) => !exempt.has(key(join(folder, file))));
+    expectSentinelRoot(harness, folder, base ?? dirname(folder));
+    for (const ownFolder of own)
+      if (within(pathKey(folder), pathKey(ownFolder))) expectOwnFolderInPlace(harness, ownFolder, folder);
+    // An allowed name is exempt only as a regular file that resolves where it
+    // is spelled: a link of that name is a write, and so is a folder of that
+    // name, even an empty one, which the listing (folders being no entry)
+    // would otherwise pass over.
+    const written = entriesUnder(folder)
+      .filter((entry) => {
+        const path = join(folder, entry.file);
+        if (ownsEntry(path)) return false;
+        return !(exempt.has(pathKey(path)) && entry.regular && inPlace(path, folder));
+      })
+      .map((entry) => entry.file);
+    for (const path of allowed) {
+      if (within(pathKey(folder), pathKey(path)) && isRealFolder(path)) written.push(relative(folder, path));
+    }
+    written.sort();
     if (written.length > 0) {
-      throw new Error(`${harness} wrote outside its own homes, into ${folder}: ${written.slice(0, 10).join(", ")}`);
+      const rest = written.slice(10);
+      const restFolders = [...new Set(rest.map((file) => file.split(/[\\/]/).slice(0, 2).join("/")))];
+      const more = rest.length > 0 ? `, and ${rest.length} more under ${restFolders.join(", ")}` : "";
+      throw new Error(
+        `${harness} wrote outside its own homes, into ${folder}: ${written.slice(0, 10).join(", ")}${more}`,
+      );
     }
   }
 }
@@ -545,7 +726,7 @@ export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT, { confi
   // own config directory, and nothing went to the homes it stood in for.
   if (result.code === 0) {
     expectTranscriptsIn("Claude", join(scratch, "captured"), launch.values.CLAUDE_CONFIG_DIR);
-    expectNoOuterWrites("Claude", sentinelFolders(launch), shellStateFiles(launch));
+    expectNoOuterWrites("Claude", sentinelFolders(launch), shellStateFiles(launch), [], { base: launch.caseRoot });
   }
   return result;
 }
@@ -669,7 +850,7 @@ export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexH
   // drive's own CODEX_HOME, and nothing went to the homes it stood in for.
   if (result.code === 0) {
     expectTranscriptsIn("Codex", join(scratch, "captured"), launch.values.CODEX_HOME);
-    expectNoOuterWrites("Codex", sentinelFolders(launch), shellStateFiles(launch));
+    expectNoOuterWrites("Codex", sentinelFolders(launch), shellStateFiles(launch), [], { base: launch.caseRoot });
   }
   return result;
 }
@@ -694,7 +875,7 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, 
       captureSink("opencode", scratch),
       join(launch.values.XDG_DATA_HOME, "opencode", "opencode.db"),
     );
-    expectNoOuterWrites("OpenCode", sentinelFolders(launch), shellStateFiles(launch));
+    expectNoOuterWrites("OpenCode", sentinelFolders(launch), shellStateFiles(launch), [], { base: launch.caseRoot });
   }
   return result;
 }
@@ -713,8 +894,10 @@ export async function driveCopilot(
   // user cache, managed settings, marketplaces and an unpacked runtime (about
   // 200 MB on 1.0.101) under %LOCALAPPDATA%\copilot whatever COPILOT_HOME says.
   // Elsewhere LOCALAPPDATA is the launch's, inside its home, which the sentinel
-  // watches: a Copilot writing there fails the drive. `platform` is injectable
-  // so a test can run either rule on any host.
+  // watches: a Copilot writing there fails the drive. On Linux the same cache
+  // is $XDG_CACHE_HOME/copilot, inside the launch's XDG folder, which the
+  // sentinel watches apart from that one folder (copilotCacheFolder).
+  // `platform` is injectable so a test can run each rule on any host.
   const launch = driveLaunch(scratch, "copilot", {
     own: {
       COPILOT_HOME: "copilot-home",
@@ -723,7 +906,7 @@ export async function driveCopilot(
     keep,
   });
   const copilotHome = launch.values.COPILOT_HOME;
-  const localAppData = platform === "win32" ? launch.values.LOCALAPPDATA : undefined;
+  const cache = copilotCacheFolder(launch, platform);
   const result = await runHarness(launch, "copilot", args, {
     timeoutMs: DRIVE_TIMEOUT_MS,
     extra: {
@@ -740,8 +923,8 @@ export async function driveCopilot(
     },
   });
   // After a session that ran: Copilot keeps each session its hooks reported in
-  // COPILOT_HOME's session-state/<id>/, and on Windows its cache in
-  // LOCALAPPDATA's copilot/; nothing went to the homes the drive stood in for.
+  // COPILOT_HOME's session-state/<id>/, and its cache in copilotCacheFolder
+  // (Windows and Linux); nothing else went to the homes the drive stood in for.
   if (result.code === 0) {
     for (const id of reportedIds("Copilot", join(scratch, "captured"))) {
       const session = join(copilotHome, "session-state", id);
@@ -750,10 +933,19 @@ export async function driveCopilot(
           `Copilot kept nothing of this run's session ${id} in ${session}, so it used another COPILOT_HOME`,
         );
     }
-    const cache = localAppData && join(localAppData, "copilot");
+    // The cache folder is where it is spelled, with no link out of it, before
+    // its files are counted or left out of the sentinel; then a write the
+    // account would have received, which says where the cache went.
+    if (cache) expectOwnFolderInPlace("Copilot", cache, launch.caseRoot);
+    expectNoOuterWrites(
+      "Copilot",
+      sentinelFolders(launch),
+      [...shellStateFiles(launch), ...copilotDeviceIdFiles(launch, platform)],
+      cache ? [cache] : [],
+      { base: launch.caseRoot },
+    );
     if (cache && filesUnder(cache).length === 0)
-      throw new Error(`Copilot kept no cache in ${cache}, so it used another LOCALAPPDATA`);
-    expectNoOuterWrites("Copilot", sentinelFolders(launch), shellStateFiles(launch));
+      throw new Error(`Copilot kept no cache in ${cache}, the folder the drive gave it for one: it is empty or absent`);
   }
   return result;
 }

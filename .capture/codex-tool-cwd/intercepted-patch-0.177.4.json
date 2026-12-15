@@ -1,0 +1,190 @@
+{
+  "codex": "0.177.4",
+  "clock": "ms after the first hook event; one Date.now() clock across the drive and the hook processes",
+  "modelCalls": [
+    {
+      "call_id": "call_playback",
+      "name": "exec_command",
+      "arguments": {
+        "cmd": "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: hkn-ask-marker.txt\n+hkn-patched\n*** End Patch\nEOF\n",
+        "workdir": "<project>\\sub"
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "t": -365,
+      "source": "codex stderr",
+      "lines": [
+        "hook: SessionStart"
+      ]
+    },
+    {
+      "t": 0,
+      "source": "hook tee",
+      "event": "SessionStart",
+      "cwd": "<project>"
+    },
+    {
+      "t": 31,
+      "source": "codex stderr",
+      "lines": [
+        "hook: SessionStart Completed"
+      ]
+    },
+    {
+      "t": 42,
+      "source": "codex stderr",
+      "lines": [
+        "hook: UserPromptSubmit"
+      ]
+    },
+    {
+      "t": 388,
+      "source": "hook tee",
+      "event": "UserPromptSubmit",
+      "cwd": "<project>"
+    },
+    {
+      "t": 442,
+      "source": "model request",
+      "request": 1,
+      "newToolOutputs": []
+    },
+    {
+      "t": 472,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PreToolUse"
+      ]
+    },
+    {
+      "t": 863,
+      "source": "hook tee",
+      "event": "PreToolUse",
+      "tool_name": "Bash",
+      "tool_use_id": "call_playback",
+      "cwd": "<project>\\sub",
+      "tool_input": {
+        "command": "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: hkn-ask-marker.txt\n+hkn-patched\n*** End Patch\nEOF\n"
+      },
+      "keys": [
+        "session_id",
+        "turn_id",
+        "transcript_path",
+        "cwd",
+        "hook_event_name",
+        "model",
+        "permission_mode",
+        "tool_name",
+        "tool_input",
+        "tool_use_id"
+      ]
+    },
+    {
+      "t": 908,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PreToolUse Completed"
+      ]
+    },
+    {
+      "t": 1303,
+      "source": "hook tee",
+      "event": "PreToolUse",
+      "tool_name": "apply_patch",
+      "tool_use_id": "01a27799-89e0-7682-a421-cd7b0ea7166f",
+      "cwd": "<project>\\sub",
+      "tool_input": {
+        "command": "*** Begin Patch\n*** Add File: hkn-ask-marker.txt\n+hkn-patched\n*** End Patch"
+      },
+      "keys": [
+        "session_id",
+        "turn_id",
+        "transcript_path",
+        "cwd",
+        "hook_event_name",
+        "model",
+        "permission_mode",
+        "tool_name",
+        "tool_input",
+        "tool_use_id",
+        "parent_tool_use_id",
+        "workspace_cwd",
+        "tool_target_is_remote"
+      ]
+    },
+    {
+      "t": 1333,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PreToolUse Completed"
+      ]
+    },
+    {
+      "t": 1334,
+      "source": "marker file",
+      "where": "sub",
+      "contents": "hkn-patched\n"
+    },
+    {
+      "t": 1354,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PostToolUse"
+      ]
+    },
+    {
+      "t": 1709,
+      "source": "hook tee",
+      "event": "PostToolUse",
+      "tool_name": "apply_patch",
+      "tool_use_id": "01a27799-89e0-7682-a421-cd7b0ea7166f",
+      "cwd": "<project>\\sub",
+      "tool_input": {
+        "command": "*** Begin Patch\n*** Add File: hkn-ask-marker.txt\n+hkn-patched\n*** End Patch"
+      },
+      "tool_response": "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nA hkn-ask-marker.txt\n",
+      "keys": [
+        "session_id",
+        "turn_id",
+        "transcript_path",
+        "cwd",
+        "hook_event_name",
+        "model",
+        "permission_mode",
+        "tool_name",
+        "tool_input",
+        "tool_response",
+        "tool_use_id",
+        "parent_tool_use_id",
+        "workspace_cwd",
+        "tool_target_is_remote"
+      ]
+    },
+    {
+      "t": 1759,
+      "source": "model request",
+      "request": 2,
+      "newToolOutputs": [
+        {
+          "call_id": "call_playback",
+          "output": "Wall time: 0.0000 seconds\nOutput:\nExit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nA hkn-ask-marker.txt\n"
+        }
+      ]
+    },
+    {
+      "t": 1802,
+      "source": "codex stderr",
+      "lines": [
+        "hook: Stop"
+      ]
+    },
+    {
+      "t": 2159,
+      "source": "hook tee",
+      "event": "Stop",
+      "cwd": "<project>"
+    }
+  ]
+}
