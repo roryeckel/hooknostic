@@ -68,6 +68,16 @@ that budget Claude keeps only its bundled skills' descriptions
 `SLASH_COMMAND_TOOL_CHAR_BUDGET`, and the case passes again on 2.1.238, 2.1.311
 and 2.1.312 with the same assertion.
 
+## Follow-up — 2026-12-14: Codex skill descriptions
+
+On Codex 0.177.4 (harness-watch run 49413878041, job 152096432779) the skill
+marker stopped reaching the model. The request still listed `local-sample` by
+name and path. Codex lists skills without descriptions by default from 0.176.0,
+per its documentation and source (`../codex-skill-descriptions`). The Codex
+drive now turns descriptions on in its scratch user layer only, and asserts the
+description after the MCP checks. A separate case asserts the default listing
+by name and path. Both pass on 0.148.0 and 0.177.4 on Windows.
+
 ## Regression mutation evidence
 
 `mutation-results.json` records isolated source mutants and the failed regression
