@@ -1,0 +1,18 @@
+{
+  "session_id": "01a27799-8329-7db1-837f-a3ede66d3562",
+  "turn_id": "01a27799-83f2-7f00-9da1-687d769c013d",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-zn3hKS\\codex-home\\sessions\\2026\\12\\14\\rollout-2026-12-14T20-47-59-01a27799-8329-7db1-837f-a3ede66d3562.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-zn3hKS\\project\\sub",
+  "hook_event_name": "PostToolUse",
+  "model": "hooknostic-playback",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "apply_patch",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Add File: hkn-ask-marker.txt\n+hkn-patched\n*** End Patch"
+  },
+  "tool_response": "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nA hkn-ask-marker.txt\n",
+  "tool_use_id": "01a27799-89e0-7682-a421-cd7b0ea7166f",
+  "parent_tool_use_id": "call_playback",
+  "workspace_cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-zn3hKS\\project",
+  "tool_target_is_remote": false
+}

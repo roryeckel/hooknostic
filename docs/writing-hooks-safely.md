@@ -294,6 +294,9 @@ names at most one of them ([Decision 0045](decisions/0045-tool-working-directory
   (`hooknostic inspect <target>` prints where it comes from). It is absent everywhere else,
   and absent means "not established": `session.cwd` is the directory the harness reports
   for the event, which on some harnesses is the hook host's directory, not the call's.
+  On Codex, `tool.cwd` on a `Bash` event assumes that no `codex app-server` client
+  registers a dynamic tool whose name flattens to `Bash`. Such a tool's events would carry
+  the hook host's directory, and nothing in the event tells them apart.
 - **A policy root**: the directory your hook confines targets to. That is your choice, from
   your hook's configuration or a directory you decide to trust. No harness states it, and
   no field promises it.

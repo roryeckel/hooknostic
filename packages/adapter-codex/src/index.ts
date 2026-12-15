@@ -104,9 +104,10 @@ export function codexShimEntrySource(options: {
 /**
  * Whether the decoder sets `tool.cwd` for a target range: where the range's
  * resolved ratings claim it on both tool events, through the same resolution a
- * build uses (ADR-0045). A range reaching any build but 0.175.0 resolves it
- * absent, and a decoder that set it there would hand that target a field its
- * build refuses. Without a range (the reference build), no.
+ * build uses (ADR-0045). A range reaching any build outside CODEX_TOOL_CWD_RANGE
+ * (0.175.0 and 0.177.4) resolves it absent, and a decoder that set it there
+ * would hand that target a field its build refuses. Without a range (the
+ * reference build), no.
  */
 function toolCwdFor(range: string | undefined): boolean {
   if (range === undefined) return false;
@@ -158,11 +159,13 @@ export function codexAdapter(): HarnessAdapter {
       // Both come from stdin's cwd.
       sameAsSessionCwd: true,
       rationale:
-        "On 0.175.0 only: stdin's cwd on a Bash (exec_command) PreToolUse or PostToolUse not marked tool_target_is_remote or " +
-        "review_only, and on an intercepted apply_patch's marked local (parent_tool_use_id with tool_target_is_remote: false). " +
-        "Never on other tools, on PermissionRequest, on other builds, or after an input rewrite. That an unmarked Bash event is " +
-        "local is source-read at rust-v0.175.0, by ADR-0045's exception to ADR-0043; a target gets it only with a range within " +
-        "0.175.0 (such as 0.175.0 itself).",
+        "On 0.175.0 and 0.177.4 only: stdin's cwd on a Bash (exec_command) PreToolUse or PostToolUse not marked " +
+        "tool_target_is_remote or review_only, and on an intercepted apply_patch's marked local (parent_tool_use_id with " +
+        "tool_target_is_remote: false). Never on other tools, on PermissionRequest, on other builds (0.176.x and 0.177.0 to " +
+        "0.177.3 included), or after an input rewrite. That an unmarked Bash event is local is source-read at each rated " +
+        "build's tag, by ADR-0045's exception to ADR-0043 and its 2026-12-14 standing rule; a target gets it only with a " +
+        "range within those builds (such as 0.177.4 itself). Assumes no codex app-server client registers a dynamic tool " +
+        "whose flattened name is Bash: one would get the hook host's directory as tool.cwd, and the event cannot show it.",
       evidence: ".capture/codex-tool-cwd",
     },
     shellDialect: {
