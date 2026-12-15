@@ -479,9 +479,10 @@ Instead, a model rating may name the builds it holds for inside its profile
 fields keep their full range and evidence. The rule a target resolves by: for
 each profile the target's range intersects, the target's builds within that
 profile must be proved to lie inside the rating's range; where that cannot be
-proved for any intersecting profile, the field is unrated for the target. An
-explicit prerelease range the resolver cannot prove included, or one reaching
-earlier builds of the profile, therefore builds as before, without `model`.
+proved for any intersecting profile, the field is unrated for the target. A
+target range that admits a prerelease leaves `model` unrated, and so does one
+reaching earlier builds of the profile; either still builds as before, without
+`model`.
 Claude Code is rated from 2.1.347 and pi from 1.10.0 this way, and Codex's
 session, prompt, stop and model-request events are rated on 0.175.0 alone
 inside the profile that also holds 0.177.4 for `tool.cwd`: the table rates them
