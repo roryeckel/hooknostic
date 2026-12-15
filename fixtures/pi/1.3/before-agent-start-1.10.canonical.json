@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "pi",
+    "version": "1.10.0",
+    "nativeEvent": "before_agent_start"
+  },
+  "session": {
+    "cwd": "C:\\Users\\user\\AppData\\Local\\hooknostic\\evidence\\harness-watch-drift-pi\\runs\\populated-z3SZyf\\project"
+  },
+  "correlation": {},
+  "event": "prompt.before",
+  "prompt": "Run the failing probe command once, then reply."
+}
