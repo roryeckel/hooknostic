@@ -370,27 +370,32 @@ tarballs of both tags were compared under `codex-rs/core/src` and
   itself and `guardian/recorded_tool_call.rs`).
 - **`hook_runtime.rs`:** `tool_target_is_remote` and the dropping of a remote
   call's directory are unchanged. The one edit is a deny message:
-  - before, a blocked `Bash` or `apply_patch` call told the model
+  - at `rust-v0.175.0`, a blocked `Bash` or `apply_patch` call told the model
     `Command blocked by PreToolUse hook: <reason>. Command: <command>`;
-  - now it says `Command blocked by PreToolUse hook: <reason>`.
+  - at `rust-v0.177.4` it says `Command blocked by PreToolUse hook: <reason>`.
 
   No adapter code or test asserts that text. The records in
   `.capture/codex-reply-acceptance` and `.capture/hook-on-failure` hold the
   older form, as observed on their builds.
-- **The intercepted patch's directory** is now computed by
-  `codex_apply_patch::checked_patch_cwd`, which checks the directory against
-  the environment's filesystem and sandbox. Before, it was a plain join of the
-  call's directory and the heredoc's `workdir`. The captured value is the same
-  as on 0.175.0.
+- **The intercepted patch's directory:** at `rust-v0.175.0` it was a plain
+  join of the call's directory and the heredoc's `workdir`; at
+  `rust-v0.177.4` it is computed by `codex_apply_patch::checked_patch_cwd`,
+  which checks the directory against the environment's filesystem and
+  sandbox. The captured value is the same on both builds.
 - **The default function-tool PostToolUse** (`function_post_tool_use_payload`
-  in `tools/registry.rs`) now builds a payload only for a successful result,
-  and only when a PostToolUse hook matches. Before 0.177.4, only dynamic tools
-  filtered that way. This affects function tools that keep the default, not
-  `exec_command` or `apply_patch`, which build their own payloads. Not driven
-  here.
+  in `tools/registry.rs`): at `rust-v0.175.0` the default helper had neither
+  check (there, `tools/handlers/dynamic.rs` applied both for dynamic tools); at
+  `rust-v0.177.4` it builds a payload only for a successful result
+  (`success_for_logging()`), and only when a PostToolUse hook matches
+  (`has_post_tool_use_match()`). Only these two tags were compared, so the
+  build that introduced the change is not stated here. It concerns function
+  tools that keep the default, not `exec_command` or `apply_patch`, which
+  build their own payloads. Not driven here.
 - **`exec_command` shell selection** (`tools/handlers/unified_exec.rs`
-  `get_command`): a model-provided `shell` whose type matches the session's
-  shell now runs the session's shell. Shell dialects are outside this record.
+  `get_command`): at `rust-v0.177.4`, a model-provided `shell` whose type
+  matches the session's shell runs the session's shell; at `rust-v0.175.0`
+  any model-provided `shell` was resolved from its path. Shell dialects are
+  outside this record.
 
 ### What this establishes
 
@@ -411,5 +416,5 @@ tarballs of both tags were compared under `codex-rs/core/src` and
   unchanged. Extending the range is the owner's decision.
 
 Not established: macOS and Linux, a remote executor, a `review_only` review,
-an MCP call or direct `apply_patch` on 0.177.4, and the new PostToolUse
-filter for function tools.
+an MCP call or direct `apply_patch` on 0.177.4, and the default
+function-tool PostToolUse checks at `rust-v0.177.4`.
