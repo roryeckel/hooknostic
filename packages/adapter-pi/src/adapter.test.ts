@@ -126,19 +126,21 @@ describe("decodePi fixtures", () => {
     expect(decoded.correlation.toolCallId).toBe(input.event.toolCallId);
   });
 
-  it("declines before_agent_start for a captured custom-message run", () => {
+  // "" is the reference build's capture; "-1.10" is pi 1.10.0's, which adds
+  // systemPromptOptions.model and keeps the messageType union.
+  it.each(["", "-1.10"])("declines before_agent_start for a captured custom-message run (%s)", (build) => {
     // A sendMessage({triggerTurn: true}) continuation submits no user prompt.
     const input = loadFixture<{ event: Record<string, unknown> }>(
       "pi",
       piHarness.fixtureDir,
-      "before-agent-start-custom.input.json",
+      `before-agent-start-custom${build}.input.json`,
     );
     expect(input.event["messageType"]).toBe("custom");
     expect(() => decodePi(input, INVOCATION)).toThrow(/custom-message run/);
     const user = loadFixture<{ event: Record<string, unknown> }>(
       "pi",
       piHarness.fixtureDir,
-      "before-agent-start-isolated.input.json",
+      `before-agent-start-isolated${build}.input.json`,
     );
     expect(user.event["messageType"]).toBe("user");
     expect(decodePi(user, INVOCATION).event).toBe("prompt.before");

@@ -497,7 +497,12 @@ node --experimental-strip-types .capture/pi/make-canonical.mjs
 
 The probes check the build against `referenceVersion`;
 `HKN_PI_EXPECTED_VERSION` overrides that for a candidate probed before the
-metadata moves. Promotion accepts only the reference build.
+metadata moves. Promotion accepts only the reference build, except
+`promote-sessions.mjs --later <version>`. That mode promotes a later build's
+`before_agent_start` cases beside the reference ones, under a
+`-<major>.<minor>` suffix, and reads the folder named by
+`HKN_PI_SESSION_OUTPUT` when it is set
+([1.10.0](../../fixtures/pi/1.3/README.md#pi-1100-before_agent_start-windows-2026-12-14)).
 
 ## Session-start notices (1.3.0 and 1.4.0, Windows, 2026-10-30)
 

@@ -83,3 +83,36 @@ beside the callback. Their temporary `hkn-pi-mcp-*` directories are volatile.
   for 0.84, are not single-file views.
 - `context_with_system`, `agent_before_settle`, `mcp_servers_change`,
   `provider_stream_event`, and the other unmapped events.
+
+## pi 1.10.0 `before_agent_start` (Windows, 2026-12-14)
+
+The scheduled drift capture of 1.10.0 (harness-watch run 49413878041, Linux)
+was held because its `before_agent_start` carried
+`systemPromptOptions.model`, which no fixture here had. Apart from that key it
+matched `before-agent-start-isolated`. The report's other lines were
+differences between this directory's own three `before_agent_start`
+fixtures, not between the builds.
+
+`probe-sessions.mjs` ran its `basic`, `populated`, and `continuation`
+sessions against a scratch 1.10.0 install (`HKN_PI_EXPECTED_VERSION=1.10.0`),
+with the loopback model and the probe's usual isolation. Then
+`promote-sessions.mjs --later 1.10.0` promoted them under a `-1.10` suffix:
+
+| Case | Class | Notes |
+|---|---|---|
+| `before-agent-start-isolated-1.10` | captured | `basic` session; as `before-agent-start-isolated`, plus `systemPromptOptions.model` `{id, name, provider}` (the loopback model's) |
+| `before-agent-start-1.10` | captured | `populated` session; as `before-agent-start`, plus `model` |
+| `before-agent-start-custom-1.10` | captured | `continuation` session; still `messageType: "custom"`, the `message`, and no `prompt`, plus `model`. No canonical: the adapter declines it (`declined.json`) |
+
+1.10.0's edit-tool guideline and system-prompt text also differ from 1.3.0's.
+Both are strings, so their shape is unchanged. The other mapped events that
+the drift run captured matched this directory's 1.3.0 fixtures.
+
+The installed 1.10.0 `dist/core/system-prompt.d.ts` declares the key as the
+optional `BuildSystemPromptOptions.model: SystemPromptModel` (schema-derived).
+Its `dist/core/extensions/types.d.ts` declares the `before_agent_start` union
+byte for byte as 1.3.0 does. Pi's changelog (doc-derived) says the system
+prompt gained a `model` section in 1.9.1, and that 1.10.0 fixed
+`before_agent_start` reporting the model of the last reload instead of the
+current one after a model switch. 1.9.x was not captured. The adapter does not
+read the key.

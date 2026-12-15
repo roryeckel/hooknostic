@@ -561,6 +561,42 @@ describe("Pi drift", () => {
     tool.event.toolName = "unfamiliar";
     expect(compare([...fixtures, tool]).verdict).toBe("drift");
   });
+
+  // pi 1.10.0 adds systemPromptOptions.model to every before_agent_start
+  // (harness-watch run 49413878041); fixtures/pi/1.3/*-1.10 record it.
+  const readPi = (name) => JSON.parse(readFileSync(join(ROOT, FIXTURE_DIRS.pi, `${name}.input.json`), "utf8"));
+  const withModel = (row) => {
+    const copy = JSON.parse(JSON.stringify(row));
+    copy.event.systemPromptOptions.model = { id: "some-model", name: "Some Model", provider: "some-provider" };
+    return copy;
+  };
+  const others = fixtures.filter((row) => row.event.type !== "before_agent_start");
+
+  it.each(["before-agent-start-isolated", "before-agent-start", "before-agent-start-custom"])(
+    "accepts the 1.10.0 systemPromptOptions.model on %s",
+    (name) => {
+      expect(compare([...others, withModel(readPi(name))]).verdict).toBe("clean");
+    },
+  );
+
+  it("reports a drifted capture against its closest fixture only", () => {
+    // Without the 1.10 fixtures, the variant's three 1.3.0 fixtures are a
+    // user run, a populated user run, and a custom-message run.
+    const older = fixtures.filter(
+      (row) => row.event.type !== "before_agent_start" || !("model" in row.event.systemPromptOptions),
+    );
+    const { verdict, report } = compareCaptures({
+      harness: "pi",
+      fixtures: older,
+      captured: [...others, withModel(readPi("before-agent-start-isolated"))],
+      expectedVariants: EXPECTED_VARIANTS.pi,
+    });
+    expect(verdict).toBe("drift");
+    expect(report.split("\n").filter((line) => line.startsWith("  "))).toEqual([
+      "  closest fixture of 3:",
+      '  $.event.systemPromptOptions.model: NEW in capture ({"id":"<volatile>","name":"string","provider":"string"})',
+    ]);
+  });
 });
 
 describe("OpenCode v2 drift", () => {
