@@ -623,6 +623,26 @@ describe("Pi drift", () => {
     expect(report).toContain("$.event.brandNew: NEW in capture");
   });
 
+  it("returns drift, rather than throwing, for a very large difference set", () => {
+    // 150,000 new keys give twice as many report lines (the summary, then
+    // every difference): far past the argument count a spread push accepts.
+    const KEYS = 150_000;
+    const user = readPi("before-agent-start-isolated-1.10");
+    const captured = JSON.parse(JSON.stringify(user));
+    for (let i = 0; i < KEYS; i += 1) captured.event[`extra${i}`] = i;
+    let result;
+    expect(() => {
+      result = compareCaptures({
+        harness: "pi",
+        fixtures: [...others, user],
+        captured: [...others, captured],
+        expectedVariants: EXPECTED_VARIANTS.pi,
+      });
+    }).not.toThrow();
+    expect(result.verdict).toBe("drift");
+    expect(result.report).toContain(`$.event.extra${KEYS - 1}: NEW in capture ("number")`);
+  });
+
   it("keeps every distinct line the per-fixture report gave", () => {
     const captured = withModel(readPi("before-agent-start-isolated"));
     captured.event.brandNew = true;
