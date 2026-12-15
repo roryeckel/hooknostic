@@ -83,7 +83,7 @@ describe("drift driver sessions", () => {
   // A stand-in harness fires one hook, loading the tee from the scratch folder
   // the way the real harness does, in the environment the driver gave it.
   const STAND_IN = `import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 const name = process.argv[2];
@@ -135,6 +135,19 @@ if (mode === "outer-link" && name !== "git" && process.env.APPDATA) {
   put(join(target, "kept-elsewhere"), "\\n");
   mkdirSync(process.env.APPDATA, { recursive: true });
   symlinkSync(target, join(process.env.APPDATA, "stand-in-link"), "junction");
+}
+// root-link, root-file, root-gone: ok, and a sentinel folder the launch made
+// (its XDG folder; for OpenCode, whose XDG folders are its own, its home's
+// AppData) replaced by a link (a junction on Windows) to a disposable folder,
+// replaced by a regular file, or removed.
+if (mode.startsWith("root-") && name !== "git") {
+  const root = name === "opencode" ? dirname(process.env.APPDATA) : dirname(process.env.XDG_CONFIG_HOME);
+  rmSync(root, { recursive: true, force: true });
+  if (mode === "root-link") {
+    const target = join(dirname(process.cwd()), "root-target-" + process.pid);
+    mkdirSync(target, { recursive: true });
+    symlinkSync(target, root, "junction");
+  } else if (mode === "root-file") writeFileSync(root, "");
 }
 // deviceid: ok, and the device id Copilot 1.0.126 wrote on Linux, a regular
 // file at exactly XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid.
@@ -866,6 +879,26 @@ process.exit(result.code ?? 1);
     expect(result.stderr).toContain("wrote outside its own homes");
     // The write went to the drive's sentinel, never to the home it inherited.
     expect(readdirSync(join(account, "appdata"))).toEqual([]);
+  });
+
+  // A sentinel folder the launch made that the harness replaced or removed
+  // cannot be inspected, which is no evidence that nothing was written there:
+  // the drive fails. Copilot runs by the Windows rule here, whose cache is
+  // outside the XDG folder, so only the sentinel check is in play; the link is
+  // a junction on Windows (no privilege needed), so every host runs every case.
+  it.each(
+    ["root-link", "root-file", "root-gone"].flatMap((mode) => [
+      ["claude", mode, {}],
+      ["codex", mode, {}],
+      ["copilot", mode, { HKN_STAND_IN_PLATFORM: "win32", HKN_DRIVE_PLATFORM: "win32" }],
+      ["opencode", mode, {}],
+    ]),
+  )("fail a %s drive whose harness left a sentinel folder as %s", (harness, mode, platform) => {
+    const { result } = driveStandIn(harness, { ...platform, HKN_STAND_IN_MODE: mode }, { expectFailure: true });
+    expect(result.stderr).toContain("a home the launch made for the account");
+    expect(result.stderr).toMatch(
+      mode === "root-link" ? /a link \(or junction\)/ : mode === "root-file" ? /no longer a folder/ : /it is gone/,
+    );
   });
 
   // A link made in a home the drive stood in for is a write the account would

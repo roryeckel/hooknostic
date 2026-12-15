@@ -41,7 +41,7 @@ import {
 import { mkdtempSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
@@ -304,6 +304,34 @@ export function copilotDeviceIdFiles(launch, platform = process.platform) {
 }
 
 /**
+ * Throws unless the sentinel folder `folder`, which the launch made, can be
+ * checked: it is still there, still a folder and not a link (or junction) to
+ * another one, where it is spelled from `base` (the launch's case folder), and
+ * readable. A folder that cannot be inspected is no evidence that nothing was
+ * written: a link in its place could send writes elsewhere, and a file in its
+ * place, or no folder at all, means the harness replaced it.
+ */
+export function expectSentinelRoot(harness, folder, base) {
+  const fail = (reason) => {
+    throw new Error(`${harness}'s drive cannot check ${folder}, a home the launch made for the account: ${reason}`);
+  };
+  let stat;
+  try {
+    stat = lstatSync(folder);
+  } catch (error) {
+    fail(error.code === "ENOENT" ? "it is gone" : `it cannot be read (${error.code ?? error.message})`);
+  }
+  if (stat.isSymbolicLink()) fail("it is a link (or junction) in place of the folder");
+  if (!stat.isDirectory()) fail("it is no longer a folder");
+  if (!inPlace(folder, base)) fail("it resolves elsewhere, through a link");
+  try {
+    readdirSync(folder);
+  } catch (error) {
+    fail(`it cannot be read (${error.code ?? error.message})`);
+  }
+}
+
+/**
  * Throws if `harness` wrote a file into a sentinel folder (sentinelFolders),
  * that is somewhere the account would have received it, other than the exact
  * files `allowed` names (shellStateFiles, copilotDeviceIdFiles), each only as
@@ -314,13 +342,16 @@ export function copilotDeviceIdFiles(launch, platform = process.platform) {
  * the own folder itself as a link is one. A folder it only made, such as the
  * empty AppData\Roaming Codex and Copilot make in HOME, holds no state. The
  * error names the first ten entries, and how many more there were in which
- * folders.
+ * folders. Each sentinel folder is checked first (expectSentinelRoot) against
+ * `base`, the launch's case folder (by default the folder's parent): one that
+ * is gone, replaced or unreadable fails, never counts as empty.
  */
-export function expectNoOuterWrites(harness, folders, allowed = [], own = []) {
+export function expectNoOuterWrites(harness, folders, allowed = [], own = [], { base } = {}) {
   const exempt = new Set(allowed.map(pathKey));
   const owned = own.map(pathKey);
   const ownsEntry = (path) => owned.some((folder) => within(folder, pathKey(path)));
   for (const folder of [folders].flat()) {
+    expectSentinelRoot(harness, folder, base ?? dirname(folder));
     for (const ownFolder of own)
       if (within(pathKey(folder), pathKey(ownFolder))) expectOwnFolderInPlace(harness, ownFolder, folder);
     // An allowed name is exempt only as a regular file that resolves where it
@@ -695,7 +726,7 @@ export async function driveClaude(scratch, model, prompt = DRIVE_PROMPT, { confi
   // own config directory, and nothing went to the homes it stood in for.
   if (result.code === 0) {
     expectTranscriptsIn("Claude", join(scratch, "captured"), launch.values.CLAUDE_CONFIG_DIR);
-    expectNoOuterWrites("Claude", sentinelFolders(launch), shellStateFiles(launch));
+    expectNoOuterWrites("Claude", sentinelFolders(launch), shellStateFiles(launch), [], { base: launch.caseRoot });
   }
   return result;
 }
@@ -819,7 +850,7 @@ export async function driveCodex(scratch, model, prompt = DRIVE_PROMPT, { codexH
   // drive's own CODEX_HOME, and nothing went to the homes it stood in for.
   if (result.code === 0) {
     expectTranscriptsIn("Codex", join(scratch, "captured"), launch.values.CODEX_HOME);
-    expectNoOuterWrites("Codex", sentinelFolders(launch), shellStateFiles(launch));
+    expectNoOuterWrites("Codex", sentinelFolders(launch), shellStateFiles(launch), [], { base: launch.caseRoot });
   }
   return result;
 }
@@ -844,7 +875,7 @@ export async function driveOpencode(scratch, modelLabel, prompt = DRIVE_PROMPT, 
       captureSink("opencode", scratch),
       join(launch.values.XDG_DATA_HOME, "opencode", "opencode.db"),
     );
-    expectNoOuterWrites("OpenCode", sentinelFolders(launch), shellStateFiles(launch));
+    expectNoOuterWrites("OpenCode", sentinelFolders(launch), shellStateFiles(launch), [], { base: launch.caseRoot });
   }
   return result;
 }
@@ -911,6 +942,7 @@ export async function driveCopilot(
       sentinelFolders(launch),
       [...shellStateFiles(launch), ...copilotDeviceIdFiles(launch, platform)],
       cache ? [cache] : [],
+      { base: launch.caseRoot },
     );
     if (cache && filesUnder(cache).length === 0)
       throw new Error(`Copilot kept no cache in ${cache}, the folder the drive gave it for one: it is empty or absent`);
