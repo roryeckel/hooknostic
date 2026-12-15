@@ -767,6 +767,18 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           artifact: ".capture/hook-on-failure",
           what: 'PreCompact on an auto-compaction over the loopback model (.capture/codex-model-request, precompact-*): a hook that exited 1, or outlived its 3 s timeout, under onFailure "block" skipped the compaction ("hook: PreCompact Blocked", "turn interrupted"): no compaction request, no PostCompact, no further request or Stop, and codex exec exited 1. Unset or "continue", the same failure let the compaction run ("hook: PreCompact Failed", "context compacted"), as did a hook that succeeded under "block".',
         },
+        {
+          version: "0.177.4",
+          date: "2026-12-14",
+          method: "live-probe",
+          artifact: ".capture/codex-tool-cwd/observations.json",
+          what:
+            "The 0.175.0 tool-cwd runs repeated over the loopback model (exec, workdir sub/, no workdir, an intercepted apply_patch " +
+            "heredoc, a background command polled by write_stdin): the same keys and directories as 0.175.0. Bash PreToolUse and " +
+            "PostToolUse cwd named the call's directory and carried no marker field; the intercepted apply_patch pair carried " +
+            "parent_tool_use_id, workspace_cwd (the project) and tool_target_is_remote false with cwd sub/; each marker landed in the " +
+            "reported cwd. tool.cwd stays unrated here: ADR-0045's exception names 0.175.0 alone (README, 2026-12-14 section).",
+        },
         // scheduled-playback: at most one rolling live-probe record, rewritten
         // in place by scripts/record-playback-validation.mjs (harness-watch
         // workflow). Git history is the audit trail; see ADR-0009 and

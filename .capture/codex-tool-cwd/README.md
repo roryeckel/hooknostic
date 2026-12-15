@@ -294,3 +294,122 @@ agree with its source read (`resolve_cwd`, and `write_stdin.rs`
 established: macOS and Linux, a background command without a `workdir`, a
 poll that sends input (`chars` not empty), and a command that is still
 running when the session ends.
+
+## 2026-12-14: the same four runs on 0.177.4
+
+The harness-watch surface lane reported Codex's hook surface changed between
+the committed snapshot (0.174.0) and 0.177.4: `parent_tool_use_id`,
+`tool_target_is_remote` and `workspace_cwd` added to PreToolUse and
+PostToolUse input, and `review_only` to PreToolUse. These are the four fields
+0.175.0 introduced, analysed above and in ADR-0045. The published surface is
+identical on 0.175.0, 0.176.0 and 0.177.4 (`scripts/harness-surface.mjs`
+output for each, compared with the snapshot's version and sources set
+aside). A surface is what the schemas declare, so the runs above were
+repeated on 0.177.4 to see what the build sends.
+
+### Method
+
+Windows, codex-cli 0.177.4, over the loopback playback model, no model
+credits. The build is a scratch `npm install --prefix <dir>
+@openai/codex@0.177.4`, reused from the `.capture/codex-skill-descriptions`
+session, and the drive checked it with `assertScratchInstall` before the
+first launch. Four runs of the same drive, each the `none` variant on the
+exec surface:
+
+```bash
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs --prefix <install prefix> \
+  --bin <codex.exe> --out <dir> --surface exec none
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs --prefix <install prefix> \
+  --bin <codex.exe> --out <dir> --surface exec --workdir omit none
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs --prefix <install prefix> \
+  --bin <codex.exe> --out <dir> --surface exec --call patch none
+node --experimental-strip-types .capture/codex-hook-ask/drive.mjs --prefix <install prefix> \
+  --bin <codex.exe> --out <dir> --surface exec --call background none
+```
+
+Each exited 0. `observations.json` holds them under `0.177.4`, and this time
+it also records the values of `tool_use_id`, `parent_tool_use_id` and
+`tool_target_is_remote`. `excerpt.mjs` made one excerpt per run:
+`workdir-sub-0.177.4.json`, `workdir-omit-0.177.4.json`,
+`intercepted-patch-0.177.4.json` and `background-0.177.4.json`.
+
+### Observed
+
+| Run | `Bash` PreToolUse `cwd` | `Bash` PostToolUse `cwd` | `apply_patch` events | Marker |
+| --- | --- | --- | --- | --- |
+| `workdir` = `sub/` | project\sub | project\sub | none | sub, holding project\sub |
+| no `workdir` | project | project | none | project, holding project |
+| intercepted patch, `workdir` = `sub/` | project\sub | none | PreToolUse and PostToolUse, `cwd` project\sub, `workspace_cwd` project, `parent_tool_use_id` = the outer call's id (`call_playback`), `tool_target_is_remote: false`, a fresh UUIDv7 as `tool_use_id` | sub, holding the patch's line |
+| background, `workdir` = `sub/` | project\sub, `call_exec` | project\sub, `call_exec`, one event, after the `write_stdin` poll was sent and before the request that carried its "exited" output | none | sub, holding project\sub |
+
+- Every key set and every directory matches the 0.175.0 runs above. No `Bash`
+  event carried `tool_target_is_remote`, `review_only`, `workspace_cwd` or
+  `parent_tool_use_id`. `review_only` appeared nowhere, since no recorded
+  review was driven. SessionStart, UserPromptSubmit and Stop named the
+  project.
+- The background run's exec call returned "Process running with session ID
+  …" after 10.0 s and fired no PostToolUse. No hook event named the poll
+  (`call_poll_1`).
+
+### Upstream between rust-v0.175.0 and rust-v0.177.4 (source-read, 2026-12-14)
+
+This compares source; it does not re-read every route as ADR-0045 did. The
+tarballs of both tags were compared under `codex-rs/core/src` and
+`codex-rs/hooks/src`.
+
+- **Unchanged byte for byte:** `hooks/src/schema.rs`,
+  `hooks/src/events/pre_tool_use.rs`, `post_tool_use.rs` (each sets
+  `workspace_cwd` to the hook host's directory only when `parent_tool_use_id`
+  is set) and `common.rs` (`command_input_cwd`), as well as
+  `core/src/tools/context.rs` and `tools/handlers/unified_exec/write_stdin.rs`.
+- **The same callers:** `run_pre_tool_use_hooks`,
+  `run_post_tool_use_hooks` and `run_permission_request_hooks` are called
+  from the same places (`tools/registry.rs`, the intercepted patch in
+  `tools/handlers/apply_patch.rs`, and `tools/approvals.rs`). So are the
+  registry's `apply_pre_tool_use` and `apply_post_tool_use` (the registry
+  itself and `guardian/recorded_tool_call.rs`).
+- **`hook_runtime.rs`:** `tool_target_is_remote` and the dropping of a remote
+  call's directory are unchanged. The one edit is a deny message:
+  - before, a blocked `Bash` or `apply_patch` call told the model
+    `Command blocked by PreToolUse hook: <reason>. Command: <command>`;
+  - now it says `Command blocked by PreToolUse hook: <reason>`.
+
+  No adapter code or test asserts that text. The records in
+  `.capture/codex-reply-acceptance` and `.capture/hook-on-failure` hold the
+  older form, as observed on their builds.
+- **The intercepted patch's directory** is now computed by
+  `codex_apply_patch::checked_patch_cwd`, which checks the directory against
+  the environment's filesystem and sandbox. Before, it was a plain join of the
+  call's directory and the heredoc's `workdir`. The captured value is the same
+  as on 0.175.0.
+- **The default function-tool PostToolUse** (`function_post_tool_use_payload`
+  in `tools/registry.rs`) now builds a payload only for a successful result,
+  and only when a PostToolUse hook matches. Before 0.177.4, only dynamic tools
+  filtered that way. This affects function tools that keep the default, not
+  `exec_command` or `apply_patch`, which build their own payloads. Not driven
+  here.
+- **`exec_command` shell selection** (`tools/handlers/unified_exec.rs`
+  `get_command`): a model-provided `shell` whose type matches the session's
+  shell now runs the session's shell. Shell dialects are outside this record.
+
+### What this establishes
+
+- On 0.177.4, Windows: what stdin's `cwd` names on `Bash` PreToolUse and
+  PostToolUse is the same as on 0.175.0, with a `workdir`, without one, and on
+  a background command's completion. The same holds for an intercepted
+  patch's `apply_patch` pair. So do the marker fields: absent on a local
+  `Bash` call, and `parent_tool_use_id` plus `tool_target_is_remote: false`
+  on the intercepted pair. Each call's marker landed in the `cwd` its events
+  reported (live-probe).
+- `workspace_cwd` again named the project, the hook host's directory, on the
+  intercepted pair only. The patch's relative path resolved against `cwd`
+  (`sub/`), not against it.
+- `tool.cwd` is still not rated on 0.177.4: ADR-0045's exception names
+  0.175.0 alone, and its remote-marker guarantee rests on a source read at
+  `rust-v0.175.0`. The comparison above finds no change to that marker or to
+  the hook callers. It is not a re-read of every route, and the decoder is
+  unchanged. Extending the range is the owner's decision.
+
+Not established: macOS and Linux, a remote executor, a `review_only` review,
+an MCP call or direct `apply_patch` on 0.177.4, and the new PostToolUse
+filter for function tools.
