@@ -4,7 +4,15 @@ import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { HarnessAdapter, McpIdentityEvent, ReportedToolFacts } from "@hooknostic/core";
-import { buildPluginIR, mcpIdentityApplies, rangeCoversVersion, statedMcpEvents } from "@hooknostic/core";
+import {
+  buildPluginIR,
+  isRangeFullyCovered,
+  mcpIdentityApplies,
+  modelSourcesOf,
+  rangeCoversVersion,
+  rangesIntersect,
+  statedMcpEvents,
+} from "@hooknostic/core";
 import type { EventFieldId, HookEvent, HookEventName, ToolInvocation } from "@hooknostic/sdk";
 import {
   ALL_CAPABILITY_IDS,
@@ -62,7 +70,18 @@ export interface AdapterContractOptions {
    * resolves to that profile alone, whose canonicals are `fixturesDir`'s),
    * carrying each rated field, and each declared source's payload.
    */
-  modelCanonicals?: readonly { dir: string; range: string; harnessVersion?: string; inputDir?: string }[];
+  modelCanonicals?: readonly {
+    dir: string;
+    range: string;
+    harnessVersion?: string;
+    inputDir?: string;
+    /**
+     * Canonical stem to input stem, for a canonical decoded from another
+     * stem's input: the same captured payload as another portable event, which
+     * the canonical's own `<stem>.enrichment.json` names as its hint.
+     */
+    inputs?: Readonly<Record<string, string>>;
+  }[];
 }
 
 /**
@@ -254,8 +273,16 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
             if (isModelField(id) && entry.level !== "unsupported") {
               expect(entry.sources?.length ?? 0, `${label}: a rated model field names its sources`).toBeGreaterThan(0);
               expect(new Set(entry.sources).size, `${label}: sources are listed once each`).toBe(entry.sources!.length);
+              // A rating's own scope narrows its profile, never reaches past it.
+              if (entry.range !== undefined) {
+                expect(
+                  isRangeFullyCovered(entry.range, [profile.range]),
+                  `${label}: its range ${entry.range} lies within the profile`,
+                ).toBe(true);
+              }
             } else {
               expect(entry.sources, `${label}: only a rated model field has sources`).toBeUndefined();
+              expect(entry.range, `${label}: only a rated model field is scoped`).toBeUndefined();
             }
           }
         }
@@ -565,8 +592,23 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
         ]),
       ];
 
-      // Every input, decoded for every range the adapter declares.
-      for (const range of [reference, ...adapter.supportedHarnessVersions()]) {
+      // Each model rating's scope: its own range within its profile, else the profile's.
+      const scopes = [
+        ...new Set(
+          adapter.supportedHarnessVersions().flatMap((range) =>
+            adapter
+              .capabilities({ id: adapter.id, version: range, delivery: "project", output: "." })
+              .profilesUsed.flatMap((profile) =>
+                Object.entries(profile.fields ?? {})
+                  .filter(([id, entry]) => isModelField(id) && entry.level !== "unsupported")
+                  .map(([, entry]) => entry.range ?? profile.range),
+              ),
+          ),
+        ),
+      ];
+
+      // Every input, decoded for every range the adapter declares and every rating's scope.
+      for (const range of [...new Set([reference, ...adapter.supportedHarnessVersions(), ...scopes])]) {
         const fields = fieldsAt(range);
         for (const dir of inputDirs) {
           for (const stem of stemsIn(dir, ".input.json")) {
@@ -609,24 +651,28 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
         expect(decoded.model, `${name}: model as decoded for ${audited}`).toEqual(canonical.model);
       }
 
-      // Each range's own canonicals are its decode, whole.
-      const backing = new Map<string, Decoded[]>();
+      // Each set's canonicals are its range's decode, whole.
+      const sets: { range: string; canonicals: Decoded[] }[] = [{ range: audited, canonicals: mainCanonicals }];
       for (const expected of entries) {
-        expect(adapter.supportedHarnessVersions(), `${expected.dir}: a declared profile range`).toContain(
-          expected.range,
-        );
+        expect(
+          Object.keys(modelSourcesOf(fieldsAt(expected.range))).length,
+          `${expected.dir}: ${expected.range} rates a model field`,
+        ).toBeGreaterThan(0);
         const stems = stemsIn(expected.dir, ".canonical.json");
         expect(stems.length, `${expected.dir} holds canonicals`).toBeGreaterThan(0);
+        const canonicals: Decoded[] = [];
         for (const stem of stems) {
           const canonical = loadFixtureFrom<Decoded>(join(expected.dir, `${stem}.canonical.json`));
+          // A canonical may decode another stem's input, as the same payload's other portable event.
+          const inputStem = expected.inputs?.[stem] ?? stem;
           const inputDir = [expected.dir, expected.inputDir ?? options.fixturesDir, options.fixturesDir].find((dir) =>
-            existsSync(join(dir, `${stem}.input.json`)),
+            existsSync(join(dir, `${inputStem}.input.json`)),
           );
           expect(inputDir, `${stem}.canonical.json in ${expected.dir} has an input`).toBeDefined();
           const decoded = await decodeFor(
-            loadFixtureFrom(join(inputDir!, `${stem}.input.json`)),
+            loadFixtureFrom(join(inputDir!, `${inputStem}.input.json`)),
             expected.range,
-            hintFor(stem, inputDir!),
+            hintFor(stem, expected.dir) ?? hintFor(inputStem, inputDir!),
             expected.harnessVersion ?? canonical.harness.version,
           );
           expect(decoded, `${stem} decodes for ${expected.range}`).toBeDefined();
@@ -636,40 +682,37 @@ export function describeAdapterContract(adapter: HarnessAdapter, options: Adapte
               ? { ...event, harness: { ...event.harness, version: undefined } }
               : event;
           expect(JSON.parse(JSON.stringify(compared)), `${stem} decoded for ${expected.range}`).toEqual(canonical);
-          backing.set(expected.range, [...(backing.get(expected.range) ?? []), canonical]);
+          canonicals.push(canonical);
         }
+        sets.push({ range: expected.range, canonicals });
       }
 
-      // A fixture for each rated cell (ADR-0027 decision 2), and for each source.
-      const recommended = adapter.capabilities({
-        id: adapter.id,
-        version: audited,
-        delivery: "project",
-        output: ".",
-      }).profilesUsed;
-      for (const range of adapter.supportedHarnessVersions()) {
-        const rated = Object.entries(fieldsAt(range)).filter(
+      // A fixture for each rated cell (ADR-0027 decision 2) and each of its
+      // sources: ONE canonical, of a set whose range reaches the rating's scope
+      // and fills the field from that source, carrying the field on that
+      // portable event from that native event.
+      for (const scope of scopes) {
+        const rated = Object.entries(fieldsAt(scope)).filter(
           ([id, entry]) => isModelField(id) && entry.level !== "unsupported",
         );
-        if (rated.length === 0) continue;
-        const canonicals = [
-          ...(backing.get(range) ?? []),
-          ...(recommended.length === 1 && recommended[0]!.range === range ? mainCanonicals : []),
-        ];
         for (const [id, entry] of rated) {
           const path = fieldPath(id as EventFieldId);
           const event = fieldEvent(id as EventFieldId);
-          expect(
-            canonicals.some((canonical) => canonical.event === event && readEventField(canonical, path) !== undefined),
-            `${range} rates ${id}, which no canonical decoded for it carries`,
-          ).toBe(true);
           for (const source of entry.sources ?? []) {
+            const backing = sets
+              .filter(
+                (set) =>
+                  rangesIntersect(set.range, scope) && (modelSourcesOf(fieldsAt(set.range))[id] ?? []).includes(source),
+              )
+              .flatMap((set) => set.canonicals);
             expect(
-              canonicals.some(
+              backing.some(
                 (canonical) =>
-                  canonical.harness.nativeEvent === source && readEventField(canonical, path) !== undefined,
+                  canonical.event === event &&
+                  canonical.harness.nativeEvent === source &&
+                  readEventField(canonical, path) !== undefined,
               ),
-              `${range} names ${source} a source of ${id}, but no canonical decoded for it carries ${path} from it`,
+              `${scope} rates ${id} from ${source}, but no canonical decoded for a range there carries ${path} on ${event} from ${source}`,
             ).toBe(true);
           }
         }

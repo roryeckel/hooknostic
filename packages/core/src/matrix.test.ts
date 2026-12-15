@@ -180,10 +180,67 @@ describe("model field sources (ADR-0049)", () => {
     });
   });
 
+  it("resolves a field whose profiles share no source as unsupported, not exact with none", () => {
+    const profiles = [profile(">=1.0 <1.5", ["context"]), profile(">=1.5 <2", ["title"])];
+    const fields = resolveCapabilityMatrix("fake", profiles, ">=1.0 <2").fields;
+    expect(fields?.["model.request.before.model.id"]).toBeUndefined();
+    expect(modelSourcesOf(fields)).toEqual({});
+    // Each profile alone still rates it, from its own source.
+    expect(modelSourcesOf(resolveCapabilityMatrix("fake", profiles, ">=1.5 <2").fields)).toEqual({
+      "model.request.before.model.id": ["title"],
+    });
+  });
+
   it("names no source where a profile the range spans does not rate the field", () => {
     const profiles = [profile(">=1.0 <1.5", ["context"]), profile(">=1.5 <2")];
     const fields = resolveCapabilityMatrix("fake", profiles, ">=1.0 <2").fields;
     expect(fields?.["model.request.before.model.id"]).toBeUndefined();
     expect(modelSourcesOf(fields)).toEqual({});
+  });
+});
+
+describe("a field rating scoped within its profile (ADR-0049)", () => {
+  const scoped: CapabilityProfile = {
+    range: ">=1.0 <2",
+    matrix: { "tool.before.observe": { level: "exact", evidence: [{ record: "r" }] } },
+    fields: {
+      "tool.before.correlation.turnId": { level: "exact" },
+      "tool.before.model.id": { level: "exact", sources: ["Pre"], range: ">=1.5.0 <2" },
+    },
+    source: { date: "2026-12-15", validatedOn: [] },
+  };
+  const next: CapabilityProfile = { range: ">=2.0 <3", matrix: {}, source: { date: "2026-12-15", validatedOn: [] } };
+  const resolve = (range: string) => resolveCapabilityMatrix("fake", [scoped, next], range);
+
+  it("rates the field only where the target's builds in the profile are within its range", () => {
+    for (const range of [">=1.5.0 <2", "1.5.3", ">=1.6 <1.8"]) {
+      expect(resolve(range).fields?.["tool.before.model.id"], range).toMatchObject({ level: "exact" });
+    }
+    for (const range of [
+      ">=1.0 <2",
+      ">=1.4 <1.6",
+      "1.4.9",
+      ">=1.5.0 <3",
+      ">=1.4.9-beta.1 <1.6.0",
+      ">=1.5.0-beta.1 <1.6.0",
+    ]) {
+      expect(resolve(range).fields?.["tool.before.model.id"], range).toBeUndefined();
+    }
+  });
+
+  it("leaves the profile's capabilities, other fields and diagnostics as they are", () => {
+    const unscoped: CapabilityProfile = {
+      ...scoped,
+      fields: { "tool.before.correlation.turnId": { level: "exact" } },
+    };
+    for (const range of [">=1.0 <2", "1.5.3", ">=1.4.9-beta.1 <1.6.0", ">=1.0 <3"]) {
+      const withModel = resolve(range);
+      const without = resolveCapabilityMatrix("fake", [unscoped, next], range);
+      expect(withModel.matrix, range).toEqual(without.matrix);
+      expect(withModel.diagnostics, range).toEqual(without.diagnostics);
+      expect(withModel.fields?.["tool.before.correlation.turnId"], range).toEqual(
+        without.fields?.["tool.before.correlation.turnId"],
+      );
+    }
   });
 });

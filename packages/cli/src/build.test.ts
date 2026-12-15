@@ -17,7 +17,7 @@ const ROOT_VERSION = (
     version: string;
   }
 ).version;
-import { claudeCapabilityProfiles, claudeHarness, claudeSessionEndBudgetBuilds } from "@hooknostic/adapter-claude";
+import { claudeHarness, claudeSessionEndBudgetBuilds } from "@hooknostic/adapter-claude";
 import { CODEX_PLUGIN_MODE_RANGE } from "@hooknostic/adapter-codex";
 import { copilotHarness } from "@hooknostic/adapter-copilot";
 import { opencodeHarness, opencodeV2Harness } from "@hooknostic/adapter-opencode";
@@ -697,7 +697,7 @@ describe("hooknostic build end-to-end", () => {
         code: "HN203",
         severity: "error",
         message: expect.stringContaining(
-          `is not fully covered by the adapter's validated capability data (${claudeCapabilityProfiles.map((profile) => profile.range).join(", ")})`,
+          `is not fully covered by the adapter's validated capability data (${claudeHarness.recommendedRange})`,
         ),
       }),
     );

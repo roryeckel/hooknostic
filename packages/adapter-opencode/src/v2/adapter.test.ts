@@ -22,6 +22,7 @@ import { opencodeHarness } from "../harness.js";
 import { opencodeAdapter } from "../index.js";
 import { decodeOpenCodeV2 } from "./decode.js";
 import { opencodeV2Harness } from "./harness.js";
+import { opencodeV2CapabilityProfiles } from "./profile.js";
 import { opencodeV2ShimEntrySource } from "./index.js";
 import {
   APPROVAL_CONFIRM_MS,
@@ -38,6 +39,10 @@ const target = { id: "modern", version: opencodeV2Harness.recommendedRange, deli
 const facade = opencodeAdapter();
 const adapter = resolveTargetAdapter(facade, target).adapter!;
 const fixtures = fileURLToPath(new URL("../../../../fixtures/opencode/2.0/", import.meta.url));
+/** The profiles rating model.request.before's model (ADR-0049): before 2.0.29, and from 2.2.0. */
+const V2_MODEL_RANGES = opencodeV2CapabilityProfiles
+  .filter((profile) => profile.fields?.["model.request.before.model.id"] !== undefined)
+  .map((profile) => profile.range) as [string, string];
 describeAdapterContract(adapter, {
   fixturesDir: fixtures,
   // The captured workdir calls, decoded for each range that rates tool.cwd (ADR-0045).
@@ -49,8 +54,12 @@ describeAdapterContract(adapter, {
   // The request, compaction and context callbacks decoded for each range that
   // rates model (ADR-0049); packages/cli/test/model-canonicals.ts writes them.
   modelCanonicals: [
-    { dir: `${fixtures}model-2.0.17`, range: ">=2.0.17 <2.0.29" },
-    { dir: `${fixtures}model-2.2`, range: ">=2.2.0 <3" },
+    {
+      dir: `${fixtures}model-2.0.17`,
+      range: V2_MODEL_RANGES[0],
+      inputs: { "compaction-model-request": "compaction" },
+    },
+    { dir: `${fixtures}model-2.2`, range: V2_MODEL_RANGES[1] },
   ],
 });
 
@@ -4264,7 +4273,7 @@ describe("the compaction callback's model (ADR-0049)", () => {
     };
 
   it("carries the model on both events before 2.0.29, and on neither from 2.2.0", () => {
-    const [early, late] = [">=2.0.17 <2.0.29", ">=2.2.0 <3"];
+    const [early, late] = V2_MODEL_RANGES;
     const model = { id: "hooknostic-playback", provider: "playback" };
     expect(decodeAs(early, true)).toMatchObject({ event: "model.request.before", model });
     expect(decodeAs(early, false)).toMatchObject({ event: "context.compact.before", model });

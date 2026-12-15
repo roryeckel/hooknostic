@@ -80,7 +80,7 @@ export function decodeCodex(
   const event = decodeCodexEvent(nativeEvent, invocation, options);
   // ADR-0049: stdin's top-level `model`, verbatim, on the events the target's
   // range names as its sources. Codex states no provider.
-  return withReportedModel(event, options.model, { id: (nativeEvent as CodexPayload).model });
+  return withReportedModel(event, options.model, { id: () => (nativeEvent as CodexPayload).model });
 }
 
 function decodeCodexEvent(

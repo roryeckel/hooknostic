@@ -1,9 +1,10 @@
 # pi `model` canonicals (1.10.0 on)
 
 Two captured 1.10.0 `before_agent_start` inputs in the parent directory,
-decoded for `PI_MODEL_RANGE` (`>=1.10.0 <2`,
-`packages/adapter-pi/src/profile.ts`), the profile that rates `model.id` and
-`model.provider` on `prompt.before` (ADR-0049). They differ from the parent's
+decoded for `PI_MODEL_RANGE` (1.10.0 and later 1.x builds,
+`packages/adapter-pi/src/profile.ts`), the range within the `>=1 <2` profile
+for which `model.id` and `model.provider` are rated on `prompt.before`
+(ADR-0049). They differ from the parent's
 canonicals only by `model`, and keep `harness.version` 1.10.0, the build each
 input's enrichment names, as the parent's do. They live apart because the
 adapter contract reads the parent against the recommended range, which reaches

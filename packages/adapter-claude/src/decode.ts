@@ -41,7 +41,7 @@ export function decodeClaude(
   // ADR-0049: stdin's top-level `model`, verbatim, on the events the target's
   // range names as its sources. Claude states no provider, and its
   // `context_window` and `effort` stay in raw.
-  return withReportedModel(event, options.model, { id: (nativeEvent as ClaudePayload).model });
+  return withReportedModel(event, options.model, { id: () => (nativeEvent as ClaudePayload).model });
 }
 
 function decodeClaudeEvent(nativeEvent: unknown, invocation: InvocationContext): HookEvent {

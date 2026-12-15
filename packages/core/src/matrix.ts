@@ -238,8 +238,12 @@ export function resolveCapabilityMatrix(
     return { profilesUsed: [...used], diagnostics };
   }
 
+  // Each profile's fields as this range sees them: a rating scoped to part of
+  // its profile counts only where the range stays within that part (ADR-0049).
+  const scoped = used.map((profile) => scopedFields(profile, used, requestedRange, rangeOptions));
+
   if (used.length === 1) {
-    return { matrix: used[0]!.matrix, fields: used[0]!.fields ?? {}, profilesUsed: [...used], diagnostics };
+    return { matrix: used[0]!.matrix, fields: scoped[0]!, profilesUsed: [...used], diagnostics };
   }
 
   return {
@@ -247,22 +251,59 @@ export function resolveCapabilityMatrix(
       ALL_CAPABILITY_IDS,
       used.map((profile) => profile.matrix),
     ),
-    fields: withSharedSources(
-      leastCapableMatrix(
-        ALL_EVENT_FIELD_IDS,
-        used.map((profile) => profile.fields ?? {}),
-      ) as FieldMatrix,
-      used.map((profile) => profile.fields ?? {}),
-    ),
+    fields: withSharedSources(leastCapableMatrix(ALL_EVENT_FIELD_IDS, scoped) as FieldMatrix, scoped),
     profilesUsed: [...used],
     diagnostics,
   };
 }
 
 /**
+ * `profile`'s field ratings for `requestedRange`. A rating with its own range
+ * stays only when the builds the requested range reaches in this profile are
+ * shown to be within it: the requested range is covered by that range and the
+ * other intersecting profiles, which share no build with this one. When that
+ * cannot be shown (a range reaching other builds of the profile, or an explicit
+ * prerelease range the resolver cannot prove included), the field is left
+ * out, which reads as never produced; the profile's capabilities are untouched.
+ */
+function scopedFields(
+  profile: CapabilityProfile,
+  used: readonly CapabilityProfile[],
+  requestedRange: string,
+  rangeOptions: { includePrerelease: boolean } | undefined,
+): FieldMatrix {
+  const fields = profile.fields ?? {};
+  if (Object.values(fields).every((entry) => entry?.range === undefined)) return fields;
+  const others = used.filter((candidate) => candidate !== profile).map((candidate) => candidate.range);
+  const result: FieldMatrix = {};
+  for (const [id, entry] of Object.entries(fields) as [EventFieldId, NonNullable<FieldMatrix[EventFieldId]>][]) {
+    if (entry.range === undefined || withinScope(requestedRange, entry.range, others, rangeOptions)) result[id] = entry;
+  }
+  return result;
+}
+
+function withinScope(
+  requestedRange: string,
+  scope: string,
+  others: readonly string[],
+  rangeOptions: { includePrerelease: boolean } | undefined,
+): boolean {
+  // Builds of the requested range inside this profile must all satisfy the scope.
+  if (!semver.intersects(scope, requestedRange, rangeOptions)) return false;
+  return isRangeFullyCovered(requestedRange, [scope, ...others]);
+}
+
+/** Whether two semver ranges share a build, prereleases included. */
+export function rangesIntersect(a: string, b: string): boolean {
+  return semver.intersects(a, b, { includePrerelease: true });
+}
+
+/**
  * A field's native sources over several profiles (ADR-0049): only those every
  * profile declares, since a shim built for the range must fill the field on
- * every build in it. A field no profile names sources for keeps none.
+ * every build in it. A field no profile names sources for keeps none. One whose
+ * profiles share no source is never filled on the range, so it is left out:
+ * absent, as unsupported, for `check` and `hooknostic dispatch` as for the shim.
  */
 function withSharedSources(fields: FieldMatrix, matrices: readonly FieldMatrix[]): FieldMatrix {
   const result: FieldMatrix = {};
@@ -275,7 +316,7 @@ function withSharedSources(fields: FieldMatrix, matrices: readonly FieldMatrix[]
     const shared = (declared[0] ?? []).filter((source) =>
       declared.every((sources) => sources?.includes(source) === true),
     );
-    result[id] = { ...entry, sources: shared };
+    if (shared.length > 0) result[id] = { ...entry, sources: shared };
   }
   return result;
 }

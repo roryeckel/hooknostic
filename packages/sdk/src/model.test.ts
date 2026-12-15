@@ -14,6 +14,11 @@ const event = (nativeEvent: string): HookEvent => ({
   raw: { model: { id: "m", providerID: "p" } },
 });
 
+const reads = (id: unknown, provider?: unknown) => ({ id: () => id, provider: () => provider });
+const throwing = () => {
+  throw new Error("read a native model path on an ineligible event");
+};
+
 describe("withReportedModel (ADR-0049)", () => {
   const sources = {
     "model.request.before.model.id": ["context", "title"],
@@ -21,25 +26,34 @@ describe("withReportedModel (ADR-0049)", () => {
   };
 
   it("sets each part only from a source declared for it, verbatim", () => {
-    expect(withReportedModel(event("context"), sources, { id: " M/1 ", provider: "p" }).model).toEqual({
+    expect(withReportedModel(event("context"), sources, reads(" M/1 ", "p")).model).toEqual({
       id: " M/1 ",
       provider: "p",
     });
     // title fills the id but not the provider.
-    expect(withReportedModel(event("title"), sources, { id: "m", provider: "p" }).model).toEqual({ id: "m" });
+    expect(withReportedModel(event("title"), sources, reads("m", "p")).model).toEqual({ id: "m" });
     // Not a source, no sources, or another event's: nothing.
-    expect(withReportedModel(event("generate"), sources, { id: "m" }).model).toBeUndefined();
-    expect(withReportedModel(event("context"), undefined, { id: "m" }).model).toBeUndefined();
+    expect(withReportedModel(event("generate"), sources, reads("m")).model).toBeUndefined();
+    expect(withReportedModel(event("context"), undefined, reads("m")).model).toBeUndefined();
     expect(
-      withReportedModel(event("context"), { "turn.stop.model.id": ["context"] }, { id: "m" }).model,
+      withReportedModel(event("context"), { "turn.stop.model.id": ["context"] }, reads("m")).model,
     ).toBeUndefined();
+  });
+
+  it("reads no native model path where the event is not eligible", () => {
+    expect(() => withReportedModel(event("generate"), sources, { id: throwing, provider: throwing })).not.toThrow();
+    expect(() => withReportedModel(event("context"), undefined, { id: throwing })).not.toThrow();
+    // title is no source of the provider, so its reader never runs.
+    expect(withReportedModel(event("title"), sources, { id: () => "m", provider: throwing }).model).toEqual({
+      id: "m",
+    });
   });
 
   it("sets nothing without a string id, and leaves raw as it was", () => {
     const original = event("context");
-    expect(withReportedModel(original, sources, { provider: "p" })).toBe(original);
-    expect(withReportedModel(original, sources, { id: 1 }).model).toBeUndefined();
-    const filled = withReportedModel(original, sources, { id: "m", provider: 2 });
+    expect(withReportedModel(original, sources, reads(undefined, "p"))).toBe(original);
+    expect(withReportedModel(original, sources, reads(1)).model).toBeUndefined();
+    const filled = withReportedModel(original, sources, reads("m", 2));
     expect(filled.model).toEqual({ id: "m" });
     expect(filled.raw).toBe(original.raw);
     expect(original.model).toBeUndefined();

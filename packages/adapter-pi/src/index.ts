@@ -27,7 +27,7 @@ import { classifyPiTool, PI_FILE_SHAPES, PI_SHELL_SHAPES, piFileCodec, piShellCo
 import { validatePiEffect } from "./validate.js";
 
 export { piHarness } from "./harness.js";
-export { PI_MODEL_RANGE, piCapabilityProfiles } from "./profile.js";
+export { PI_MODEL_FLOOR, PI_MODEL_RANGE, piCapabilityProfiles } from "./profile.js";
 export { piAgentPluginProjector } from "./project-agent-plugin.js";
 export { projectComponents, projectComponentProfiles, projectIntegration } from "./project.js";
 export { applyPi, planPiApplication, serializePiOutput } from "./apply.js";

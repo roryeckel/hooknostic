@@ -1,10 +1,12 @@
 # Codex CLI `model` canonicals for 0.175.0's non-tool events
 
-Captured 0.175.0 payloads decoded for `CODEX_TOOL_CWD_RANGE`
-(`packages/adapter-codex/src/profile.ts`), whose profile rates `model.id` on
-`session.start`, `prompt.before`, `turn.stop` and `model.request.before` from
-0.175.0's payloads (ADR-0049). Its tool events' canonicals are the parent
-directory's and `../../0.177`'s.
+Captured 0.175.0 payloads decoded for `CODEX_MODEL_0175_RANGE` (0.175.0,
+`packages/adapter-codex/src/profile.ts`). Within the `CODEX_TOOL_CWD_RANGE`
+profile, `model.id` on `session.start`, `prompt.before`, `turn.stop` and
+`model.request.before` is rated for 0.175.0 only, from these payloads
+(ADR-0049's table): 0.177.4, the profile's other build, retained none. The
+profile's tool events' canonicals are the parent directory's and
+`../../0.177`'s.
 
 - `*.input.json` (here): native hook stdin payloads.
 - `pre-model-request-*`: their inputs are `../../0.171`'s.

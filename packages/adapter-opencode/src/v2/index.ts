@@ -125,13 +125,20 @@ export function opencodeV2Adapter(
       return artifacts;
     },
     runtime: {
-      decode: async (raw, invocation) => {
+      // The shim registers the compaction callback for model.request.before
+      // hooks as well as context.compact.before ones, so a caller decoding it as
+      // the former names that event, as the shim does with its modelRequest flag.
+      decode: async (raw, invocation, registeredFor) => {
         const model = modelFor(invocation.targetRange);
         return decodeOpenCodeV2(
           raw,
           invocation,
           {},
-          { toolCwd: toolCwdFor(invocation.targetRange), ...(model === undefined ? {} : { model }) },
+          {
+            toolCwd: toolCwdFor(invocation.targetRange),
+            ...(model === undefined ? {} : { model }),
+            ...(registeredFor === "model.request.before" ? { modelRequest: true } : {}),
+          },
         );
       },
       apply: async (result) => ({ body: planOpenCodeV2Application(result) }),

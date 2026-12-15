@@ -160,16 +160,21 @@ for (const adapter of adapters) {
       "",
     );
   }
-  // The model the harness reports (ADR-0049): rated per profile, each rated
-  // field with the native events whose payload fills it. Most ratings sit on a
-  // profile narrower than the recommended range, so the table above can omit them.
+  // The model the harness reports (ADR-0049): each rating with the builds it
+  // holds for (its own range within its profile, else the profile's) and the
+  // native events whose payload fills it. Most are narrower than the
+  // recommended range, so the table above can omit them.
   const modelRows = [];
+  const profiles = new Map();
   for (const range of adapter.supportedHarnessVersions()) {
-    const fields = adapter.capabilities({ id: adapter.id, version: range, delivery: "project", output: "." }).fields;
-    for (const [id, entry] of Object.entries(fields ?? {})) {
+    const resolved = adapter.capabilities({ id: adapter.id, version: range, delivery: "project", output: "." });
+    for (const profile of resolved.profilesUsed) profiles.set(profile.range, profile);
+  }
+  for (const profile of profiles.values()) {
+    for (const [id, entry] of Object.entries(profile.fields ?? {})) {
       if (!/\.model\.(id|provider)$/.test(id) || entry.level === "unsupported") continue;
       modelRows.push(
-        `| \`${tableCell(range)}\` | \`${id}\` | ${entry.level} | ` +
+        `| \`${tableCell(entry.range ?? profile.range)}\` | \`${id}\` | ${entry.level} | ` +
           `${(entry.sources ?? []).map((source) => "`" + source + "`").join(", ")} | ${tableCell(entry.rationale ?? "—")} |`,
       );
     }

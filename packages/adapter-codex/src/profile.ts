@@ -345,6 +345,7 @@ function codexModelFields(
   sources: Partial<Record<HookEventName, string>>,
   records: readonly string[],
   retained: string,
+  range?: string,
 ): CapabilityProfile["fields"] {
   return Object.fromEntries(
     Object.entries(sources).map(([event, source]) => [
@@ -353,14 +354,28 @@ function codexModelFields(
         level: "exact" as const,
         rationale:
           `Stdin's top-level model on ${source}, copied verbatim: the model name Codex reports (the configured one in every ` +
-          `capture; whether an alias is resolved is not established). Codex states no provider. Retained on ${retained}. On ` +
-          "this range it is set only on the events listed here; elsewhere, including SessionEnd, it stays absent (ADR-0049).",
-        evidence: records.map((record) => ({ record })),
+          `capture; whether an alias is resolved is not established). Codex states no provider. Retained on ${retained}. ` +
+          "It is set only on the events and builds rated here; elsewhere, including SessionEnd, it stays absent (ADR-0049).",
+        ...(records.length === 0 ? {} : { evidence: records.map((record) => ({ record })) }),
         sources: [source],
+        ...(range === undefined ? {} : { range }),
       },
     ]),
   );
 }
+
+/**
+ * 0.175.0 within {@link CODEX_TOOL_CWD_RANGE}: the build whose session, prompt,
+ * stop and model-request payloads were retained (ADR-0049's 0.175.0 row). Model
+ * eligibility is the ADR's own table, independent of which builds share the
+ * tool.cwd profile.
+ */
+export const CODEX_MODEL_0175_RANGE = ">=0.175.0 <=0.175.0";
+/**
+ * 0.177.4 within {@link CODEX_TOOL_CWD_RANGE}: a build of ADR-0049's "from 0.171
+ * except 0.175.0" row, which rates permission.request from 0.174.0's payload.
+ */
+export const CODEX_MODEL_0177_RANGE = ">=0.177.4 <=0.177.4";
 
 /** {@link CODEX_LEGACY_RANGE}: retained 0.148.0 payloads (ADR-0049, decision 6). */
 const CODEX_LEGACY_MODEL = codexModelFields(
@@ -390,9 +405,16 @@ const CODEX_LATER_MODEL = codexModelFields(
 );
 
 /**
- * {@link CODEX_TOOL_CWD_RANGE}, ADR-0049's "tool.cwd profile": retained 0.175.0
- * payloads, and 0.177.4's for the tool events. 0.175.0's PermissionRequest sent
- * the key too, but no payload was retained.
+ * {@link CODEX_TOOL_CWD_RANGE} (0.175.0 and 0.177.4), rated by ADR-0049's table
+ * build by build, not by the tool.cwd union:
+ *
+ * - tool events on both builds: both rows rate them, and both builds' payloads
+ *   were retained;
+ * - session, prompt, stop and model-request on 0.175.0 only, whose payloads were
+ *   retained; 0.177.4 retained none;
+ * - permission.request on 0.177.4 only, by the "from 0.171 except 0.175.0" row
+ *   and its 0.174.0 payload, whose record belongs to the other profile; 0.175.0
+ *   sent the key, but no payload was retained.
  */
 const CODEX_TOOL_CWD_MODEL: CapabilityProfile["fields"] = {
   ...codexModelFields(
@@ -403,12 +425,23 @@ const CODEX_TOOL_CWD_MODEL: CapabilityProfile["fields"] = {
       "model.request.before": "PreModelRequest",
     },
     ["codex-model-0.175.0"],
-    "0.175.0 (fixtures/codex/0.175/model)",
+    "0.175.0 (fixtures/codex/0.175/model); not on 0.177.4, which retained no such payload",
+    CODEX_MODEL_0175_RANGE,
   ),
   ...codexModelFields(
     { "tool.before": "PreToolUse", "tool.after": "PostToolUse" },
     ["codex-model-tool-0.175.0", "codex-model-tool-0.177.4"],
     "0.175.0 (fixtures/codex/0.175) and 0.177.4 (fixtures/codex/0.177)",
+  ),
+  // Its evidence is the codex-model-0.174.0 record of the
+  // CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE profile, the row's own retained build,
+  // which a rating here cannot cite (ADR-0043: a record names a build of its profile).
+  ...codexModelFields(
+    { "permission.request": "PermissionRequest" },
+    [],
+    "0.174.0, the row's retained build (fixtures/codex/0.148/model-0.174; the codex-model-0.174.0 record of the profile " +
+      "for the other builds from 0.171); not on 0.175.0, whose approval payload was not retained",
+    CODEX_MODEL_0177_RANGE,
   ),
 };
 
@@ -1152,9 +1185,9 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           artifact: "fixtures/codex/0.177",
           what:
             "The seven captured 0.177.4 PreToolUse and PostToolUse payloads each carry a top-level model string " +
-            '("hooknostic-playback") and no provider; decoded for this range they carry it as model.id (ADR-0049). The ' +
-            "range's other model ratings rest on 0.175.0's payloads alone: no 0.177.4 SessionStart, UserPromptSubmit, Stop " +
-            "or PreModelRequest payload was retained.",
+            '("hooknostic-playback") and no provider; decoded for this range they carry it as model.id (ADR-0049). No ' +
+            "0.177.4 SessionStart, UserPromptSubmit, Stop or PreModelRequest payload was retained, so those events carry " +
+            "no model on 0.177.4.",
         },
       ],
       notes: [

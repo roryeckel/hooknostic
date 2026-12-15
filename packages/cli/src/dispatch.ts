@@ -114,6 +114,11 @@ function describeIssues(issues: readonly SchemaIssue[]): string {
 
 type FieldCheck = (value: unknown) => string | undefined;
 
+/** The inspect command that shows one field's rating for the target's range, quoted for a shell. */
+function inspectHint(adapterId: string, version: string, field: string): string {
+  return `\`hooknostic inspect ${adapterId} --version ${JSON.stringify(version)} --field ${field}\``;
+}
+
 const optionalString: FieldCheck = (value) =>
   value === undefined || typeof value === "string" ? undefined : "must be a string when present";
 const requiredString: FieldCheck = (value) => (typeof value === "string" ? undefined : "must be a string");
@@ -256,7 +261,7 @@ function completeEvent(
     const rating = fieldMatrix[id];
     if (rating === undefined || rating.level === "unsupported") {
       return {
-        problem: `${id} is never produced by the ${adapter.id} decoder for this target's version range; omit it (see \`hooknostic inspect ${adapter.id}\`)`,
+        problem: `${id} is never produced by the ${adapter.id} decoder for this target's version range; omit it (see ${inspectHint(adapter.id, version, id)})`,
       };
     }
     // A model field is filled only from the native sources the target declares
@@ -267,7 +272,7 @@ function completeEvent(
       const sources = rating.sources ?? [];
       if (!sources.includes(nativeEvent)) {
         return {
-          problem: `${id} is not filled from native event ${JSON.stringify(nativeEvent)} by the ${adapter.id} decoder for this target's version range; its sources there are ${sources.map((source) => JSON.stringify(source)).join(", ") || "none"}. Name one of them, name no native event, or omit model (see \`hooknostic inspect ${adapter.id}\`)`,
+          problem: `${id} is not filled from native event ${JSON.stringify(nativeEvent)} by the ${adapter.id} decoder for this target's version range; its sources there are ${sources.map((source) => JSON.stringify(source)).join(", ") || "none"}. Name one of them, name no native event, or omit model (see ${inspectHint(adapter.id, version, id)})`,
         };
       }
     }

@@ -1,8 +1,8 @@
 # Claude Code `model` canonicals (2.1.347 on)
 
-Three captured inputs in the parent directory, decoded for the profile that
-rates `model` (`>=2.1.347 <3`, `CLAUDE_MODEL_FLOOR` in
-`packages/adapter-claude/src/profile.ts`; ADR-0049). They differ from the
+Three captured inputs in the parent directory, decoded for the range the
+`model` ratings hold for (`CLAUDE_MODEL_RANGE`, 2.1.347 and later 2.x builds, within the one
+profile in `packages/adapter-claude/src/profile.ts`; ADR-0049). They differ from the
 parent's canonicals only by `model`. They live apart because the adapter
 contract reads the parent against the recommended range, which reaches builds
 before 2.1.347, where the field is not rated, so the decoder leaves it off

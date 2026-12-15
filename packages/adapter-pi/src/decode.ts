@@ -136,10 +136,12 @@ export function decodePi(
   // ADR-0049: before_agent_start's own systemPromptOptions.model, its id and
   // provider verbatim, where the target's range names the event a source. Its
   // display name stays in raw, and nothing is read from ctx.
-  const stated = objectAt(objectAt((nativeEvent as PiNativeEvent).event)["systemPromptOptions"])["model"];
+  // The live event is read only once it is eligible.
+  const stated = () =>
+    objectAt(objectAt(objectAt((nativeEvent as PiNativeEvent).event)["systemPromptOptions"])["model"]);
   return withReportedModel(event, options.model, {
-    id: objectAt(stated)["id"],
-    provider: objectAt(stated)["provider"],
+    id: () => stated()["id"],
+    provider: () => stated()["provider"],
   });
 }
 

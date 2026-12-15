@@ -42,7 +42,7 @@ export {
   claudeSessionEndBudgetBuilds,
   generateClaudeArtifacts,
 } from "./generate.js";
-export { CLAUDE_EXEC_FORM_FLOOR, CLAUDE_MODEL_FLOOR, claudeCapabilityProfiles } from "./profile.js";
+export { CLAUDE_EXEC_FORM_FLOOR, CLAUDE_MODEL_FLOOR, CLAUDE_MODEL_RANGE, claudeCapabilityProfiles } from "./profile.js";
 
 /**
  * What HN203 adds for a Claude target range that reaches below the exec-form

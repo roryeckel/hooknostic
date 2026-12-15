@@ -228,6 +228,15 @@ export interface FieldEntry extends CapabilityEntry {
    * every rated model field, and only there (the contract suite).
    */
   sources?: readonly string[];
+  /**
+   * The builds of its profile this rating holds for, where narrower than the
+   * profile's range (ADR-0049: a model rating needs a retained payload of a
+   * build in its range). A target resolves the field only where every build it
+   * reaches in this profile is shown to be within it; elsewhere, an explicit
+   * prerelease target the resolver cannot prove included, the field is
+   * unrated. The profile's capabilities and other fields keep its full range.
+   */
+  range?: string;
 }
 
 /**

@@ -4,8 +4,11 @@
 // repo root inside vitest after `pnpm run bundle`:
 //   HKN_WRITE_CANONICAL=1 pnpm vitest run packages/cli/test/model-canonicals.test.ts
 // Without the variable it checks that every listed canonical is current, and
-// that each set's directory holds no canonical it does not list.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+// that each set's directory holds no canonical it does not list. Nothing is
+// skipped silently: a missing input, malformed JSON or a decoder failure fails
+// the run.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -33,16 +36,29 @@ function adapterFor(displayName: string, range: string): HarnessAdapter {
   throw new Error(`no registered adapter is ${displayName} for ${range}`);
 }
 
-async function canonicalOf(adapter: HarnessAdapter, set: ModelCanonicalSet, stem: string): Promise<unknown> {
-  const inputDir = [set.dir, set.inputDir, adapterFixturesDir(adapter)].find(
-    (dir): dir is string => dir !== undefined && existsSync(join(dir, `${stem}.input.json`)),
+const readJson = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
+
+/** The hint an enrichment file names beside a payload: the event a shim registered it for. */
+function hintIn(dir: string, stem: string): string | undefined {
+  const path = join(dir, `${stem}.enrichment.json`);
+  if (!existsSync(path)) return undefined;
+  const hint = (readJson(path) as { nativeEvent?: unknown }).nativeEvent;
+  return typeof hint === "string" ? hint : undefined;
+}
+
+/** One canonical: the decode of its input for the set's range, minus raw. Every failure propagates. */
+export async function canonicalOf(
+  adapter: HarnessAdapter,
+  set: Pick<ModelCanonicalSet, "dir" | "range" | "inputDir" | "inputs" | "harnessVersion">,
+  stem: string,
+  referenceDir = adapterFixturesDir(adapter),
+): Promise<unknown> {
+  const inputStem = set.inputs?.[stem] ?? stem;
+  const inputDir = [set.dir, set.inputDir, referenceDir].find(
+    (dir): dir is string => dir !== undefined && existsSync(join(dir, `${inputStem}.input.json`)),
   );
-  if (inputDir === undefined) throw new Error(`${stem}.input.json is in none of ${set.dir}'s input directories`);
-  const input = JSON.parse(readFileSync(join(inputDir, `${stem}.input.json`), "utf8")) as unknown;
-  const enrichment = join(inputDir, `${stem}.enrichment.json`);
-  const hint = existsSync(enrichment)
-    ? (JSON.parse(readFileSync(enrichment, "utf8")) as { nativeEvent?: unknown }).nativeEvent
-    : undefined;
+  if (inputDir === undefined) throw new Error(`${inputStem}.input.json is in none of ${set.dir}'s input directories`);
+  const input = readJson(join(inputDir, `${inputStem}.input.json`));
   const { raw: _raw, ...canonical } = await adapter.runtime.decode(
     input,
     {
@@ -50,7 +66,7 @@ async function canonicalOf(adapter: HarnessAdapter, set: ModelCanonicalSet, stem
       targetRange: set.range,
       ...(set.harnessVersion === undefined ? {} : { harnessVersion: set.harnessVersion }),
     },
-    typeof hint === "string" ? hint : undefined,
+    hintIn(set.dir, stem) ?? hintIn(inputDir, inputStem),
   );
   return JSON.parse(JSON.stringify(canonical));
 }
@@ -58,7 +74,7 @@ async function canonicalOf(adapter: HarnessAdapter, set: ModelCanonicalSet, stem
 /** `canonical` with its top-level keys in the order a canonical already at `path` has them, new keys last. */
 function inExistingOrder(path: string, canonical: unknown): unknown {
   if (!existsSync(path)) return canonical;
-  const existing = Object.keys(JSON.parse(readFileSync(path, "utf8")) as object);
+  const existing = Object.keys(readJson(path) as object);
   const fresh = canonical as Record<string, unknown>;
   const keys = [...existing.filter((key) => Object.hasOwn(fresh, key)), ...Object.keys(fresh)];
   return Object.fromEntries([...new Set(keys)].map((key) => [key, fresh[key]]));
@@ -88,21 +104,20 @@ describe("reference canonicals' model (ADR-0049)", () => {
       const dir = adapterFixturesDir(adapter);
       for (const name of readdirSync(dir).filter((file) => file.endsWith(".canonical.json"))) {
         const stem = name.slice(0, -".canonical.json".length);
+        // A canonical with no captured input file (OpenCode 1.x's type-derived
+        // permission-ask) is not a decode this run can repeat.
         if (!existsSync(join(dir, `${stem}.input.json`))) continue;
         const path = join(dir, name);
-        const existing = JSON.parse(readFileSync(path, "utf8")) as { model?: unknown; harness: { version?: string } };
+        const existing = readJson(path) as { model?: unknown; harness: { version?: string } };
         const decoded = (await canonicalOf(
           adapter,
           {
             dir,
             range: adapter.harness.recommendedRange,
-            stems: [stem],
             ...(existing.harness.version === undefined ? {} : { harnessVersion: existing.harness.version }),
           },
           stem,
-          // The contract's sweep skips a payload this decode cannot read without its shim's enrichment.
-        ).catch(() => undefined)) as { model?: unknown } | undefined;
-        if (decoded === undefined) continue;
+        )) as { model?: unknown };
         if (write) {
           const { model: _old, ...rest } = existing;
           const next = decoded.model === undefined ? rest : { ...rest, model: decoded.model };
@@ -124,7 +139,7 @@ describe("model canonicals (ADR-0049)", () => {
           const canonical = await canonicalOf(adapter, set, stem);
           const path = join(set.dir, `${stem}.canonical.json`);
           if (write) writeFileSync(path, `${JSON.stringify(inExistingOrder(path, canonical), null, 2)}\n`, "utf8");
-          else expect(JSON.parse(readFileSync(path, "utf8")), path).toEqual(canonical);
+          else expect(readJson(path), path).toEqual(canonical);
         }
         const unlisted = readdirSync(set.dir)
           .filter((name) => name.endsWith(".canonical.json"))
@@ -134,4 +149,19 @@ describe("model canonicals (ADR-0049)", () => {
       });
     }
   }
+
+  it("fails on a malformed input, a missing one, or one its decoder refuses, rather than skipping it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hkn-model-canonicals-"));
+    try {
+      const adapter = adapterFor("Codex CLI", MODEL_CANONICALS["Codex CLI"]![0]!.range);
+      const set = { dir, range: MODEL_CANONICALS["Codex CLI"]![0]!.range };
+      writeFileSync(join(dir, "malformed.input.json"), "{ not json", "utf8");
+      await expect(canonicalOf(adapter, set, "malformed", dir)).rejects.toThrow(SyntaxError);
+      await expect(canonicalOf(adapter, set, "absent", dir)).rejects.toThrow(/in none of/);
+      writeFileSync(join(dir, "refused.input.json"), JSON.stringify({ hook_event_name: "Nope", cwd: "/w" }), "utf8");
+      await expect(canonicalOf(adapter, set, "refused", dir)).rejects.toThrow(/unmapped native event/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

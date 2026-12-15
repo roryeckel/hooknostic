@@ -7,15 +7,22 @@ import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { CLAUDE_MODEL_FLOOR, claudeCapabilityProfiles, claudeHarness } from "@hooknostic/adapter-claude";
+import {
+  CLAUDE_EXEC_FORM_FLOOR,
+  CLAUDE_MODEL_FLOOR,
+  CLAUDE_MODEL_RANGE,
+  claudeHarness,
+} from "@hooknostic/adapter-claude";
 import {
   CODEX_LEGACY_RANGE,
+  CODEX_MODEL_0175_RANGE,
+  CODEX_MODEL_0177_RANGE,
   CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
   CODEX_TOOL_CWD_RANGE,
   codexHarness,
 } from "@hooknostic/adapter-codex";
 import { opencodeHarness, opencodeV2CapabilityProfiles, opencodeV2Harness } from "@hooknostic/adapter-opencode";
-import { PI_MODEL_RANGE, piCapabilityProfiles, piHarness } from "@hooknostic/adapter-pi";
+import { PI_MODEL_FLOOR, PI_MODEL_RANGE, piHarness } from "@hooknostic/adapter-pi";
 import type { HarnessAdapter } from "@hooknostic/core";
 import { resolveTargetAdapter } from "@hooknostic/core";
 import { isModelField } from "@hooknostic/sdk";
@@ -42,14 +49,13 @@ async function decode(id: string, range: string, input: unknown, hint?: string) 
 
 const profileFrom = (profiles: readonly { range: string }[], floor: string) =>
   profiles.find((profile) => profile.range.startsWith(`>=${floor} `))!.range;
-const CLAUDE_MODEL_RANGE = profileFrom(claudeCapabilityProfiles, CLAUDE_MODEL_FLOOR);
-const CLAUDE_BEFORE_MODEL = claudeCapabilityProfiles.find((profile) => profile.range !== CLAUDE_MODEL_RANGE)!.range;
+// The builds of the one Claude profile before the model's scope.
+const CLAUDE_BEFORE_MODEL = `>=${CLAUDE_EXEC_FORM_FLOOR} <${CLAUDE_MODEL_FLOOR}`;
 const V2_EARLY = profileFrom(opencodeV2CapabilityProfiles, opencodeV2Harness.referenceVersion);
 const V2_MIDDLE = opencodeV2CapabilityProfiles[1]!.range;
 const V2_LATE = opencodeV2CapabilityProfiles[2]!.range;
-const PI_BEFORE_MODEL = piCapabilityProfiles.find(
-  (profile) => profile.range.startsWith(">=1 ") && profile.range !== PI_MODEL_RANGE,
-)!.range;
+// The 1.x builds before the model's scope, from the reference build.
+const PI_BEFORE_MODEL = `>=${piHarness.referenceVersion} <${PI_MODEL_FLOOR}`;
 
 interface Fill {
   adapter: string;
@@ -63,6 +69,9 @@ interface Fill {
   model: { id: string; provider?: string };
   /** Ranges of the same adapter that do not rate this event's model. */
   unrated: readonly string[];
+  /** Another stem's input, decoded as the portable event `hint` names (the compaction callback as a model request). */
+  inputStem?: string;
+  hint?: string;
 }
 
 const codexTools = (dir: string, range: string, stems: readonly [string, string, string][]): Fill[] =>
@@ -99,7 +108,7 @@ const FILLS: readonly Fill[] = [
   // Codex >=0.140 <0.171, retained 0.148.0.
   ...(() => {
     // Where the other profiles leave each event unrated; a range spanning them, like the recommended one, too.
-    const keyListsOnly = [codexHarness.recommendedRange, CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE];
+    const keyListsOnly = [codexHarness.recommendedRange, CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE, CODEX_MODEL_0177_RANGE];
     const notRetainedFrom0171 = [...keyListsOnly, CODEX_TOOL_CWD_RANGE];
     return (
       [
@@ -112,7 +121,7 @@ const FILLS: readonly Fill[] = [
           "permission.request",
           "PermissionRequest",
           "hooknostic-playback",
-          [codexHarness.recommendedRange, CODEX_TOOL_CWD_RANGE],
+          [codexHarness.recommendedRange, CODEX_TOOL_CWD_RANGE, CODEX_MODEL_0175_RANGE],
         ],
         ["pre-compact-auto", "context.compact.before", "PreCompact", "hooknostic-playback", notRetainedFrom0171],
         ["post-compact-auto", "context.compact.after", "PostCompact", "hooknostic-playback", notRetainedFrom0171],
@@ -145,7 +154,19 @@ const FILLS: readonly Fill[] = [
     nativeEvent: "PermissionRequest",
     model: { id: "hooknostic-playback" },
     // 0.175.0 sent the key on its approval, but no payload was retained.
-    unrated: [CODEX_TOOL_CWD_RANGE, codexHarness.recommendedRange],
+    unrated: [CODEX_MODEL_0175_RANGE, CODEX_TOOL_CWD_RANGE, codexHarness.recommendedRange],
+  },
+  {
+    // The same row's 0.177.4, a build of the tool.cwd profile (ADR-0049's table, not the profile union).
+    adapter: "codex",
+    dir: "codex/0.177/model",
+    inputDir: "codex/0.148",
+    stem: "permission-request-workdir",
+    range: CODEX_MODEL_0177_RANGE,
+    event: "permission.request",
+    nativeEvent: "PermissionRequest",
+    model: { id: "hooknostic-playback" },
+    unrated: [CODEX_MODEL_0175_RANGE, CODEX_TOOL_CWD_RANGE],
   },
   // Codex's tool.cwd profile (0.175.0 || 0.177.4).
   ...codexTools("codex/0.175", CODEX_TOOL_CWD_RANGE, [
@@ -168,12 +189,18 @@ const FILLS: readonly Fill[] = [
     dir: "codex/0.175/model",
     ...(inputDir === undefined ? {} : { inputDir }),
     stem,
-    range: CODEX_TOOL_CWD_RANGE,
+    range: CODEX_MODEL_0175_RANGE,
     event,
     nativeEvent,
     model: { id: "hooknostic-playback" },
-    // Key lists only on the other model-request builds.
-    unrated: [CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE, codexHarness.recommendedRange],
+    // Key lists only on the other model-request builds, and nothing retained on
+    // 0.177.4, which shares the tool.cwd profile (ADR-0049's table, not its union).
+    unrated: [
+      CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
+      codexHarness.recommendedRange,
+      CODEX_MODEL_0177_RANGE,
+      CODEX_TOOL_CWD_RANGE,
+    ],
   })),
   // OpenCode 1.x: chat.message's input.model (1.18.33 and 1.18.32).
   ...["chat-message", "chat-message-without-message-id"].map((stem) => ({
@@ -208,6 +235,20 @@ const FILLS: readonly Fill[] = [
     // 2.2+ fills model.request.before from context only, and nothing else.
     unrated: nativeEvent === "context" ? [V2_MIDDLE] : [V2_MIDDLE, V2_LATE],
   })),
+  // The same captured compaction payload, run as model.request.before, as the shim runs it for a hook there.
+  {
+    adapter: "opencode",
+    dir: "opencode/2.0/model-2.0.17",
+    inputDir: "opencode/2.0",
+    stem: "compaction-model-request",
+    inputStem: "compaction",
+    hint: "model.request.before",
+    range: V2_EARLY,
+    event: "model.request.before",
+    nativeEvent: "compaction",
+    model: { id: "hooknostic-playback", provider: "playback" },
+    unrated: [V2_MIDDLE, V2_LATE],
+  },
   // OpenCode 2.x >=2.2.0 <3: context only.
   ...["context-watch-linux", "context-watch-linux-246"].map((stem) => ({
     adapter: "opencode",
@@ -238,11 +279,11 @@ describe("model fill (ADR-0049)", () => {
   for (const fill of FILLS) {
     const label = `${fill.adapter} ${fill.event} from ${fill.nativeEvent} (${fill.dir}/${fill.stem}) for ${fill.range}`;
     it(label, async () => {
-      const inputPath = join(FIXTURES, fill.inputDir ?? fill.dir, `${fill.stem}.input.json`);
+      const inputPath = join(FIXTURES, fill.inputDir ?? fill.dir, `${fill.inputStem ?? fill.stem}.input.json`);
       const input = json(existsSync(inputPath) ? inputPath : join(FIXTURES, fill.dir, `${fill.stem}.input.json`));
       const before = JSON.stringify(input);
       const canonical = json(join(FIXTURES, fill.dir, `${fill.stem}.canonical.json`));
-      const decoded = await decode(fill.adapter, fill.range, input);
+      const decoded = await decode(fill.adapter, fill.range, input, fill.hint);
       expect(decoded.event).toBe(fill.event);
       expect(decoded.harness.nativeEvent).toBe(fill.nativeEvent);
       expect(decoded.model).toEqual(fill.model);
@@ -250,7 +291,10 @@ describe("model fill (ADR-0049)", () => {
       // raw stays what the harness sent.
       expect(JSON.stringify(decoded.raw)).toBe(before);
       for (const range of fill.unrated) {
-        expect((await decode(fill.adapter, range, input)).model, `${fill.stem} for ${range}`).toBeUndefined();
+        expect(
+          (await decode(fill.adapter, range, input, fill.hint)).model,
+          `${fill.stem} for ${range}`,
+        ).toBeUndefined();
       }
     });
   }
@@ -289,6 +333,44 @@ describe("model fill (ADR-0049)", () => {
     const generate = json(join(FIXTURES, "opencode/2.0/generate.input.json"));
     expect(JSON.stringify(generate)).toContain('"variant"');
     expect(Object.keys((await decode("opencode", V2_EARLY, generate)).model!)).toEqual(["id", "provider"]);
+  });
+
+  it("reads no native model property of a live object on an event or range no rating names", async () => {
+    // In-process harnesses hand the shim live objects: a throwing accessor on
+    // the model path must not abort a dispatch the field does not concern.
+    const throwing = <T extends object>(target: T, key: string): T =>
+      Object.defineProperty(target, key, {
+        enumerable: true,
+        get() {
+          throw new Error(`read ${key}`);
+        },
+      });
+    const fixture = (path: string) => json(join(FIXTURES, path));
+    // OpenCode 1.x: a tool callback, which no source names; chat.message, which one does.
+    const tool = fixture("opencode/1.18/tool-before.input.json");
+    throwing(tool["input"] as object, "model");
+    await expect(decode("opencode", opencodeHarness.recommendedRange, tool)).resolves.toMatchObject({
+      event: "tool.before",
+    });
+    const chat = fixture("opencode/1.18/chat-message.input.json");
+    throwing(chat["input"] as object, "model");
+    await expect(decode("opencode", opencodeHarness.recommendedRange, chat)).rejects.toThrow("read model");
+    // OpenCode 2.x: title is a source before 2.0.29, and not from 2.2.0.
+    const title = () => {
+      const input = fixture("opencode/2.0/title.input.json");
+      throwing(input["event"] as object, "model");
+      return input;
+    };
+    await expect(decode("opencode", V2_LATE, title())).resolves.toMatchObject({ event: "model.request.before" });
+    await expect(decode("opencode", V2_EARLY, title())).rejects.toThrow("read model");
+    // pi: before_agent_start is rated from 1.10.0 only.
+    const agentStart = () => {
+      const input = fixture("pi/1.3/before-agent-start-1.10.input.json");
+      throwing((input["event"] as { systemPromptOptions: object }).systemPromptOptions, "model");
+      return input;
+    };
+    await expect(decode("pi", PI_BEFORE_MODEL, agentStart())).resolves.toMatchObject({ event: "prompt.before" });
+    await expect(decode("pi", PI_MODEL_RANGE, agentStart())).rejects.toThrow("read model");
   });
 
   it("fills nothing from a payload no source names: OpenCode 1.x's system transform, and without a range", async () => {

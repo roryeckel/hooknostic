@@ -125,9 +125,13 @@ export function decodeOpenCode(
   const event = decodeOpenCodeEvent(nativeEvent, invocation, enrichment);
   // ADR-0049: the callback input's own `model`, `{providerID, modelID}` on
   // chat.message, verbatim, where the target's range names the callback a
-  // source. output.message.model is the created message's, not read.
-  const model = record(record((nativeEvent as OpenCodeNativeEvent).input)["model"]);
-  return withReportedModel(event, options.model, { id: model["modelID"], provider: model["providerID"] });
+  // source. output.message.model is the created message's, not read. The live
+  // callback input is read only once the event is eligible.
+  const model = () => record(record((nativeEvent as OpenCodeNativeEvent).input)["model"]);
+  return withReportedModel(event, options.model, {
+    id: () => model()["modelID"],
+    provider: () => model()["providerID"],
+  });
 }
 
 function decodeOpenCodeEvent(

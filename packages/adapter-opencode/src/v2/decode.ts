@@ -111,11 +111,14 @@ export function decodeOpenCodeV2(
   const event = decodeOpenCodeV2Event(raw, invocation, enrichment, options);
   // ADR-0049: the callback's own `model` ({id, providerID}), or a bus event's
   // `data.model`, verbatim, where the target's range names the emitted native
-  // event a source. `variant` stays in raw.
-  const native = record(raw);
-  const payload = record(native.event);
-  const model = record((native.hook === "event" ? record(payload.data) : payload).model);
-  return withReportedModel(event, options.model, { id: model.id, provider: model.providerID });
+  // event a source. `variant` stays in raw. The live callback object is read
+  // only once the event is eligible.
+  const model = () => {
+    const native = record(raw);
+    const payload = record(native.event);
+    return record((native.hook === "event" ? record(payload.data) : payload).model);
+  };
+  return withReportedModel(event, options.model, { id: () => model().id, provider: () => model().providerID });
 }
 
 function decodeOpenCodeV2Event(
