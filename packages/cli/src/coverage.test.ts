@@ -150,11 +150,6 @@ const TOOL_CWD_CANONICALS: Record<string, { dir: string; range: string; harnessV
       range: CODEX_TOOL_CWD_RANGE,
       harnessVersion: "0.175.0",
     },
-    {
-      dir: resolve(import.meta.dirname, "../../../fixtures/codex/0.177"),
-      range: CODEX_TOOL_CWD_RANGE,
-      harnessVersion: "0.177.4",
-    },
   ],
 };
 

@@ -31,8 +31,7 @@ interface CodexPayload {
  *
  * - `Bash` (exec_command): `cwd`, unless `tool_target_is_remote` or
  *   `review_only` is true. That an unmarked event is local is source-read at
- *   each rated build's tag (rust-v0.175.0, rust-v0.177.4), by the ADR's
- *   exception to ADR-0043 and its 2026-12-14 standing rule.
+ *   rust-v0.175.0, by the ADR's exception to ADR-0043.
  * - `apply_patch`: `cwd` only for an intercepted patch marked local, carrying
  *   both `parent_tool_use_id` and `tool_target_is_remote: false`, and not
  *   `review_only: true`. A direct `apply_patch` is marked false too, and
@@ -65,10 +64,9 @@ function statedToolCwd(payload: CodexPayload, nativeName: string): string | unde
  * `raw` untouched.
  *
  * `toolCwd` sets `tool.cwd` where {@link statedToolCwd} establishes it. The
- * caller sets it where the target's range rates that field (0.175.0 and
- * 0.177.4), so a target reaching any other build never sees it: before
- * 0.175.0 nothing marks a remote call, and every other later build is
- * unchecked under ADR-0045's standing rule.
+ * caller sets it where the target's range rates that field (0.175.0 only), so
+ * a target reaching any other build never sees it: before 0.175.0 nothing
+ * marks a remote call, and later builds are not yet read.
  */
 export function decodeCodex(
   nativeEvent: unknown,

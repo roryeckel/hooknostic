@@ -444,9 +444,9 @@ tag.
 | R2, how stdin is built | `hooks/src/events/pre_tool_use.rs` `command_input` (190-212) and `post_tool_use.rs` set `cwd` through `hooks/src/events/common.rs` `command_input_cwd`: the tool's directory where one is given, else the host's. They set `tool_target_is_remote` and `parent_tool_use_id` as handed in, `workspace_cwd` to the host's directory only when `parent_tool_use_id` is set (207-210), and `review_only` on PreToolUse alone (211). | yes: these four files are byte for byte the 0.175.0 ones |
 | R3, the host's directory | `tool_hook_cwd` (`hook_runtime.rs:307-312`) is the turn's local environment directory, else the turn's directory. | yes |
 | R4, the remote marker | `tool_target_is_remote` (`hook_runtime.rs:314-327`) is `None` unless the call names exactly one environment. For one environment it is `Some(remote)` when the environment is remote or the tool is `apply_patch`. Both hook functions drop the tool's directory when it is `Some(true)` (`hook_runtime.rs:252`, `400-402`). The environments come from `ToolEnvironments::hook_ids` (`tools/context.rs:107-118`), and `single_id` (`92-105`) returns one id for a single-executor selection and for a terminal session. | yes: the function and both filters are unchanged |
-| R5, the environment resolved before each hook | Registry dispatch sets `invocation.environments` from the tool's `live_environment_resolver`, else `environments_for_input` (`registry.rs:908-915`), before `apply_pre_tool_use` (`916`). The recorded call does the same through `environments_for_input` (`recorded_tool_call.rs:168-171`). `exec_command` selects one executor (`exec_command.rs:395-400`, through `function_tool_environment`, `tools/handlers/mod.rs:192-207`). `write_stdin` takes its terminal session's environment (`handlers/unified_exec/write_stdin.rs:137-139`, `terminal_session_for_input` at `handlers/unified_exec.rs:31`). The intercepted patch names the shell call's environment (`apply_patch.rs:535`). The registry's default stays `ToolEnvironments::All` (`registry.rs:114-119`), which names no environment, so a tool keeping it carries no marker. | yes, for every route that fires a `Bash` or intercepted `apply_patch` hook |
+| R5, the environment resolved before each hook | Registry dispatch sets `invocation.environments` from the tool's `live_environment_resolver`, else `environments_for_input` (`registry.rs:908-915`), before `apply_pre_tool_use` (`916`). The recorded call does the same through `environments_for_input` (`recorded_tool_call.rs:168-171`). `exec_command` selects one executor (`exec_command.rs:395-400`, through `function_tool_environment`, `tools/handlers/mod.rs:192-207`). `write_stdin` takes its terminal session's environment (`handlers/unified_exec/write_stdin.rs:137-139`, `terminal_session_for_input` at `handlers/unified_exec.rs:31`). The intercepted patch names the shell call's environment (`apply_patch.rs:535`). The registry's default stays `ToolEnvironments::All` (`registry.rs:114-119`), which names no environment, so a tool keeping it carries no marker. | yes for `exec_command`, `write_stdin` and the intercepted patch; **not** for a dynamic tool named `Bash`, which keeps the default (see "Every producer of the `Bash` hook name" below) |
 | R6, the routes into the registry | Code Mode's nested calls go `submit_nested_tool` (`tools/code_mode/mod.rs:356`) to `handle_tool_call_with_source` (`436`; `tools/parallel.rs:191`) to `dispatch_tool_call_with_state` (`parallel.rs:400`; `tools/router.rs:418`) to `dispatch_any_with_state` (`router.rs:502`; `registry.rs:782`). Direct calls enter `handle_tool_call_with_source` from `parallel.rs:156`. No route reaches a hook entry point other than through R1. | yes |
-| R7, `cwd` on each route | **`Bash` PreToolUse:** `exec_command`'s `pre_tool_use_cwd` (`exec_command.rs:419-435`) takes the selected executor and `resolve_cwd` (`handlers/unified_exec.rs:102-111`: `workdir` joined to the environment's directory, else that directory when it is absent or empty), and returns none for a remote environment. **`Bash` PostToolUse,** foreground and through `write_stdin`: `post_unified_exec_tool_use_payload` (`handlers/unified_exec.rs:132-156`) takes `ExecCommandToolOutput.tool_cwd` (`tools/context.rs:535-537`). That is set to the call's directory only for a local environment (`exec_command.rs:285-286`; `unified_exec/process_manager.rs:988-989`), and for a stored session only for the local environment id (`process_manager.rs:1345-1346`). `write_stdin` fires no PreToolUse (`write_stdin.rs:145-150`) and reports the original command's PostToolUse (`152-160`). **Intercepted `apply_patch`:** PreToolUse gets `patch_cwd` (`apply_patch.rs:529-534`, now from `checked_patch_cwd`) with `parent_tool_use_id` set to the shell call (`541`). PostToolUse gets the same directory (`exec_command.rs:264`, `101-103`), the name `apply_patch` (`93-95`) and that parent (`handlers/unified_exec.rs:152`). **Other tools:** the default `pre_tool_use_cwd` is none (`registry.rs:172-177`). A direct `apply_patch` sets no per-call directory before the hook, and `ApplyPatchToolOutput` defines no `post_tool_use_cwd` of its own; the trait's default is outside `core/src` and was not re-read. Registry dispatch hands a PostToolUse payload on only for a successful result (`registry.rs:1098-1102`). | yes, for `Bash` and the intercepted patch; the default function-tool payload changed (the comparison above), which touches no rated tool |
+| R7, `cwd` on each route | **`Bash` PreToolUse:** `exec_command`'s `pre_tool_use_cwd` (`exec_command.rs:419-435`) takes the selected executor and `resolve_cwd` (`handlers/unified_exec.rs:102-111`: `workdir` joined to the environment's directory, else that directory when it is absent or empty), and returns none for a remote environment. **`Bash` PostToolUse,** foreground and through `write_stdin`: `post_unified_exec_tool_use_payload` (`handlers/unified_exec.rs:132-156`) takes `ExecCommandToolOutput.tool_cwd` (`tools/context.rs:535-537`). That is set to the call's directory only for a local environment (`exec_command.rs:285-286`; `unified_exec/process_manager.rs:988-989`), and for a stored session only for the local environment id (`process_manager.rs:1345-1346`). `write_stdin` fires no PreToolUse (`write_stdin.rs:145-150`) and reports the original command's PostToolUse (`152-160`). **Intercepted `apply_patch`:** PreToolUse gets `patch_cwd` (`apply_patch.rs:529-534`, now from `checked_patch_cwd`) with `parent_tool_use_id` set to the shell call (`541`). PostToolUse gets the same directory (`exec_command.rs:264`, `101-103`), the name `apply_patch` (`93-95`) and that parent (`handlers/unified_exec.rs:152`). **Other tools:** the default `pre_tool_use_cwd` is none (`registry.rs:172-177`). A direct `apply_patch` sets no per-call directory before the hook. `ApplyPatchToolOutput` defines no `post_tool_use_cwd` of its own, so it takes the trait's default, which returns `None` (`codex-rs/tools/src/tool_output.rs:72-74`, the same at `rust-v0.175.0`). Its events therefore report the host's directory. Registry dispatch hands a PostToolUse payload on only for a successful result (`registry.rs:1098-1102`), as it did at `rust-v0.175.0` (`registry.rs:1095-1100` there). | yes for `exec_command` and the intercepted patch. The default function-tool helper's payload construction changed (the comparison above); dispatch's success check did not. Neither touches `exec_command` or the intercepted patch |
 | R8, rewrites (for the record) | `exec_command`'s `with_updated_hook_input` replaces only `cmd` (`exec_command.rs:437-455`). The intercepted patch keeps `patch_cwd` and refuses a rewrite naming another environment (`apply_patch.rs:563-581`). | yes. This does not lift "omitted after a rewrite", which needs a capture |
 
 Two things the re-read found that sit outside the rated routes:
@@ -462,11 +462,97 @@ Two things the re-read found that sit outside the rated routes:
   `tools/approvals.rs:606`) still carries no locality marker, so `tool.cwd`
   stays unrated there.
 
-**What this settles.** At `rust-v0.177.4` every route that fires a `Bash`
-PreToolUse or PostToolUse, or an intercepted `apply_patch` pair, resolves one
-environment first. A call whose target resolves to a remote environment
-carries `tool_target_is_remote: true`, and its directory is dropped. An
-unmarked `Bash` event, and an intercepted pair marked `false`, report the
-call's local directory. These are the same conclusions ADR-0045 drew at
-`rust-v0.175.0`. With the capture above, 0.177.4 meets both conditions of the
-standing rule (source-read and live-probe, respectively).
+**What this settles, and what it does not.** At `rust-v0.177.4`, `exec_command`
+(with its `write_stdin` completion) resolves one environment before its `Bash`
+hooks, and the intercepted patch does the same before its `apply_patch` pair. A
+call whose target resolves to a remote environment carries
+`tool_target_is_remote: true`, and its directory is dropped. These are the same
+conclusions ADR-0045 drew at `rust-v0.175.0` for those routes. They are not
+conclusions about every unmarked `Bash` event: the next section shows that
+another producer of that hook name exists. So 0.177.4 does not qualify, and
+neither did this read show the 0.175.0 conclusion to hold for every producer.
+
+## 2026-12-14: every producer of the `Bash` hook name (rust-v0.175.0 and rust-v0.177.4)
+
+Review of the re-read above asked whether every unmarked `Bash` event comes
+from `exec_command`. The decoder trusts the hook name alone
+(`packages/adapter-codex/src/decode.ts`, `statedToolCwd`). Source-read at both
+tags, from the full `codex-rs` trees of their tarballs. Not captured.
+
+**Who can produce the name `Bash`.**
+
+- **`HookToolName::bash()`** (`tools/hook_names.rs:54-55`) is used, outside
+  tests, only by `exec_command`'s PreToolUse payload
+  (`handlers/unified_exec/exec_command.rs:414`) and by the unified-exec
+  PostToolUse payload (`handlers/unified_exec.rs:149`, for `exec_command` and
+  its `write_stdin` completion).
+- **Any registry tool whose flat name is `Bash`** and that keeps the default
+  payload builders. Those builders are `pre_tool_use_payload` and
+  `post_tool_use_payload` at `tools/registry.rs:150-167`, with the name from
+  `function_hook_tool_name` (`registry.rs:1343-1363`, which ends in
+  `flat_tool_name`). Such a tool gets:
+  - no environment: `environments_for_input` defaults to
+    `ToolEnvironments::All` (`registry.rs:114-119`), so `hook_ids` is empty
+    and `tool_target_is_remote` is `None`;
+  - no per-call directory: `pre_tool_use_cwd` defaults to none
+    (`registry.rs:172-177`), and the trait's `post_tool_use_cwd` default is
+    `None` (`codex-rs/tools/src/tool_output.rs:72-74`).
+
+  So its stdin `cwd` is the hook host's directory, with no marker.
+- **Which tools can be named `Bash`.** A search of both trees for the literal
+  `"Bash"` outside tests finds no built-in or extension tool with that name;
+  the only hits are the hook-name constant, hook matchers, schema examples and
+  the deny-message check. **Dynamic tools** are registered by a client at
+  thread start:
+  - they go through `append_dynamic_tool_runtimes` (`tools/spec_plan.rs:1955`)
+    and `register_external` (`registry.rs:610-633`), which refuses only
+    `exec_command` and `shell_command`;
+  - app-server validation (`app-server/src/request_processors/thread_processor.rs`
+    `validate_dynamic_tools`, 411-556 at 0.177.4) reserves only `mcp` and
+    `mcp__*` names;
+  - `DynamicToolHandler` overrides neither the environment nor the directory
+    (`handlers/dynamic.rs:284-292` at 0.177.4). At 0.175.0 its only hook
+    override is `post_tool_use_payload`, which also builds the default
+    payload (`dynamic.rs:288-308` there).
+
+  A top-level dynamic tool named `Bash` is therefore accepted, and fires
+  `Bash` PreToolUse and PostToolUse events that report the host's directory
+  with no marker. A namespaced dynamic tool's flat name is its namespace and
+  name joined with no separator (`tools/mod.rs:65-79`), so, for example,
+  namespace `Ba` with tool `sh` also produces `Bash`. Both identifiers pass
+  validation, and the default namespace, `functions`
+  (`codex-rs/protocol/src/tool_name.rs:7`), is reserved for clients.
+- **Who registers dynamic tools.** `codex exec` and the CLI do not
+  (`codex-rs/exec/src` and `codex-rs/cli` never mention `dynamic_tools`). The
+  TUI registers its own, under its namespace (`tui/src/dynamic_tools_mcp.rs`).
+  A third-party `codex app-server` client, such as an IDE or SDK integration,
+  can register any name that passes validation.
+
+**Can the decoder tell them apart?** Not from anything the payload carries.
+Both producers build the same `PreToolUseRequest` and `PostToolUseRequest`
+(`hook_runtime.rs:247-263`, `395-413`), so the same stdin keys:
+
+- `tool_use_id` is the model's call id in both cases;
+- `tool_input` is `{"command": <cmd>}` for `exec_command`
+  (`exec_command.rs:415`), and the parsed arguments for a dynamic tool
+  (`registry.rs:1365-1371`). A dynamic tool's arguments may be exactly
+  `{"command": "..."}`;
+- `tool_response` is a string for `exec_command`, and either the tool's
+  structured result or its model-facing body for a dynamic tool
+  (`registry.rs:1324-1339`), which can also be a string.
+
+Extra keys in `tool_input` would rule out `exec_command`. Their absence rules
+out nothing. No capture of a dynamic tool named `Bash` was made: the repo's one
+`codex app-server` drive (`.capture/codex-hook-failure/probe.test.ts`) launches
+`codex` from `PATH`, not from a scratch install under the isolated launch, so it
+was not used.
+
+**Consequences.**
+
+- **0.177.4:** the `tool.cwd` rating is withheld, and the range stays
+  0.175.0 alone (ADR-0045, 2026-12-14 amendment).
+- **0.175.0:** the same path exists at `rust-v0.175.0`, so the existing rating
+  rests on the same gap. Whether to keep, narrow or withdraw it changes what
+  Hooknostic promises, so it is the owner's decision; the rating is unchanged
+  here.
+

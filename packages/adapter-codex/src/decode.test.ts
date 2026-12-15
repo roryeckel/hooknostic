@@ -204,11 +204,12 @@ describe("shell argument normalization", () => {
   });
 });
 
-// ADR-0045: on 0.175.0, and on each build qualified by its 2026-12-14
-// standing rule (0.177.4), tool.cwd is stdin's cwd on an unmarked Bash
+// ADR-0045: on 0.175.0, and on each build its 2026-12-14 standing rule
+// qualifies (none yet), tool.cwd is stdin's cwd on an unmarked Bash
 // PreToolUse or PostToolUse, and on an intercepted apply_patch marked local.
-// The fixtures are fixtures/codex/0.175 and fixtures/codex/0.177 (READMEs
-// there for provenance).
+// The fixtures are fixtures/codex/0.175 (README there for provenance).
+// fixtures/codex/0.177 holds 0.177.4's captures, whose rating is withheld:
+// a dynamic tool named Bash is indistinguishable from exec_command's.
 const TOOL_CWD_CASES = [
   "pre-tool-bash",
   "post-tool-bash-projected",
@@ -231,12 +232,24 @@ const TOOL_CWD_CASES_0177 = [
  */
 const TOOL_CWD_BUILDS: Record<string, { dir: string; cases: readonly string[] }> = {
   "0.175.0": { dir: "0.175", cases: TOOL_CWD_CASES },
-  "0.177.4": { dir: "0.177", cases: TOOL_CWD_CASES_0177 },
 };
 const readFixtureReadme = (dir: string) =>
   readFileSync(new URL(`../../../fixtures/codex/${dir}/README.md`, import.meta.url), "utf8");
-/** Builds between or beside the rated ones, which the rule rates by no interpolation. */
-const UNRATED_NEIGHBOURS = ["0.174.0", "0.175.1", "0.176.0", "0.176.5", "0.177.0", "0.177.3", "0.177.5", "0.178.0"];
+/**
+ * Builds beside the rated ones, which the rule rates by no interpolation, and
+ * 0.177.4, whose rating is withheld (ADR-0045, 2026-12-14 amendment).
+ */
+const UNRATED_NEIGHBOURS = [
+  "0.174.0",
+  "0.175.1",
+  "0.176.0",
+  "0.176.5",
+  "0.177.0",
+  "0.177.3",
+  "0.177.4",
+  "0.177.5",
+  "0.178.0",
+];
 
 describe("tool.cwd (ADR-0045)", () => {
   type Tooled = { event: string; tool: { cwd?: string }; raw: unknown };
@@ -261,7 +274,7 @@ describe("tool.cwd (ADR-0045)", () => {
   }
 
   for (const name of TOOL_CWD_CASES_0177) {
-    it(`decodes ${name} (0.177.4) to its canonical event, tool.cwd included`, () => {
+    it(`decodes ${name} (0.177.4) as a rated build would, and gives it no tool.cwd on 0.177.4`, async () => {
       const input = loadFixture<{ cwd: string }>("codex", "0.177", `${name}.input.json`);
       const canonical = loadFixture<Record<string, unknown>>("codex", "0.177", `${name}.canonical.json`);
       const decoded = decodeCodex(input, { targetId: "codex", harnessVersion: "0.177.4" }, { toolCwd: true });
@@ -272,6 +285,9 @@ describe("tool.cwd (ADR-0045)", () => {
       });
       expect((decoded as { tool: { cwd?: string } }).tool.cwd).toBe(input.cwd);
       expect(baseHookEventSchema.parse(decoded)).toBeTruthy();
+      // Withheld: a dynamic tool named Bash sends the same keys with the host's directory.
+      for (const range of ["0.177.4", ">=0.177.4 <=0.177.4", CODEX_TOOL_CWD_RANGE + " || 0.177.4"])
+        expect((await decodeFor(input, range)).tool.cwd, `${name} for ${range}`).toBeUndefined();
     });
   }
 
@@ -309,7 +325,7 @@ describe("tool.cwd (ADR-0045)", () => {
     // The rationale keeps the exception's provenance: the remote marker is source-read, per build.
     for (const id of IDS) {
       expect(fieldsAt(CODEX_TOOL_CWD_RANGE)[id]?.rationale, id).toMatch(
-        /SOURCE-READ at rust-v0\.175\.0 and rust-v0\.177\.4, not captured or live-probed/,
+        /SOURCE-READ at rust-v0\.175\.0, not captured or live-probed/,
       );
     }
     // On each build, one fixture per mapping and event: Bash and the intercepted patch, before and after.
@@ -451,7 +467,8 @@ describe("tool.cwd (ADR-0045)", () => {
         targetRange,
       });
     expect(entry(CODEX_TOOL_CWD_RANGE)).toContain("toolCwd: true");
-    expect(entry("0.177.4")).toContain("toolCwd: true");
+    expect(entry("0.175.0")).toContain("toolCwd: true");
+    expect(entry("0.177.4")).not.toContain("toolCwd");
     expect(entry(codexHarness.recommendedRange)).not.toContain("toolCwd");
     expect(entry(CODEX_MODEL_REQUEST_RANGE)).not.toContain("toolCwd");
     expect(entry("0.176.0")).not.toContain("toolCwd");
