@@ -493,6 +493,13 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/claude-auto-mode-rewrite",
           what: "A second paid session, run as the earlier one of this date but with CLAUDE_CODE_DISABLE_FEATURE_FLAGS unset, with /status reading Auto mode server Enabled before the prompt. The project-settings command hook's bare updatedInput on Bash ran (PostToolUse saw the rewritten command, stdout HKN-BASH-REWRITTEN, 'Allowed by auto mode'). Its rewrite of an MCP tool call was refused with 'a hook changed this call's input after auto mode reviewed it' (PermissionDenied reason Classifier unavailable), and the MCP server never ran.",
         },
+        {
+          version: "2.1.347",
+          date: "2026-12-14",
+          method: "captured",
+          artifact: "fixtures/claude/2.1",
+          what: "The drift lane's headless loopback session on Linux (harness-watch run 49413878041): PreToolUse, PostToolUse and Stop add model (the --model name) and context_window.context_window_size beside the 2.1.238 keys, which the decoder leaves in raw; SessionStart, UserPromptSubmit and SessionEnd carry neither and keep the 2.1.238 shapes.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
