@@ -254,6 +254,23 @@ describe("a field rating scoped within its profile (ADR-0049)", () => {
     expect(rated("2.1.0")).toMatchObject({ level: "exact" });
   });
 
+  it("rates a target within one half of a union-range profile, scoped to that half", () => {
+    // As Codex's tool.cwd profile, 0.175.0 || 0.177.4, scopes some ratings to
+    // 0.175.0: the request's pair with the other half shares no build, and must
+    // not count as a build outside the scope.
+    const union: CapabilityProfile = {
+      range: ">=1.0.0 <=1.0.0 || >=1.2.0 <=1.2.0",
+      matrix: {},
+      fields: { "tool.before.model.id": { level: "exact", sources: ["Pre"], range: ">=1.0.0 <=1.0.0" } },
+      source: { date: "2026-12-15", validatedOn: [] },
+    };
+    const rated = (range: string) => resolveCapabilityMatrix("fake", [union], range).fields?.["tool.before.model.id"];
+    expect(rated(">=1.0.0 <=1.0.0")).toMatchObject({ level: "exact" });
+    expect(rated("1.0.0")).toMatchObject({ level: "exact" });
+    expect(rated("1.2.0")).toBeUndefined();
+    expect(rated(union.range)).toBeUndefined();
+  });
+
   it("leaves the profile's capabilities, other fields and diagnostics as they are", () => {
     const unscoped: CapabilityProfile = {
       ...scoped,

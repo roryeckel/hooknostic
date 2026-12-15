@@ -286,9 +286,10 @@ function scopedFields(
 
 /**
  * Whether (requested ∩ profile) ⊆ scope. The intersection is written out as
- * the pairwise conjunction of the two ranges' comparator sets, and an
- * unsatisfiable pair is an empty set, which node-semver's subset treats as
- * contained.
+ * the pairwise conjunction of the two ranges' comparator sets, keeping only
+ * the pairs that share a build: node-semver's subset does not treat an
+ * unsatisfiable set beside a satisfiable one as contained, so such a pair (a
+ * requested 0.175.0 against a profile's 0.177.4 half) must not reach it.
  */
 function withinScope(
   requestedRange: string,
@@ -299,10 +300,14 @@ function withinScope(
   const comparators = (set: readonly semver.Comparator[]) => set.map((c) => c.value).filter((value) => value !== "");
   const requested = new semver.Range(requestedRange, rangeOptions);
   const profile = new semver.Range(profileRange, rangeOptions);
-  const intersection = requested.set
-    .flatMap((a) => profile.set.map((b) => [...comparators(a), ...comparators(b)].join(" ") || "*"))
-    .join(" || ");
-  return semver.subset(intersection, scope, rangeOptions);
+  const pairs = requested.set.flatMap((a) =>
+    profile.set
+      .map((b) => [comparators(a).join(" ") || "*", comparators(b).join(" ") || "*"] as const)
+      .filter(([a, b]) => semver.intersects(a, b, rangeOptions))
+      .map(([a, b]) => `${a} ${b}`),
+  );
+  if (pairs.length === 0) return true; // no build of the request in this profile
+  return semver.subset(pairs.join(" || "), scope, rangeOptions);
 }
 
 /** Whether two semver ranges share a build, prereleases included. */

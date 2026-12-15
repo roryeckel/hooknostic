@@ -16,9 +16,9 @@ import {
 import {
   CODEX_LEGACY_RANGE,
   CODEX_MODEL_0175_RANGE,
-  codexCapabilityProfiles,
   CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
   CODEX_TOOL_CWD_RANGE,
+  codexCapabilityProfiles,
   codexHarness,
 } from "@hooknostic/adapter-codex";
 import { opencodeHarness, opencodeV2CapabilityProfiles, opencodeV2Harness } from "@hooknostic/adapter-opencode";
