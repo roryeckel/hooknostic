@@ -1,0 +1,205 @@
+{
+  "codex": "0.177.4",
+  "clock": "ms after the first hook event; one Date.now() clock across the drive and the hook processes",
+  "modelCalls": [
+    {
+      "call_id": "call_exec",
+      "name": "exec_command",
+      "arguments": {
+        "cmd": "node -e \"setTimeout(() => require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd()), 15000)\"",
+        "yield_time_ms": 1000,
+        "workdir": "<project>\\sub"
+      }
+    },
+    {
+      "call_id": "call_poll_1",
+      "name": "write_stdin",
+      "arguments": {
+        "session_id": 88176,
+        "chars": "",
+        "yield_time_ms": 30000
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "t": -514,
+      "source": "codex stderr",
+      "lines": [
+        "hook: SessionStart"
+      ]
+    },
+    {
+      "t": 0,
+      "source": "hook tee",
+      "event": "SessionStart",
+      "cwd": "<project>"
+    },
+    {
+      "t": 48,
+      "source": "codex stderr",
+      "lines": [
+        "hook: SessionStart Completed"
+      ]
+    },
+    {
+      "t": 65,
+      "source": "codex stderr",
+      "lines": [
+        "hook: UserPromptSubmit"
+      ]
+    },
+    {
+      "t": 726,
+      "source": "hook tee",
+      "event": "UserPromptSubmit",
+      "cwd": "<project>"
+    },
+    {
+      "t": 767,
+      "source": "codex stderr",
+      "lines": [
+        "hook: UserPromptSubmit Completed"
+      ]
+    },
+    {
+      "t": 800,
+      "source": "model request",
+      "request": 1,
+      "newToolOutputs": []
+    },
+    {
+      "t": 836,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PreToolUse"
+      ]
+    },
+    {
+      "t": 1341,
+      "source": "hook tee",
+      "event": "PreToolUse",
+      "tool_name": "Bash",
+      "tool_use_id": "call_exec",
+      "cwd": "<project>\\sub",
+      "tool_input": {
+        "command": "node -e \"setTimeout(() => require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd()), 15000)\""
+      },
+      "keys": [
+        "session_id",
+        "turn_id",
+        "transcript_path",
+        "cwd",
+        "hook_event_name",
+        "model",
+        "permission_mode",
+        "tool_name",
+        "tool_input",
+        "tool_use_id"
+      ]
+    },
+    {
+      "t": 1387,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PreToolUse Completed"
+      ]
+    },
+    {
+      "t": 1557,
+      "source": "codex stderr",
+      "lines": [
+        "exec",
+        "\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"node -e \\\"setTimeout(() => require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd()), 15000)\\\"\" in <project>\\sub"
+      ]
+    },
+    {
+      "t": 11604,
+      "source": "model request",
+      "request": 2,
+      "newToolOutputs": [
+        {
+          "call_id": "call_exec",
+          "output": "Chunk ID: 372ca5\nWall time: 10.0013 seconds\nProcess running with session ID 88176\nOriginal token count: 0\nOutput:\n"
+        }
+      ]
+    },
+    {
+      "t": 16892,
+      "source": "marker file",
+      "where": "sub",
+      "contents": "<project>\\sub"
+    },
+    {
+      "t": 16937,
+      "source": "codex stderr",
+      "lines": [
+        "succeeded in 15369ms:",
+        "hook: PostToolUse"
+      ]
+    },
+    {
+      "t": 17389,
+      "source": "hook tee",
+      "event": "PostToolUse",
+      "tool_name": "Bash",
+      "tool_use_id": "call_exec",
+      "cwd": "<project>\\sub",
+      "tool_input": {
+        "command": "node -e \"setTimeout(() => require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd()), 15000)\""
+      },
+      "tool_response": "",
+      "keys": [
+        "session_id",
+        "turn_id",
+        "transcript_path",
+        "cwd",
+        "hook_event_name",
+        "model",
+        "permission_mode",
+        "tool_name",
+        "tool_input",
+        "tool_response",
+        "tool_use_id"
+      ]
+    },
+    {
+      "t": 17431,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PostToolUse Completed"
+      ]
+    },
+    {
+      "t": 17468,
+      "source": "model request",
+      "request": 3,
+      "newToolOutputs": [
+        {
+          "call_id": "call_poll_1",
+          "output": "Chunk ID: a2fb99\nWall time: 5.3105 seconds\nProcess exited with code 0\nOriginal token count: 0\nOutput:\n"
+        }
+      ]
+    },
+    {
+      "t": 17510,
+      "source": "codex stderr",
+      "lines": [
+        "hook: Stop"
+      ]
+    },
+    {
+      "t": 17990,
+      "source": "hook tee",
+      "event": "Stop",
+      "cwd": "<project>"
+    },
+    {
+      "t": 18022,
+      "source": "codex stderr",
+      "lines": [
+        "hook: Stop Completed"
+      ]
+    }
+  ]
+}
