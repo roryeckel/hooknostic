@@ -704,7 +704,12 @@ when **both** of these hold:
     `codex-rs/core/src` (in `hook_runtime.rs` at 0.175.0), listed by search
     at the tag. Also every caller of the functions through which those calls
     are reached: the registry's `apply_pre_tool_use` and
-    `apply_post_tool_use`, and `prepare_intercepted_patch`.
+    `apply_post_tool_use`, and `prepare_intercepted_patch`. And **every
+    producer of the hook names `Bash` and `apply_patch`**: the handlers that
+    name them explicitly, and every tool that can reach either name through
+    the registry's default naming (`function_hook_tool_name` and
+    `flat_tool_name`). That includes tools a client or an extension registers,
+    such as dynamic tools, and how their names are validated.
   - **R2, how stdin is built.** `codex-rs/hooks/src/events/pre_tool_use.rs`
     and `post_tool_use.rs` (`command_input`), and `events/common.rs`
     (`command_input_cwd`). This covers how `cwd`, `tool_target_is_remote`,
@@ -717,7 +722,8 @@ when **both** of these hold:
     (`live_environment_resolver`, else `environments_for_input`, before
     `apply_pre_tool_use`), the guardian's recorded call, and the intercepted
     patch's named environment. Then `exec_command`'s and `write_stdin`'s
-    selection, and the registry's default.
+    selection, the registry's default, and the selection of every other
+    producer found under R1.
   - **R6, the routes into the registry.** `tools/router.rs`
     `dispatch_tool_call_with_state`, `tools/parallel.rs`
     `handle_tool_call_with_source`, `tools/code_mode/mod.rs`
@@ -726,20 +732,27 @@ when **both** of these hold:
     with `resolve_cwd`, and the PostToolUse payload with the stored
     `tool_cwd` (foreground, and through a `write_stdin` poll). For the
     intercepted patch: `patch_cwd` before and after. For the default:
-    `pre_tool_use_cwd`, and what a direct `apply_patch` reports.
+    `pre_tool_use_cwd`, the output trait's `post_tool_use_cwd`, and what a
+    direct `apply_patch` reports. For every other producer found under R1: its
+    directory before and after.
   - **R8, rewrites.** `exec_command`'s and the intercepted patch's
     `with_updated_hook_input`, for the record.
 
   A route renamed or moved at the tag is re-read under its new name. A new
   route that reaches R1 is added to the list in the record.
 
-  The re-read must reach 0.175.0's conclusions:
+  The re-read must reach 0.175.0's conclusions, for **every** producer found
+  under R1, not only the built-in handlers:
   - every route that fires a `Bash` PreToolUse or PostToolUse, or an
     intercepted `apply_patch` pair, resolves one environment first;
   - a call whose target resolves to a remote environment carries
     `tool_target_is_remote: true`, and its directory is dropped;
   - an unmarked `Bash` event, and an intercepted pair marked `false`, report
     the call's local directory.
+
+  Where a producer fails them, the build qualifies only if the decoder can
+  tell that producer's events apart on evidence, captured or source-read
+  from what the payload carries, and withholds `tool.cwd` from them.
 - **(b) A loopback capture matching the 0.175.0 observations.** These are the
   runs of `.capture/codex-hook-ask/drive.mjs` that
   `.capture/codex-tool-cwd` records for 0.175.0 and 0.177.4, on the exec
@@ -762,8 +775,8 @@ when **both** of these hold:
 capture under `fixtures/codex/<dir>`, with a provenance README and decoder
 tests that fill `tool.cwd` for that build. Its re-read is recorded in
 `.capture/codex-tool-cwd`, and named in a profile note. The build then joins
-`CODEX_TOOL_CWD_RANGE` as a singleton, `>=X <=X`, and the field's rationale
-and evidence name it.
+the rated range as a singleton: inclusive lower and upper bounds equal to the
+qualifying version. The field's rationale and evidence name it.
 
 **What does not qualify.** A build that fails either condition stays
 unrated, and so does a build that has not been checked. Builds between
@@ -774,12 +787,17 @@ for why that is sound, and the owner's approval first.
 
 **What the rule does not change.**
 
-- **The exception's nature.** The remote-marker guarantee stays source-read
-  for each build, never captured or live-probed, until a remote executor is
-  captured. The exception to ADR-0043 reaches each qualifying build only
-  through its own re-read. It still covers only `tool.cwd` on unmarked `Bash`
-  PreToolUse and PostToolUse and the intercepted pair marked local, and no
-  other field, event, tool or harness.
+- **The exception's nature and scope.** The exception to ADR-0043 covers
+  exactly what it covered for 0.175.0: `tool.cwd` on **unmarked `Bash`**
+  PreToolUse and PostToolUse, whose locality is source-read. It reaches each
+  qualifying build only through that build's own re-read. It stays
+  source-read, never captured or live-probed, until a remote executor is
+  captured. It covers no other field, event, tool or harness.
+- **The intercepted patch is not under the exception.** Its pair marked
+  `tool_target_is_remote: false` is rated on observed evidence: the marker is
+  in the payload, and the capture saw the patch land in `cwd`. A qualifying
+  build needs that observation in its own capture (b). The exception does not
+  stand in for it.
 - **Approvals.** PermissionRequest stays unrated: approvals carry no
   locality marker.
 - **Rewrites.** `tool.cwd` stays omitted after a rewrite until a rewritten
@@ -788,39 +806,47 @@ for why that is sound, and the owner's approval first.
 - **`session.cwd`.** Unchanged everywhere.
 - **`session.root`.** It stays out (step 3; the owner's 2026-12-13 decision).
   The host's directory, and `workspace_cwd` taken from it, follow the turn.
-- **Tooling.** The rule is procedural. `decode.test.ts` holds the range to
-  its traces: the range must be a union of `>=X <=X` singletons, and each build
-  must have a captured fixture directory whose README names it as captured, a
-  captured profile record of that directory, and a source-read profile note at
-  `rust-v<build>`. The test cannot check that a re-read was full. Review does.
+- **Tooling.** The rule is procedural. `decode.test.ts` holds the rated
+  range to its traces:
+  - the range must be a union of singletons;
+  - each build must have a captured fixture directory whose README names it
+    as captured;
+  - each build must have a captured profile record of that directory;
+  - each build must have a source-read profile note at its tag.
 
-**First use: 0.177.4.**
+  The test cannot check that a re-read was full. Review does.
 
-- **(a)** The full route re-read at `rust-v0.177.4` is recorded in
+**First use: 0.177.4. It does not qualify; the rating is withheld.**
+
+- **(b)** The four drives ran on Windows on 2026-12-14 and match 0.175.0's
+  observations (README, "2026-12-14: the same four runs on 0.177.4"). The
+  payloads are promoted to `fixtures/codex/0.177` as captured evidence.
+- **(a)** The re-read at `rust-v0.177.4` is recorded in
   `.capture/codex-tool-cwd` (README, "2026-12-14: the full route re-read at
-  rust-v0.177.4"). Every route reaches 0.175.0's conclusions. Upstream changed
-  three things in those routes, none on a rated path's directory or marker:
+  rust-v0.177.4" and "every producer of the `Bash` hook name"). The routes of
+  `exec_command`, its `write_stdin` completion and the intercepted patch reach
+  0.175.0's conclusions. Upstream changed three things in them, none on those
+  routes' directory or marker:
   - `patch_cwd` is now checked against the filesystem (`checked_patch_cwd`);
   - the deny message no longer quotes the command;
-  - the default function-tool PostToolUse now fires only on success and only
-    when a hook matches.
-- **(b)** The four drives ran on Windows on 2026-12-14 and match 0.175.0's
-  observations (README, "2026-12-14: the same four runs on 0.177.4").
-- **Fixtures:** `fixtures/codex/0.177`, seven payloads from those runs. Each
-  `Bash` pair comes from one session, so this build needs no projected
-  fixture.
-- **Ranges:**
-  - `CODEX_TOOL_CWD_RANGE` becomes `>=0.175.0 <=0.175.0 || >=0.177.4 <=0.177.4`;
-  - the profile beside it becomes
-    `>=0.171 <0.175.0 || >0.175.0 <0.177.4 || >0.177.4 <1`.
-
-  A target gets the field only with a range within those two builds, such as
-  `0.177.4` itself. A range reaching 0.176.x, or any other build, resolves
-  it absent.
-- **Records:** the 0.177.4 capture record made before the build qualified
-  moves to the rated profile unchanged. Its text says that `tool.cwd` was
-  unrated at the time, which was true then.
+  - the default function-tool helper now builds a PostToolUse payload only
+    for a successful result and only when a hook matches. That is payload
+    construction: registry dispatch already withheld a failed call's payload
+    at 0.175.0.
+- **But not every producer of `Bash` passes.** A dynamic tool that a
+  `codex app-server` client registers is named through the registry's
+  default. It can be called `Bash`, either at top level or as a namespace and
+  name that join to `Bash`. Its events carry no environment, no marker and
+  the hook host's directory. Their stdin has the same keys as
+  `exec_command`'s, so the decoder cannot tell them apart from what the payload
+  carries. No capture of such a tool was made.
+- **So the range is unchanged:** 0.175.0 alone. 0.177.4 stays unrated, and
+  its records stay in the profile beside the rated range.
+- **The same path exists at `rust-v0.175.0`.** The existing 0.175.0 rating
+  rests on the same gap. Keeping, narrowing or withdrawing it changes what
+  Hooknostic promises, so it is left to the owner, and this amendment changes
+  nothing about it.
 
 Still not established on 0.177.4: macOS and Linux, a remote executor, a
-`review_only` review, an empty `workdir`, an MCP call, and a direct
-`apply_patch`.
+`review_only` review, an empty `workdir`, an MCP call, a direct `apply_patch`,
+and a dynamic tool named `Bash` (source-read only).
