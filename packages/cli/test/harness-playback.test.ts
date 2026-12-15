@@ -62,6 +62,8 @@ import {
   canonicalLocation,
   codexFailedHooks,
   codexHookTimeouts,
+  codexListsSkill,
+  codexSkillListingPaths,
   copilotAccountEnv,
   describeTimeout,
   expectOpenCodeShellDialect,
@@ -2481,6 +2483,96 @@ describe("harness process environment", () => {
     if (scratch !== undefined) rmSync(scratch, { recursive: true, force: true });
   });
 
+  // Codex's skill-list forms, as captured: an absolute path on 0.148.0, and a
+  // root id resolved through the request's roots table on 0.177.4
+  // (.capture/codex-skill-descriptions).
+  describe("Codex's skill listing (codexListsSkill)", () => {
+    const project = "/tmp/hooknostic-local-playback-x/.agents/skills";
+    const table = (...rows: [string, string][]) => [
+      "### Skill roots",
+      ...rows.map(([id, folder]) => `- \`${id}\` = \`${folder}\``),
+      "### Available skills",
+    ];
+    const listing = (...lines: string[]) => ["<skills_instructions>", ...lines, "</skills_instructions>"].join("\n");
+    const lists = (text: string, roots = [project], platform: NodeJS.Platform = "linux") =>
+      codexListsSkill(text, "local-sample", roots, platform);
+
+    it("accepts the skill's own path, absolute or through a root that maps to the project", () => {
+      expect(lists(listing(`- local-sample: local-skill-marker (file: ${project}/local-sample/SKILL.md)`))).toBe(true);
+      expect(
+        lists(
+          listing(
+            ...table(["r0", "/tmp/x.homes/codex/codex-home/skills/.system"], ["r1", project]),
+            "- local-sample: (file: r1/local-sample/SKILL.md)",
+          ),
+        ),
+      ).toBe(true);
+    });
+
+    it("accepts either separator, and Windows paths without regard to case", () => {
+      const windows = "C:\\Users\\user\\AppData\\Local\\Temp\\p\\.agents\\skills";
+      expect(lists(listing(`- local-sample: (file: ${windows}\\local-sample\\SKILL.md)`), [windows], "win32")).toBe(
+        true,
+      );
+      expect(
+        lists(
+          listing(`- local-sample: d (file: c:/users/USER/AppData/Local/Temp/p/.agents/skills/local-sample/SKILL.md)`),
+          [windows],
+          "win32",
+        ),
+      ).toBe(true);
+      expect(
+        lists(
+          listing(...table(["r1", windows]), "- local-sample: (file: r1\\local-sample\\SKILL.md)"),
+          [windows],
+          "win32",
+        ),
+      ).toBe(true);
+      // Case counts off Windows.
+      expect(lists(listing(`- local-sample: (file: ${project.toUpperCase()}/local-sample/SKILL.md)`))).toBe(false);
+    });
+
+    it("keeps a `)` in a parent folder, and reads the path after the last `(file: `", () => {
+      const parent = "/tmp/a)b (c)/.agents/skills";
+      expect(lists(listing(`- local-sample: (file: ${parent}/local-sample/SKILL.md)`), [parent])).toBe(true);
+      expect(lists(listing(`- local-sample: see (file: elsewhere) (file: ${project}/local-sample/SKILL.md)`))).toBe(
+        true,
+      );
+      expect(
+        codexSkillListingPaths(listing(`- local-sample: (file: ${parent}/local-sample/SKILL.md)`), "local-sample"),
+      ).toEqual([`${parent}/local-sample/SKILL.md`]);
+    });
+
+    it("rejects another skill directory, whether its name contains the skill's or not", () => {
+      expect(lists(listing(`- local-sample: (file: ${project}/not-local-sample/SKILL.md)`))).toBe(false);
+      expect(lists(listing(`- local-sample: (file: ${project}/local-sample-2/SKILL.md)`))).toBe(false);
+      expect(lists(listing(...table(["r1", project]), "- local-sample: (file: r1/not-local-sample/SKILL.md)"))).toBe(
+        false,
+      );
+      expect(lists(listing(`- local-sample: (file: /elsewhere/.agents/skills/local-sample/SKILL.md)`))).toBe(false);
+    });
+
+    it("rejects a root id that maps elsewhere, or that the request does not declare", () => {
+      // The request names the project's root too, but the entry uses another.
+      expect(
+        lists(
+          listing(
+            ...table(["r0", "/tmp/x.homes/codex/codex-home/skills/.system"], ["r1", project]),
+            "- local-sample: (file: r0/local-sample/SKILL.md)",
+          ),
+        ),
+      ).toBe(false);
+      expect(lists(listing(`- \`r2\` = \`${project}\``, "- local-sample: (file: r1/local-sample/SKILL.md)"))).toBe(
+        false,
+      );
+    });
+
+    it("rejects an entry for another skill name", () => {
+      expect(lists(listing(`- other-sample: (file: ${project}/local-sample/SKILL.md)`))).toBe(false);
+      expect(lists(listing(`- local-sample-2: (file: ${project}/local-sample/SKILL.md)`))).toBe(false);
+    });
+  });
+
   describe("the account's Codex skills", () => {
     // Forced to "win32" so they run everywhere: only there does Codex read the
     // profile's ~/.agents/skills whatever HOME says.
@@ -4392,12 +4484,17 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       });
       await runInstalledHarness(build, "rewrite", {
         verify: async ({ server }) => {
-          const text = requestContents(server.requests).join("\n");
-          // `- local-sample: <description> (file: <path>)` on 0.148.0, and
-          // `- local-sample: (file: r1/local-sample/SKILL.md)` beside a roots
-          // table naming the project's .agents/skills on 0.177.4.
-          expect(text).toMatch(/^- local-sample: .*\(file: [^)\n]*local-sample[\\/]SKILL\.md\)$/m);
-          expect(text.replaceAll("\\", "/")).toContain("/.agents/skills");
+          // `- local-sample: <description> (file: <absolute path>)` on 0.148.0,
+          // and `- local-sample: (file: r1/local-sample/SKILL.md)` on 0.177.4,
+          // whose roots table in the same request maps `r1` to the project's
+          // .agents/skills (codexListsSkill).
+          const skills = join(dir, ".agents", "skills");
+          const roots = [skills, realpathSync.native(skills)];
+          const texts = server.requests.map((request) => requestContents([request]).join("\n"));
+          expect(
+            texts.some((text) => codexListsSkill(text, "local-sample", roots)),
+            texts.flatMap((text) => text.split("\n").filter((line) => line.includes("local-sample"))).join("\n"),
+          ).toBe(true);
         },
       });
     },

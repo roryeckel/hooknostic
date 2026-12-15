@@ -1442,6 +1442,52 @@ function codexProjectSkillRoots(projectDir: string, cwd: string): string[] {
   ]);
 }
 
+/**
+ * The SKILL.md paths Codex's skill list gives skill `name` in `text`, one
+ * request's text: from each line `- <name>: [<description> ](file: <path>)`,
+ * the path between the line's last `(file: ` and its final `)`, so a `)` in a
+ * folder name stays in the path. A path whose first segment is a root id the
+ * same text declares in its roots table (`` - `r1` = `<folder>` ``, 0.177.4)
+ * is resolved against that root; an absolute path (0.148.0) is kept as it is;
+ * any other path is dropped. Separators come back as `/`.
+ */
+export function codexSkillListingPaths(text: string, name: string): string[] {
+  const roots = new Map<string, string>();
+  for (const [, id, folder] of text.matchAll(/^- `([^`/\\]+)` = `([^`]+)`\r?$/gm)) roots.set(id!, folder!);
+  const absolute = (path: string) => path.startsWith("/") || path.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(path);
+  const paths: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith(`- ${name}: `) || !line.endsWith(")")) continue;
+    const start = line.lastIndexOf("(file: ");
+    if (start === -1) continue;
+    const path = line.slice(start + "(file: ".length, -1);
+    const [head, ...rest] = path.split(/[\\/]/);
+    const root = roots.get(head!);
+    const resolved =
+      root !== undefined && rest.length > 0 ? `${root}/${rest.join("/")}` : absolute(path) ? path : undefined;
+    if (resolved !== undefined) paths.push(resolved.replaceAll("\\", "/"));
+  }
+  return paths;
+}
+
+/**
+ * Whether Codex's skill list in `text`, one request's text, gives skill
+ * `name` exactly the path `<root>/<name>/SKILL.md` for one of `skillRoots`
+ * (codexSkillListingPaths). Compared without regard to case on Windows.
+ */
+export function codexListsSkill(
+  text: string,
+  name: string,
+  skillRoots: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const fold = (path: string) => (platform === "win32" ? path.toLowerCase() : path);
+  const expected = new Set(
+    skillRoots.map((root) => fold(`${root.replaceAll("\\", "/").replace(/\/+$/, "")}/${name}/SKILL.md`)),
+  );
+  return codexSkillListingPaths(text, name).some((path) => expected.has(fold(path)));
+}
+
 const ACCOUNT_SKILL_RULES_BEGIN = "# >>> hooknostic: the account's own skills, disabled for this drive";
 const ACCOUNT_SKILL_RULES_END = "# <<< hooknostic: the account's own skills";
 
