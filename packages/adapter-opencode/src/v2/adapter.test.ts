@@ -22,8 +22,8 @@ import { opencodeHarness } from "../harness.js";
 import { opencodeAdapter } from "../index.js";
 import { decodeOpenCodeV2 } from "./decode.js";
 import { opencodeV2Harness } from "./harness.js";
-import { opencodeV2CapabilityProfiles } from "./profile.js";
 import { opencodeV2ShimEntrySource } from "./index.js";
+import { opencodeV2CapabilityProfiles } from "./profile.js";
 import {
   APPROVAL_CONFIRM_MS,
   openCodeV2PluginId,
