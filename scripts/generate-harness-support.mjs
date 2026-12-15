@@ -13,6 +13,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { tableCell } from "./markdown-table.mjs";
+import { validationEvidenceRows } from "./validation-evidence-rows.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { defaultAdapterRegistry, resolveAgentPluginProjection } = await import(
@@ -77,19 +78,9 @@ for (const adapter of adapters) {
     delivery: "project",
     output: ".",
   });
-  // Profiles split at a capability threshold can share one source; a record
-  // is printed once however many profiles carry it.
-  const printed = new Set();
-  for (const profile of resolution.profilesUsed) {
-    for (const record of profile.source.validatedOn) {
-      if (printed.has(record)) continue;
-      printed.add(record);
-      lines.push(
-        `| ${record.version} | ${record.date} | ${record.method} | ` +
-          `${record.artifact ? `\`${tableCell(record.artifact)}\`` : "—"} | ${tableCell(record.what)} |`,
-      );
-    }
-  }
+  // Each record once, the rolling playback record last so its row stays put
+  // whichever profile holds it (scripts/validation-evidence-rows.mjs).
+  lines.push(...validationEvidenceRows(resolution.profilesUsed));
   lines.push("");
   // Optional event fields (ADR-0027): what a hook declaring `fields` gets here.
   // A field this table omits is never produced, and a hook that declares it
