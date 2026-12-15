@@ -215,7 +215,6 @@ const TOOL_CWD_CASES = [
   "pre-tool-apply-patch-intercepted",
   "post-tool-apply-patch-intercepted",
 ] as const;
-const TOOL_CWD_BUILD = { targetId: "codex", harnessVersion: "0.175.0" };
 const TOOL_CWD_CASES_0177 = [
   "pre-tool-bash-workdir",
   "post-tool-bash-workdir",
@@ -246,33 +245,28 @@ describe("tool.cwd (ADR-0045)", () => {
       ...(targetRange !== undefined ? { targetRange } : {}),
     }) as Promise<Tooled>;
 
-  for (const name of TOOL_CWD_CASES) {
-    it(`decodes ${name} (0.175.0) to its canonical event, tool.cwd included`, () => {
-      const input = loadFixture("codex", "0.175", `${name}.input.json`);
-      const canonical = loadFixture<Record<string, unknown>>("codex", "0.175", `${name}.canonical.json`);
-      const decoded = decodeCodex(input, TOOL_CWD_BUILD, { toolCwd: true });
-      expect(decoded).toEqual({
-        ...canonical,
-        harness: { ...(canonical["harness"] as object), version: "0.175.0" },
-        raw: input,
+  // Each canonical against the shipped decode for a target of its own build,
+  // with no flag forced: a canonical can never claim a field that target's
+  // decoder does not produce.
+  for (const [build, { dir, cases }] of Object.entries(TOOL_CWD_BUILDS)) {
+    for (const name of cases) {
+      it(`decodes ${name} (${build}) to its canonical event for a ${build} target, tool.cwd included`, async () => {
+        const input = loadFixture<{ cwd: string }>("codex", dir, `${name}.input.json`);
+        const canonical = loadFixture<Record<string, unknown>>("codex", dir, `${name}.canonical.json`);
+        const decoded = await codexAdapter().runtime.decode(input, {
+          targetId: "codex",
+          harnessVersion: build,
+          targetRange: build,
+        });
+        expect(decoded).toEqual({
+          ...canonical,
+          harness: { ...(canonical["harness"] as object), version: build },
+          raw: input,
+        });
+        expect((decoded as { tool: { cwd?: string } }).tool.cwd).toBe(input.cwd);
+        expect(baseHookEventSchema.parse(decoded)).toBeTruthy();
       });
-      expect(baseHookEventSchema.parse(decoded)).toBeTruthy();
-    });
-  }
-
-  for (const name of TOOL_CWD_CASES_0177) {
-    it(`decodes ${name} (0.177.4) to its canonical event, tool.cwd included`, () => {
-      const input = loadFixture<{ cwd: string }>("codex", "0.177", `${name}.input.json`);
-      const canonical = loadFixture<Record<string, unknown>>("codex", "0.177", `${name}.canonical.json`);
-      const decoded = decodeCodex(input, { targetId: "codex", harnessVersion: "0.177.4" }, { toolCwd: true });
-      expect(decoded).toEqual({
-        ...canonical,
-        harness: { ...(canonical["harness"] as object), version: "0.177.4" },
-        raw: input,
-      });
-      expect((decoded as { tool: { cwd?: string } }).tool.cwd).toBe(input.cwd);
-      expect(baseHookEventSchema.parse(decoded)).toBeTruthy();
-    });
+    }
   }
 
   it("rates tool.cwd exact on its qualifying builds alone, and backs each rating with a fixture of each build", () => {
@@ -310,6 +304,10 @@ describe("tool.cwd (ADR-0045)", () => {
     for (const id of IDS) {
       expect(fieldsAt(CODEX_TOOL_CWD_RANGE)[id]?.rationale, id).toMatch(
         /SOURCE-READ at rust-v0\.175\.0 and rust-v0\.177\.4, not captured or live-probed/,
+      );
+      // And the assumption the owner accepted (ADR-0045, 2026-12-15).
+      expect(fieldsAt(CODEX_TOOL_CWD_RANGE)[id]?.rationale, id).toMatch(
+        /ASSUMES no codex app-server client registers a dynamic tool whose flattened name is Bash/,
       );
     }
     // On each build, one fixture per mapping and event: Bash and the intercepted patch, before and after.

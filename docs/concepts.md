@@ -89,7 +89,10 @@ established both the directory and that the call runs where a hook can name it: 
 OpenCode 2.x for a `shell` call whose `workdir` is fully qualified on the machine OpenCode
 runs on (except on 2.0.29 to 2.1.x, whose hook inputs were not kept), and on Codex 0.175.0 and 0.177.4
 for a local shell call and a local intercepted patch (each Codex build is checked on its own; 0.176.x is
-not rated). Everywhere else it is absent, which means
+not rated). On Codex this assumes no `codex app-server` client registers a dynamic tool whose name
+flattens to `Bash`: such a tool's events would report the hook host's directory as `tool.cwd`, and
+nothing in the event would show it. `codex exec`, the CLI and the TUI never register one.
+Everywhere else it is absent, which means
 "not established", never "the session's directory". It is an optional field, rated per
 target like the ones below (`fields: ["tool.cwd"]`).
 ([Decision 0045](decisions/0045-tool-working-directory.md),

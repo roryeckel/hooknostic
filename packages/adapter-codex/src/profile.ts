@@ -119,7 +119,10 @@ const TOOL_CWD =
   "resolves one environment first, and a call whose target resolves to a remote one carries tool_target_is_remote: true. " +
   "No remote executor was driven. ADR-0045 accepts that as a named exception to ADR-0043, for each build that qualifies " +
   "under its 2026-12-14 standing rule (a full route re-read at the build's tag and a matching loopback capture); builds " +
-  "between qualifying ones, such as 0.176.x, are not rated.";
+  "between qualifying ones, such as 0.176.x, are not rated. ASSUMES no codex app-server client registers a dynamic tool " +
+  "whose flattened name is Bash (a namespace and name such as Ba + sh join to it): such a tool fires the same unmarked " +
+  "Bash events with the hook host's directory, so tool.cwd would name that directory, and nothing in the event shows it. " +
+  "codex exec, the CLI and the TUI register none (ADR-0045, 2026-12-15 amendment).";
 
 /** The upstream read behind {@link TOOL_CWD}'s remote marker, as a note: there is no ValidationMethod for source. */
 const TOOL_CWD_SOURCE_READ =
@@ -130,13 +133,17 @@ const TOOL_CWD_SOURCE_READ =
 
 /**
  * The full route re-read that qualified 0.177.4 under ADR-0045's standing
- * rule, as a note: there is no ValidationMethod for source.
+ * rule and its 2026-12-15 assumption, as a note: there is no ValidationMethod
+ * for source.
  */
 const TOOL_CWD_SOURCE_READ_0177 =
   "Full route re-read at rust-v0.177.4 (source-read 2026-12-14, ADR-0045 2026-12-14 amendment, routes R1 to R8; " +
-  ".capture/codex-tool-cwd README, 2026-12-14 re-read section): the same callers of run_pre_tool_use_hooks and " +
+  ".capture/codex-tool-cwd README, 2026-12-14 re-read sections): the same callers of run_pre_tool_use_hooks and " +
   "run_post_tool_use_hooks, each route resolving one environment before its hook, tool_target_is_remote and the dropping of " +
-  "a remote call's directory unchanged, and cwd set per route as on 0.175.0; not captured or live-probed";
+  "a remote call's directory unchanged, and cwd set per route as on 0.175.0. A dynamic tool a client registers under the " +
+  "flattened name Bash also fires unmarked Bash events with the hook host's directory, as at rust-v0.175.0; it stays " +
+  "outside the qualifying routes under the assumption the owner accepted (ADR-0045, 2026-12-15 amendment); not captured or " +
+  "live-probed";
 
 const CODEX_NOTES: string[] = [
   "https://learn.chatgpt.com/docs/hooks (fetched 2026-08-20)",
@@ -945,7 +952,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
         },
         // Recorded 2026-12-14 in the profile for every other model-request
         // build, before 0.177.4 qualified; moved here unchanged when this
-        // range took 0.177.4 in (ADR-0045, 2026-12-14 amendment).
+        // range took 0.177.4 in (ADR-0045, 2026-12-14 and 2026-12-15 amendments).
         {
           version: "0.177.4",
           date: "2026-12-14",

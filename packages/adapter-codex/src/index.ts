@@ -164,7 +164,8 @@ export function codexAdapter(): HarnessAdapter {
         "tool_target_is_remote: false). Never on other tools, on PermissionRequest, on other builds (0.176.x and 0.177.0 to " +
         "0.177.3 included), or after an input rewrite. That an unmarked Bash event is local is source-read at each rated " +
         "build's tag, by ADR-0045's exception to ADR-0043 and its 2026-12-14 standing rule; a target gets it only with a " +
-        "range within those builds (such as 0.177.4 itself).",
+        "range within those builds (such as 0.177.4 itself). Assumes no codex app-server client registers a dynamic tool " +
+        "whose flattened name is Bash: one would get the hook host's directory as tool.cwd, and the event cannot show it.",
       evidence: ".capture/codex-tool-cwd",
     },
     shellDialect: {

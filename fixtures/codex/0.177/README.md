@@ -2,17 +2,26 @@
 
 Hook payloads decoded for 0.177.4, the first build to qualify for the `tool.cwd`
 rating under the standing rule of ADR-0045's 2026-12-14 amendment. The rule
-requires a full route re-read at the build's tag, a loopback capture matching
-0.175.0's, and the build's own captured fixtures; these are those fixtures.
+requires three things: a full route re-read at the build's tag, a loopback
+capture matching 0.175.0's, and the build's own captured fixtures. These are
+those fixtures.
+
+0.177.4 qualifies under the assumption the owner accepted on 2026-12-15 (ADR-0045,
+2026-12-15 amendment). The assumption is that no `codex app-server` client
+registers a dynamic tool whose flattened name is `Bash`, because such a tool
+would fire the same unmarked `Bash` events with the hook host's directory. The
+same assumption covers 0.175.0.
+
 They live apart from `fixtures/codex/0.148`, which the adapter contract reads
 against the reference build, where the field is never produced.
-`decode.test.ts` decodes them for 0.177.4, and holds the profile's
+`decode.test.ts` compares each canonical with the shipped decoder's output for a
+0.177.4 target, with no flag forced. It also holds the profile's
 `CODEX_TOOL_CWD_RANGE` (`packages/adapter-codex/src/profile.ts`) to them.
 
 - `*.input.json`: native hook stdin payload.
-- `*.canonical.json`: the expected canonical event from `decode()` **minus
-  `raw`** and `harness.version`, which the test supplies. `tool.cwd` is stdin's
-  `cwd`.
+- `*.canonical.json`: the expected canonical event from `decode()` for a
+  0.177.4 target, **minus `raw`** and `harness.version`, which the test
+  supplies. `tool.cwd` is stdin's `cwd`.
 
 **One redaction.** The capturing machine's Windows account name is replaced with
 `user` in `cwd`, `workspace_cwd` and `transcript_path`, as in
