@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -194,6 +195,50 @@ describe("a probe observation's failure report", () => {
     expect.soft(report).toContain("could not read <tmp>");
   });
 
+  it("names file URLs, dotted 8.3 aliases and an account in angle brackets, for an account name with a space", async () => {
+    const { dir, tracePath } = await probeDir();
+    // Synthetic folders and account: no real path or account of anyone.
+    const home = "C:\\Users\\Example Person";
+    const temp = "C:\\Temp\\Lane Run";
+    const repoUrl = new URL("../../..", import.meta.url).href;
+    const stdout = [
+      "at file:///C:/Users/Example%20Person/pi/index.js:10:5",
+      "at file:///c:/users/example%20person/pi/other.js:1:1",
+      "log file:///C:/Temp/Lane%20Run/other.log",
+      `probe ${pathToFileURL(join(dir, "interpreter.cjs")).href}`,
+      `bundle ${repoUrl}packages/cli/dist/shims/pi.mjs`,
+      "cache C:\\Users\\EXAMPL~1.PER\\AppData",
+      "signed by <Example Person>",
+      "running as Example Person now",
+    ].join("\n");
+    const report = probeReport({
+      dir,
+      file: "interpreter.json",
+      probe: "interpreter.cjs",
+      tracePath,
+      reason: "ENOENT",
+      home,
+      temp,
+      names: ["Example Person"],
+      platform: "win32",
+      drive: { run: { code: 0, stdout, stderr: "" } },
+    });
+    const folded = fold(report);
+    expect.soft(folded.includes("example person"), "the account name").toBe(false);
+    expect.soft(folded.includes("example%20person"), "the encoded account name").toBe(false);
+    expect.soft(folded.includes("exampl~1"), "the dotted 8.3 alias").toBe(false);
+    expect.soft(folded.includes("lane%20run"), "the encoded temp folder").toBe(false);
+    expect.soft(folded.includes(fold(fileURLToPath(repoUrl)).replace(/\/$/, "")), "the checkout").toBe(false);
+    expect.soft(folded.includes(fold(dir)), "the probe's folder").toBe(false);
+    expect.soft(report).toContain("file:///<home>/pi/index.js:10:5");
+    expect.soft(report).toContain("file:///<tmp>/other.log");
+    expect.soft(report).toContain("<dir>/interpreter.cjs");
+    expect.soft(report).toContain("<repo>/packages/cli/dist/shims/pi.mjs");
+    expect.soft(report).toContain("cache C:\\\\Users\\\\<short>\\\\AppData");
+    expect.soft(report).toContain("signed by <<user>>");
+    expect.soft(report).toContain("running as <user> now");
+  });
+
   it("stays within its budget with huge inputs, keeping the reason and counts and saying what went", async () => {
     const { dir, tracePath } = await probeDir();
     await Promise.all(Array.from({ length: 60 }, (_, i) => writeFile(join(dir, `entry-${i}.txt`), "")));
@@ -227,6 +272,9 @@ describe("a probe observation's failure report", () => {
     expect(report).toContain('"serverErrors": 256');
     expect(report).toContain('"toolCalls": 200');
     expect(report).toMatch(/omitted for size|more server errors/);
+    // An omitted list gives its count before capping, not the capped list's.
+    expect(report).toContain("omitted for size (500 trace entries)");
+    expect(report).toContain("omitted for size (200 tool calls and results)");
     // A call id is capped like any name.
     expect(report).not.toContain("i".repeat(200));
   });

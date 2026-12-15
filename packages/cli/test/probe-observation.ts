@@ -82,22 +82,62 @@ export interface Redaction {
   platform?: NodeJS.Platform;
 }
 
+/** The words of the labels this helper writes, which a name never replaces. */
+const LABEL_WORDS = new Set(["dir", "tmp", "home", "repo", "user", "short"]);
+
 /**
- * A function replacing, in order: each root (see {@link withRootsNamed}); any
- * Windows 8.3 short path component (`ABCDEF~1`), whose six characters can
- * spell part of an account or folder name, by `<short>`; and each of `names`
- * standing alone (not inside a longer word, and not one of the labels) by
- * `<user>`, without regard to case on Windows.
+ * `text` as a file URL spells it: forward slashes, and each component
+ * percent-encoded as `encodeURI` or `pathToFileURL` would (a space as `%20`),
+ * with the escapes in upper and in lower case. Built here rather than by
+ * `pathToFileURL`, which reads a path by this host's rules, not the path's.
+ */
+function urlSpellings(text: string): string[] {
+  const forward = text.replaceAll("\\", "/");
+  const encoded = [
+    encodeURI(forward),
+    forward
+      .split("/")
+      .map((part) => encodeURIComponent(part).replaceAll("%3A", ":"))
+      .join("/"),
+  ];
+  const spellings = encoded.flatMap((value) => [
+    value,
+    value.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()),
+  ]);
+  return [...new Set(spellings)].filter((value) => value !== forward);
+}
+
+/**
+ * A function replacing, in order: each root (see {@link withRootsNamed}), also
+ * as a file URL spells it (`file:///C:/Users/A%20B/...` keeps `file:///` and
+ * names the rest); any Windows 8.3 short path component (`ABCDEF~1`, with or
+ * without an extension such as `.PER`), whose characters can spell part of an
+ * account or folder name, by `<short>`; and each of `names`, also
+ * percent-encoded, standing alone (not inside a longer word) by `<user>`,
+ * without regard to case on Windows. Only this helper's own labels (`<dir>`,
+ * `<tmp>`, `<home>`, `<repo>`, `<user>`, `<short>`) are kept from a name that
+ * spells one; any other name in angle brackets is replaced (`<<user>>`).
  */
 export function redactor({ roots, names, platform = process.platform }: Redaction): (text: string) => string {
   const flags = platform === "win32" ? "gi" : "g";
-  const short = /(?<=[\\/]|^)[^\\/\s"'<>:]{1,6}~\d{1,4}(?=[\\/"'\s:]|$)/gm;
-  const words = [...new Set(names.filter((name) => name.trim() !== ""))]
+  const allRoots = roots.flatMap(([path, label]) => [
+    [path, label] as const,
+    ...urlSpellings(path).map((spelling) => [spelling, label] as const),
+  ]);
+  const short = /(?<=^|[\\/\s"'=(:])[^\\/\s"'<>:.]{1,6}~\d{1,4}(?:\.[^\\/\s"'<>:.]{1,3})?(?=[\\/"'\s:.,;)\]]|$)/gm;
+  const spelled = names.filter((name) => name.trim() !== "").flatMap((name) => [name, ...urlSpellings(name)]);
+  const words = [...new Set(spelled)]
     .sort((a, b) => b.length - a.length)
-    .map((name) => new RegExp(`(?<![\\p{L}\\p{N}_<])${escapeRegExp(name)}(?![\\p{L}\\p{N}_>])`, `${flags}u`));
+    .map((name) => new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, `${flags}u`));
   return (text) => {
-    let named = withRootsNamed(text, roots, platform).replace(short, "<short>");
-    for (const word of words) named = named.replace(word, "<user>");
+    let named = withRootsNamed(text, allRoots, platform).replace(short, "<short>");
+    for (const word of words) {
+      named = named.replace(word, (match: string, offset: number, whole: string) =>
+        whole[offset - 1] === "<" && whole[offset + match.length] === ">" && LABEL_WORDS.has(match.toLowerCase())
+          ? match
+          : "<user>",
+      );
+    }
     return named;
   };
 }
@@ -296,8 +336,8 @@ function deepNamed(value: unknown, name: (text: string) => string): unknown {
  *
  * Every string, key or value, passes {@link redactor}: the probe folder, the
  * temp folder, the home folder and this checkout (as given and real) become
- * `<dir>`, `<tmp>`, `<home>` and `<repo>`, 8.3 short components `<short>`, and
- * the account's name `<user>`, before a text is cut and again over the whole
+ * `<dir>`, `<tmp>`, `<home>` and `<repo>` (also inside file URLs), 8.3 short
+ * components `<short>`, and the account's name `<user>`, before a text is cut and again over the whole
  * report. Other text is as the harness or probe gave it. A section that cannot
  * be rendered says so instead.
  */
@@ -422,11 +462,14 @@ export function probeReport(options: {
   const render = () => name(head + JSON.stringify(deepNamed({ summary, details }, name), null, 2));
   let report = render();
   // Over budget, details give way, the bulkiest and least telling first.
+  // An omitted list says how many items it had before it was capped.
+  const omitted = (total: unknown, noun: string) => (value: unknown) =>
+    Array.isArray(value) ? `omitted for size (${Array.isArray(total) ? total.length : "?"} ${noun})` : value;
   const shrink: [string, (value: unknown) => unknown][] = [
-    ["trace", (value) => (Array.isArray(value) ? `omitted for size (${value.length} items)` : value)],
-    ["toolExchange", (value) => (Array.isArray(value) ? `omitted for size (${value.length} items)` : value)],
-    ["serverErrors", (value) => (Array.isArray(value) ? `omitted for size (${value.length} items)` : value)],
-    ["dir", (value) => (Array.isArray(value) ? `omitted for size (${value.length} items)` : value)],
+    ["trace", omitted(trace, "trace entries")],
+    ["toolExchange", omitted(exchange, "tool calls and results")],
+    ["serverErrors", omitted(serverErrors, "server errors")],
+    ["dir", omitted(listing, "entries")],
     ["stdout", (value) => (typeof value === "string" ? tail(value, CAP.short) : value)],
     ["stderr", (value) => (typeof value === "string" ? tail(value, CAP.short) : value)],
   ];
