@@ -5,8 +5,8 @@
       "files": [
         "dist/promise/*.d.ts"
       ],
-      "note": "with @opencode/client@2.4.5 for event types",
-      "package": "@opencode/plugin@2.4.5",
+      "note": "with @opencode/client@2.5.1 for event types",
+      "package": "@opencode/plugin@2.5.1",
       "provenance": "type-derived"
     }
   ],
@@ -169,6 +169,7 @@
       "config.updated",
       "credential.switched",
       "credential.updated",
+      "env_secret.updated",
       "experimental.job.updated",
       "experimental.mcp.event",
       "experimental.push.updated",
@@ -424,6 +425,11 @@
                         "readonly": true,
                         "type": "Record<string, unknown>"
                       },
+                      "native": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      },
                       "providerMetadata": {
                         "optional": true,
                         "readonly": true,
@@ -450,6 +456,11 @@
                         "optional": true,
                         "readonly": true,
                         "type": "Record<string, unknown>"
+                      },
+                      "native": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
                       },
                       "providerMetadata": {
                         "optional": true,
@@ -587,6 +598,11 @@
                         "readonly": true,
                         "type": "Record<string, unknown>"
                       },
+                      "native": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      },
                       "providerMetadata": {
                         "optional": true,
                         "readonly": true,
@@ -613,6 +629,11 @@
                         "optional": true,
                         "readonly": true,
                         "type": "Record<string, unknown>"
+                      },
+                      "native": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
                       },
                       "providerMetadata": {
                         "optional": true,
@@ -958,6 +979,11 @@
                         "readonly": true,
                         "type": "Record<string, unknown>"
                       },
+                      "native": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      },
                       "providerMetadata": {
                         "optional": true,
                         "readonly": true,
@@ -984,6 +1010,11 @@
                         "optional": true,
                         "readonly": true,
                         "type": "Record<string, unknown>"
+                      },
+                      "native": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
                       },
                       "providerMetadata": {
                         "optional": true,
@@ -1285,6 +1316,11 @@
                         "readonly": true,
                         "type": "Record<string, unknown>"
                       },
+                      "native": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
+                      },
                       "providerMetadata": {
                         "optional": true,
                         "readonly": true,
@@ -1311,6 +1347,11 @@
                         "optional": true,
                         "readonly": true,
                         "type": "Record<string, unknown>"
+                      },
+                      "native": {
+                        "optional": true,
+                        "readonly": true,
+                        "type": "object"
                       },
                       "providerMetadata": {
                         "optional": true,
@@ -1570,15 +1611,15 @@
   "toolchain": {
     "declarationPackages": {
       "@ai-sdk/provider": "3.0.19",
-      "@opencode/ai": "2.4.5",
-      "@opencode/client": "2.4.5",
-      "@opencode/plugin": "2.4.5",
-      "@opencode/protocol": "2.4.5",
-      "@opencode/schema": "2.4.5",
+      "@opencode/ai": "2.5.1",
+      "@opencode/client": "2.5.1",
+      "@opencode/plugin": "2.5.1",
+      "@opencode/protocol": "2.5.1",
+      "@opencode/schema": "2.5.1",
       "@standard-schema/spec": "1.1.0",
       "effect": "4.1.0"
     },
     "typescript": "6.0.3"
   },
-  "version": "2.4.5"
+  "version": "2.5.1"
 }

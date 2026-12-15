@@ -206,6 +206,12 @@ Each lane's current playback baseline build:
 | `opencode-v2` | 2.4.5 | 26 context members, 22 hooks, 102 subscribable event types |
 | `pi` | 1.8.0 | 41 events, 34 `ExtensionAPI` members, 8 tools |
 
+Refreshed since, each after triage of its lane's issue:
+
+| Date | Lane | Version | Change | Touches an adapter claim |
+| --- | --- | --- | --- | --- |
+| 2026-12-14 | `opencode-v2` | 2.4.5 → 2.5.1 | `env_secret.updated` joins the subscribable events (103). Its data is the secret's `name`, `scope` and optional `projectID`, never its value, and no `sessionID`. Request messages in the `compaction`, `context`, `generate` and `title` hooks gain a readonly `native`, which `@opencode/plugin`'s `message.d.ts` declares as the new name for `providerMetadata` | No. The shim drops events from no session it knows before decoding, and the decoder maps neither the event nor any message field. A message's `native` stays in `event.raw` like the rest of the envelope |
+
 Runs on Windows (Node 24.20.0) and in `node:24.23.0-bookworm` (the CI Node
 version) produced byte-identical files for all six lanes. A second Windows
 run matched too. The same builds were extracted again through the bounded
