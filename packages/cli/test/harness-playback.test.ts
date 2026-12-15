@@ -57,6 +57,7 @@ import { defaultAdapterRegistry } from "../src/registry.js";
 import {
   assertPlaybackLaunch,
   assertScratchEnv,
+  assertScratchFile,
   buildPlaybackArtifact,
   canonicalLocation,
   codexFailedHooks,
@@ -1016,6 +1017,15 @@ async function waitForTraceEvent(path: string, event: HookEventName, timeoutMs =
   return events;
 }
 
+/**
+ * Codex's user-layer setting that keeps skill descriptions in the model's
+ * skill list. From 0.176 the default list names each skill and its path alone
+ * (.capture/codex-skill-descriptions). The reference build has no such
+ * feature: it ignores the key, with no word in `codex exec`'s output, and
+ * lists descriptions anyway.
+ */
+const CODEX_SKILL_DESCRIPTIONS = "[features]\nomit_skill_descriptions = false\n";
+
 /** Options the effect scenarios pass through to the per-harness drives. */
 interface DriveOptions {
   /** Comma-separated PlaybackEffects the generated artifact should emit. */
@@ -1052,6 +1062,13 @@ interface DriveOptions {
    * an unauthenticated custom provider (see `playbackModelInfo`).
    */
   modelCatalog?: string;
+  /**
+   * Codex only: TOML the drive appends to its launch's scratch
+   * CODEX_HOME/config.toml, Codex's user layer, before the session starts.
+   * Never the project's .codex/config.toml: that file is the artifact under
+   * test, and it outranks this layer.
+   */
+  codexHomeConfig?: string;
   /**
    * opencode-serve lane only: a hook event the drive must observe in the trace
    * BEFORE it tears the server down.
@@ -1427,6 +1444,21 @@ async function runCodexPlaybackDrive(
   output: { text: string },
 ): Promise<void> {
   const launch = codexLaunch(build.artifactDir);
+  if (options.codexHomeConfig !== undefined) {
+    // After codexLaunch's account-skill rules, which end the file with a line
+    // break; a table header here starts a table of its own.
+    const config = join(launch.values["CODEX_HOME"]!, "config.toml");
+    // Before reading it too: a link would read, and then write, another file.
+    assertScratchFile(config, launch.root);
+    let existing = "";
+    try {
+      existing = await readFile(config, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const separator = existing === "" || existing.endsWith("\n") ? "" : "\n";
+    writeScratchFile(config, existing + separator + options.codexHomeConfig, launch.root);
+  }
   await runLaunched(launch, "git", ["init"], { cwd: build.artifactDir, timeoutMs: 30_000 });
   const result = await runLaunched(launch, "codex", ["exec", "-", ...codexPlaybackOptions(build, server, options)], {
     cwd: options.harnessCwd ?? build.artifactDir,
@@ -4261,11 +4293,15 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
               },
             }
           : {}),
+        // Codex lists skills without descriptions by default from 0.176
+        // (.capture/codex-skill-descriptions); its user layer turns them back
+        // on, so the description below is model-visible. The default listing
+        // has a drive of its own.
+        ...(adapter!.id === "codex" ? { codexHomeConfig: CODEX_SKILL_DESCRIPTIONS } : {}),
         capture: ({ stdout, stderr }) => {
           harnessOutput = stdout + stderr;
         },
         verify: async ({ server }) => {
-          expect(requestContents(server.requests).join("\n")).toContain("local-skill-marker");
           {
             const environment = JSON.parse(await readFile(join(source, "mcp-environment.json"), "utf8"));
             expect(normalize(environment.pluginRoot)).toBe(normalize(source));
@@ -4277,9 +4313,10 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
             // The server above started although env_vars names a variable
             // Codex's environment does not have.
             if (adapter!.id === "codex") {
-              expect(await readFile(join(dir, ".codex/config.toml"), "utf8")).toContain(
-                '"HOOKNOSTIC_PLAYBACK_STDIO_UNSET"',
-              );
+              const projectConfig = await readFile(join(dir, ".codex/config.toml"), "utf8");
+              expect(projectConfig).toContain('"HOOKNOSTIC_PLAYBACK_STDIO_UNSET"');
+              // The description setting stays in the drive's own user layer.
+              expect(projectConfig).not.toContain("omit_skill_descriptions");
             }
             // The host-disabled server never started; the same-named enabled one
             // above was still replaced, so both layers were read.
@@ -4300,6 +4337,9 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
               expect(transports.counts.ssePost).toBeGreaterThan(0);
             }
           }
+          // Last, so a harness that stops sending descriptions cannot hide the
+          // MCP assertions above.
+          expect(requestContents(server.requests).join("\n")).toContain("local-skill-marker");
         },
       });
     } finally {
@@ -4322,6 +4362,47 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       expect(trace).toContain('"toolKind":"mcp"');
     }
   }, 180_000);
+
+  // Under Codex's defaults, with no user-layer setting: the projected skill is
+  // listed by its name and its SKILL.md path. Whether the description comes
+  // too depends on the build (.capture/codex-skill-descriptions), so this
+  // drive does not assert it either way; the drive above turns descriptions on.
+  it.skipIf(adapter?.id !== "codex")(
+    "lists a repository-local skill by name and path under Codex's defaults",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "hooknostic-local-skill-default-"));
+      tempDirs.push(dir);
+      const skillSource = join(dir, "portable-skills/local-sample");
+      const document = "---\nname: local-sample\ndescription: local-skill-marker\n---\nSynthetic playback skill.\n";
+      await mkdir(skillSource, { recursive: true });
+      await writeFile(join(skillSource, "SKILL.md"), document);
+      const build = await buildPlaybackArtifact(adapter!, dir, {
+        delivery: "project",
+        project: true,
+        components: {
+          origin: "direct",
+          skills: [
+            {
+              name: "local-sample",
+              source: skillSource,
+              files: [{ path: "SKILL.md", mode: 0o644, contents: new TextEncoder().encode(document) }],
+            },
+          ],
+        },
+      });
+      await runInstalledHarness(build, "rewrite", {
+        verify: async ({ server }) => {
+          const text = requestContents(server.requests).join("\n");
+          // `- local-sample: <description> (file: <path>)` on 0.148.0, and
+          // `- local-sample: (file: r1/local-sample/SKILL.md)` beside a roots
+          // table naming the project's .agents/skills on 0.177.4.
+          expect(text).toMatch(/^- local-sample: .*\(file: [^)\n]*local-sample[\\/]SKILL\.md\)$/m);
+          expect(text.replaceAll("\\", "/")).toContain("/.agents/skills");
+        },
+      });
+    },
+    180_000,
+  );
 
   it("replays every captured hook payload through the generated production artifact", async () => {
     // The replay's launch makes <dir>.homes beside the project; both are removed.
