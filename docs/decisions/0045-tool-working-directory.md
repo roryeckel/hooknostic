@@ -895,9 +895,16 @@ qualifying routes, under this assumption. Nothing else is loosened:
 
 **0.177.4 qualifies.** The 2026-12-14 re-read found its `exec_command`,
 `write_stdin` and intercepted-patch routes reaching 0.175.0's conclusions. Those
-are the only built-in PreToolUse and PostToolUse payload producers of `Bash` and
-`apply_patch`. The dynamic-tool producer is now covered by the assumption, and
-the 2026-12-14 capture matches 0.175.0's. So:
+are the built-in routes on which the decoder sets `tool.cwd`.
+
+A direct `apply_patch` is a checked built-in route where it does not. It also
+builds PreToolUse and PostToolUse payloads (`tools/handlers/apply_patch.rs`
+373-377 and 404-419, at both tags). But it has no established per-call
+directory (R7), and it carries no `parent_tool_use_id`, so the decoder leaves
+`tool.cwd` absent.
+
+The dynamic-tool producer of `Bash` is now covered by the assumption, and the
+2026-12-14 capture matches 0.175.0's. So:
 
 - the rated range is the two singletons, 0.175.0 and 0.177.4, and the profile
   beside it is the gaps around them;

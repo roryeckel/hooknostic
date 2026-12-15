@@ -583,12 +583,16 @@ directory as `tool.cwd`, and nothing in the event would show it.
 **The consequences for the two builds:**
 
 - **0.177.4:** the dynamic-tool producer of `Bash` stays outside the qualifying
-  routes, under that assumption. Every other producer was re-read above and
-  reaches 0.175.0's conclusions: `exec_command`, its `write_stdin` completion
-  and the intercepted patch, which are the only built-in PreToolUse and
-  PostToolUse payload producers of `Bash` and `apply_patch`. Together with the
-  capture, 0.177.4 now meets the standing rule. The rated range is again
-  0.175.0 and 0.177.4, as two singletons, and 0.176.x stays unrated.
+  routes, under that assumption. The built-in routes on which the decoder
+  sets `tool.cwd` were re-read above and reach 0.175.0's conclusions:
+  `exec_command`, its `write_stdin` completion and the intercepted patch.
+  A direct `apply_patch` is a checked built-in route where the decoder does
+  not set it. That route also builds PreToolUse and PostToolUse payloads
+  (`tools/handlers/apply_patch.rs:373-377` and `404-419`, at both tags), but
+  has no established per-call directory (R7, above), and the decoder leaves
+  `tool.cwd` absent. Together with the capture, 0.177.4 now meets the standing
+  rule. The rated range is again 0.175.0 and 0.177.4, as two singletons, and
+  0.176.x stays unrated.
 - **0.175.0:** the rating is unchanged, and its rationale now states the same
   assumption.
 
