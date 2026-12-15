@@ -563,6 +563,35 @@ describe("Pi drift", () => {
   });
 });
 
+describe("Claude drift", () => {
+  const fixture = (name) => JSON.parse(readFileSync(join(ROOT, FIXTURE_DIRS.claude, `${name}.input.json`), "utf8"));
+
+  it("compares the 2.1.347 drive session clean, with its model and context_window", () => {
+    // harness-watch run 49413878041 (drift-verdict-claude): the tool and Stop
+    // payloads carry model and context_window (added in 2.1.345); SessionStart,
+    // UserPromptSubmit and SessionEnd do not, and match the 2.1.238 shapes.
+    const session = [
+      fixture("session-start"),
+      fixture("prompt-submit"),
+      fixture("pre-tool-bash-model"),
+      fixture("post-tool-bash-model"),
+      fixture("stop-model"),
+      fixture("session-end"),
+    ];
+    const compare = (captured) =>
+      compareCaptures({
+        harness: "claude",
+        fixtures: CLAUDE_FIXTURES,
+        captured,
+        expectedVariants: EXPECTED_VARIANTS.claude,
+      }).verdict;
+    expect(compare(session)).toBe("clean");
+    const wrongType = JSON.parse(JSON.stringify(fixture("stop-model")));
+    wrongType.context_window.context_window_size = "1000000";
+    expect(compare([...session, wrongType])).toBe("drift");
+  });
+});
+
 describe("OpenCode v2 drift", () => {
   it("accepts both captured context options shapes while rejecting unseen options and types", () => {
     const fixtures = readFixtureInputs(FIXTURE_DIRS["opencode-v2"]);
