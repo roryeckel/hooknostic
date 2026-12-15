@@ -564,14 +564,17 @@ function copyJsonValue(value, options2) {
 }
 
 // ../../packages/sdk/dist/model.js
-function withReportedModel(event, sources, stated2) {
-  if (sources === void 0 || stated2 === void 0)
+function withReportedModel(event, sources, read) {
+  if (sources === void 0)
     return event;
   const filledFrom = (path) => sources[`${event.event}.${path}`]?.includes(event.harness.nativeEvent) === true;
-  const { id, provider } = stated2;
-  if (typeof id !== "string" || !filledFrom("model.id"))
+  if (!filledFrom("model.id"))
     return event;
-  const model = { id, ...typeof provider === "string" && filledFrom("model.provider") ? { provider } : {} };
+  const id = read.id();
+  if (typeof id !== "string")
+    return event;
+  const provider = read.provider !== void 0 && filledFrom("model.provider") ? read.provider() : void 0;
+  const model = { id, ...typeof provider === "string" ? { provider } : {} };
   const { raw, ...rest } = event;
   return { ...rest, model, raw };
 }
@@ -8117,10 +8120,12 @@ function turnFields2(execution) {
 }
 function decodeOpenCodeV2(raw, invocation, enrichment = {}, options2 = {}) {
   const event = decodeOpenCodeV2Event(raw, invocation, enrichment, options2);
-  const native = record2(raw);
-  const payload = record2(native.event);
-  const model = record2((native.hook === "event" ? record2(payload.data) : payload).model);
-  return withReportedModel(event, options2.model, { id: model.id, provider: model.providerID });
+  const model = () => {
+    const native = record2(raw);
+    const payload = record2(native.event);
+    return record2((native.hook === "event" ? record2(payload.data) : payload).model);
+  };
+  return withReportedModel(event, options2.model, { id: () => model().id, provider: () => model().providerID });
 }
 function decodeOpenCodeV2Event(raw, invocation, enrichment, options2) {
   const native = record2(raw);

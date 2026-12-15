@@ -564,14 +564,17 @@ function copyJsonValue(value, options) {
 }
 
 // ../../packages/sdk/dist/model.js
-function withReportedModel(event, sources, stated) {
-  if (sources === void 0 || stated === void 0)
+function withReportedModel(event, sources, read) {
+  if (sources === void 0)
     return event;
   const filledFrom = (path) => sources[`${event.event}.${path}`]?.includes(event.harness.nativeEvent) === true;
-  const { id, provider } = stated;
-  if (typeof id !== "string" || !filledFrom("model.id"))
+  if (!filledFrom("model.id"))
     return event;
-  const model = { id, ...typeof provider === "string" && filledFrom("model.provider") ? { provider } : {} };
+  const id = read.id();
+  if (typeof id !== "string")
+    return event;
+  const provider = read.provider !== void 0 && filledFrom("model.provider") ? read.provider() : void 0;
+  const model = { id, ...typeof provider === "string" ? { provider } : {} };
   const { raw, ...rest } = event;
   return { ...rest, model, raw };
 }
@@ -8025,10 +8028,10 @@ function piReportedMcp(details) {
 }
 function decodePi(nativeEvent, invocation, enrichment = {}, options = {}) {
   const event = decodePiEvent(nativeEvent, invocation, enrichment, options);
-  const stated = objectAt(objectAt(nativeEvent.event)["systemPromptOptions"])["model"];
+  const stated = () => objectAt(objectAt(objectAt(nativeEvent.event)["systemPromptOptions"])["model"]);
   return withReportedModel(event, options.model, {
-    id: objectAt(stated)["id"],
-    provider: objectAt(stated)["provider"]
+    id: () => stated()["id"],
+    provider: () => stated()["provider"]
   });
 }
 function objectAt(value) {
@@ -8461,7 +8464,7 @@ function createHooknosticExtension(plugin, options) {
 // hooknostic-shim-entry.ts
 var extension = createHooknosticExtension(hooks_default, {
   targetId: "pi",
-  capabilities: { "session.start.observe": "exact", "session.start.notify": "approximate", "session.end.observe": "emulated", "prompt.before.observe": "exact", "prompt.before.context.add": "exact", "model.request.before.observe": "exact", "model.request.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.error.observe": "emulated", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "turn.stop.observe": "emulated", "turn.stop.prevent": "approximate" },
+  capabilities: { "session.start.observe": "exact", "prompt.before.observe": "exact", "prompt.before.context.add": "exact", "model.request.before.observe": "exact", "model.request.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "tool.error.observe": "emulated", "context.compact.before.observe": "exact", "context.compact.before.block": "exact", "context.compact.after.observe": "exact", "turn.stop.observe": "emulated", "turn.stop.prevent": "approximate", "session.end.observe": "emulated", "session.start.notify": "approximate" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 }
 });

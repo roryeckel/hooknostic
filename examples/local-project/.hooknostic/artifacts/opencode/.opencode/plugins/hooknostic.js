@@ -564,14 +564,17 @@ function copyJsonValue(value, options) {
 }
 
 // ../../packages/sdk/dist/model.js
-function withReportedModel(event, sources, stated2) {
-  if (sources === void 0 || stated2 === void 0)
+function withReportedModel(event, sources, read) {
+  if (sources === void 0)
     return event;
   const filledFrom = (path) => sources[`${event.event}.${path}`]?.includes(event.harness.nativeEvent) === true;
-  const { id, provider } = stated2;
-  if (typeof id !== "string" || !filledFrom("model.id"))
+  if (!filledFrom("model.id"))
     return event;
-  const model = { id, ...typeof provider === "string" && filledFrom("model.provider") ? { provider } : {} };
+  const id = read.id();
+  if (typeof id !== "string")
+    return event;
+  const provider = read.provider !== void 0 && filledFrom("model.provider") ? read.provider() : void 0;
+  const model = { id, ...typeof provider === "string" ? { provider } : {} };
   const { raw, ...rest } = event;
   return { ...rest, model, raw };
 }
@@ -8132,8 +8135,11 @@ function turnFields(messages) {
 }
 function decodeOpenCode(nativeEvent, invocation, enrichment = {}, options = {}) {
   const event = decodeOpenCodeEvent(nativeEvent, invocation, enrichment);
-  const model = record2(record2(nativeEvent.input)["model"]);
-  return withReportedModel(event, options.model, { id: model["modelID"], provider: model["providerID"] });
+  const model = () => record2(record2(nativeEvent.input)["model"]);
+  return withReportedModel(event, options.model, {
+    id: () => model()["modelID"],
+    provider: () => model()["providerID"]
+  });
 }
 function decodeOpenCodeEvent(nativeEvent, invocation, enrichment) {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {

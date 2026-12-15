@@ -628,14 +628,17 @@ var init_json = __esm({
 });
 
 // ../../packages/sdk/dist/model.js
-function withReportedModel(event, sources, stated) {
-  if (sources === void 0 || stated === void 0)
+function withReportedModel(event, sources, read) {
+  if (sources === void 0)
     return event;
   const filledFrom = (path) => sources[`${event.event}.${path}`]?.includes(event.harness.nativeEvent) === true;
-  const { id, provider } = stated;
-  if (typeof id !== "string" || !filledFrom("model.id"))
+  if (!filledFrom("model.id"))
     return event;
-  const model = { id, ...typeof provider === "string" && filledFrom("model.provider") ? { provider } : {} };
+  const id = read.id();
+  if (typeof id !== "string")
+    return event;
+  const provider = read.provider !== void 0 && filledFrom("model.provider") ? read.provider() : void 0;
+  const model = { id, ...typeof provider === "string" ? { provider } : {} };
   const { raw, ...rest } = event;
   return { ...rest, model, raw };
 }
@@ -8507,7 +8510,7 @@ var ClaudeDecodeError = class extends Error {
 };
 function decodeClaude(nativeEvent, invocation, options = {}) {
   const event = decodeClaudeEvent(nativeEvent, invocation);
-  return withReportedModel(event, options.model, { id: nativeEvent.model });
+  return withReportedModel(event, options.model, { id: () => nativeEvent.model });
 }
 function decodeClaudeEvent(nativeEvent, invocation) {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
