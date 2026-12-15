@@ -1,25 +1,18 @@
 # Codex CLI fixtures for 0.177.4's `tool.cwd`
 
-Hook payloads captured on 0.177.4 for the standing rule of ADR-0045's
-2026-12-14 amendment. The rule requires three things: a full route re-read at
-the build's tag, a loopback capture matching 0.175.0's, and the build's own
-captured fixtures. These are those fixtures.
-
-**0.177.4 is not rated.** The re-read found that a dynamic tool a client
-registers under the name `Bash` fires the same unmarked `Bash` events with the
-hook host's directory, and the decoder cannot tell them apart from
-`exec_command`'s. So the rating is withheld, pending the owner's decision, and a
-target on 0.177.4 gets no `tool.cwd`. The canonicals show what a rated build's
-decode gives for these payloads. `decode.test.ts` checks both the canonicals and
-the withholding.
-
-The fixtures live apart from `fixtures/codex/0.148`, which the adapter contract
-reads against the reference build.
+Hook payloads decoded for 0.177.4, the first build to qualify for the `tool.cwd`
+rating under the standing rule of ADR-0045's 2026-12-14 amendment. The rule
+requires a full route re-read at the build's tag, a loopback capture matching
+0.175.0's, and the build's own captured fixtures; these are those fixtures.
+They live apart from `fixtures/codex/0.148`, which the adapter contract reads
+against the reference build, where the field is never produced.
+`decode.test.ts` decodes them for 0.177.4, and holds the profile's
+`CODEX_TOOL_CWD_RANGE` (`packages/adapter-codex/src/profile.ts`) to them.
 
 - `*.input.json`: native hook stdin payload.
-- `*.canonical.json`: the canonical event from `decode()` with `tool.cwd`
-  enabled, as for a rated build, **minus `raw`** and `harness.version`, which the
-  test supplies. `tool.cwd` is stdin's `cwd`.
+- `*.canonical.json`: the expected canonical event from `decode()` **minus
+  `raw`** and `harness.version`, which the test supplies. `tool.cwd` is stdin's
+  `cwd`.
 
 **One redaction.** The capturing machine's Windows account name is replaced with
 `user` in `cwd`, `workspace_cwd` and `transcript_path`, as in

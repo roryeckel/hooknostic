@@ -850,3 +850,57 @@ for why that is sound, and the owner's approval first.
 Still not established on 0.177.4: macOS and Linux, a remote executor, a
 `review_only` review, an empty `workdir`, an MCP call, a direct `apply_patch`,
 and a dynamic tool named `Bash` (source-read only).
+
+## Amendment, 2026-12-15: dynamic `Bash` is out of scope, by a documented assumption
+
+On 2026-12-15 the owner decided to keep the `tool.cwd` rating on Codex. A
+dynamic tool named `Bash` is out of scope, under a documented assumption.
+
+**What the rating assumes.** No `codex app-server` client registers a dynamic
+tool whose flattened name is `Bash`. That covers a top-level tool named `Bash`,
+and a namespace and name that join to it: the flattened name has no separator,
+so namespace `Ba` with tool `sh` gives `Bash`.
+
+**Why that is acceptable.**
+
+- `codex exec` and the CLI register no dynamic tools.
+- The TUI registers its own tools under its namespace, and none of them
+  flattens to `Bash`.
+- Hooknostic's own delivery, project and plugin hooks, registers no tool, so it
+  never creates one either.
+
+Only a third-party `codex app-server` client that chose such a name could.
+
+**What breaks if the assumption fails.** That tool's `Bash` PreToolUse and
+PostToolUse events carry no environment, no marker and the hook host's
+directory. The decoder would set `tool.cwd` to that directory, and nothing in
+the event would show it.
+
+**The standing rule.** Dynamic-tool producers of `Bash` stay outside the
+qualifying routes, under this assumption. Nothing else is loosened:
+
+- every other producer of `Bash` and `apply_patch` must still reach 0.175.0's
+  conclusions;
+- the rest of the 2026-12-14 amendment stands, with its route list, its capture
+  condition, its singleton ranges and its exception scope.
+
+**Where it is stated.**
+
+- Both ratings' rationales, which `hooknostic inspect` prints, and the
+  adapter's `tool.cwd` source line.
+- `docs/concepts.md` and `docs/writing-hooks-safely.md`, for hook authors.
+- `.capture/codex-tool-cwd`, which records the decision.
+
+**0.175.0.** The rating is unchanged. Its rationale now states the assumption.
+
+**0.177.4 qualifies.** The 2026-12-14 re-read found its `exec_command`,
+`write_stdin` and intercepted-patch routes reaching 0.175.0's conclusions. Those
+are the only built-in PreToolUse and PostToolUse payload producers of `Bash` and
+`apply_patch`. The dynamic-tool producer is now covered by the assumption, and
+the 2026-12-14 capture matches 0.175.0's. So:
+
+- the rated range is the two singletons, 0.175.0 and 0.177.4, and the profile
+  beside it is the gaps around them;
+- 0.176.x and 0.177.0 to 0.177.3 stay unrated;
+- the 0.177.4 capture record made before the build qualified moves to the
+  rated profile unchanged.

@@ -54,7 +54,7 @@ the directory it reports for the event (`session.cwd`), correlation ids where th
 provides them — plus the **complete raw native payload** in `event.raw`. `session.cwd` is
 whatever the harness reports, which is not always the session's directory: Claude Code's
 follows a `cd`, and on Codex 0.166 and later a local shell call's tool events report the
-call's own directory, as on 0.175.0 (later builds are unrated) do a local intercepted patch's, while other tool
+call's own directory, as on 0.175.0 and 0.177.4 (other later builds are unchecked) do a local intercepted patch's, while other tool
 events, a remote call's included, report the hook host's
 ([capture](../.capture/codex-tool-cwd/README.md)). Where an adapter has established the
 directory a tool call runs in, the event says so separately, as `tool.cwd`, below.
@@ -87,8 +87,9 @@ A relative target, such as a relative path in `tool.file.paths`, needs a base: t
 directory the call runs in. `tool.cwd` is that directory, set only where the adapter has
 established both the directory and that the call runs where a hook can name it: on
 OpenCode 2.x for a `shell` call whose `workdir` is fully qualified on the machine OpenCode
-runs on (except on 2.0.29 to 2.1.x, whose hook inputs were not kept), and on Codex 0.175.0 for a local
-shell call and a local intercepted patch. Everywhere else it is absent, which means
+runs on (except on 2.0.29 to 2.1.x, whose hook inputs were not kept), and on Codex 0.175.0 and 0.177.4
+for a local shell call and a local intercepted patch (each Codex build is checked on its own; 0.176.x is
+not rated). Everywhere else it is absent, which means
 "not established", never "the session's directory". It is an optional field, rated per
 target like the ones below (`fields: ["tool.cwd"]`).
 ([Decision 0045](decisions/0045-tool-working-directory.md),

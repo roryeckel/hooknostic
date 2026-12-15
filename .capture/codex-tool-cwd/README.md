@@ -481,11 +481,17 @@ tags, from the full `codex-rs` trees of their tarballs. Not captured.
 
 **Who can produce the name `Bash`.**
 
-- **`HookToolName::bash()`** (`tools/hook_names.rs:54-55`) is used, outside
-  tests, only by `exec_command`'s PreToolUse payload
-  (`handlers/unified_exec/exec_command.rs:414`) and by the unified-exec
-  PostToolUse payload (`handlers/unified_exec.rs:149`, for `exec_command` and
-  its `write_stdin` completion).
+- **`HookToolName::bash()`** (`tools/hook_names.rs:54-55`). Outside tests, its
+  only built-in **PreToolUse and PostToolUse payload** producers are
+  `exec_command`'s PreToolUse payload
+  (`handlers/unified_exec/exec_command.rs:414`) and the unified-exec
+  PostToolUse payload (`handlers/unified_exec.rs:149` at 0.177.4, `148` at
+  0.175.0, for `exec_command` and its `write_stdin` completion). Two other
+  uses build no PreToolUse or PostToolUse payload:
+  - at both tags, the PermissionRequest payload for a shell approval
+    (`tools/sandboxing.rs:155`);
+  - at 0.177.4 only, a Code Mode check of whether a blocking PreToolUse hook
+    matches `Bash` or `apply_patch` (`tools/executed_tool_calls.rs:837`).
 - **Any registry tool whose flat name is `Bash`** and that keeps the default
   payload builders. Those builders are `pre_tool_use_payload` and
   `post_tool_use_payload` at `tools/registry.rs:150-167`, with the name from
@@ -556,3 +562,35 @@ was not used.
   Hooknostic promises, so it is the owner's decision; the rating is unchanged
   here.
 
+
+## 2026-12-15: 0.177.4 qualifies under the documented assumption
+
+On 2026-12-15 the owner decided to keep the `tool.cwd` rating, and to treat a
+dynamic tool named `Bash` as out of scope (ADR-0045, 2026-12-15 amendment).
+
+**The assumption.** The rating assumes that no `codex app-server` client
+registers a dynamic tool whose flattened name is `Bash`. That covers a
+top-level `Bash`, and a namespace and name that join to it, such as `Ba` and
+`sh`.
+
+**Why it is acceptable.** `codex exec`, the CLI and the TUI never register such
+a tool (previous section). Hooknostic's own delivery, project and plugin hooks,
+never triggers one.
+
+**If it fails.** Such a tool's `Bash` events would get the hook host's
+directory as `tool.cwd`, and nothing in the event would show it.
+
+**The consequences for the two builds:**
+
+- **0.177.4:** the dynamic-tool producer of `Bash` stays outside the qualifying
+  routes, under that assumption. Every other producer was re-read above and
+  reaches 0.175.0's conclusions: `exec_command`, its `write_stdin` completion
+  and the intercepted patch, which are the only built-in PreToolUse and
+  PostToolUse payload producers of `Bash` and `apply_patch`. Together with the
+  capture, 0.177.4 now meets the standing rule. The rated range is again
+  0.175.0 and 0.177.4, as two singletons, and 0.176.x stays unrated.
+- **0.175.0:** the rating is unchanged, and its rationale now states the same
+  assumption.
+
+Both ratings' rationales, which `hooknostic inspect` prints, state the
+assumption. So do `docs/concepts.md` and `docs/writing-hooks-safely.md`.
