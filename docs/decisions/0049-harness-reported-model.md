@@ -236,10 +236,19 @@ selector. Both stay in `raw` under every option.
    | Codex from 0.171 except 0.175.0 (retained 0.174.0) | `tool.before`, `tool.after`, `permission.request` | not rated |
    | Copilot | none | none |
    | OpenCode 1.x `>=1.10 <2` (retained 1.18.32, 1.18.33) | `prompt.before` (`chat.message`) | `prompt.before` |
-   | OpenCode 2.x `>=2.0.17 <2.0.29` (retained 2.0.17, 2.0.22) | `model.request.before` (`context`, `title`, `generate`, `compaction`), `context.compact.before` (`compaction`), `context.compact.after` (`session.compaction.ended`) | the same events and sources |
+   | OpenCode 2.x `>=2.0.17 <2.0.29` (retained 2.0.17, 2.0.22) | `model.request.before` (`context`, `title`, `generate`, `compaction`), `context.compact.before` (`compaction`), `context.compact.after` (`event`: the `session.compaction.ended` bus event) | the same events and sources |
    | OpenCode 2.x `>=2.0.29 <2.2.0` | none: no payload retained in range | none |
    | OpenCode 2.x `>=2.2.0 <3` (retained 2.4.1, 2.4.6) | `model.request.before` from `context` only | the same |
    | Pi from 1.10.0, a new split of `>=1 <2` (retained 1.10.0) | `prompt.before` (`before_agent_start`) | `prompt.before` |
+
+   A source in parentheses is named as the decoder emits it in
+   `harness.nativeEvent`. The other rows have one source per portable event,
+   emitted as the hook's own name: Claude's and Codex's PascalCase hook
+   names (`PreToolUse`, `PreModelRequest`, …), OpenCode 1.x's
+   `chat.message`, and pi's `before_agent_start`. OpenCode 2.x emits a
+   callback's name (`context`, `compaction`) for callbacks, but `event` for
+   every bus event. So its `context.compact.after` source is `event`, and the
+   rationale names the bus event behind it.
 
    On OpenCode 2.x `>=2.2.0 <3`, the `title`, `generate` and `compaction`
    callbacks stay unfilled, so `model.request.before` carries no `model` when
@@ -276,37 +285,47 @@ selector. Both stay in `raw` under every option.
    rewrite never touches `model`: it is envelope, not tool input.
    `schemaVersion` stays 1, because the field is additive and optional.
 
-   **A stated native event.** Today dispatch does not check
-   `harness.nativeEvent`. A test may name any string, and one that names none
-   gets `hooknostic.dispatch`, which marks the event as synthetic (ADR-0023).
-   The field check reads only the portable event's rating
+   **A stated native event.** Today dispatch keeps no list of native event
+   names. A test may name any nonempty string as `harness.nativeEvent` (the
+   SDK schema requires at least one character), and one that names none gets
+   `hooknostic.dispatch`, which marks the event as synthetic (ADR-0023). The
+   field check reads only the portable event's rating
    (`packages/cli/src/dispatch.ts`, `completeEvent`). Under decision 6,
    though, a rating can cover only some of an event's native sources. On
    OpenCode 2.4.6, `model.request.before` is rated from `context`, and
    `title` is not a source. So the implementation follows this rule:
    - each adapter declares, for each rated `model` field and range, the
-     native events that fill it: the sources the rating's rationale names,
-     as data that `inspect` can print;
-   - a test that states `model` and names a `harness.nativeEvent` must name
-     one of those sources. On OpenCode 2.4.6, a `model.request.before` naming
-     `title` with a `model` is refused, and one naming `context` is accepted;
+     native sources that fill it, as data that `inspect` can print. A source
+     is named as the decoder emits it in `harness.nativeEvent` (decision 6's
+     table), so a faithful replay of a captured event matches its own
+     declaration: OpenCode 2.x's compaction end is `event`, not
+     `session.compaction.ended`;
+   - when a test states `model` and names a native event, dispatch looks up
+     the portable event, the field, the target's range and that emitted
+     `harness.nativeEvent`. A name that is not a declared source for them is
+     refused, whether the adapter knows it as another source or not at all.
+     On OpenCode 2.4.6, a `model.request.before` naming `title` with a
+     `model` is refused, and one naming `context` is accepted;
+   - when a test names a native event and states no `model`, no source
+     lookup is needed, and the name is left as ADR-0023 leaves it;
    - a test that names no native event (`hooknostic.dispatch`) claims no
-     source, and is checked against the event's rating alone, as every rated
-     field is today;
-   - a named native event that the adapter does not know is left as
-     ADR-0023 leaves it: dispatch does not validate native event names.
+     source, and is checked against the event's rating alone.
 
    **A synthetic event.** Decided, as the owner confirmed: a dispatched event
    that names no native event, so that `harness.nativeEvent` stays
-   `hooknostic.dispatch`, is accepted on the event's rating alone (the third
-   rule above). Three reasons:
-   - it matches how dispatch treats every other field that only some of an
-     event's sources fill, such as `tool.cwd` (ADR-0045), which a test may
-     state wherever the target rates it;
+   `hooknostic.dispatch`, is accepted on the event's rating alone (the last
+   rule above). Two reasons:
    - the field is optional, so a hook already copes with a call that lacks
      it;
    - the `hooknostic.dispatch` marker tells a hook that no harness sent the
      event.
+
+   `tool.cwd` is stricter, and deliberately so. Dispatch derives an
+   input-backed directory and refuses one a test states, and it accepts a
+   stated envelope-backed one only where the target's classifier gives that
+   tool one (ADR-0045). A stated directory is something a hook acts on as a
+   path. A model id is a label a hook compares, so a synthetic event may
+   carry one wherever the target's rating allows.
 
    The rejected alternative refused a stated `model` without a named source
    wherever the target's sources for that event are partial, which would
@@ -400,8 +419,12 @@ The questions the proposal left open, as the owner answered them:
 ## Capture plan
 
 A plan, not a decision: the order in which the proposal recommended the
-captures that would rate the candidates, kept as it was. Each lands through
-the harness-capture skill and, once retained, adds a rating under decision 6.
+captures that bear on the candidates, kept as it was. Each lands through the
+harness-capture skill. A capture supports a new rating only when it meets
+decision 6: a retained payload of that native event, in the profile's range,
+carrying the key's value. It may not. A child session's payload might still
+lack the key, and a switch probe might confirm an existing rating without
+adding one.
 
 1. Claude's `PermissionRequest` and `SubagentStop` over the loopback model,
    each showing whose model a subagent's event reports, and a loopback
