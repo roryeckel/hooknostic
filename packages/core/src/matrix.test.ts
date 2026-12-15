@@ -275,6 +275,24 @@ describe("a field rating scoped within its profile (ADR-0049)", () => {
     expect(resolveCapabilityMatrix("fake", [gap], ">=2 <3").fields?.["tool.before.model.id"]).toBeUndefined();
   });
 
+  it("leaves the model unrated for a target admitting a prerelease the scope may not admit", () => {
+    // Under node-semver's default rules 2.1.0-alpha satisfies this profile (an
+    // arm names it) and the request, but not the scope, whose comparators name
+    // no 2.1.0 prerelease (review of 2887e95c). Any prerelease target is unrated.
+    const profile: CapabilityProfile = {
+      range: ">=1.0.0 <3.0.0 || 2.1.0-alpha",
+      matrix: { "tool.before.observe": { level: "exact" } },
+      fields: { "tool.before.model.id": { level: "exact", sources: ["Pre"], range: ">=2.0.0 <2.2.0" } },
+      source: { date: "2026-12-15", validatedOn: [] },
+    };
+    const resolved = (range: string) => resolveCapabilityMatrix("fake", [profile], range);
+    expect(resolved("2.1.0-alpha").fields?.["tool.before.model.id"]).toBeUndefined();
+    expect(resolved("2.1.0-alpha").diagnostics).toEqual([]);
+    expect(resolved("2.1.0-alpha").matrix).toEqual(profile.matrix);
+    // The stable build is rated.
+    expect(resolved("2.1.0").fields?.["tool.before.model.id"]).toMatchObject({ level: "exact" });
+  });
+
   it("rates a target within one half of a union-range profile, scoped to that half", () => {
     // As Codex's tool.cwd profile, 0.175.0 || 0.177.4, scopes some ratings to
     // 0.175.0: the request's pair with the other half shares no build, and must

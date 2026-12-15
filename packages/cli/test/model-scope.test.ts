@@ -3,6 +3,7 @@
 // where the target is shown to be within its scope, and nothing else a target
 // resolves (capability levels, rationales, evidence, other fields, diagnostics)
 // depends on the model ratings, for any version.
+import semver from "semver";
 import { describe, expect, it } from "vitest";
 
 import { CLAUDE_MODEL_FLOOR, claudeCapabilityProfiles, claudeRangeRemediation } from "@hooknostic/adapter-claude";
@@ -33,26 +34,42 @@ function withoutModel(profiles: readonly CapabilityProfile[]): CapabilityProfile
 }
 
 /**
- * Each profile's range, their union, and for every build a record names, the
- * build and a prerelease-bounded range around it (the kind a profile split
- * could no longer prove covered).
+ * Each profile's range, their union, and around every build a record names and
+ * every profile's lower bound: the build itself, its prerelease spellings
+ * (`-0`, `-alpha`, `--alpha`, an identifier starting with a hyphen), and ranges
+ * opening at those spellings and crossing into the next builds, where a
+ * profile meets its neighbour.
  */
 function sweepRanges(profiles: readonly CapabilityProfile[]): string[] {
+  const lowerBounds = profiles.flatMap((profile) =>
+    new semver.Range(profile.range).set.flatMap((set) =>
+      set.filter((c) => c.operator === ">=" || c.operator === ">").map((c) => c.semver.version),
+    ),
+  );
   const versions = [
-    ...new Set(profiles.flatMap((profile) => profile.source.validatedOn.map((record) => record.version))),
+    ...new Set([
+      ...profiles.flatMap((profile) => profile.source.validatedOn.map((record) => record.version)),
+      ...lowerBounds,
+    ]),
   ];
   return [
     ...new Set([
       ...profiles.map((profile) => profile.range),
       profiles.map((profile) => profile.range).join(" || "),
-      ...versions,
-      ...versions.map((version) => {
-        const [major, minor, patch] = version.split(/[.-]/).map((part) => Number.parseInt(part, 10)) as [
-          number,
-          number,
-          number,
+      ...versions.flatMap((version) => {
+        const { major, minor, patch } = new semver.SemVer(version);
+        const below = `${major}.${minor}.${Math.max(patch - 1, 0)}`;
+        const across = `${major}.${minor}.${patch + 3}`;
+        const release = `${major}.${minor}.${patch}`;
+        return [
+          release,
+          ...["-0", "-alpha", "--alpha"].flatMap((spelling) => [
+            `${release}${spelling}`,
+            `>=${below}${spelling} <${across}`,
+            `>=${release}${spelling} <${major}.${minor + 1}.0`,
+          ]),
+          `>=${below}-beta.1 <${major}.${minor + 1}.0`,
         ];
-        return `>=${major}.${minor}.${Math.max(patch - 1, 0)}-beta.1 <${major}.${minor + 1}.0`;
       }),
     ]),
   ];
@@ -89,25 +106,33 @@ describe("model ratings scoped within their profiles (ADR-0049)", () => {
       .filter(isModelField)
       .sort();
 
-  it("counts every version a prerelease arm admits, however the prerelease is spelled", () => {
+  it("leaves model unrated on a target admitting any prerelease, however spelled, and rates the stable floor", () => {
     expect(claudeModel(CLAUDE_MODEL_FLOOR)).toEqual([
       "tool.after.model.id",
       "tool.before.model.id",
       "turn.stop.model.id",
     ]);
-    // A prerelease of the floor precedes it: `--alpha` is a valid SemVer
-    // prerelease whose identifier starts with a hyphen.
-    for (const prerelease of ["-alpha", "--alpha"]) {
+    // `--alpha` is a valid SemVer prerelease whose identifier starts with a hyphen.
+    for (const prerelease of ["-0", "-alpha", "--alpha"]) {
       expect(claudeModel(`${CLAUDE_MODEL_FLOOR}${prerelease} || ${CLAUDE_MODEL_FLOOR}`), prerelease).toEqual([]);
+      expect(claudeModel(`>=${CLAUDE_MODEL_FLOOR}${prerelease} <3`), prerelease).toEqual([]);
     }
+    // Conservative: a target naming a prerelease leaves model unrated even
+    // where that arm admits no version at all.
+    expect(claudeModel(`${CLAUDE_MODEL_FLOOR} || >2.1.345-alpha <2.1.345-alpha.0`)).toEqual([]);
   });
 
-  it("counts no version for an arm that admits none", () => {
-    // No version lies strictly between X-alpha and X-alpha.0, so that arm adds
-    // none, and the range resolves as the floor alone does.
-    expect(claudeModel(`${CLAUDE_MODEL_FLOOR} || >2.1.345-alpha <2.1.345-alpha.0`)).toEqual(
-      claudeModel(CLAUDE_MODEL_FLOOR),
-    );
+  it("resolves targets opening at a hyphen-led prerelease as before, across adjacent profiles", () => {
+    // Regressed by detecting prerelease identifiers that start with a hyphen in
+    // target coverage (review of 2887e95c); target coverage is the original path.
+    for (const [id, range] of [
+      ["copilot", ">=1.0.105--alpha <1.0.108"],
+      ["opencode", ">=2.0.28--alpha <2.0.31"],
+    ] as const) {
+      const resolved = capabilities(id, range);
+      expect(resolved.diagnostics, `${id} ${range}`).toEqual([]);
+      expect(Object.keys(resolved.fields ?? {}).filter(isModelField), `${id} ${range}`).toEqual([]);
+    }
   });
 
   it("changes no capability, other field or diagnostic for any version or range", () => {
