@@ -2567,6 +2567,20 @@ describe("harness process environment", () => {
       );
     });
 
+    it("reads root rows only inside the `### Skill roots` section", () => {
+      const entry = "- local-sample: (file: r1/local-sample/SKILL.md)";
+      const row = `- \`r1\` = \`${project}\``;
+      // A matching row with no roots section at all.
+      expect(lists(listing(row, entry))).toBe(false);
+      // A matching row under another heading.
+      expect(lists(listing("### Notes", row, entry))).toBe(false);
+      // A matching row after the section has ended at the next heading.
+      expect(lists(listing(...table(["r0", "/tmp/x.homes/codex/codex-home/skills/.system"]), row, entry))).toBe(false);
+      // The same row inside the section, for contrast; an absolute entry needs no table.
+      expect(lists(listing(...table(["r1", project]), entry))).toBe(true);
+      expect(lists(listing(`- local-sample: (file: ${project}/local-sample/SKILL.md)`))).toBe(true);
+    });
+
     it("rejects an entry for another skill name", () => {
       expect(lists(listing(`- other-sample: (file: ${project}/local-sample/SKILL.md)`))).toBe(false);
       expect(lists(listing(`- local-sample-2: (file: ${project}/local-sample/SKILL.md)`))).toBe(false);

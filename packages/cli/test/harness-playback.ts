@@ -1447,13 +1447,24 @@ function codexProjectSkillRoots(projectDir: string, cwd: string): string[] {
  * request's text: from each line `- <name>: [<description> ](file: <path>)`,
  * the path between the line's last `(file: ` and its final `)`, so a `)` in a
  * folder name stays in the path. A path whose first segment is a root id the
- * same text declares in its roots table (`` - `r1` = `<folder>` ``, 0.177.4)
- * is resolved against that root; an absolute path (0.148.0) is kept as it is;
- * any other path is dropped. Separators come back as `/`.
+ * same text declares in its roots table is resolved against that root; an
+ * absolute path (0.148.0) is kept as it is; any other path is dropped.
+ * Separators come back as `/`. The roots table is read as 0.177.4 sent it: rows
+ * `` - `r1` = `<folder>` `` under a `### Skill roots` line, up to the next
+ * heading line (there `### Available skills`). A row anywhere else declares
+ * nothing.
  */
 export function codexSkillListingPaths(text: string, name: string): string[] {
   const roots = new Map<string, string>();
-  for (const [, id, folder] of text.matchAll(/^- `([^`/\\]+)` = `([^`]+)`\r?$/gm)) roots.set(id!, folder!);
+  let inRoots = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith("#")) {
+      inRoots = line === "### Skill roots";
+      continue;
+    }
+    const row = inRoots ? /^- `([^`/\\]+)` = `([^`]+)`$/.exec(line) : null;
+    if (row) roots.set(row[1]!, row[2]!);
+  }
   const absolute = (path: string) => path.startsWith("/") || path.startsWith("\\") || /^[A-Za-z]:[\\/]/.test(path);
   const paths: string[] = [];
   for (const line of text.split(/\r?\n/)) {
