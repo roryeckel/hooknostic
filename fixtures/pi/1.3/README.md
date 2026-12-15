@@ -104,6 +104,14 @@ with the loopback model and the probe's usual isolation. Then
 | `before-agent-start-1.10` | captured | `populated` session; as `before-agent-start`, plus `model` |
 | `before-agent-start-custom-1.10` | captured | `continuation` session; still `messageType: "custom"`, the `message`, and no `prompt`, plus `model`. No canonical: the adapter declines it (`declined.json`) |
 
+Each `-1.10` input has an `.enrichment.json` holding only `harnessVersion:
+"1.10.0"`, the build it was captured on, as Copilot's later-build fixtures
+do (`fixtures/copilot/1.0/README.md`). It is not context pi reads beside the
+callback. `make-canonical.mjs` and the decode test decode each such input as
+that build, so its canonical carries `harness.version` 1.10.0. The decode test
+requires a captured validation record for the build, and requires the
+`-<major>.<minor>` suffix to agree with it.
+
 1.10.0's edit-tool guideline and system-prompt text also differ from 1.3.0's.
 Both are strings, so their shape is unchanged. The other mapped events that
 the drift run captured matched this directory's 1.3.0 fixtures.
