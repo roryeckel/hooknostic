@@ -296,17 +296,28 @@ selector. Both stay in `raw` under every option.
    - a named native event that the adapter does not know is left as
      ADR-0023 leaves it: dispatch does not validate native event names.
 
-   **Implementation note, a design choice to confirm.** The declaration of
-   sources is new adapter data. Nothing maps a native event to the fields it
-   fills today: each decoder's per-callback knowledge lives in its code. The
-   third rule is also a choice. Accepting a synthetic event keeps dispatch
-   consistent with how it treats every other field, but it lets a test state
-   a model on an event that the target fills from only some sources. The
-   alternative refuses a stated `model` without a named source wherever the
-   target's sources for that event are partial, which makes such tests name
-   one. The implementing change confirms one of the two with the owner before
-   it lands. The first is recommended, because the synthetic marker already
-   tells a hook that no harness sent the event.
+   **A synthetic event.** Decided, as the owner confirmed: a dispatched event
+   that names no native event, so that `harness.nativeEvent` stays
+   `hooknostic.dispatch`, is accepted on the event's rating alone (the third
+   rule above). Three reasons:
+   - it matches how dispatch treats every other field that only some of an
+     event's sources fill, such as `tool.cwd` (ADR-0045), which a test may
+     state wherever the target rates it;
+   - the field is optional, so a hook already copes with a call that lacks
+     it;
+   - the `hooknostic.dispatch` marker tells a hook that no harness sent the
+     event.
+
+   The rejected alternative refused a stated `model` without a named source
+   wherever the target's sources for that event are partial, which would
+   have made every such test name one.
+
+   **Future work, part of the implementation.** The per-adapter data that
+   maps a rated `model` field to its native sources (the first rule) does not
+   exist yet. Nothing maps a native event to the fields it fills today: each
+   decoder's per-callback knowledge lives in its code. The implementing change
+   adds that data, and with it the second rule's refusal of a named native
+   event that is not a declared source.
 8. **Hooks declare what they read.** A hook that reads the model lists
    `fields: ["model.id"]`, and `HN108` reports a target that never produces
    it. A hook using the value for policy must decide what to do without it.
