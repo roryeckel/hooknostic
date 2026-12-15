@@ -293,7 +293,7 @@ export function copilotCacheFolder(launch, platform = process.platform) {
  * exactly `$XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid` of the launch,
  * written by 1.0.126 in drift run 49413878041. The path is
  * `@vscode/deviceid`'s rule on Linux (0.1.6, published package source:
- * weaker provenance for what writes it). The owner decided on 2026-12-15 that
+ * weaker provenance for what writes it). The owner decided on 2026-12-14 that
  * the drive allows this one file (.capture/copilot/README.md, "Linux cache
  * folder"). Nothing else in that folder, and nothing on another platform:
  * macOS has no drive run, and on Windows that package keeps the id in the

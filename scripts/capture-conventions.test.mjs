@@ -1022,7 +1022,7 @@ process.exit(result.code ?? 1);
   });
 
   // The device id Copilot wrote on Linux in drift run 49413878041, allowed by
-  // the owner's decision of 2026-12-15 as exactly one regular file at
+  // the owner's decision of 2026-12-14 as exactly one regular file at
   // XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid, for Copilot on Linux
   // only (.capture/copilot/README.md, "Linux cache folder").
   const linuxCopilot = (mode) => ({

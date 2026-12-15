@@ -1464,7 +1464,7 @@ id still fails the drive. macOS has no drive run and keeps the strict rule.
 this run's seven captured payloads, against `fixtures/copilot`. The verdict
 was `clean`.
 
-**The device id: the owner decided on 2026-12-15.** The drive allows exactly
+**The device id: the owner decided on 2026-12-14.** The drive allows exactly
 one file: `$XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid`, in the launch's
 XDG cache folder (`copilotDeviceIdFiles`). This replaces the earlier rule
 above that the device id still fails the drive. The exemption has the same
