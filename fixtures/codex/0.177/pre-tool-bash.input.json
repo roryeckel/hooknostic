@@ -1,0 +1,14 @@
+{
+  "session_id": "01a27799-454d-7d73-9128-0db347e46b96",
+  "turn_id": "01a27799-4611-7f50-a700-d7ac9954b395",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-NpkIUA\\codex-home\\sessions\\2026\\12\\14\\rollout-2026-12-14T20-47-43-01a27799-454d-7d73-9128-0db347e46b96.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-NpkIUA\\project",
+  "hook_event_name": "PreToolUse",
+  "model": "hooknostic-playback",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\""
+  },
+  "tool_use_id": "call_playback"
+}
