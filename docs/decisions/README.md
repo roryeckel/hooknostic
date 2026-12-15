@@ -54,7 +54,7 @@ Read these when you want to know *why* something works the way it does, not just
 | [0046 — OpenCode v2 stop prevention at the idle boundary (proposed)](0046-opencode-v2-idle-stop.md) | Should OpenCode v2's stop come from its idle hook, and what would that change? |
 | [0047 — OpenCode v2 permission requests could carry an MCP call's input (proposed)](0047-opencode-v2-permission-mcp-input.md) | Can a v2 permission hook see what an MCP call is about to send? |
 | [0048 — A `nativeName` selection covers its harness's captured aliases (proposed)](0048-native-name-aliases.md) | Why can a Bash-only guard on Claude Code miss Monitor commands, and how should a hook say "this tool and its aliases"? |
-| [0049 — An event can carry the model the harness reports (proposed)](0049-harness-reported-model.md) | How does a hook read which model the harness says it is running, and where is that not sent? |
+| [0049 — An event can carry the model the harness reports](0049-harness-reported-model.md) | How does a hook read which model the harness says it is running, and where is that not sent? |
 
 Each record is immutable once accepted; a change of course gets a new record that
 supersedes the old one rather than a silent edit.

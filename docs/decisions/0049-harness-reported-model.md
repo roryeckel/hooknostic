@@ -2,12 +2,17 @@
 
 ## Status
 
-Proposed, 2026-12-14. Not accepted, and nothing in it is implemented. The
-owner decided that a record should propose an optional, portable field for the model a harness reports, with three constraints: it is
-filled only where a harness sends it and absent otherwise, `raw` stays
-untouched, and there is no context-window field for now. Name, placement,
-value shape and the first fills are proposed here, for the owner's review
-before anything is built.
+Accepted, 2026-12-14: the owner accepted the decision below, answering each
+question the proposal left open as it recommended (decisions 9 to 13). The
+capture order in "Capture plan" is a plan, not a decision. Nothing in it is
+implemented yet: the field, its ratings and the dispatch rule land in a later
+change.
+
+Proposed the same day. The owner had decided that a record should propose an
+optional, portable field for the model a harness reports, with three
+constraints: it is filled only where a harness sends it and absent
+otherwise, `raw` stays untouched, and there is no context-window field for
+now.
 
 Builds on ADR-0002 (a command hook remembers nothing between events),
 ADR-0023 (dispatch refuses what a target never produces), ADR-0027 (optional
@@ -175,7 +180,7 @@ sent, and a separator that may occur in either part.
 Pi's `name` is a display name, OpenCode 2.x's `variant` a configuration
 selector. Both stay in `raw` under every option.
 
-## Decision (proposed)
+## Decision
 
 1. **Placement: (P2).** `BaseHookEvent` gains an optional top-level
    `model`. It means the model the harness reports on this event, and only
@@ -193,7 +198,7 @@ selector. Both stay in `raw` under every option.
    and an in-process shim must not do it either), never reads the harness's
    configuration, and never asks the host. Every rating is therefore `exact`.
    Enrichment (pi's `ctx`, an OpenCode client call) is left to a later
-   decision (open question 4).
+   decision (decision 12).
 4. **Absence carries no meaning beyond "not reported".** An absent `model`
    says the harness did not send one on this event, or that the adapter has no
    captured evidence for the event. It does not mean the model is unknown to
@@ -225,7 +230,7 @@ selector. Both stay in `raw` under every option.
 
    | Family and range | `model.id` rated on (native source) | `model.provider` |
    | --- | --- | --- |
-   | Claude Code, from the build its captures establish (open question 3) | `tool.before`, `tool.after`, `turn.stop` | not rated |
+   | Claude Code, from 2.1.347 (decision 11) | `tool.before`, `tool.after`, `turn.stop` | not rated |
    | Codex `>=0.140 <0.171` (retained 0.148.0, 0.156.1) | `session.start`, `prompt.before`, `tool.before`, `tool.after`, `permission.request`, `context.compact.before`, `context.compact.after`, `turn.stop` | not rated |
    | Codex 0.175.0, the `tool.cwd` profile (retained 0.175.0) | `session.start`, `prompt.before`, `tool.before`, `tool.after`, `turn.stop`, `model.request.before` | not rated |
    | Codex from 0.171 except 0.175.0 (retained 0.174.0) | `tool.before`, `tool.after`, `permission.request` | not rated |
@@ -262,19 +267,73 @@ selector. Both stay in `raw` under every option.
      sources, above.
 
    On the `agent.*` events a capture must also show whose model it is, the
-   parent's or the child's, before the field is rated there (open question
-   5).
+   parent's or the child's, before the field is rated there ("Capture
+   plan", below).
 7. **Dispatch and schemas.** The SDK's strict `baseHookEventSchema` gains
    `model`. `hooknostic dispatch` accepts a stated `model.id` or
    `model.provider` only on an event whose field the target rates, as
    ADR-0027 decision 6 has it, and refuses a `model` without an `id`. A
    rewrite never touches `model`: it is envelope, not tool input.
    `schemaVersion` stays 1, because the field is additive and optional.
+
+   **A stated native event.** Today dispatch does not check
+   `harness.nativeEvent`. A test may name any string, and one that names none
+   gets `hooknostic.dispatch`, which marks the event as synthetic (ADR-0023).
+   The field check reads only the portable event's rating
+   (`packages/cli/src/dispatch.ts`, `completeEvent`). Under decision 6,
+   though, a rating can cover only some of an event's native sources. On
+   OpenCode 2.4.6, `model.request.before` is rated from `context`, and
+   `title` is not a source. So the implementation follows this rule:
+   - each adapter declares, for each rated `model` field and range, the
+     native events that fill it: the sources the rating's rationale names,
+     as data that `inspect` can print;
+   - a test that states `model` and names a `harness.nativeEvent` must name
+     one of those sources. On OpenCode 2.4.6, a `model.request.before` naming
+     `title` with a `model` is refused, and one naming `context` is accepted;
+   - a test that names no native event (`hooknostic.dispatch`) claims no
+     source, and is checked against the event's rating alone, as every rated
+     field is today;
+   - a named native event that the adapter does not know is left as
+     ADR-0023 leaves it: dispatch does not validate native event names.
+
+   **Implementation note, a design choice to confirm.** The declaration of
+   sources is new adapter data. Nothing maps a native event to the fields it
+   fills today: each decoder's per-callback knowledge lives in its code. The
+   third rule is also a choice. Accepting a synthetic event keeps dispatch
+   consistent with how it treats every other field, but it lets a test state
+   a model on an event that the target fills from only some sources. The
+   alternative refuses a stated `model` without a named source wherever the
+   target's sources for that event are partial, which makes such tests name
+   one. The implementing change confirms one of the two with the owner before
+   it lands. The first is recommended, because the synthetic marker already
+   tells a hook that no harness sent the event.
 8. **Hooks declare what they read.** A hook that reads the model lists
    `fields: ["model.id"]`, and `HN108` reports a target that never produces
    it. A hook using the value for policy must decide what to do without it.
    It also must not assume a canonical form: the value is whatever the harness
    printed, so a guard keyed on one spelling misses another.
+
+The questions the proposal left open, as the owner answered them:
+
+9. **Placement.** Decided: a top-level `model` (P2), not `session.model`
+   (P1). (P2) states what the value is, a per-event report. (P1) would
+   promise a session scope that OpenCode's per-request callbacks and pi's
+   switches contradict.
+10. **Value shape.** Decided: `{ id, provider? }` (V2), not a plain string
+    (V1). It keeps the model id and the provider that OpenCode and pi state
+    together, as the harness reports them.
+11. **Claude's lower bound.** Decided: Claude Code is rated from 2.1.347,
+    where the key is captured; it is captured absent on 2.1.337. The bound
+    moves down to 2.1.345, the build the CHANGELOG names, only after a
+    loopback playback capture on 2.1.345, which costs no model credits.
+12. **Enrichment.** Decided: not now. Only the event's own payload fills the
+    field (decision 3). Each other source, such as pi's `ctx`, would need a
+    capture of what it holds on each event.
+13. **OpenCode's title and compaction requests.** Decided: if a capture shows
+    one of them reporting a model other than the agent's, the field is still
+    right, because it is that request's model. The difference is explained in
+    the rating's rationale, not in this record, as `session.cwd`'s
+    per-harness meaning is explained beside the field.
 
 ### Out of scope
 
@@ -316,7 +375,7 @@ selector. Both stay in `raw` under every option.
   provider three families state would stay in `raw`, and a later sibling
   field could normalize it without changing the string's type. Its cost is
   that the two identifiers the harness reports together would sit apart. It
-  remains the main alternative (open question 2).
+  was the main alternative, and the owner chose (V2) (decision 10).
 - **(V3) and (V4).** Rejected above.
 - **Filling the field from configuration or the host** (Codex's
   `config.toml`, an OpenCode client call, pi's `ctx.model`). That would be
@@ -327,47 +386,28 @@ selector. Both stay in `raw` under every option.
   first ratings rest on captured payloads in each. The rest follows
   ADR-0027's per-target rating.
 
-## Open questions for the owner
+## Capture plan
 
-1. **Placement.** Top-level `model` (P2, recommended) or `session.model`
-   (P1). (P2) states what the value is, a per-event report. (P1) reads more
-   naturally but promises a session scope that OpenCode's per-request
-   callbacks and pi's switches contradict.
-2. **Value shape.** `{ id, provider? }` (V2, recommended) or a string (V1).
-   (V2) keeps the model id and the provider OpenCode and pi state together,
-   as the harness reports them. (V1) is one level shorter for the two
-   harnesses that state no provider, leaves the provider in `raw`, and could
-   gain a sibling provider field later without a type change.
-3. **Claude's lower bound.** The key is captured on 2.1.347 only, and
-   captured absent on 2.1.337. The CHANGELOG puts it at 2.1.345.
-   Recommended: rate it from 2.1.347, and move the bound down only after a
-   loopback playback capture on 2.1.345, which costs no model credits.
-4. **Enrichment.** Should a later change let an adapter fill `model` from
-   outside the payload, such as pi's `ctx`? Recommended: not now. Each source
-   would need a capture of what it holds on each event, and the payloads
-   already cover five families.
-5. **Candidates.** Recommended order of captures:
-   - Claude's `PermissionRequest` and `SubagentStop` over the loopback model,
-     each showing whose model a subagent's event reports;
-   - Codex's `SubagentStart` and `SubagentStop`, which have only
-     schema-derived fixtures;
-   - OpenCode 2.x's child `session.created`, to establish when it carries
-     `model`;
-   - OpenCode 1.x's `experimental.chat.system.transform`, whose fixture is
-     constructed;
-   - retained in-range payloads where a range has only key lists or nothing
-     today: Codex's
-     session, prompt, stop and model-request events on a build from 0.171
-     other than 0.175.0, Codex's compaction pair from 0.171, and OpenCode
-     2.x's `title`, `generate` and `compaction` callbacks from 2.2.0. Each is
-     one more loopback run that keeps the payloads;
-   - a model switch on pi 1.10, Claude and Codex, to confirm that each event
-     reports the model current at that moment.
-6. **Title and compaction requests on OpenCode.** If a capture shows a
-   `title` request reporting a small model, the field is still right: it is
-   that request's model. Should the record then document the difference per
-   callback, or leave it to the rationale of the rating? Recommended: the
-   rationale, as for `session.cwd`'s per-harness meaning.
+A plan, not a decision: the order in which the proposal recommended the
+captures that would rate the candidates, kept as it was. Each lands through
+the harness-capture skill and, once retained, adds a rating under decision 6.
+
+1. Claude's `PermissionRequest` and `SubagentStop` over the loopback model,
+   each showing whose model a subagent's event reports, and a loopback
+   capture on 2.1.345 for decision 11.
+2. Codex's `SubagentStart` and `SubagentStop`, which have only
+   schema-derived fixtures.
+3. OpenCode 2.x's child `session.created`, to establish when it carries
+   `model`.
+4. OpenCode 1.x's `experimental.chat.system.transform`, whose fixture is
+   constructed.
+5. Retained in-range payloads where a range has only key lists or nothing
+   today: Codex's session, prompt, stop and model-request events on a build
+   from 0.171 other than 0.175.0, Codex's compaction pair from 0.171, and
+   OpenCode 2.x's `title`, `generate` and `compaction` callbacks from 2.2.0.
+   Each is one more loopback run that keeps the payloads.
+6. A model switch on pi 1.10, Claude and Codex, to confirm that each event
+   reports the model current at that moment.
 
 ## Not established
 
