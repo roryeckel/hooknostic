@@ -1,0 +1,332 @@
+# ADR-0049: An event can carry the model the harness reports
+
+## Status
+
+Proposed, 2026-12-15. Not accepted, and nothing in it is implemented. The
+owner decided on 2026-12-15 that a record should propose an optional,
+portable field for the model a harness reports, with three constraints: it is
+filled only where a harness sends it and absent otherwise, `raw` stays
+untouched, and there is no context-window field for now. Name, placement,
+value shape and the first fills are proposed here, for the owner's review
+before anything is built.
+
+Builds on ADR-0002 (a command hook remembers nothing between events),
+ADR-0023 (dispatch refuses what a target never produces), ADR-0027 (optional
+event fields, rated per target), ADR-0043 (every rating names its evidence)
+and ADR-0045 (the closest precedent: an optional normalized field filled only
+where captured, and `session.root` left out because nothing qualified for its
+promise).
+
+**Process.** `CONTRIBUTING.md` asks for an issue before a change to the
+portable vocabulary. The owner directed this record, so its pull request
+carries the evidence and scope discussion an issue would hold, as for
+ADR-0048.
+
+## Context
+
+### Why a portable field
+
+Five of the six adapter families send a model id on some events: Codex and
+both OpenCode families on builds this repository already covers, Claude Code
+and pi on builds whose fixtures are pending. Codex sends one on almost every
+event. Only Copilot sends none. A hook author who wants it today reads
+`event.raw` and learns each harness's key, which is the work the canonical
+event exists to remove. A portable field would serve:
+
+- **per-model policy:** refuse or rewrite a tool call, or add context, only
+  for some models;
+- **audit:** record which model asked for each tool call or ended each turn;
+- **routing within a hook:** pick prompt text for a model family.
+
+Each of these is a decision about what the harness says it is running. None
+needs Hooknostic to know what a model id means.
+
+### What each harness sends
+
+Evidence is marked **captured** (a hook payload this repository recorded),
+**schema-derived** or **type-derived** (built from wire schemas or published
+type declarations), **declared** (the committed hook-surface snapshots in
+`.capture/harness-surface`, which read declarations), **doc-derived**
+(vendor changelog or documentation), **constructed**, or **not
+established**. Under ADR-0043, only a captured payload of the event is
+observed evidence for a field. Every other class supports no rating.
+
+| Family | Events and native path | Type and example | Evidence |
+| --- | --- | --- | --- |
+| Claude Code 2.x | `PreToolUse`, `PostToolUse`, `Stop`: top-level `model` | string, the `--model` value passed (`"hooknostic-drift"`) | captured 2.1.347, Linux, harness-watch run 49413878041 (pending fixtures `fixtures/claude/2.1/*-model`, branch `capture/claude-2.1.347-drift`). In the same session `SessionStart`, `UserPromptSubmit` and `SessionEnd` carried none (captured absence). |
+| | `PermissionRequest`, `SubagentStop`, and `SessionStart` "when known" | as above | type-derived: `BaseHookInput.model` in `@anthropic-ai/claude-agent-sdk@0.3.347`. The 2.1.337 snapshot declared an optional `model` on `SessionStart` only. The CHANGELOG adds the field to "tool, permission and Stop hooks" in 2.1.345 (doc-derived). |
+| | none, on 2.1.337 | none | captured absence: `.capture/interrupt/observations-claude-2.1.337.json` has `PreToolUse`, `PermissionRequest`, `Stop`, `UserPromptSubmit`, `SessionEnd` and `Interrupt` payloads, none with `model` |
+| Codex | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`: top-level `model` | string (`"gpt-5.3-codex-spark"`; `"hooknostic-playback"` in loopback runs) | captured 0.148.0 (`fixtures/codex/0.148`). Tool events again on 0.156.1 and 0.174.0. On 0.175.0, `SessionStart`, `UserPromptSubmit`, `PreToolUse` and `Stop` (`.capture/interrupt`), and `PostToolUse` (`fixtures/codex/0.175`). |
+| | `PermissionRequest` | as above | captured 0.148.0 and 0.174.0 |
+| | `PreCompact`, `PostCompact` | as above | captured 0.148.0 (the `-auto` pair) only |
+| | `PreModelRequest` (and `PostModelRequest`, which the adapter declines) | as above | captured 0.175.0 (`fixtures/codex/0.171`) |
+| | `Interrupt` (no portable event; ADR-0044 proposes one) | as above | captured 0.175.0 (`.capture/interrupt`) |
+| | `SubagentStart`, `SubagentStop` | as above | schema-derived fixtures only. Declared on both in the 0.174.0 snapshot. |
+| | `SessionEnd` | none | captured absence on 0.148.0 and 0.175.0. The 0.174.0 snapshot declares no `model` there either. |
+| GitHub Copilot CLI 1.x | none captured | none | No committed payload carries a model key. The 1.0.122 snapshot's `BaseHookInput` declares none. |
+| OpenCode 1.x | `chat.message` (`prompt.before`): `input.model` | `{providerID, modelID}` (`{"providerID":"drift","modelID":"hooknostic-playback"}`) | captured 1.18.32 (Windows) and 1.18.33 (Linux drift lane). Declared optional in `@opencode-ai/plugin` 1.19.6. |
+| | `experimental.chat.system.transform` (`model.request.before`): `input.model` | declared as the full `Model` object | **constructed**: the fixture's `input.model` is type-derived. Its probe recorded only a summary (`fixtures/opencode/1.18/README.md`). |
+| | tool callbacks, bus events | none | none captured, none declared |
+| OpenCode 2.x | `context`, `title` and `generate` callbacks (`model.request.before`): `event.model` | `{id, providerID}`, with `variant` on `generate` (`{"id":"hooknostic-playback","providerID":"playback","variant":"default"}`) | captured 2.0.17 (Windows). `context` also on 2.0.22, 2.4.1 and 2.4.6 (Linux). |
+| | `compaction` callback (`context.compact.before`): `event.model` | as `generate` | captured 2.0.17 |
+| | `session.compaction.ended` (`context.compact.after`): `event.data.model` | as `generate` | captured 2.0.17 |
+| | a child's `session.created` (`agent.start`): `event.data.model` | as `generate` | captured 2.0.17 in `session-created-child`. But `subagent-start`, also a 2.0.17 child's `session.created`, carries no `model` and no `permissions`. When the key is sent is not established. |
+| | prompt, tool, permission, root `session.created`, execution events | none | none captured |
+| Pi 1.x | `before_agent_start` (`prompt.before`): `event.systemPromptOptions.model` | `{id, name, provider}` (all three `"hooknostic-playback"` under the loopback model) | captured 1.10.0, Windows and Linux (pending fixtures `fixtures/pi/1.3/before-agent-start*-1.10`, branch `capture/pi-1.10.0-drift`). Declared optional in 1.10.0's `system-prompt.d.ts` (schema-derived). The changelog adds it in 1.9.1 (doc-derived); 1.9.x is not captured. |
+| | the extension context (`ctx`) | not established | The shim serializes only `cwd` and `mode`, and no capture records a model on `ctx`. |
+| Pi 0.84 | none | none | not captured, and earlier than the 1.9.1 changelog entry |
+
+The model also appears where it is not the event's own:
+
+- Pi's `session_before_compact` branch entries and the shim's
+  `agent_settled` enrichment record each past message's `model` and
+  `provider` (captured). That is history, not the model reporting this event.
+- Claude's `Agent` tool input has a `model` argument (declared). That is a
+  tool argument, which stays in `tool.input`.
+
+### What the values do and do not establish
+
+- **The value is the harness's string.** Claude's captured value is the
+  `--model` name the drive passed. Whether Claude reports an alias such as
+  `sonnet` as given, or resolved to a full id, is not established. Codex's
+  loopback captures report the model name the drive configured.
+- **The model of a request may not be the session's.** OpenCode 2.x has
+  separate `title`, `generate` and `compaction` callbacks, and its 2.4.5
+  declarations resolve a model per request kind
+  (`session.experimental.model.resolve`, `kind: "compaction" | "generate" |
+  "primary" | "title"`). OpenCode 1.x declares an
+  `experimental.provider.small_model` hook. In every capture all requests used
+  the one loopback model, so whether a title request reports another model is
+  not established. Nothing promises that the model an event reports is the one
+  the session's next turn will use.
+- **The model can change mid-session.** Pi's changelog says 1.10.0 fixed
+  `before_agent_start` reporting the model of the last reload, not the current
+  one, after a model switch (doc-derived). Claude declares `PreModelSwitch` and
+  `PostModelSwitch` events, pi a `model_select` event, and OpenCode 2.x a
+  `session.model.selected` bus event (declared, none mapped). No capture has
+  driven a switch on any harness.
+- **The provider is a second id, not part of the model's.** OpenCode and pi
+  state the provider apart from the model id. A model id alone can be
+  ambiguous there: the same id can be configured under two providers.
+  Claude Code and Codex state no provider.
+
+## Options
+
+### Placement
+
+**(P1) `session.model`.** The session block holds `id` and `cwd`. But the
+value is per event, and per request on OpenCode, as above. `session.cwd`
+became "the directory the harness reports for this event" only after
+captures showed it moving (ADR-0045), and the owner left `session.root` out
+because no value met a session-scoped promise. Putting a per-event value in
+`session` repeats the first mistake. Promising it is the session's would meet
+the second objection: no harness's value is shown to be the session's.
+
+**(P2) A top-level `model` on the envelope, beside `correlation`.** One
+optional field on `BaseHookEvent`, meaning "the model the harness reports on
+this event". It is registered per event under ADR-0027, as the correlation
+ids are, so each event's rating is separate: `tool.before.model.id`,
+`turn.stop.model.id`, `model.request.before.model.id`. No event-relative path
+starts with an event name, so `canonicalField` and `fieldPath` stay
+unambiguous.
+
+**(P3) Per-event fields** such as `tool.model` on tool events only. The
+harnesses send the value on different events: Codex on nearly all, pi on one.
+A per-event name would be one field in several places.
+
+**(P4) `harness.model`.** The `harness` block identifies the harness and its
+build. The model is what the harness is driving, and a hook reading
+`harness.*` expects facts fixed for the process.
+
+### Value
+
+**(V1) A string: the model id.** Claude and Codex map directly. Pi takes
+`id`, OpenCode 1.x `modelID`, OpenCode 2.x `id`. The provider is lost where
+it was stated.
+
+**(V2) `{ id: string; provider?: string }`.** `id` as in (V1). `provider` is
+the harness's provider id, only where the event states one: pi's `provider`,
+OpenCode's `providerID`. Absent on Claude Code and Codex. Each sub-field is
+its own ADR-0027 field, so a target rates `model.id` and `model.provider`
+separately.
+
+**(V3) The native object, verbatim.** Not portable. A hook would branch on
+the harness to read it, and that is what `raw` is for.
+
+**(V4) A joined `provider/id` string.** It synthesizes a value no harness
+sent, and a separator that may occur in either part.
+
+Pi's `name` is a display name, OpenCode 2.x's `variant` a configuration
+selector. Both stay in `raw` under every option.
+
+## Decision (proposed)
+
+1. **Placement: (P2).** `BaseHookEvent` gains an optional top-level
+   `model`. It means the model the harness reports on this event, and only
+   that. It does not promise the session's model, the model of the next
+   request, or the model that produced a tool call's arguments, unless a
+   harness's evidence says so.
+2. **Value: (V2).** `model: { id: string; provider?: string }`. Both are the
+   harness's strings, copied verbatim: never trimmed, lowercased, resolved
+   from an alias, mapped to a vendor's canonical id, or joined. `id` is
+   required when `model` is present. A harness that states a provider without
+   an id gets no `model`.
+3. **Filled only where the native event carries it.** An adapter sets
+   `model` from that event's own payload. It never copies a value seen on one
+   event to another (ADR-0002 makes that impossible for command hooks anyway,
+   and an in-process shim must not do it either), never reads the harness's
+   configuration, and never asks the host. Every rating is therefore `exact`.
+   Enrichment (pi's `ctx`, an OpenCode client call) is left to a later
+   decision (open question 4).
+4. **Absence carries no meaning beyond "not reported".** An absent `model`
+   says the harness did not send one on this event, or that the adapter has no
+   captured evidence for the event. It does not mean the model is unknown to
+   the harness, unchanged since the last event, or the same as on another
+   event. That is the documented fallback-to-raw signal (AGENTS.md:
+   normalization is additive). `event.raw` keeps every native key, including
+   `context_window`, `name` and `variant`.
+5. **Mid-session changes are per event.** Each event reports what the harness
+   said at that moment. Hooknostic does not track switches, and adds no
+   switch event here: Claude's `PreModelSwitch`/`PostModelSwitch`, pi's
+   `model_select` and OpenCode 2.x's `session.model.selected` stay unmapped.
+   A build documented to report a stale model after a switch is not rated.
+   Pi 1.9.x is such a build, by its changelog, and that value may be wrong
+   with nothing in the event to tell (ADR-0045's rule).
+6. **Ratings and evidence.** The fields are registered per event in
+   `OPTIONAL_EVENT_FIELDS`, as `model.id` and `model.provider`. A profile
+   rates a field `exact` only on a range containing a build where a captured
+   payload of that native event carried the key, and the rating cites that
+   record (ADR-0043 decision 2). Type-derived, schema-derived, declared,
+   doc-derived and constructed evidence supports no rating. Each rated cell
+   needs a canonical fixture (ADR-0027 decision 2). The first ratings:
+
+   | Family and range | `model.id` rated on | `model.provider` |
+   | --- | --- | --- |
+   | Claude Code, from the build its captures establish (open question 3) | `tool.before`, `tool.after`, `turn.stop` | not rated |
+   | Codex `>=0.140 <0.171` (captured 0.148.0, 0.156.1) | `session.start`, `prompt.before`, `tool.before`, `tool.after`, `permission.request`, `context.compact.before`, `context.compact.after`, `turn.stop` | not rated |
+   | Codex 0.175.0 (the `tool.cwd` profile) | `session.start`, `prompt.before`, `tool.before`, `tool.after`, `turn.stop`, `model.request.before` | not rated |
+   | Codex from 0.171 except 0.175.0 (captured 0.174.0) | `tool.before`, `tool.after`, `permission.request` | not rated |
+   | Copilot | none | none |
+   | OpenCode 1.x `>=1.10 <2` (captured 1.18.32, 1.18.33) | `prompt.before` | `prompt.before` |
+   | OpenCode 2.x `>=2.0.17 <2.0.29` (captured 2.0.17, 2.0.22) | `model.request.before`, `context.compact.before`, `context.compact.after` | the same events |
+   | OpenCode 2.x `>=2.0.29 <2.2.0` | none: no capture in range | none |
+   | OpenCode 2.x `>=2.2.0 <3` (captured 2.4.1, 2.4.6) | `model.request.before` | `model.request.before` |
+   | Pi from 1.10.0, a new split of `>=1 <2` (captured 1.10.0) | `prompt.before` | `prompt.before` |
+
+   Candidates, absent until a captured payload lands in the profile's range:
+   Claude's `permission.request`, `agent.stop` and `session.start`; Codex's
+   `agent.start` and `agent.stop` everywhere, compaction on every build from
+   0.171, `permission.request` on 0.175.0 (its fixture README says 0.175.0
+   sent the same keys, but kept no payload), and `session.start`,
+   `prompt.before`, `turn.stop` and `model.request.before` on
+   `>=0.171 <0.175.0 || >0.175.0 <1`; OpenCode 1.x's `model.request.before`;
+   OpenCode 2.x's `agent.start` everywhere, every event on `>=2.0.29 <2.2.0`,
+   and compaction on `>=2.2.0 <3` (open question 5). On the `agent.*` events a
+   capture must also show whose model it is, the parent's or the child's,
+   before the field is rated there.
+7. **Dispatch and schemas.** The SDK's strict `baseHookEventSchema` gains
+   `model`. `hooknostic dispatch` accepts a stated `model.id` or
+   `model.provider` only on an event whose field the target rates, as
+   ADR-0027 decision 6 has it, and refuses a `model` without an `id`. A
+   rewrite never touches `model`: it is envelope, not tool input.
+   `schemaVersion` stays 1, because the field is additive and optional.
+8. **Hooks declare what they read.** A hook that reads the model lists
+   `fields: ["model.id"]`, and `HN108` reports a target that never produces
+   it. A hook using the value for policy must decide what to do without it.
+   It also must not assume a canonical form: the value is whatever the harness
+   printed, so a guard keyed on one spelling misses another.
+
+### Out of scope
+
+- **The context window.** By owner decision there is no field for it now.
+  Claude's `context_window.context_window_size` stays in `raw`. Nothing in
+  (V2) prevents adding it later, under a record of its own.
+- **Model metadata:** display names, variants, reasoning effort (Claude's
+  `effort`), token usage, cost. They stay in `raw`.
+- **A portable model-switch event**, and any per-session model state.
+- **Interpreting the id:** families, vendors, aliases, capability tables.
+
+## Consequences
+
+- A hook reads `event.model?.id` on every harness that sends a model, without
+  `raw`, and learns from `HN108` at build time which targets never do.
+- Codex gains the widest coverage at once. Its captured payloads carry the
+  key on every mapped event except `session.end` and the two subagent events,
+  whose fixtures are schema-derived, though not yet inside every profile's
+  range. OpenCode and pi gain the provider beside the id. Copilot gains
+  nothing until it sends a model.
+- Existing canonical fixtures change wherever the decoders start setting the
+  field (most Codex canonicals, OpenCode 2.x's request and compaction
+  canonicals, OpenCode 1.x's `chat-message`). That is additive. The fixtures
+  for Claude and pi depend on the two pending capture branches landing first.
+- Claude's and pi's profiles split at the build where the key starts, as
+  Codex's did for `tool.cwd` (ADR-0045). The contract suite holds each rated
+  cell to a fixture.
+- The field's meaning stays narrow on purpose. A hook that needs "the
+  session's model" or "the model of the next request" has to read `raw`, and
+  be content with what its one harness promises.
+
+## Alternatives considered
+
+- **(P1) `session.model`.** Rejected above: the value is per event and per
+  request, and no harness's value is shown to be the session's.
+- **(P3) and (P4).** Rejected above.
+- **(V1) a plain string.** Simpler, and enough on Claude Code and Codex. It
+  drops a provider that three families state, and adding it later would
+  change the field's type. It remains the main alternative (open question 2).
+- **(V3) and (V4).** Rejected above.
+- **Filling the field from configuration or the host** (Codex's
+  `config.toml`, an OpenCode client call, pi's `ctx.model`). That would be
+  `emulated` at best, with no capture showing the value matches what the
+  harness used, and it would put a value on events whose payload never
+  carried one.
+- **Waiting for more harnesses.** Five families already send it, and the
+  first ratings rest on captured payloads in each. The rest follows
+  ADR-0027's per-target rating.
+
+## Open questions for the owner
+
+1. **Placement.** Top-level `model` (P2, recommended) or `session.model`
+   (P1). (P2) states what the value is, a per-event report. (P1) reads more
+   naturally but promises a session scope that OpenCode's per-request
+   callbacks and pi's switches contradict.
+2. **Value shape.** `{ id, provider? }` (V2, recommended) or a string (V1).
+   (V2) keeps the provider OpenCode and pi state, and lets a later field join
+   without a type change. (V1) is one level shorter for the two harnesses that
+   state no provider.
+3. **Claude's lower bound.** The key is captured on 2.1.347 only, and
+   captured absent on 2.1.337. The CHANGELOG puts it at 2.1.345.
+   Recommended: rate it from 2.1.347, and move the bound down only after a
+   loopback playback capture on 2.1.345, which costs no model credits.
+4. **Enrichment.** Should a later change let an adapter fill `model` from
+   outside the payload, such as pi's `ctx`? Recommended: not now. Each source
+   would need a capture of what it holds on each event, and the payloads
+   already cover five families.
+5. **Candidates.** Recommended order of captures:
+   - Claude's `PermissionRequest` and `SubagentStop` over the loopback model,
+     each showing whose model a subagent's event reports;
+   - Codex's `SubagentStart` and `SubagentStop`, which have only
+     schema-derived fixtures;
+   - OpenCode 2.x's child `session.created`, to establish when it carries
+     `model`;
+   - OpenCode 1.x's `experimental.chat.system.transform`, whose fixture is
+     constructed;
+   - a model switch on pi 1.10, Claude and Codex, to confirm that each event
+     reports the model current at that moment.
+6. **Title and compaction requests on OpenCode.** If a capture shows a
+   `title` request reporting a small model, the field is still right: it is
+   that request's model. Should the record then document the difference per
+   callback, or leave it to the rationale of the rating? Recommended: the
+   rationale, as for `session.cwd`'s per-harness meaning.
+
+## Not established
+
+- Whether Claude reports a `--model` alias as given or resolved, and what
+  `SessionStart` carries "when known".
+- Whose model a subagent's events report, on any harness.
+- Whether any harness reports a model switch on the next event, except pi
+  1.10.0 by its changelog.
+- Whether OpenCode's title and compaction requests report a model other than
+  the agent's.
+- Copilot's model on any hook, and whether its payloads will ever carry one.
+- Pi 1.9.x's key, captured on no build.
