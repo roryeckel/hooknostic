@@ -88,6 +88,23 @@ describe("every adapter's recommended range", () => {
   );
 });
 
+describe("an invalid range", () => {
+  // The HN203 advice once named one fixed range, ">=2.1 <3": outside every
+  // adapter's data but OpenCode 2.x's, and below Claude Code's floor. Every
+  // range the advice quotes must resolve on the adapter that gave it.
+  it.each(allFamilies.map((family) => [family.label, family] as const))(
+    "%s: HN203 advises only ranges this adapter resolves",
+    (_label, { adapter }) => {
+      const [diagnostic, ...rest] = resolve(adapter, "not-a-range").diagnostics;
+      expect(rest).toEqual([]);
+      expect(diagnostic).toMatchObject({ code: "HN203", severity: "error" });
+      const advised = [...(diagnostic!.remediation ?? "").matchAll(/"([^"]*)"/g)].map((match) => match[1]!);
+      expect(advised.length).toBeGreaterThan(0);
+      for (const range of advised) expect(resolve(adapter, range).diagnostics, range).toEqual([]);
+    },
+  );
+});
+
 describe("plain shorthand ranges", () => {
   // node-semver's own answers over stable builds, at every build where the
   // answer can change (each bound and the build after it): a range that names

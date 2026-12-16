@@ -118,7 +118,12 @@ export function resolveCapabilityMatrix(
       severity: "error",
       target: adapterId,
       message: `"${requestedRange}" is not a valid semver range.`,
-      remediation: 'use a bounded semver range such as ">=2.1 <3" in the target\'s version field.',
+      // The adapter's own ranges, never a fixed example: no one range resolves
+      // on every adapter, and a harness's range fails HN203 on the others.
+      remediation:
+        profiles.length === 0
+          ? "the adapter has no validated capability data for any range."
+          : `set the target's version field to a valid semver range that the adapter's validated capability data covers: ${profiles.map((profile) => JSON.stringify(profile.range)).join(", ")}, or any range they cover together.`,
     });
     return { profilesUsed: [], diagnostics };
   }
