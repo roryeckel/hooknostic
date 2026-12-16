@@ -99,13 +99,16 @@ interface ProfileReading {
    * a span that ends there through `<=` or an exact build does not reach on.
    */
   readonly starts: ReadonlySet<string>;
+  /** Whether the set's arm was written with `>=0.0.0`, which node-semver drops. */
+  readonly stableZero: boolean;
 }
 
 /**
  * One comparator set as a span of the reading; undefined when it holds no
- * build of it. A profile's set with no lower bound starts at the least stable
- * build, as one with a stable lower bound starts at that build (node-semver
- * drops a written `>=0.0.0`); a target's admits every build below its upper.
+ * build of it. A profile's set starts at a stable build where its lower bound
+ * names one, and at the least stable build where it names none or only
+ * `>=0.0.0` (which node-semver drops); a target's admits every build below its
+ * upper.
  */
 function spanOf(set: readonly semver.Comparator[], reading: Reading, profile?: ProfileReading): Span | undefined {
   let bounded: semver.SemVer | undefined;
@@ -136,13 +139,39 @@ function spanOf(set: readonly semver.Comparator[], reading: Reading, profile?: P
         upper = earlier(upper, successor(bound, reading));
     }
   }
-  const lower = bounded ?? (profile === undefined ? LEAST[reading] : LEAST.stable);
+  const lower =
+    profile === undefined
+      ? (bounded ?? LEAST[reading])
+      : profile.stableZero
+        ? later(bounded, LEAST.stable)
+        : (bounded ?? LEAST.stable);
   return upper !== null && semver.compare(lower, upper) >= 0 ? undefined : { lower, upper };
 }
 
 /** The comparator sets of `range`, as node-semver parses it by default. Throws on an invalid range. */
 function setsOf(range: string): readonly (readonly semver.Comparator[])[] {
   return new semver.Range(range).set;
+}
+
+/**
+ * Each `||` arm of `range`, as node-semver splits it, with its comparator
+ * sets parsed alone: node-semver reduces a union with a `*` arm to `*`,
+ * dropping what the other arms say. Throws on an invalid range.
+ */
+function armsOf(range: string): { arm: string; sets: readonly (readonly semver.Comparator[])[] }[] {
+  setsOf(range);
+  return range.split("||").map((arm) => ({ arm, sets: setsOf(arm) }));
+}
+
+/**
+ * Whether an arm was written with a `>=0.0.0` bound. node-semver's default
+ * parse drops it, and a prerelease floor beside it would then stand alone; a
+ * parse with prereleases included keeps it, and drops `>=0.0.0-0` instead.
+ */
+function writesStableZero(arm: string): boolean {
+  return new semver.Range(arm, { includePrerelease: true }).set.some((set) =>
+    set.some((comparator) => comparator.operator === ">=" && comparator.semver.version === "0.0.0"),
+  );
 }
 
 /**
@@ -155,8 +184,7 @@ function setsOf(range: string): readonly (readonly semver.Comparator[])[] {
 export function admitsPrerelease(range: string): boolean {
   let sets: (readonly semver.Comparator[])[];
   try {
-    sets = range.split("||").flatMap((arm) => [...setsOf(arm)]);
-    setsOf(range);
+    sets = armsOf(range).flatMap(({ sets: armSets }) => [...armSets]);
   } catch {
     return true;
   }
@@ -195,8 +223,13 @@ export function targetSpans(range: string, reading: Reading): Span[] {
  * build. Throws on an invalid range.
  */
 export function profileSpans(ranges: readonly string[], reading: Reading): Span[][] {
+  const parsed = ranges.map((range) =>
+    armsOf(range).map(({ arm, sets }) => ({ sets, stableZero: writesStableZero(arm) })),
+  );
   const read = (starts: ReadonlySet<string>) =>
-    ranges.map((range) => setsOf(range).flatMap((set) => spanOf(set, reading, { starts }) ?? []));
+    parsed.map((arms) =>
+      arms.flatMap(({ sets, stableZero }) => sets.flatMap((set) => spanOf(set, reading, { starts, stableZero }) ?? [])),
+    );
   const spans = read(new Set());
   if (reading === "stable") return spans;
   return read(

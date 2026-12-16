@@ -294,8 +294,21 @@ describe("the builds a range holds (ADR-0043, amendment of 2026-12-15)", () => {
       expect(resolve("0.0.0-beta.1", [profile(range)]).diagnostics[0], range).toMatchObject({ code: "HN203" });
     }
     expect(resolve("0.5.0-beta.1", [profile(">=0.0.0 <1")]).diagnostics).toEqual([]);
-    // A prerelease floor written as one still admits its build's prereleases.
+    // A prerelease floor written as one still admits its build's prereleases,
+    // unless `>=0.0.0` is written beside it (review of 41bcba4b).
     expect(resolve("0.0.0-beta.1", [profile(">=0.0.0-0 <1")]).diagnostics).toEqual([]);
+    expect(resolve("0.0.0-beta.1", [profile(">=0.0.0 >=0.0.0-0 <1")]).diagnostics[0]).toMatchObject({
+      code: "HN203",
+    });
+  });
+
+  it("reads each arm of a profile range alone", () => {
+    // node-semver reduces a union with a `*` arm to `*`, which would drop the
+    // prerelease the other arm names (review of 41bcba4b).
+    const profile = (range: string): CapabilityProfile => ({ range, source: SRC, matrix: {} });
+    expect(resolve("0.0.0-beta", [profile("* || 0.0.0-beta")]).diagnostics).toEqual([]);
+    expect(resolve("0.0.0-beta.1", [profile(">=0.0.0-0 <1 || *")]).diagnostics).toEqual([]);
+    expect(resolve("0.0.0-beta", [profile("*")]).diagnostics[0]).toMatchObject({ code: "HN203" });
   });
 
   it("resolves every valid range, at node-semver's limits too, without throwing", () => {
