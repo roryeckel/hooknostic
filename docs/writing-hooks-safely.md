@@ -604,10 +604,9 @@ seconds cut, and nothing in between was measured.
 ## Fail closed when the hook process itself fails
 
 `runtime.onHookError: "block"` turns a handler that throws or times out into a block
-wherever the target can block that event. That includes a block rated below your
-`compatibility.minimum`, which a hook cannot see in `ctx.capabilities` or return
-unless it declares the block `required` in a build that admits it
-(`onBelowMinimum: "warn"`). Three are rated approximate:
+wherever the target can block that event, including a block rated below your
+`compatibility.minimum` that the hook itself could not return
+([above](#keep-imported-modules-free-of-side-effects)). Three are rated approximate:
 
 - Codex PreCompact: the dispatcher answers `continue: false`, which ends the whole
   turn (below).
@@ -618,10 +617,8 @@ unless it declares the block `required` in a build that admits it
   becomes a deny, and the call fails as a tool error.
 
 A hook source that throws while it loads is not a failing handler, and does not
-block. On the command harnesses the shim reports a `hooknostic internal` line and
-exits 0, so the call goes through without your hooks, under `"block"` too, and the
-harness sees no failure to block on. Keep the top level of your hook modules free of
-code that can throw
+block: on the command harnesses the call goes through without your hooks, under
+`"block"` too, and the shim exits 0, so the harness sees no failure to block on
 ([above](#keep-imported-modules-free-of-side-effects)).
 
 The dispatcher can only block while its process runs. When the process itself fails,
