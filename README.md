@@ -272,8 +272,9 @@ Known limits worth reading before you rely on a harness:
   ([ADR-0033](docs/decisions/0033-no-cross-harness-compatibility-reads.md),
   [installation](docs/installing-artifacts.md#github-copilot-cli)). Stop prevention is
   approximate: Copilot also reports a subagent finishing as a turn stop, where
-  `preventStop` is ignored (check `correlation.agentId`), and nothing bounds an
-  `agent.stop` hook that always prevents.
+  `preventStop` is ignored (check `correlation.agentId`), and the eight-block guard
+  Copilot documents did not bound a subagent stop hook in the captures, so an
+  `agent.stop` hook that always prevents can loop indefinitely.
 - **OpenCode v2**: context injection and stop behavior are approximate, and Code Mode
   MCP calls are not normalized to `kind: "mcp"`. Read
   [OpenCode families](docs/opencode-families.md) before relying on those capabilities.

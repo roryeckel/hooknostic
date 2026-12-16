@@ -230,9 +230,10 @@ names `Bash` without `Monitor` meets those commands depends on the build:
   Monitor tool". That is doc-derived, read on 2026-12-15; no capture covers those
   builds. Hooknostic supports Claude Code from 2.1.139, so the recommended target
   range includes them.
-- **From 2.1.314 it meets them as a Bash-named copy**, which Claude's own `Bash`
-  matcher hands it, and Claude ignores that copy's rewrite while honouring a deny
-  (captured on 2.1.337, [capture](../.capture/claude-hook-surface/README.md)).
+- **From 2.1.314 it meets them**, and by the same changelog entry such hooks "can
+  block or ask, but not approve or rewrite those commands". The capture on 2.1.337
+  shows how: the hook receives a Bash-named copy, its deny holds, and its rewrite is
+  ignored ([capture](../.capture/claude-hook-surface/README.md)).
 
 So a hook that must see Monitor commands selects `kind: "shell"`, or names `Monitor`
 beside `Bash`. Either way the hook receives Monitor's own input, where a deny and a
@@ -328,9 +329,9 @@ import { isAbsolute } from "node:path";
 
 const windows = process.platform === "win32";
 
-/** Names its file with no base: on Windows a drive and a root (C:\x), or a UNC or device path. */
+/** Names its file with no base: on Windows a drive and a root (C:\x), or a UNC server and share. */
 function fullyQualified(path: string): boolean {
-  return windows ? /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(path) : isAbsolute(path);
+  return windows ? /^([A-Za-z]:[\\/]|[\\/]{2}(?![?.][\\/])[^\\/]+[\\/][^\\/]+)/.test(path) : isAbsolute(path);
 }
 
 hook("tool.before", {
@@ -353,14 +354,16 @@ hook("tool.before", {
 });
 ```
 
-`isAbsolute` alone gets two Windows forms wrong. It accepts `\x` and `/x`, which name a
-file on the current drive, so they need a base like any relative path: resolved against
-`D:\project` they are `D:\x`. And it rejects `C:x`, which is relative to drive C's own
-current directory, not to `tool.cwd`: resolved against `D:\project` it lands on drive C,
-wherever that drive's directory happens to be. The example refuses `C:x` outright;
-resolving it against `tool.cwd` is right only when `tool.cwd` is on that drive.
-`process.platform` is the platform the hook runs on, the host the harness runs the call
-on for every local call.
+`isAbsolute` alone gets these Windows forms wrong. It accepts `\x` and `/x`, which name a
+file on the current drive, and a UNC name without a share, such as `\\x` or `\\server`,
+which Node's `path.resolve` also puts on the base's drive: resolved against `D:\project`,
+each lands on `D:\`, so they need a base like any relative path. And it rejects `C:x`,
+which is relative to drive C's own current directory, not to `tool.cwd`: resolved against
+`D:\project` it lands on drive C, wherever that drive's directory happens to be. The
+example refuses `C:x` outright; resolving it against `tool.cwd` is right only when
+`tool.cwd` is on that drive. It also leaves device paths (`\\?\…`, `\\.\…`) to the base
+check, so without `tool.cwd` it refuses them. `process.platform` is the platform the hook
+runs on, the host the harness runs the call on for every local call.
 
 Declaring `fields: ["tool.cwd"]` fails the build with HN108 on each target that never
 produces it, until you accept it there (`compatibility.accept`), so you learn where every
@@ -377,21 +380,24 @@ every such edit ([capture](../.capture/copilot/README.md#tool-payloads-tools)). 
 the camelCase `apply_patch` classified as `other`, so a `file.edit` guard never ran on
 those edits at all. Either keep refusing them, since sessions whose model gets Copilot's
 `create` and `edit` tools have a view, or read the paths from the patch text, and still
-refuse what you cannot read:
+refuse what you cannot read. In the guard above, with `run({ tool, harness })`:
 
 ```ts
 import { parsePatchPaths } from "@hooknostic/sdk";
 
-const paths = tool.file?.paths ?? (typeof tool.input === "string" ? parsePatchPaths(tool.input) : undefined);
-if (paths === undefined) return block(`Unrecognized ${tool.nativeName} input`);
+// Copilot's apply_patch input, PascalCase Edit's too, is the bare patch text (captured on 1.0.123).
+const patch = harness.id === "copilot" && typeof tool.input === "string" ? tool.input : undefined;
+const paths = tool.file?.paths ?? (patch === undefined ? undefined : parsePatchPaths(patch));
+if (paths === undefined || paths.length === 0) return block(`Unrecognized ${tool.nativeName} input`);
 ```
 
-`parsePatchPaths` returns every file a patch in the Codex patch grammar targets, or
-`undefined` when the text is not one. The captured Copilot patches (an add, an update, a
-move, a delete, two files, an absolute path) used that grammar's file headers, but
-whether Copilot's own parser reads every text the same way has not been captured, so a
-guard that parses the text relies on that. Letting an unreadable input through brings
-back the gap the classification closed.
+`parsePatchPaths` extracts the files a patch's headers name, in the Codex patch grammar,
+or returns `undefined` when the text is not one. It reads headers only: it does not
+validate hunks, and a patch that names no file gives `[]`, which this guard refuses too.
+The captured Copilot patches (an add, an update, a move, a delete, two files, an absolute
+path) used that grammar's file headers, but whether Copilot's own parser reads every text
+the same way has not been captured, so a guard that parses the text relies on that.
+Letting an unreadable input through brings back the gap the classification closed.
 
 ## Branch on the shell dialect, and decide what unknown means
 
@@ -493,19 +499,22 @@ effects in the reply, and OpenCode and Pi hand hooks a copy of the live argument
 hooks see the edited object, though. They read it as `event.tool.input`, while
 `tool.shell` and `tool.file` still describe the input as it arrived, so a later guard can
 check a command that will never run, or two views that disagree. Return `replaceInput` or
-`updateShell` instead: dispatch then checks the change, derives the views again, and the
-harness runs what the guards checked.
+`updateShell` instead: dispatch then checks the change and derives the views again, so
+the hooks after it read the input the adapter sends, the last one accepted. Whether the
+harness then runs it is the target's `tool.before.input.replace` rating: Claude Code, for
+one, can refuse a rewritten call in auto mode (above).
 
 ## A replaced output reaches only the result the hook sees
 
 `replaceOutput` replaces the result `tool.after` carries, and nothing that arrives later.
 On OpenCode 2.x, a shell call moved to the background (given the tool's background
 argument, or, from 2.3.1, outliving its timeout) completes `tool.after` with a launch
-notice. The command's output arrives later as a session message that no tool hook sees,
-so a hook that redacts shell output cannot redact it. A subagent running in the
-background does the same with its result. The captures recorded those messages
-arriving and kept no output text from them, so what such a message carries to the model
-is not established here. `hooknostic inspect <target>` prints the
+notice, and so does a subagent running in the background. Any later result reaches the
+session as a message that no tool hook sees, so a hook that redacts tool output cannot
+redact it. A background child's final text was captured in such a message. The shell
+commands captured printed nothing, so how a command's output appears there was not
+observed, and on 2.0.17 `run --standalone` exited before a background command finished,
+so no result arrived at all. `hooknostic inspect <target>` prints the
 `tool.after.observe` and `tool.after.output.replace` ratings with their rationales.
 
 ## A stop hook that prevents must know when to stop

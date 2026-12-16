@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { tableCell } from "./markdown-table.mjs";
 import { declaredProfiles, hasOwnSection, narrowerFieldRows, supportPageAdapters } from "./narrower-field-rows.mjs";
 
 const { defaultAdapterRegistry } = await import("../packages/cli/dist/index.js");
@@ -68,19 +69,35 @@ describe("docs/harness-support.md", () => {
   // range starts at 1.0.101, and the page listed it nowhere while saying a
   // field not listed is never produced.
   it.each(adapters.map((adapter) => [adapter.harness.displayName, adapter]))(
-    "lists, in the %s section, every field a profile rates",
+    "lists, in the %s section, every field a profile rates, with the range and level that rate it",
     (_name, adapter) => {
       const section = sections.get(adapter.harness.displayName);
       expect(section, adapter.harness.displayName).toBeDefined();
+      const rows = section.split("\n").filter((line) => line.startsWith("| "));
+      const recommended = adapter.capabilities({
+        id: adapter.id,
+        version: adapter.harness.recommendedRange,
+        delivery: "project",
+        output: ".",
+      }).fields;
       const missing = [];
       for (const profile of declaredProfiles(adapter)) {
         for (const [field, entry] of Object.entries(profile.fields ?? {})) {
           if (entry.level === "unsupported") continue;
-          // tool.cwd's section names the field once, with the ranges that rate it.
-          const shown = /\.tool\.cwd$/.test(field)
-            ? section.includes("`tool.cwd` comes from") && !section.includes("`tool.cwd` is **never set**")
-            : section.includes(`\`${field}\``) && (!hasOwnSection(field) || section.includes("#### Reported model"));
-          if (!shown) missing.push(`${field} on ${profile.range}`);
+          const name = `\`${field}\``;
+          let shown;
+          if (/\.tool\.cwd$/.test(field)) {
+            // tool.cwd's own section names the ranges that rate it.
+            shown = section.includes("`tool.cwd` comes from") && section.includes(`\`${profile.range}\``);
+          } else if (!hasOwnSection(field) && recommended?.[field] !== undefined) {
+            // Every build of the recommended range produces it: the first table.
+            shown = rows.some((row) => row.startsWith(`| ${name} | ${recommended[field].level} |`));
+          } else {
+            // A narrower field's row, or a model row: its range and its level.
+            const range = `\`${tableCell(entry.range ?? profile.range)}\``;
+            shown = rows.some((row) => row.includes(range) && row.includes(` ${name} | ${entry.level} |`));
+          }
+          if (!shown) missing.push(`${field} (${entry.level}) on ${entry.range ?? profile.range}`);
         }
       }
       expect(missing).toEqual([]);

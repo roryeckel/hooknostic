@@ -140,31 +140,41 @@ describe("0.177.4's tool.cwd records", () => {
   // stays as written, and the later record that carries the rating names the
   // claim it supersedes; the page prints both.
   const rated = codexCapabilityProfiles.find((candidate) => candidate.range === CODEX_TOOL_CWD_RANGE)!;
+  const records = rated.source.validatedOn;
   const unrated = "tool.cwd stays unrated here: ADR-0045's exception names 0.175.0 alone (README, 2026-12-14 section).";
+  /** The record whose last sentence is the superseded claim. */
+  const early = () => records.filter((record) => record.what.endsWith(unrated));
+  /** The captured record that states the build's tool.cwd decode; the model record beside it has an id. */
+  const rating = (version: string) =>
+    records.filter(
+      (record) =>
+        record.version === version &&
+        record.method === "captured" &&
+        record.id === undefined &&
+        record.what.includes("tool.cwd is each payload's cwd"),
+    );
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
   it("keeps the record written before the build qualified, as written", () => {
-    const early = rated.source.validatedOn.filter((record) => record.what.endsWith(unrated));
-    expect(early).toHaveLength(1);
-    expect(early[0]).toMatchObject({
-      version: "0.177.4",
-      date: "2026-12-14",
-      method: "live-probe",
-      artifact: ".capture/codex-tool-cwd/observations.json",
-    });
+    expect(early()).toHaveLength(1);
+    const [record] = early();
+    expect(record!.method).toBe("live-probe");
+    expect(record!.artifact).toBe(".capture/codex-tool-cwd/observations.json");
+    expect(coversVersion(CODEX_TOOL_CWD_RANGE, record!.version)).toBe(true);
     expect(rated.fields?.["tool.before.tool.cwd"]?.level).toBe("exact");
   });
 
   it("names that claim as superseded in the later record that rates the build", () => {
-    const records = rated.source.validatedOn;
-    const early = records.findIndex((record) => record.what.endsWith(unrated));
-    const later = records.findIndex(
-      (record) =>
-        record.version === "0.177.4" && record.method === "captured" && record.artifact === "fixtures/codex/0.177",
+    const [record] = early();
+    const later = rating(record!.version);
+    expect(later).toHaveLength(1);
+    expect(records.indexOf(later[0]!)).toBeGreaterThan(records.indexOf(record!));
+    expect(later[0]!.what).toMatch(
+      new RegExp(
+        `^Supersedes the last sentence of the first ${escape(record!.version)} record ` +
+          `\\(${escape(record!.artifact!)}\\), "tool\\.cwd stays unrated here", `,
+      ),
     );
-    expect(later).toBeGreaterThan(early);
-    expect(records[later]!.what).toMatch(
-      /^Supersedes the last sentence of the first 0\.177\.4 record \(\.capture\/codex-tool-cwd\/observations\.json\), "tool\.cwd stays unrated here", /,
-    );
-    expect(records[later]!.what).toContain("ADR-0045's 2026-12-15 amendment");
+    expect(later[0]!.what).toContain("ADR-0045's 2026-12-15 amendment");
   });
 });

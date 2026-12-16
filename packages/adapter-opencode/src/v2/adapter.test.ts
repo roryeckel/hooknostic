@@ -73,17 +73,19 @@ afterEach(resetInstances);
 describe("tool.after.output.replace", () => {
   // Review finding: tool.after.observe says a background shell command's
   // result reaches the session later as a message no tool hook sees, but the
-  // replacement's rationale did not, so a redacting hook looked complete.
-  // Only the message's arrival was captured, never its text, so the rationale
-  // says what the hook cannot reach and claims no demonstrated leak.
+  // replacement's rationale did not, so a redacting hook looked complete. A
+  // background child's text was captured in such a message; the shell
+  // commands captured printed nothing, so the rationale claims no observed
+  // command output there.
   it.each(opencodeV2CapabilityProfiles.map((profile) => [profile.range, profile]))(
     "says on %s that a background call's later result is out of its reach",
     (_range, profile) => {
       const rationale = profile.matrix["tool.after.output.replace"]?.rationale ?? "";
-      expect(rationale).toContain("a shell call moved to the background");
-      expect(rationale).toContain("reaches the session later as a message no tool hook sees");
-      expect(rationale).toContain("cannot redact it");
-      expect(rationale).toContain("kept no output text");
+      expect(rationale).toMatch(/shell call moved to the background/);
+      expect(rationale).toMatch(/no tool hook sees/);
+      expect(rationale).toMatch(/cannot redact/);
+      // The evidence limit is the shell's: a child's text was captured.
+      expect(rationale).toMatch(/shell commands captured printed nothing/);
     },
   );
 });
