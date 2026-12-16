@@ -131,3 +131,40 @@ describe("the rolling playback record (ADR-0009)", () => {
     expect(rangeCoversVersion(range, record.version), `${record.version} in ${range}`).toBe(true);
   });
 });
+
+describe("0.177.4's tool.cwd records", () => {
+  // Review finding: the first 0.177.4 record says tool.cwd "stays unrated
+  // here", written before ADR-0045's 2026-12-15 amendment qualified the build,
+  // and it sits in the profile that rates it, so the generated support page
+  // printed it beside the rating. Records are append-only (ADR-0043), so it
+  // stays as written, and the later record that carries the rating names the
+  // claim it supersedes; the page prints both.
+  const rated = codexCapabilityProfiles.find((candidate) => candidate.range === CODEX_TOOL_CWD_RANGE)!;
+  const unrated = "tool.cwd stays unrated here: ADR-0045's exception names 0.175.0 alone (README, 2026-12-14 section).";
+
+  it("keeps the record written before the build qualified, as written", () => {
+    const early = rated.source.validatedOn.filter((record) => record.what.endsWith(unrated));
+    expect(early).toHaveLength(1);
+    expect(early[0]).toMatchObject({
+      version: "0.177.4",
+      date: "2026-12-14",
+      method: "live-probe",
+      artifact: ".capture/codex-tool-cwd/observations.json",
+    });
+    expect(rated.fields?.["tool.before.tool.cwd"]?.level).toBe("exact");
+  });
+
+  it("names that claim as superseded in the later record that rates the build", () => {
+    const records = rated.source.validatedOn;
+    const early = records.findIndex((record) => record.what.endsWith(unrated));
+    const later = records.findIndex(
+      (record) =>
+        record.version === "0.177.4" && record.method === "captured" && record.artifact === "fixtures/codex/0.177",
+    );
+    expect(later).toBeGreaterThan(early);
+    expect(records[later]!.what).toMatch(
+      /^Supersedes the last sentence of the first 0\.177\.4 record \(\.capture\/codex-tool-cwd\/observations\.json\), "tool\.cwd stays unrated here", /,
+    );
+    expect(records[later]!.what).toContain("ADR-0045's 2026-12-15 amendment");
+  });
+});
