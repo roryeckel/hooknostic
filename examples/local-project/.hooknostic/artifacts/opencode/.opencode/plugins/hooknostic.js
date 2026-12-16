@@ -7814,8 +7814,8 @@ async function dispatch(hooks, event, options) {
         new Promise((_, reject) => {
           timer = setTimeout(() => {
             timedOut = true;
-            controller.abort();
             reject(new Error(`timed out after ${budgetMs}ms`));
+            controller.abort();
           }, budgetMs);
         })
       ]);
@@ -7827,7 +7827,7 @@ async function dispatch(hooks, event, options) {
           kind: timedOut ? "timeout" : "error",
           message: errorMessage(error2)
         },
-        capabilities
+        targetCapabilities
       );
       if (terminal) break;
       continue;
