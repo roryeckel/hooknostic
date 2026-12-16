@@ -594,16 +594,72 @@ the 7.0.x double-escape for batch files, so the second pass corrupted arguments
 containing cmd metacharacters: the Windows launcher test exited 255 instead of
 7 and reported `'b' is not recognized`.
 
-The launcher and the playback test helper now apply that manual pass only when
-the cross-spawn they resolve has no `batchArgument`, keeping 7.0.x working. The
+The launcher and the playback test helper then applied that manual pass only
+when the cross-spawn they resolved had no `batchArgument`, meaning 7.0.x. The
 lockfile refreshed the in-range resolution from 7.0.6 to 7.1.2 without moving
 the catalog range, so the second 7.0.6 resolution #314 carries disappears when
 it rebases; the example artifacts were regenerated. The existing Windows
-launcher test fails against 7.1.2 without the gate and passes with it, on both
-7.0.6 and 7.1.2, which clears the Windows and dedupe failures on #314. CI now
-exercises 7.1.2 only; the 7.0.6 path was verified manually, and it keeps its
-existing `%`/`!` and delayed-expansion limits.
+launcher test fails against 7.1.2 without the gate and passes with it, which
+clears the Windows and dedupe failures on #314. CI exercises 7.1.2 only.
 
-`packages/sdk/src/process.ts` carries its own copy of the older escaping and
-does not consume cross-spawn, so it is unchanged here. Its `%` and `!` handling
-is a separate hardening follow-up, not a blocker for the 7.1 refresh.
+Correction (2026-12-15): this record called the 7.0.x path working, with only
+its `%`/`!` and delayed-expansion limits. It was not. That manual pass was
+7.0.x's own quoting, which miscounts backslashes before a quote or at the end
+of an argument, and so splits or merges the arguments a `%*` shim forwards
+(CVE-2026-137198). It also let `%NAME:a=b%` expand. `packages/sdk/src/process.ts`
+carried its own copy of the same quoting, so `runProcess` had the flaw on every
+Windows install, whatever cross-spawn resolved. The next record replaces all
+three copies.
+
+### Windows batch-file quoting, CVE-2026-137198: 2026-12-15
+
+cross-spawn 7.0.x quotes an argument with a regular expression that doubles only
+the last backslash of a run before a quote or before the closing quote, then
+caret-escapes the result. A shim that forwards `%*` hands the program `x\\`
+and `--evil` for the one argument `x\\" --evil`. Two trailing backslashes merge
+an argument with the next one, and three lose a backslash. Carets do not stop
+`%NAME:a=b%` from expanding, and cmd.exe cut a caret-escaped command path at an
+`=` and looked for a program by the part before it. On a Windows 11 host, the
+SDK's real-shim round trip showed each of these against the old code.
+
+`runProcess` now quotes a batch file's path and arguments as cross-spawn 7.1.2
+does. The path is quoted. Each argument is quoted whole, with an embedded quote
+doubled and a run of backslashes doubled only before a quote or the end. Every
+`%` becomes `%%cd:~,%`, and cmd.exe runs under `/d /e:on /v:off /s /c`. For a
+shim found on `PATH`, the line matched cross-spawn 7.1.2's own, byte for byte,
+for 2,000 random argument lists. cross-spawn also normalizes a path's slashes,
+while `runProcess` passes the path as given. cmd.exe runs a quoted path with
+either slash; the old caret-escaped one it read as `sub` and a switch for
+`sub/x.cmd`. It differs from cross-spawn where cross-spawn would alter or
+throw:
+
+- A line break in an argument is refused as a `spawn` failure before anything
+  starts, because `runProcess` never throws. cross-spawn throws a `TypeError`.
+  cmd.exe ends the command at a line feed, dropping every later argument, and
+  deletes a carriage return, so neither can be carried.
+- A batch path holding a double quote is refused, where cross-spawn strips it.
+  No Windows file name holds one, and stripping would run a different path from
+  the one given.
+- Only a file ending in `.cmd` or `.bat` goes through cmd.exe, as before. A name
+  with trailing dots or spaces (`x.cmd.`), which cross-spawn also treats as a
+  batch file, still reaches Node's `spawn`. Every Node in the engines range
+  refuses that with `EINVAL`, so it fails closed. A name found nowhere reaches
+  cmd.exe only when it ends in `.cmd` or `.bat`, where cross-spawn hands cmd.exe
+  any name it cannot resolve. Shebangs are not read.
+
+The generated MCP launcher now quotes a resolved `.cmd` or `.bat` itself with
+the same algorithm, whichever cross-spawn the CLI's install resolves, instead
+of deferring to 7.1+ and falling back to 7.0.x's quoting. On 7.1.2 its line is
+the one cross-spawn builds. A consumer that pins 7.0.x gets the same, and a line
+break exits 1 with a message rather than reaching cmd.exe. Its detection strips
+trailing dots and spaces as 7.1.2's does. The playback test helper
+(`packages/cli/test/harness-playback.ts`) dropped its 7.0.x copy and refuses a
+batch file when cross-spawn has no `batchArgument`, since the lockfile never
+resolves one without it.
+
+Each fix was shown against its defect. The SDK's extended round trip and its
+new tests fail against the old `process.ts`. The launcher's and the helper's
+Windows shim tests fail with their batch path mutated back to 7.0.x's quoting.
+The launcher's path was also checked against a real cross-spawn 7.0.6 outside
+the workspace: unpatched 7.0.6 and the old fallback altered arguments, and the
+new quoting did not.
