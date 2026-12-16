@@ -15,7 +15,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
 import { tmpdir, userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { expect } from "vitest";
@@ -684,11 +684,7 @@ const crossSpawn = require("cross-spawn") as {
     options: SpawnOptions,
   ): { command: string; args: string[]; options: SpawnOptions; file?: string };
 };
-const cmdEscape = require("cross-spawn/lib/util/escape.js") as {
-  command(value: string): string;
-  argument(value: string, doubleEscape: boolean): string;
-  batchArgument?(value: string): string;
-};
+const cmdEscape = require("cross-spawn/lib/util/escape.js") as { batchArgument?(value: string): string };
 
 /**
  * The native executable behind the file `runProcess(command)` launches on
@@ -716,9 +712,11 @@ export async function resolveNativeExecutable(
 
 /**
  * Spawn without a shell splitting arguments. On Windows a harness CLI is usually
- * an npm `.cmd` shim, which cross-spawn resolves through cmd.exe. cross-spawn 7.1
- * escapes every batch file itself; older versions only double-escape shims under
- * `node_modules/.bin`, so those get the double escape the MCP launcher applies.
+ * an npm `.cmd` shim, which cross-spawn runs through cmd.exe, quoting each
+ * argument so the shim's `%*` passes it on intact: 7.1.2 and later do, through
+ * `batchArgument`. The 7.0.x quoting split or merged arguments around a
+ * backslash before a quote (CVE-2026-137198), so rather than carry a copy for a
+ * version the lockfile never resolves, a batch file is refused without it.
  */
 export function spawnIntact(
   command: string,
@@ -731,10 +729,9 @@ export function spawnIntact(
     typeof cmdEscape.batchArgument !== "function" &&
     /\.(cmd|bat)$/i.test(parsed.file ?? "")
   ) {
-    const line = [cmdEscape.command(normalize(parsed.file!)), ...args.map((arg) => cmdEscape.argument(arg, true))].join(
-      " ",
+    throw new Error(
+      `${parsed.file} is a batch file, and the cross-spawn this repository resolves has no batchArgument: it needs 7.1.2 or later to pass arguments through cmd.exe intact`,
     );
-    parsed.args = ["/d", "/s", "/c", `"${line}"`];
   }
   return spawn(parsed.command, parsed.args, parsed.options) as ChildProcessWithoutNullStreams;
 }
