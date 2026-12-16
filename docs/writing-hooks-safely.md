@@ -357,7 +357,7 @@ hook("tool.before", {
 `isAbsolute` alone gets these Windows forms wrong. It accepts `\x` and `/x`, which name a
 file on the current drive, and a UNC name without a share, such as `\\x` or `\\server`,
 which Node's `path.resolve` also puts on the base's drive: resolved against `D:\project`,
-each lands on `D:\`, so they need a base like any relative path. And it rejects `C:x`,
+each resolves from the root of drive D, so they need a base like any relative path. And it rejects `C:x`,
 which is relative to drive C's own current directory, not to `tool.cwd`: resolved against
 `D:\project` it lands on drive C, wherever that drive's directory happens to be. The
 example refuses `C:x` outright; resolving it against `tool.cwd` is right only when
@@ -392,7 +392,7 @@ if (paths === undefined || paths.length === 0) return block(`Unrecognized ${tool
 ```
 
 `parsePatchPaths` extracts the files a patch's headers name, in the Codex patch grammar,
-or returns `undefined` when the text is not one. It reads headers only: it does not
+or returns `undefined` for an unrecognized envelope or file header. It reads headers only: it does not
 validate hunks, and a patch that names no file gives `[]`, which this guard refuses too.
 The captured Copilot patches (an add, an update, a move, a delete, two files, an absolute
 path) used that grammar's file headers, but whether Copilot's own parser reads every text
@@ -500,7 +500,8 @@ hooks see the edited object, though. They read it as `event.tool.input`, while
 `tool.shell` and `tool.file` still describe the input as it arrived, so a later guard can
 check a command that will never run, or two views that disagree. Return `replaceInput` or
 `updateShell` instead: dispatch then checks the change and derives the views again, so
-the hooks after it read the input the adapter sends, the last one accepted. Whether the
+each hook after it sees the latest accepted replacement, and the adapter sends the last
+one. Whether the
 harness then runs it is the target's `tool.before.input.replace` rating: Claude Code, for
 one, can refuse a rewritten call in auto mode (above).
 

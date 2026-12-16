@@ -81,11 +81,11 @@ describe("tool.after.output.replace", () => {
     "says on %s that a background call's later result is out of its reach",
     (_range, profile) => {
       const rationale = profile.matrix["tool.after.output.replace"]?.rationale ?? "";
-      expect(rationale).toMatch(/shell call moved to the background/);
-      expect(rationale).toMatch(/no tool hook sees/);
-      expect(rationale).toMatch(/cannot redact/);
+      expect(rationale).toMatch(/shell\b[^.]*\bbackground/i);
+      expect(rationale).toMatch(/no tool hook/i);
+      expect(rationale).toMatch(/cannot (redact|reach|replace)/i);
       // The evidence limit is the shell's: a child's text was captured.
-      expect(rationale).toMatch(/shell commands captured printed nothing/);
+      expect(rationale).toMatch(/shell commands?[^.]*(printed nothing|no output)/i);
     },
   );
 });

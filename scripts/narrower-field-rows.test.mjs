@@ -74,6 +74,7 @@ describe("docs/harness-support.md", () => {
       const section = sections.get(adapter.harness.displayName);
       expect(section, adapter.harness.displayName).toBeDefined();
       const rows = section.split("\n").filter((line) => line.startsWith("| "));
+      const toolCwd = section.split(/\n(?=#### )/).find((part) => part.startsWith("#### Tool working directory")) ?? "";
       const recommended = adapter.capabilities({
         id: adapter.id,
         version: adapter.harness.recommendedRange,
@@ -87,8 +88,8 @@ describe("docs/harness-support.md", () => {
           const name = `\`${field}\``;
           let shown;
           if (/\.tool\.cwd$/.test(field)) {
-            // tool.cwd's own section names the ranges that rate it.
-            shown = section.includes("`tool.cwd` comes from") && section.includes(`\`${profile.range}\``);
+            // tool.cwd's own paragraph names the ranges that rate it.
+            shown = toolCwd.includes("`tool.cwd` comes from") && toolCwd.includes(`\`${profile.range}\``);
           } else if (!hasOwnSection(field) && recommended?.[field] !== undefined) {
             // Every build of the recommended range produces it: the first table.
             shown = rows.some((row) => row.startsWith(`| ${name} | ${recommended[field].level} |`));
