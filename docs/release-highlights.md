@@ -8,20 +8,21 @@ Claude Code and Codex to block when the hook process itself fails. New fields
 report the directory a tool call runs in (`tool.cwd`) and the model the harness
 reports (`model.id`, `model.provider`).
 
-Every project needs a rebuild, and some need more. Start with the list below;
-the steps are in [upgrading to 0.15.0](upgrading/re-rated-capabilities.md).
+Every target needs rebuilding, and some projects need more. Start with the
+list below; the steps are in
+[upgrading to 0.15.0](upgrading/re-rated-capabilities.md).
 
 ## Upgrading from 0.14.x
 
 - **Upgrade the SDK and the CLI together, fix what `check` reports, then
-  rebuild every package and run `sync` again.** The new CLI cannot build hooks
-  against a 0.14.x SDK: the build fails with HN301,
+  rebuild every target, re-syncing a project integration.** The new CLI cannot
+  build hooks against a 0.14.x SDK: the build fails with HN301,
   `No matching export ... for import "copyJsonValue"`. Run
   `npx hooknostic check` before you deploy anything, since some builds now
   fail and some hooks silently lose a capability (below). Every generated
   runtime changes, so a project synced with 0.14.x reports its files as
   modified until it is synced again, and an installed Claude Code plugin needs
-  a version bump and an update
+  its version bumped before the build, then an update
   ([sections 1 to 3](upgrading/re-rated-capabilities.md#1-upgrade-the-sdk-and-the-cli-together)):
 
   ```sh
@@ -36,10 +37,11 @@ the steps are in [upgrading to 0.15.0](upgrading/re-rated-capabilities.md).
   your guard denies is refused; Codex prints `Completed` for a hook it skipped
   ([steps](upgrading/re-rated-capabilities.md#codex-under-onhookerror-block-trust-the-changed-entries-again)).
 - **Claude Code: an optional command rewrite stops applying.** Rewrites are
-  now approximate: in auto mode Claude Code can refuse a rewritten call. At the default minimum a
-  hook that declares `input.replace` optional sees `has("input.replace")`
-  false, a rewrite it returns is refused with HN401, and **the original command
-  runs**. Set `compatibility: { minimum: "approximate" }` on the Claude target
+  now approximate: in auto mode Claude Code can refuse a rewritten call. At the
+  default minimum a hook that declares `input.replace` optional sees
+  `has("input.replace")` false, a rewrite it returns is refused with HN401, and
+  under the default `onHookError: "continue"` **the original command runs**
+  (under `"block"` the call is blocked). Set `compatibility: { minimum: "approximate" }` on the Claude target
   to keep rewriting, and block what must not run rather than rewrite it
   ([details](upgrading/re-rated-capabilities.md#command-rewrites-are-approximate)).
 - **These ratings dropped.** Declared `required`, each fails the build; declared
@@ -77,13 +79,16 @@ Each has its step in the [upgrading guide](upgrading/re-rated-capabilities.md).
 - **Claude Code targets start at 2.1.139.** Below it the generated hooks never
   ran. A range reaching lower fails with HN203: set `">=2.1.139 <3"`.
 - **Under `onHookError: "block"`, a failed hook process blocks** on Claude Code
-  from 2.1.295 and Codex from 0.173.0: a crash, a timeout, a missing runtime
-  file or a malformed reply now blocks the call where 0.14.2 let it through.
+  from 2.1.295 and Codex from 0.173.0, on the `PreToolUse`,
+  `UserPromptSubmit`, `PermissionRequest` and `PreCompact` entries: a crash, a
+  timeout, a missing runtime file or a malformed reply now blocks there where
+  0.14.2 let it through.
 - **Claude Code PermissionRequest** no longer offers `context.add`, and no
   longer rates `correlation.toolCallId` (HN108 if listed in `fields`).
 - **Claude Code Monitor commands are `kind: "shell"`**, and the shell matcher
-  is `Bash|Monitor|PowerShell`. A `Bash`-only hook that can block, beside a
-  hook that admits Monitor, fails the build with HN301.
+  is `Bash|Monitor|PowerShell`. On `tool.before` and `permission.request`, a
+  `Bash`-only hook that can block, beside a hook that admits Monitor, fails the
+  build with HN301.
 - **An accepted replacement is frozen.** A later hook copies it and returns a
   new effect; writing into it throws, and `onHookError` decides.
 - **Rewrites are checked before they are sent.** Codex takes a plain JSON

@@ -65,6 +65,8 @@ Read the sections for the harnesses you target (4 to 8) and section 9, and make
 the configuration and hook changes they name. Then run `npx hooknostic check`
 until it exits 0. Read its information lines too: an HN102 on a capability your
 hook relies on means that hook will stop using it once deployed, with no error.
+If your configuration sets `compatibility.optionalUnavailable: "silent"`, set it
+to `"info"` for this check, or no HN102 is printed.
 
 The changes most projects meet:
 
@@ -82,14 +84,19 @@ Claude Code's shell matcher (section 4), Codex's entries under
 `onHookError: "block"`, and the MCP launcher, so every target needs its new
 output deployed:
 
-- **Package targets:** run `npx hooknostic build` and redeploy each package. An
-  installed Claude Code plugin keeps running its cached copy, and one with a
-  `version` is updated only when that version changes: bump it, then update
-  the plugin and restart Claude Code
+- **Package targets:** for a Claude Code plugin with a `version`, bump that
+  version in your source first (`definePlugin({ version })`, or the Agent Plugin
+  manifest): an installed plugin keeps running its cached copy and is updated
+  only when the version changes. Then run `npx hooknostic build`, redeploy each
+  package, update the installed plugin and restart Claude Code
   ([updating an installed plugin](../installing-artifacts.md#updating-an-installed-plugin)).
 - **Project integration** (a configuration with `project.root`): run
-  `npx hooknostic sync`, then `npx hooknostic verify`, and commit the regenerated
-  files. A project synced with 0.14.x reports them as modified until you do.
+  `npx hooknostic sync`, which builds the project targets itself, then
+  `npx hooknostic verify`, and commit the regenerated files. A project synced
+  with 0.14.x reports them as modified until you do. Do not run a plain `build`
+  first: it rewrites the synced files, and `sync` then refuses them as ownership
+  conflicts. Where the same configuration also has package targets, build those
+  alone with `npx hooknostic build --target <name>` (several as `--target a,b`).
 - **Other project targets:** run `npx hooknostic build` and install the output
   the way you installed it before.
 
@@ -153,8 +160,8 @@ never ran there, and a guard let everything through. Set the version to
 `tool.before.input.replace` drops from exact to approximate. Under the default
 minimum:
 
-- A hook that declares `input.replace` (or `updateShell`) `required` fails the
-  build with HN201.
+- A hook that declares `input.replace` `required`, as a hook that returns
+  `updateShell` declares it, fails the build with HN201.
 - A hook that declares it `optional` builds with an HN102 line, and its rewrite
   stops applying: `has("input.replace")` is `false`, and a rewrite returned
   anyway is refused with HN401. **The original command runs**, where 0.14.2
@@ -289,7 +296,8 @@ stop applying. Select `kind: "shell"` in it, or add `Monitor` to its
   `compatibility: { minimum: "approximate" }` on the pi target.
 - **A run the shim saw cancelled or failed is not continued.** `preventStop`
   after a run that ended aborted or failed, or that the shim cannot tie to the
-  stop, is refused with HN401, and a continuation that went stale is dropped.
+  stop, is refused with HN401, and a continuation found stale before it is
+  posted is dropped. One already queued in pi cannot be withdrawn.
 
 ## 8. OpenCode
 
@@ -389,12 +397,13 @@ the install resolved 7.0.x, and twice over when it resolved 7.1.2 (section 3).
 Arguments are now quoted as cross-spawn 7.1.2 quotes them, and a `%*` shim hands
 each one to its program exactly as given. An argument containing a line break is
 now refused: the call returns `ok: false` with `failure.kind` `"spawn"` and
-starts nothing, where 0.14.2 ran it truncated. This affects only `.cmd` and
-`.bat` files on Windows. Pass multi-line text through the `input` option when
-the program reads stdin, or in a temporary file. A shim in a quoted or relative
-`PATH` entry is now found even when named without its extension, which failed
-in 0.14.2. The generated MCP launcher now quotes a batch file's arguments the
-same way itself, whichever cross-spawn the install resolves.
+starts nothing, where 0.14.2 ran it with that argument altered. This affects
+only `.cmd` and `.bat` files on Windows. Pass multi-line text through the
+`input` option when the program reads stdin, or in a temporary file. A shim in
+a quoted or relative `PATH` entry is now found even when named without its
+extension, which failed in 0.14.2. The generated MCP launcher now quotes a batch
+file's arguments the same way itself, whichever cross-spawn the install
+resolves; given a line break for a batch file, it reports that and exits 1.
 
 A hook artifact carries the SDK it was built with, and a launcher carries the
 CLI's, so an existing build keeps the old quoting until it is rebuilt with

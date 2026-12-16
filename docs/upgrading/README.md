@@ -33,4 +33,4 @@ When upgrading:
 | --- | --- | --- |
 | [Zod 4 schemas](zod-4.md) | 0.12.0 | SDK consumers who compose exported schemas, annotate Zod types, or handle `ZodError` |
 | [Schemas subpath](sdk-schemas-subpath.md) | 0.13.0 | SDK consumers who import runtime schemas from `@hooknostic/sdk` |
-| [Re-rated capabilities](re-rated-capabilities.md) | 0.15.0 | Every project: rebuild and re-sync; hooks that rewrite on Claude Code, ask for approval on Codex, or prevent stops on Copilot or pi; Claude Code and Codex projects under `onHookError: "block"` |
+| [Re-rated capabilities](re-rated-capabilities.md) | 0.15.0 | Every project: rebuild, and re-sync a project integration; hooks that rewrite on Claude Code, ask for approval on Codex, or prevent stops on Copilot or pi; Claude Code and Codex projects under `onHookError: "block"` |
