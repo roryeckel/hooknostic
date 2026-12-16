@@ -1331,6 +1331,12 @@ When a requested range overlaps incompatible profiles, resolve the least-capable
 guaranteed intersection or require the user to narrow the range. Never assume the newest
 profile for a broad range.
 
+A requested range is read as the builds it admits: stable builds only unless it names a
+prerelease (node-semver's `<X.Y.Z-0` for `<X.Y` names none), and a prerelease of the build
+a profile starts at belongs to the profile that ends there, never to the one whose
+evidence starts on the stable build. `inspect` and `doctor` read ranges the same way
+([ADR-0043, amendment of 2026-12-15](decisions/0043-capability-evidence.md#amendment--2026-12-15-which-builds-a-target-range-holds)).
+
 ## 12. Initial target adapters
 
 ### 12.1 Claude Code

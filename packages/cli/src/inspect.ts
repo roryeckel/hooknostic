@@ -3,6 +3,7 @@ import type { AdapterRegistry, Diagnostic } from "@hooknostic/core";
 import {
   formatDiagnostics,
   mcpIdentityApplies,
+  profileFieldsFor,
   resolveAgentPluginProjection,
   resolveTargetAdapter,
 } from "@hooknostic/core";
@@ -121,20 +122,46 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
   // rationale. Where the profiles disagree, say what each one rates: that names
   // the range to narrow --version to. Only here, in what inspect prints; the
   // resolution itself is unchanged.
+  //
+  // A field is shown as each profile rates it for this range's builds in it
+  // (profileFieldsFor), never as the profile rates its own builds: a rating
+  // scoped to part of a profile (ADR-0049) the range leaves is unsupported
+  // here, and `ratedOnlyFor` names the stable builds it holds for instead.
+  type ProfileLevel = { range: string; level: string; ratedOnlyFor?: { level: string; builds: string } };
+  type Profile = (typeof resolved.profilesUsed)[number];
   const byProfile = (
-    entryOf: (profile: (typeof resolved.profilesUsed)[number]) => { level: string } | undefined,
-  ): { byProfile?: { range: string; level: string }[] } => {
+    entryOf: (profile: Profile) => { level: string } | undefined,
+    ownOf?: (profile: Profile) => { level: string; range?: string } | undefined,
+  ): { byProfile?: ProfileLevel[] } => {
     if (resolved.profilesUsed.length < 2) return {};
-    const levels = resolved.profilesUsed.map((profile) => ({
-      range: profile.range,
-      level: entryOf(profile)?.level ?? "unsupported",
-    }));
-    return new Set(levels.map((entry) => entry.level)).size > 1 ? { byProfile: levels } : {};
+    const levels = resolved.profilesUsed.map((profile): ProfileLevel => {
+      const level = entryOf(profile)?.level ?? "unsupported";
+      const own = ownOf?.(profile);
+      return {
+        range: profile.range,
+        level,
+        ...(own !== undefined && own.level !== level
+          ? { ratedOnlyFor: { level: own.level, builds: own.range ?? profile.range } }
+          : {}),
+      };
+    });
+    return new Set(levels.map((entry) => entry.level)).size > 1 || levels.some((entry) => entry.ratedOnlyFor)
+      ? { byProfile: levels }
+      : {};
   };
-  const profileNote = (row: { byProfile?: { range: string; level: string }[] }) =>
+  const profileNote = (row: { byProfile?: ProfileLevel[] }) =>
     row.byProfile === undefined
       ? ""
-      : `\n             by profile: ${row.byProfile.map((entry) => `${entry.range} ${entry.level}`).join("; ")}`;
+      : `\n             by profile: ${row.byProfile
+          .map(
+            (entry) =>
+              `${entry.range} ${entry.level}${
+                entry.ratedOnlyFor === undefined
+                  ? ""
+                  : ` (${entry.ratedOnlyFor.level} only for stable builds in ${entry.ratedOnlyFor.builds})`
+              }`,
+          )
+          .join("; ")}`;
 
   const single = options.capability ?? options.component ?? options.field;
   const ids: CapabilityId[] =
@@ -156,7 +183,10 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
       ...(entry?.sources !== undefined && entry.level !== "unsupported" ? { sources: [...entry.sources] } : {}),
       // A rating scoped within its profile: the builds it holds for (ADR-0049).
       ...(entry?.range !== undefined && entry.level !== "unsupported" ? { ratedFor: entry.range } : {}),
-      ...byProfile((profile) => profile.fields?.[id]),
+      ...byProfile(
+        (profile) => profileFieldsFor(profile, version)[id],
+        (profile) => profile.fields?.[id],
+      ),
     };
   });
 

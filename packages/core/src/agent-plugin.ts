@@ -22,7 +22,7 @@ import { type CompatibilityPolicy, leastCapable, meetsMinimum } from "@hooknosti
 
 import type { HarnessAdapter, TargetSpec } from "./adapter.js";
 import type { Diagnostic } from "./diagnostics.js";
-import { isRangeFullyCovered } from "./matrix.js";
+import { isRangeFullyCovered, profilesForRange } from "./matrix.js";
 
 export interface AgentPluginProjectionResolution {
   matrix?: Partial<Record<AgentPluginComponentId, AgentPluginComponentSupport>>;
@@ -69,12 +69,14 @@ export function resolveAgentPluginProjection(
     });
     return { profilesUsed: [], diagnostics };
   }
-  const used = projector.profiles.filter((profile) => semver.intersects(profile.range, target.version));
+  // Read as capability resolution reads a range (profilesForRange), so a
+  // projection and the hook profiles never place one build differently.
+  const used = profilesForRange(projector.profiles, target.version);
   if (
     used.length === 0 ||
     !isRangeFullyCovered(
       target.version,
-      used.map((profile) => profile.range),
+      projector.profiles.map((profile) => profile.range),
     )
   ) {
     diagnostics.push({
