@@ -1,0 +1,2087 @@
+[
+  {
+    "build": "GitHub Copilot CLI 1.0.101.",
+    "offline": {
+      "COPILOT_OFFLINE": "true"
+    },
+    "cases": {
+      "shell-rewrite": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": {
+            "command": "Set-Content -Path rewritten.txt -Value rewritten",
+            "description": "Write rewritten.txt"
+          }
+        },
+        "ran": "rewritten",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": "rewritten\r\n"
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "powershell",
+            "toolInput": {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten",
+              "description": "Write rewritten.txt"
+            },
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "\n<shellId: 0 completed with exit code 0>"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "{\"command\":\"Set-Content -Path rewritten.txt -Value rewritten\",\"description\":\"Write rewritten.txt\"}",
+          "output": "\n<shellId: 0 completed with exit code 0>"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-string": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": "Set-Content -Path rewritten.txt -Value rewritten"
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "expected value at line 1 column 1"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "Set-Content -Path rewritten.txt -Value rewritten",
+          "output": "Invalid input: expected value at line 1 column 1"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-json-string": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": "{\"command\":\"Set-Content -Path rewritten.txt -Value rewritten\",\"description\":\"Write rewritten.txt\"}"
+        },
+        "ran": "rewritten",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": "rewritten\r\n"
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "powershell",
+            "toolInput": {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten",
+              "description": "Write rewritten.txt"
+            },
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "\n<shellId: 0 completed with exit code 0>"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "{\"command\":\"Set-Content -Path rewritten.txt -Value rewritten\",\"description\":\"Write rewritten.txt\"}",
+          "output": "\n<shellId: 0 completed with exit code 0>"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-none": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": null,
+        "ran": "original",
+        "files": {
+          "original.txt": "original\r\n",
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "edit",
+            "toolInput": {
+              "file_path": "<project>\\original.txt",
+              "diff": "\ndiff --git a/<project>/original.txt b/<project>/original.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/<project>/original.txt\n@@ -1,0 +1,2 @@\n+original\n+\n\n"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n",
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "Added 1 file(s): <project>\\original.txt"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n",
+          "output": "Added 1 file(s): <project>\\original.txt"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-string": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n"
+        },
+        "ran": "rewritten",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": "rewritten\r\n"
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "edit",
+            "toolInput": {
+              "file_path": "<project>\\rewritten.txt",
+              "diff": "\ndiff --git a/<project>/rewritten.txt b/<project>/rewritten.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/<project>/rewritten.txt\n@@ -1,0 +1,2 @@\n+rewritten\n+\n\n"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n",
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "Added 1 file(s): <project>\\rewritten.txt"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n",
+          "output": "Added 1 file(s): <project>\\rewritten.txt"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-object-input": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": {
+            "input": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n"
+          }
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolName": "apply_patch",
+            "toolArgs": "{\"input\":\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"}",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch' The input begins with '{' and appears to be JSON-wrapped. apply_patch is a freeform tool; pass raw patch text directly. Do not retry this payload."
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "{\"input\":\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"}",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch' The input begins with '{' and appears to be JSON-wrapped. apply_patch is a freeform tool; pass raw patch text directly. Do not retry this payload."
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-object-patch": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": {
+            "patch": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n"
+          }
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolName": "apply_patch",
+            "toolArgs": "{\"patch\":\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"}",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch' The input begins with '{' and appears to be JSON-wrapped. apply_patch is a freeform tool; pass raw patch text directly. Do not retry this payload."
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "{\"patch\":\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"}",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch' The input begins with '{' and appears to be JSON-wrapped. apply_patch is a freeform tool; pass raw patch text directly. Do not retry this payload."
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-null": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": null
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "Expected JSON object but got null"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "null",
+          "output": "Invalid input: Expected JSON object but got null"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-null": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": null
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolName": "apply_patch",
+            "toolArgs": "null",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "null",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-array": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": [
+            {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten",
+              "description": "Write rewritten.txt"
+            }
+          ]
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "Expected JSON object but got array"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "[{\"command\":\"Set-Content -Path rewritten.txt -Value rewritten\",\"description\":\"Write rewritten.txt\"}]",
+          "output": "Invalid input: Expected JSON object but got array"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-array": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": [
+            "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n"
+          ]
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolName": "apply_patch",
+            "toolArgs": "[\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"]",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "[\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"]",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-number": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": 42
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "Expected JSON object but got number"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "42",
+          "output": "Invalid input: Expected JSON object but got number"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-number": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": 42
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolName": "apply_patch",
+            "toolArgs": "42",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "42",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-boolean": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": true
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "Expected JSON object but got boolean"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "true",
+          "output": "Invalid input: Expected JSON object but got boolean"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-boolean": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": true
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolName": "apply_patch",
+            "toolArgs": "true",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "true",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      }
+    }
+  },
+  {
+    "build": "GitHub Copilot CLI 1.0.110.",
+    "offline": {
+      "COPILOT_OFFLINE": "true"
+    },
+    "cases": {
+      "shell-rewrite": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": {
+            "command": "Set-Content -Path rewritten.txt -Value rewritten",
+            "description": "Write rewritten.txt"
+          }
+        },
+        "ran": "rewritten",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": "rewritten\r\n"
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "powershell",
+            "toolInput": {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten",
+              "description": "Write rewritten.txt"
+            },
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "\n<shellId: 0 completed with exit code 0>"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "{\"command\":\"Set-Content -Path rewritten.txt -Value rewritten\",\"description\":\"Write rewritten.txt\"}",
+          "output": "\n<shellId: 0 completed with exit code 0>"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-string": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": "Set-Content -Path rewritten.txt -Value rewritten"
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "expected value at line 1 column 1"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "Set-Content -Path rewritten.txt -Value rewritten",
+          "output": "Invalid input: expected value at line 1 column 1"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-json-string": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": "{\"command\":\"Set-Content -Path rewritten.txt -Value rewritten\",\"description\":\"Write rewritten.txt\"}"
+        },
+        "ran": "rewritten",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": "rewritten\r\n"
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "powershell",
+            "toolInput": {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten",
+              "description": "Write rewritten.txt"
+            },
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "\n<shellId: 0 completed with exit code 0>"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "{\"command\":\"Set-Content -Path rewritten.txt -Value rewritten\",\"description\":\"Write rewritten.txt\"}",
+          "output": "\n<shellId: 0 completed with exit code 0>"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-none": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": null,
+        "ran": "original",
+        "files": {
+          "original.txt": "original\r\n",
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "edit",
+            "toolInput": {
+              "file_path": "<project>\\original.txt",
+              "diff": "\ndiff --git a/<project>/original.txt b/<project>/original.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/<project>/original.txt\ncopilot:whole-file-v1\n@@ -1,0 +1,1 @@\n+original\n\n"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n",
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "Added 1 file(s): <project>\\original.txt"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n",
+          "output": "Added 1 file(s): <project>\\original.txt"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-string": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n"
+        },
+        "ran": "rewritten",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": "rewritten\r\n"
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "edit",
+            "toolInput": {
+              "file_path": "<project>\\rewritten.txt",
+              "diff": "\ndiff --git a/<project>/rewritten.txt b/<project>/rewritten.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/<project>/rewritten.txt\ncopilot:whole-file-v1\n@@ -1,0 +1,1 @@\n+rewritten\n\n"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n",
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "Added 1 file(s): <project>\\rewritten.txt"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n",
+          "output": "Added 1 file(s): <project>\\rewritten.txt"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-object-input": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": {
+            "input": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n"
+          }
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "{\"input\":\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"}",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch' The input begins with '{' and appears to be JSON-wrapped. apply_patch is a freeform tool; pass raw patch text directly. Do not retry this payload."
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "{\"input\":\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"}",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch' The input begins with '{' and appears to be JSON-wrapped. apply_patch is a freeform tool; pass raw patch text directly. Do not retry this payload."
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-object-patch": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": {
+            "patch": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n"
+          }
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "{\"patch\":\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"}",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch' The input begins with '{' and appears to be JSON-wrapped. apply_patch is a freeform tool; pass raw patch text directly. Do not retry this payload."
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "{\"patch\":\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"}",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch' The input begins with '{' and appears to be JSON-wrapped. apply_patch is a freeform tool; pass raw patch text directly. Do not retry this payload."
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-null": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": null
+        },
+        "ran": "original",
+        "files": {
+          "original.txt": "original\r\n",
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "powershell",
+            "toolInput": {
+              "command": "Set-Content -Path original.txt -Value original"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            },
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "\n<shellId: 0 completed with exit code 0>"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "{\"command\":\"Set-Content -Path original.txt -Value original\",\"description\":\"Write original.txt\"}",
+          "output": "\n<shellId: 0 completed with exit code 0>"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-null": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": null
+        },
+        "ran": "original",
+        "files": {
+          "original.txt": "original\r\n",
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "edit",
+            "toolInput": {
+              "file_path": "<project>\\original.txt",
+              "diff": "\ndiff --git a/<project>/original.txt b/<project>/original.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/<project>/original.txt\ncopilot:whole-file-v1\n@@ -1,0 +1,1 @@\n+original\n\n"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n",
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "Added 1 file(s): <project>\\original.txt"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n",
+          "output": "Added 1 file(s): <project>\\original.txt"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-array": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": [
+            {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten",
+              "description": "Write rewritten.txt"
+            }
+          ]
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "Expected JSON object but got array"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "[{\"command\":\"Set-Content -Path rewritten.txt -Value rewritten\",\"description\":\"Write rewritten.txt\"}]",
+          "output": "Invalid input: Expected JSON object but got array"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-array": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": [
+            "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n"
+          ]
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "[\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"]",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "[\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"]",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-number": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": 42
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "Expected JSON object but got number"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "42",
+          "output": "Invalid input: Expected JSON object but got number"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-number": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": 42
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "42",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "42",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-boolean": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": true
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "Expected JSON object but got boolean"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "true",
+          "output": "Invalid input: Expected JSON object but got boolean"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-boolean": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": true
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "true",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "true",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      }
+    }
+  },
+  {
+    "build": "GitHub Copilot CLI 1.0.126.",
+    "offline": {
+      "COPILOT_OFFLINE": "true"
+    },
+    "cases": {
+      "shell-rewrite": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": {
+            "command": "Set-Content -Path rewritten.txt -Value rewritten",
+            "description": "Write rewritten.txt"
+          }
+        },
+        "ran": "rewritten",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": "rewritten\r\n"
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "powershell",
+            "toolInput": {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten",
+              "description": "Write rewritten.txt"
+            },
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "\n<shellId: 0 completed with exit code 0>"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "{\"command\":\"Set-Content -Path rewritten.txt -Value rewritten\",\"description\":\"Write rewritten.txt\"}",
+          "output": "\n<shellId: 0 completed with exit code 0>"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-string": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": "Set-Content -Path rewritten.txt -Value rewritten"
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "expected value at line 1 column 1"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "Set-Content -Path rewritten.txt -Value rewritten",
+          "output": "Invalid input: expected value at line 1 column 1"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-json-string": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": "{\"command\":\"Set-Content -Path rewritten.txt -Value rewritten\",\"description\":\"Write rewritten.txt\"}"
+        },
+        "ran": "rewritten",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": "rewritten\r\n"
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "powershell",
+            "toolInput": {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten",
+              "description": "Write rewritten.txt"
+            },
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "\n<shellId: 0 completed with exit code 0>"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "{\"command\":\"Set-Content -Path rewritten.txt -Value rewritten\",\"description\":\"Write rewritten.txt\"}",
+          "output": "\n<shellId: 0 completed with exit code 0>"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-none": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": null,
+        "ran": "original",
+        "files": {
+          "original.txt": "original\r\n",
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "edit",
+            "toolInput": {
+              "file_path": "<project>\\original.txt",
+              "diff": "\ndiff --git a/<project>/original.txt b/<project>/original.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/<project>/original.txt\ncopilot:whole-file-v1\n@@ -1,0 +1,1 @@\n+original\n\n"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n",
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "Added 1 file(s): <project>\\original.txt"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n",
+          "output": "Added 1 file(s): <project>\\original.txt"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-string": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n"
+        },
+        "ran": "rewritten",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": "rewritten\r\n"
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "edit",
+            "toolInput": {
+              "file_path": "<project>\\rewritten.txt",
+              "diff": "\ndiff --git a/<project>/rewritten.txt b/<project>/rewritten.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/<project>/rewritten.txt\ncopilot:whole-file-v1\n@@ -1,0 +1,1 @@\n+rewritten\n\n"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n",
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "Added 1 file(s): <project>\\rewritten.txt"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n",
+          "output": "Added 1 file(s): <project>\\rewritten.txt"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-object-input": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": {
+            "input": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n"
+          }
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "{\"input\":\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"}",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch' The input begins with '{' and appears to be JSON-wrapped. apply_patch is a freeform tool; pass raw patch text directly. Do not retry this payload."
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "{\"input\":\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"}",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch' The input begins with '{' and appears to be JSON-wrapped. apply_patch is a freeform tool; pass raw patch text directly. Do not retry this payload."
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-object-patch": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": {
+            "patch": "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n"
+          }
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "{\"patch\":\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"}",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch' The input begins with '{' and appears to be JSON-wrapped. apply_patch is a freeform tool; pass raw patch text directly. Do not retry this payload."
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "{\"patch\":\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"}",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch' The input begins with '{' and appears to be JSON-wrapped. apply_patch is a freeform tool; pass raw patch text directly. Do not retry this payload."
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-null": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": null
+        },
+        "ran": "original",
+        "files": {
+          "original.txt": "original\r\n",
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "powershell",
+            "toolInput": {
+              "command": "Set-Content -Path original.txt -Value original"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            },
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "\n<shellId: 0 completed with exit code 0>"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "{\"command\":\"Set-Content -Path original.txt -Value original\",\"description\":\"Write original.txt\"}",
+          "output": "\n<shellId: 0 completed with exit code 0>"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-null": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": null
+        },
+        "ran": "original",
+        "files": {
+          "original.txt": "original\r\n",
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "permissionRequest",
+            "toolName": "edit",
+            "toolInput": {
+              "file_path": "<project>\\original.txt",
+              "diff": "\ndiff --git a/<project>/original.txt b/<project>/original.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/<project>/original.txt\ncopilot:whole-file-v1\n@@ -1,0 +1,1 @@\n+original\n\n"
+            }
+          },
+          {
+            "label": "postToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n",
+            "toolResult": {
+              "resultType": "success",
+              "textResultForLlm": "Added 1 file(s): <project>\\original.txt"
+            }
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n",
+          "output": "Added 1 file(s): <project>\\original.txt"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-array": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": [
+            {
+              "command": "Set-Content -Path rewritten.txt -Value rewritten",
+              "description": "Write rewritten.txt"
+            }
+          ]
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "Expected JSON object but got array"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "[{\"command\":\"Set-Content -Path rewritten.txt -Value rewritten\",\"description\":\"Write rewritten.txt\"}]",
+          "output": "Invalid input: Expected JSON object but got array"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-array": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": [
+            "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n"
+          ]
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "[\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"]",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "[\"*** Begin Patch\\n*** Add File: rewritten.txt\\n+rewritten\\n*** End Patch\\n\"]",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-number": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": 42
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "Expected JSON object but got number"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "42",
+          "output": "Invalid input: Expected JSON object but got number"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-number": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": 42
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "42",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "42",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "shell-boolean": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": true
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {
+              "command": "Set-Content -Path original.txt -Value original",
+              "description": "Write original.txt"
+            }
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "call_resp_probe_1_1",
+            "toolName": "powershell",
+            "toolArgs": {},
+            "error": "Expected JSON object but got boolean"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "function_call",
+          "input": "true",
+          "output": "Invalid input: Expected JSON object but got boolean"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      },
+      "patch-boolean": {
+        "exit": 0,
+        "playbackErrors": 0,
+        "advertisedApplyPatch": true,
+        "answer": {
+          "modifiedArgs": true
+        },
+        "ran": "neither",
+        "files": {
+          "original.txt": null,
+          "rewritten.txt": null
+        },
+        "hooks": [
+          {
+            "label": "preToolUse",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n"
+          },
+          {
+            "label": "postToolUseFailure",
+            "toolCallId": "custom_call_resp_probe_1_1",
+            "toolName": "apply_patch",
+            "toolArgs": "true",
+            "error": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+          }
+        ],
+        "replayed": {
+          "callId": "call_resp_probe_1_1",
+          "type": "custom_tool_call",
+          "input": "true",
+          "output": "Failed to parse patch: The first line of the patch must be '*** Begin Patch'"
+        },
+        "processLogs": 1,
+        "offlineIndicators": {
+          "offlineMode": true,
+          "noAuthenticatedHost": true,
+          "policySourceNone": true
+        }
+      }
+    }
+  }
+]

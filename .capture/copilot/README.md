@@ -67,6 +67,14 @@ On 2026-12-13 the probes ran that way, as a separate local Windows user with
 no stored login: no kept log has a sign-in or an account or policy fetch
 ([Runs without a stored login](#runs-without-a-stored-login-2026-12-13)).
 
+On 2026-12-15, at the owner's direction, the `patch-rewrite` runs took
+another route: they ran as the user with the stored login, with every Copilot
+start in offline mode (`COPILOT_OFFLINE=true`). Each session's process log was
+still checked before its result was used. All 104 sessions' logs reported
+offline mode and no authenticated GitHub host, and none showed a sign-in or an
+account or policy fetch
+([Rewriting `apply_patch`](#rewriting-apply_patch-patch-rewrite)).
+
 The runners that drive a terminal (`surface-probe-pty.mjs`,
 `session-start-notify-pty.mjs`, and the interactive approval, compact and
 skill probes) own none themselves. A host process of its own, the shared one
@@ -343,7 +351,10 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
   each with an enrichment naming the build it was captured on, without
   touching the 1.0.101 ones. `surface-probe-pty.mjs` is its TUI half
   (node-pty, an `@xterm/headless` screen sampled while hooks run; modes
-  `progress` and `session-end`).
+  `progress` and `session-end`). Its `patch-rewrite` mode runs in Copilot's
+  offline mode ([Rewriting `apply_patch`](#rewriting-apply_patch-patch-rewrite)).
+- `compile-patch-rewrite.mjs` — compiles the `patch-rewrite` runs under
+  `captured/surface/<build>/` into `patch-rewrite-observations.json`, redacted.
 - `drift-session-probe.mjs` — the harness-watch drift lane's own Copilot
   session (the driver's `prepareScratch`, `rewrite` playback and
   `driveCopilot`) with a PascalCase entry beside each camelCase one, run inside
@@ -377,7 +388,7 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
 | Channel | Observation | Consequence |
 | --- | --- | --- |
 | `preToolUse` deny | `{permissionDecision:"deny", permissionDecisionReason}` blocked the call and the reason reached the model. Exit 2 also blocks (a bare exit-2 probe denied). | Encode the deny as JSON on exit 0; exit 2 remains a harness-side fail-closed path for crashes. |
-| `preToolUse` rewrite | `modifiedArgs` replaced the arguments at execution: the tool result was `marker-modified-args` although the timeline showed the original. | `replaceInput`/`updateShell` lower to `modifiedArgs`. |
+| `preToolUse` rewrite | `modifiedArgs` replaced the arguments at execution: the tool result was `marker-modified-args` although the timeline showed the original. It runs in the form of the input it replaces, a string for `apply_patch` and an object for a shell call; most other forms fail the call or are ignored ([Rewriting `apply_patch`](#rewriting-apply_patch-patch-rewrite)). | `replaceInput`/`updateShell` lower to `modifiedArgs`; a rewrite in any other form than the input's is refused at dispatch (HN401). |
 | `preToolUse` ask | `{permissionDecision:"ask"}` denied in `-p` with "unable to ask user for confirmation". Interactively, it surfaced the native "Hook permission request" dialog with the hook reason; Yes ran the command and No/Esc denied it. On 1.0.123 Esc ends the turn while No lets the agent continue ([Interactive approval](#interactive-approval-interactive-approval-probemjs---loopback)). | Exact: every user choice and the headless deny are captured. |
 | `preToolUse` context | `{additionalContext}` on the same event reached the model (it quoted the token), though the hook reference does not list the field. | `tool.before.context.add` exact. |
 | Multiple `preToolUse` entries | The first entry's deny short-circuited; the second entry never ran. | A deny is terminal across entries, matching one-dispatcher composition. |
@@ -394,6 +405,129 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
 | `subagentStop` prevent | `{decision:"block",reason}` forced more subagent turns. A session-scoped hook blocked more than forty consecutive completions with `stop_hook_active:true`; the documented eight-block guard was not observed. 1.0.123 allowed forty in a row as well ([Subagent stop guard](#subagent-stop-guard-subagent-stop)). | `agent.stop.prevent` approximate, with the unbounded-loop rationale. |
 | User-facing notification on stop | `{decision:"allow",reason}` changed nothing the user sees, and `{systemMessage}` on `agentStop` and `subagentStop` appeared neither in the output nor in the session log. 1.0.123's progress lines show only from a shell-form entry ([Hook progress lines](#hook-progress-lines-progress-surface-probe-ptymjs-progress)). | `*.notify` unsupported. |
 | User-facing notice at session start | `{systemMessage}` on `sessionStart` was shown nowhere and never reached the model. A `type:"prompt"` entry is an auto-submitted user turn, not a notice. See [Session-start notice](#session-start-notice). | No `session.start.notify` channel. |
+
+## Rewriting `apply_patch` (`patch-rewrite`)
+
+Question: since #351, `file.edit` hooks see `apply_patch`, whose hook input is
+the bare patch string of a freeform tool. The rewrite above was captured on a
+shell call only. What does Copilot do with `modifiedArgs` on `apply_patch`?
+
+**Run on Windows, 2026-12-15, on 1.0.101, 1.0.110 and 1.0.126**, each a
+native build in its own scratch `npm install --prefix`, selected with
+`COPILOT_BINARY`:
+- 1.0.126 is the newest build the adapter validates (the scheduled-playback
+  record).
+- 1.0.101 is the adapter's floor, and it already advertised `apply_patch`
+  under `gpt-5.4` on the Responses wire, so no older build was looked for.
+- 1.0.110 gives the 1.0.106 to 1.0.110 profile a run of its own to cite.
+
+```
+node --experimental-strip-types .capture/copilot/surface-probe.mjs patch-rewrite [case...] [--scratch <dir>]
+node .capture/copilot/compile-patch-rewrite.mjs [--replace]
+```
+
+Naming cases reruns only those, and replaces only them in the build's
+summary; an unknown name is refused. The compile writes nothing when it finds
+no run, or would drop a build or case the committed file holds, unless given
+`--replace`.
+
+How the runs were isolated:
+- **Offline mode.** Every Copilot start the mode makes, `--version`
+  included, sets `COPILOT_OFFLINE=true`, so Copilot attempts no GitHub
+  authentication. These runs were made as the Windows user whose stored login
+  [Account isolation](#account-isolation) describes, not as a separate user.
+- **Each session's own launch and `COPILOT_HOME`** (`isolation.mjs`), and the
+  loopback model only. No Copilot model credit was spent.
+- **The checks.** After each session, before anything is judged, its process
+  log must show no sign-in and no account or policy fetch
+  (`assertNoCopilotAccount` in `scripts/copilot-account-check.mjs`), and must
+  report `Running in offline mode`; otherwise the mode stops with exit 5. The
+  committed file records, for each of its 45 sessions, one process log and
+  three indicators, each true: every log reported offline mode, `no
+  authenticated GitHub host available`, and an effective policy with
+  `source=none`.
+- **Earlier runs.** 59 sessions of the same mode ran earlier the same day: a
+  partial run on 1.0.101 and two on 1.0.126, then one of all cases but
+  `shell-json-string` on each build. They had the account check but not the
+  offline one, and their results are not in the file. They agreed with it case
+  for case. Read afterwards, each of their 59 logs reported offline mode and
+  no authenticated host, and none showed an account.
+
+Method: one session per case, `gpt-5.4` on the Responses wire. Each case
+scripts one call, which writes `original.txt`:
+- a `powershell` call (`Set-Content -Path original.txt -Value original`);
+- or an `apply_patch` call adding `original.txt`.
+
+A `preToolUse` hook answers exactly as the adapter encodes a rewrite
+(`apply.ts`): `{modifiedArgs}` alone, camelCase, with no
+`permissionDecision`. The rewrite writes `rewritten.txt` instead, so the
+files on disk say which call ran. Answering hooks on `permissionRequest`,
+`postToolUse` and `postToolUseFailure` record what Copilot reported. The
+mode also records the call as the next model request replayed it. The
+compiled runs are in `patch-rewrite-observations.json`, with every path up to
+a case's project redacted to `<project>`.
+
+| `modifiedArgs` | `apply_patch` (input: patch text) | `powershell` (input: an object) |
+| --- | --- | --- |
+| none (control) | `original.txt` written | not driven |
+| the input's own form: a patch string, or an object of arguments | `rewritten.txt` written, `original.txt` not: the rewrite ran | `rewritten.txt` written: the rewrite ran (the control) |
+| the other form: an object (`{input}` or `{patch}`), or the bare command string | neither written | neither written |
+| a string holding the rewritten arguments' JSON text | not driven | `rewritten.txt` written: the rewrite ran |
+| an array, a number, a boolean | neither written | neither written |
+| `null` | 1.0.101: neither written; 1.0.110 and 1.0.126: `original.txt` written, as if no rewrite | the same |
+
+The three builds agree except on `null`. Where between 1.0.101 and 1.0.110
+`null` changed was not looked for.
+
+Where the rewrite ran, Copilot used the rewrite throughout:
+- the `permissionRequest` named the rewritten file (`edit`, `file_path`
+  `<project>\rewritten.txt`), or the rewritten command;
+- `postToolUse` carried the rewritten patch or arguments as `toolArgs`;
+- the next model request replayed the call with the rewritten input, as if the
+  model had sent it.
+
+Where neither file was written, no `permissionRequest` fired, the call failed
+and `postToolUseFailure` fired. The model was shown its error:
+- For `apply_patch`, Copilot JSON-encoded the value into the patch text
+  (`{"input":"*** Begin Patch…"}`, `["*** Begin Patch…"]`, `42`, `true`,
+  `null`), and the patch failed to parse: `Failed to parse patch: The first
+  line of the patch must be '*** Begin Patch'`. For an object it added `The
+  input begins with '{' and appears to be JSON-wrapped. apply_patch is a
+  freeform tool; pass raw patch text directly.`
+- For `powershell`, the error was `expected value at line 1 column 1` for the
+  bare command string, and `Expected JSON object but got array` (or `number`,
+  `boolean`, and on 1.0.101 `null`) for the others. So Copilot reads a string
+  given for an object of arguments as JSON text, which is why the string
+  holding the arguments' JSON text ran.
+
+One more fact these runs show: on the two builds whose tool events carry a
+tool call id (1.0.110 and 1.0.126; 1.0.101 carries none), the `toolCallId` of
+an `apply_patch` call (a Responses custom tool call) is the model's call id
+with `custom_` in front (`custom_call_resp_probe_1_1` for the model's
+`call_resp_probe_1_1`), as the 1.0.123 fixture `tool-before-apply-patch`
+already carries. A `powershell` call's is the model's id unchanged.
+
+Consequences:
+- `tool.before.input.replace` stays `exact`. Each profile cites the run on its
+  own build (`copilot-patch-rewrite-1.0.101`, `-1.0.110`, `-1.0.126`), and its
+  rationale states the limit.
+- The adapter now sends a rewrite only in the form of the input it replaces,
+  and refuses any other at dispatch, as HN401 under `onHookError`, in the
+  generated shim and in `hooknostic dispatch` alike (`validate.ts`). Under
+  `continue` the call goes on as it stands, and under `block` it is blocked.
+  Every other form but one lost the rewrite here: Copilot failed the call, or
+  ran the original (`null`, on 1.0.110 and 1.0.126). The one exception, a
+  string holding the arguments' JSON text, ran, and is refused all the same:
+  later hooks would hold a string where the call takes an object, and whether
+  it runs rests on Copilot parsing it. A hook rewrites such a call with the
+  object.
+- The form is judged against the call's input as dispatch holds it. An input
+  in neither form, such as a portable event without one, has no form a Copilot
+  rewrite was observed in, so any rewrite of it is refused too.
+- Not driven: a PascalCase `PreToolUse` answer (the adapter generates
+  camelCase entries only), other freeform tools, an object input on any tool
+  but `powershell` (MCP tools among them, held to the same contract), and
+  Linux and macOS.
 
 ## Session-start notice
 

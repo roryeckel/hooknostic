@@ -1,0 +1,5609 @@
+[
+  {
+    "scenario": "cadence",
+    "codex": "0.163.0",
+    "started": "2026-12-09T06:02:24.906Z",
+    "handlers": [
+      {
+        "event": "UserPromptSubmit",
+        "label": "UserPromptSubmit",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest-matcher",
+        "matcher": "NoSuchMatcher",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreToolUse",
+        "label": "PreToolUse",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostToolUse",
+        "label": "PostToolUse",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "UserPromptSubmit",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, prompt",
+        "fields": {
+          "hook_event_name": "UserPromptSubmit",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PreToolUse",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, tool_name, tool_input, tool_use_id",
+        "fields": {
+          "hook_event_name": "PreToolUse",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "tool_name": "Bash"
+        }
+      },
+      {
+        "label": "PostToolUse",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, tool_name, tool_input, tool_response, tool_use_id",
+        "fields": {
+          "hook_event_name": "PostToolUse",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "tool_name": "Bash"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "cadence",
+    "codex": "0.164.0",
+    "started": "2026-12-09T05:58:27.086Z",
+    "handlers": [
+      {
+        "event": "UserPromptSubmit",
+        "label": "UserPromptSubmit",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest-matcher",
+        "matcher": "NoSuchMatcher",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreToolUse",
+        "label": "PreToolUse",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostToolUse",
+        "label": "PostToolUse",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "UserPromptSubmit",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, prompt",
+        "fields": {
+          "hook_event_name": "UserPromptSubmit",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PreModelRequest-matcher",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "PreToolUse",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, tool_name, tool_input, tool_use_id",
+        "fields": {
+          "hook_event_name": "PreToolUse",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "tool_name": "Bash"
+        }
+      },
+      {
+        "label": "PostToolUse",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, tool_name, tool_input, tool_response, tool_use_id",
+        "fields": {
+          "hook_event_name": "PostToolUse",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "tool_name": "Bash"
+        }
+      },
+      {
+        "label": "PreModelRequest-matcher",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "cadence",
+    "codex": "0.171.0",
+    "started": "2026-12-09T06:01:55.632Z",
+    "handlers": [
+      {
+        "event": "UserPromptSubmit",
+        "label": "UserPromptSubmit",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest-matcher",
+        "matcher": "NoSuchMatcher",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreToolUse",
+        "label": "PreToolUse",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostToolUse",
+        "label": "PostToolUse",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "UserPromptSubmit",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, prompt",
+        "fields": {
+          "hook_event_name": "UserPromptSubmit",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PreModelRequest-matcher",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PreToolUse",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, tool_name, tool_input, tool_use_id",
+        "fields": {
+          "hook_event_name": "PreToolUse",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "tool_name": "Bash"
+        }
+      },
+      {
+        "label": "PostToolUse",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, tool_name, tool_input, tool_response, tool_use_id",
+        "fields": {
+          "hook_event_name": "PostToolUse",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "tool_name": "Bash"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PreModelRequest-matcher",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_2"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "cadence",
+    "codex": "0.175.0",
+    "started": "2026-12-09T05:57:15.765Z",
+    "handlers": [
+      {
+        "event": "UserPromptSubmit",
+        "label": "UserPromptSubmit",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest-matcher",
+        "matcher": "NoSuchMatcher",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreToolUse",
+        "label": "PreToolUse",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostToolUse",
+        "label": "PostToolUse",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "UserPromptSubmit",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, prompt",
+        "fields": {
+          "hook_event_name": "UserPromptSubmit",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PreModelRequest-matcher",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PreToolUse",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, tool_name, tool_input, tool_use_id",
+        "fields": {
+          "hook_event_name": "PreToolUse",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "tool_name": "Bash"
+        }
+      },
+      {
+        "label": "PostToolUse",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, tool_name, tool_input, tool_response, tool_use_id",
+        "fields": {
+          "hook_event_name": "PostToolUse",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "tool_name": "Bash"
+        }
+      },
+      {
+        "label": "PreModelRequest-matcher",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_2"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.148.0",
+    "started": "2026-12-09T06:03:03.630Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > event_msg:token_count > compacted > world_state > turn_context > event_msg:token_count > event_msg:item_completed/ContextCompaction > event_msg:item_completed/AgentMessage > response_item:message/assistant > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.164.0",
+    "started": "2026-12-09T05:58:39.766Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          }
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > token_usage_record > event_msg:token_count > compacted > world_state > turn_context > event_msg:thread_settings_applied > event_msg:token_count > event_msg:item_completed/ContextCompaction > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.165.0",
+    "started": "2026-12-09T05:59:22.666Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          }
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > token_usage_record > event_msg:token_count > compacted > world_state > turn_context > event_msg:thread_settings_applied > event_msg:token_count > event_msg:item_completed/ContextCompaction > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.165.0",
+    "started": "2026-12-09T06:03:16.157Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          }
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > token_usage_record > event_msg:token_count > compacted > world_state > turn_context > event_msg:thread_settings_applied > event_msg:token_count > event_msg:item_completed/ContextCompaction > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.166.0",
+    "started": "2026-12-09T05:59:35.199Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          }
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > token_usage_record > event_msg:token_count > compacted > world_state > turn_context > event_msg:thread_settings_applied > event_msg:token_count > event_msg:item_completed/ContextCompaction > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.169.0",
+    "started": "2026-12-09T06:00:53.342Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          }
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > token_usage_record > event_msg:token_count > compacted > world_state > turn_context > event_msg:thread_settings_applied > event_msg:token_count > event_msg:item_completed/ContextCompaction > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.170.0",
+    "started": "2026-12-09T06:01:20.254Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          }
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > token_usage_record > event_msg:token_count > compacted > world_state > turn_context > event_msg:thread_settings_applied > event_msg:token_count > event_msg:item_completed/ContextCompaction > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.170.0",
+    "started": "2026-12-09T06:03:28.115Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          }
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > token_usage_record > event_msg:token_count > compacted > world_state > turn_context > event_msg:thread_settings_applied > event_msg:token_count > event_msg:item_completed/ContextCompaction > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.171.0",
+    "started": "2026-12-09T06:01:40.208Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "foreground_compaction",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "foreground_compaction",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-3>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-3>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_2"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > event_msg:item_completed/CommandExecution > token_usage_record > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > token_usage_record > event_msg:token_count > compacted > world_state > turn_context > event_msg:thread_settings_applied > event_msg:token_count > event_msg:item_completed/ContextCompaction > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.172.0",
+    "started": "2026-12-09T05:59:46.156Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "foreground_compaction",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "foreground_compaction",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-3>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-3>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_2"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > token_usage_record > event_msg:token_count > compacted > world_state > turn_context > event_msg:thread_settings_applied > event_msg:token_count > event_msg:item_completed/ContextCompaction > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.173.0",
+    "started": "2026-12-09T05:59:58.737Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "foreground_compaction",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "foreground_compaction",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-3>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-3>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_2"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > event_msg:item_completed/CommandExecution > token_usage_record > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > token_usage_record > event_msg:token_count > compacted > world_state > turn_context > event_msg:thread_settings_applied > event_msg:token_count > event_msg:item_completed/ContextCompaction > response_item:message/user > world_state > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.174.0",
+    "started": "2026-12-09T06:00:10.265Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "foreground_compaction",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "foreground_compaction",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-3>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-3>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_2"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > token_usage_record > event_msg:token_count > compacted > world_state > turn_context > event_msg:thread_settings_applied > event_msg:token_count > event_msg:item_completed/ContextCompaction > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact",
+    "codex": "0.175.0",
+    "started": "2026-12-09T05:57:34.369Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "foreground_compaction",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "foreground_compaction",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PostCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PostCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-3>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-3>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_2"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:token_count > response_item:message/assistant > token_usage_record > event_msg:token_count > compacted > world_state > turn_context > event_msg:thread_settings_applied > event_msg:token_count > event_msg:item_completed/ContextCompaction > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 1,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact-stop",
+    "codex": "0.148.0",
+    "started": "2026-12-09T06:03:10.349Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {
+      "PreCompact": {
+        "stdout": {
+          "continue": false,
+          "stopReason": "HKN-c96c9aec-compact-stop"
+        }
+      }
+    },
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:turn_aborted",
+      "compacted": 0,
+      "turnAborted": "interrupted",
+      "taskComplete": false,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact-stop",
+    "codex": "0.164.0",
+    "started": "2026-12-09T05:58:43.803Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {
+      "PreCompact": {
+        "stdout": {
+          "continue": false,
+          "stopReason": "HKN-2d2b0f9f-compact-stop"
+        }
+      }
+    },
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          }
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:turn_aborted",
+      "compacted": 0,
+      "turnAborted": "interrupted",
+      "taskComplete": false,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact-stop",
+    "codex": "0.165.0",
+    "started": "2026-12-09T06:03:22.250Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {
+      "PreCompact": {
+        "stdout": {
+          "continue": false,
+          "stopReason": "HKN-e257c0bc-compact-stop"
+        }
+      }
+    },
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          }
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:turn_aborted",
+      "compacted": 0,
+      "turnAborted": "interrupted",
+      "taskComplete": false,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact-stop",
+    "codex": "0.170.0",
+    "started": "2026-12-09T06:03:33.753Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {
+      "PreCompact": {
+        "stdout": {
+          "continue": false,
+          "stopReason": "HKN-ab6f97e6-compact-stop"
+        }
+      }
+    },
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          }
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:turn_aborted",
+      "compacted": 0,
+      "turnAborted": "interrupted",
+      "taskComplete": false,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact-stop",
+    "codex": "0.171.0",
+    "started": "2026-12-09T06:02:05.999Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {
+      "PreCompact": {
+        "stdout": {
+          "continue": false,
+          "stopReason": "HKN-168e6aba-compact-stop"
+        }
+      }
+    },
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > event_msg:item_completed/CommandExecution > token_usage_record > response_item:function_call_output > event_msg:token_count > event_msg:turn_aborted",
+      "compacted": 0,
+      "turnAborted": "interrupted",
+      "taskComplete": false,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "compact-stop",
+    "codex": "0.175.0",
+    "started": "2026-12-09T05:57:47.727Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreCompact",
+        "label": "PreCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostCompact",
+        "label": "PostCompact",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {
+      "PreCompact": {
+        "stdout": {
+          "continue": false,
+          "stopReason": "HKN-426907a0-compact-stop"
+        }
+      }
+    },
+    "settings": {
+      "model_auto_compact_token_limit": 10000,
+      "model_context_window": 32768,
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 20000,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 20003
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PreCompact",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, trigger",
+        "fields": {
+          "hook_event_name": "PreCompact",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "trigger": "auto"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:turn_aborted",
+      "compacted": 0,
+      "turnAborted": "interrupted",
+      "taskComplete": false,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "directives",
+    "codex": "0.164.0",
+    "started": "2026-12-09T05:58:49.172Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "pre-block",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "pre-continue",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "pre-context",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "pre-system",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "pre-exit2",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "post-block",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {
+      "pre-block": {
+        "stdout": {
+          "decision": "block",
+          "reason": "HKN-2d2b0f9f-block"
+        }
+      },
+      "pre-continue": {
+        "stdout": {
+          "continue": false,
+          "stopReason": "HKN-2d2b0f9f-continue"
+        }
+      },
+      "pre-context": {
+        "stdout": {
+          "hookSpecificOutput": {
+            "hookEventName": "PreModelRequest",
+            "additionalContext": "HKN-2d2b0f9f-context"
+          }
+        }
+      },
+      "pre-system": {
+        "stdout": {
+          "systemMessage": "HKN-2d2b0f9f-system"
+        }
+      },
+      "pre-exit2": {
+        "stderr": "HKN-2d2b0f9f-exit2",
+        "exit": 2
+      },
+      "post-block": {
+        "stdout": {
+          "decision": "block",
+          "reason": "HKN-2d2b0f9f-post-block"
+        }
+      }
+    },
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "pre-block",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-continue",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-system",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-context",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-exit2",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "post-block",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "pre-block",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-continue",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-context",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-system",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-exit2",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "post-block",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "directives",
+    "codex": "0.171.0",
+    "started": "2026-12-09T06:02:18.976Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "pre-block",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "pre-continue",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "pre-context",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "pre-system",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "pre-exit2",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "post-block",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {
+      "pre-block": {
+        "stdout": {
+          "decision": "block",
+          "reason": "HKN-168e6aba-block"
+        }
+      },
+      "pre-continue": {
+        "stdout": {
+          "continue": false,
+          "stopReason": "HKN-168e6aba-continue"
+        }
+      },
+      "pre-context": {
+        "stdout": {
+          "hookSpecificOutput": {
+            "hookEventName": "PreModelRequest",
+            "additionalContext": "HKN-168e6aba-context"
+          }
+        }
+      },
+      "pre-system": {
+        "stdout": {
+          "systemMessage": "HKN-168e6aba-system"
+        }
+      },
+      "pre-exit2": {
+        "stderr": "HKN-168e6aba-exit2",
+        "exit": 2
+      },
+      "post-block": {
+        "stdout": {
+          "decision": "block",
+          "reason": "HKN-168e6aba-post-block"
+        }
+      }
+    },
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "pre-continue",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-block",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-system",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-context",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-exit2",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "post-block",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "pre-block",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-continue",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-exit2",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-system",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-context",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "post-block",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_2"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > event_msg:item_completed/CommandExecution > token_usage_record > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "directives",
+    "codex": "0.175.0",
+    "started": "2026-12-09T05:57:53.922Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "pre-block",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "pre-continue",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "pre-context",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "pre-system",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "pre-exit2",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "post-block",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {
+      "pre-block": {
+        "stdout": {
+          "decision": "block",
+          "reason": "HKN-426907a0-block"
+        }
+      },
+      "pre-continue": {
+        "stdout": {
+          "continue": false,
+          "stopReason": "HKN-426907a0-continue"
+        }
+      },
+      "pre-context": {
+        "stdout": {
+          "hookSpecificOutput": {
+            "hookEventName": "PreModelRequest",
+            "additionalContext": "HKN-426907a0-context"
+          }
+        }
+      },
+      "pre-system": {
+        "stdout": {
+          "systemMessage": "HKN-426907a0-system"
+        }
+      },
+      "pre-exit2": {
+        "stderr": "HKN-426907a0-exit2",
+        "exit": 2
+      },
+      "post-block": {
+        "stdout": {
+          "decision": "block",
+          "reason": "HKN-426907a0-post-block"
+        }
+      }
+    },
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "pre-block",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-continue",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-context",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-system",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-exit2",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "post-block",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "pre-block",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-context",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-continue",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-system",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "pre-exit2",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "post-block",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_2"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > event_msg:item_completed/CommandExecution > token_usage_record > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "keys",
+    "codex": "0.164.0",
+    "started": "2026-12-09T05:58:52.631Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "key-plain",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-onfailure-block",
+        "type": "command",
+        "timeout": 30,
+        "onFailure": "block"
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-async",
+        "type": "command",
+        "timeout": 30,
+        "async": true
+      },
+      {
+        "event": "UserPromptSubmit",
+        "label": "key-control",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "key-control",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, prompt",
+        "fields": {
+          "hook_event_name": "UserPromptSubmit",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-onfailure-block",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-onfailure-block",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "keys",
+    "codex": "0.165.0",
+    "started": "2026-12-09T05:59:28.987Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "key-plain",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-onfailure-block",
+        "type": "command",
+        "timeout": 30,
+        "onFailure": "block"
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-async",
+        "type": "command",
+        "timeout": 30,
+        "async": true
+      },
+      {
+        "event": "UserPromptSubmit",
+        "label": "key-control",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "key-control",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, prompt",
+        "fields": {
+          "hook_event_name": "UserPromptSubmit",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-onfailure-block",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-onfailure-block",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "keys",
+    "codex": "0.166.0",
+    "started": "2026-12-09T05:59:38.547Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "key-plain",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-onfailure-block",
+        "type": "command",
+        "timeout": 30,
+        "onFailure": "block"
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-async",
+        "type": "command",
+        "timeout": 30,
+        "async": true
+      },
+      {
+        "event": "UserPromptSubmit",
+        "label": "key-control",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "key-control",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, prompt",
+        "fields": {
+          "hook_event_name": "UserPromptSubmit",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-onfailure-block",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-onfailure-block",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "keys",
+    "codex": "0.172.0",
+    "started": "2026-12-09T05:59:51.067Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "key-plain",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-onfailure-block",
+        "type": "command",
+        "timeout": 30,
+        "onFailure": "block"
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-async",
+        "type": "command",
+        "timeout": 30,
+        "async": true
+      },
+      {
+        "event": "UserPromptSubmit",
+        "label": "key-control",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "key-control",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, prompt",
+        "fields": {
+          "hook_event_name": "UserPromptSubmit",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-onfailure-block",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-onfailure-block",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "keys",
+    "codex": "0.173.0",
+    "started": "2026-12-09T06:00:05.944Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "key-plain",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-onfailure-block",
+        "type": "command",
+        "timeout": 30,
+        "onFailure": "block"
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-async",
+        "type": "command",
+        "timeout": 30,
+        "async": true
+      },
+      {
+        "event": "UserPromptSubmit",
+        "label": "key-control",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "key-control",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, prompt",
+        "fields": {
+          "hook_event_name": "UserPromptSubmit",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "keys",
+    "codex": "0.174.0",
+    "started": "2026-12-09T06:00:18.901Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "key-plain",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-onfailure-block",
+        "type": "command",
+        "timeout": 30,
+        "onFailure": "block"
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-async",
+        "type": "command",
+        "timeout": 30,
+        "async": true
+      },
+      {
+        "event": "UserPromptSubmit",
+        "label": "key-control",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "key-control",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, prompt",
+        "fields": {
+          "hook_event_name": "UserPromptSubmit",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "keys",
+    "codex": "0.175.0",
+    "started": "2026-12-09T05:57:58.466Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "key-plain",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-onfailure-block",
+        "type": "command",
+        "timeout": 30,
+        "onFailure": "block"
+      },
+      {
+        "event": "PreModelRequest",
+        "label": "key-async",
+        "type": "command",
+        "timeout": 30,
+        "async": true
+      },
+      {
+        "event": "UserPromptSubmit",
+        "label": "key-control",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 0
+    },
+    "fired": [
+      {
+        "label": "key-control",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, prompt",
+        "fields": {
+          "hook_event_name": "UserPromptSubmit",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-async",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "key-plain",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "retry",
+    "codex": "0.164.0",
+    "started": "2026-12-09T05:58:36.140Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 2
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "failed",
+          "error": "We’re currently experiencing high demand, which may cause temporary errors.",
+          "token_usage": null
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "session_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          }
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "retry",
+    "codex": "0.171.0",
+    "started": "2026-12-09T06:01:59.699Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 2
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "failed",
+          "error": "We’re currently experiencing high demand, which may cause temporary errors.",
+          "token_usage": null,
+          "response_id": null
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 2,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 2,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_2"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  },
+  {
+    "scenario": "retry",
+    "codex": "0.175.0",
+    "started": "2026-12-09T05:57:28.928Z",
+    "handlers": [
+      {
+        "event": "PreModelRequest",
+        "label": "PreModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "PostModelRequest",
+        "label": "PostModelRequest",
+        "type": "command",
+        "timeout": 30
+      },
+      {
+        "event": "Stop",
+        "label": "Stop",
+        "type": "command",
+        "timeout": 30
+      }
+    ],
+    "answers": {},
+    "settings": {
+      "request_max_retries": 0,
+      "stream_max_retries": 2
+    },
+    "fired": [
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "failed",
+          "error": "We’re currently experiencing high demand, which may cause temporary errors.",
+          "token_usage": null,
+          "response_id": null
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 2,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-1>",
+          "attempt_number": 2,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_1"
+        }
+      },
+      {
+        "label": "PreModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name",
+        "fields": {
+          "hook_event_name": "PreModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback"
+        }
+      },
+      {
+        "label": "PostModelRequest",
+        "keys": "kind, request_id, attempt_number, session_id, thread_id, turn_id, cwd, transcript_path, model, hook_event_name, status, error, token_usage, response_id",
+        "fields": {
+          "hook_event_name": "PostModelRequest",
+          "kind": "sampling",
+          "request_id": "<request-2>",
+          "attempt_number": 1,
+          "session_id": "<session-1>",
+          "thread_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "status": "completed",
+          "error": null,
+          "token_usage": {
+            "input_tokens": 10,
+            "cached_input_tokens": 0,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 3,
+            "reasoning_output_tokens": 0,
+            "total_tokens": 13
+          },
+          "response_id": "resp_playback_2"
+        }
+      },
+      {
+        "label": "Stop",
+        "keys": "session_id, turn_id, transcript_path, cwd, hook_event_name, model, permission_mode, stop_hook_active, last_assistant_message",
+        "fields": {
+          "hook_event_name": "Stop",
+          "session_id": "<session-1>",
+          "turn_id": "<turn-1>",
+          "model": "hooknostic-playback",
+          "stop_hook_active": false
+        }
+      }
+    ],
+    "toolMarker": "hooknostic-original",
+    "rollout": {
+      "records": "session_meta > event_msg:task_started > response_item:message/developer > response_item:message/user > world_state > turn_context > event_msg:thread_settings_applied > response_item:message/user > event_msg:item_completed/UserMessage > response_item:function_call > token_usage_record > event_msg:item_completed/CommandExecution > response_item:function_call_output > event_msg:token_count > event_msg:item_completed/AgentMessage > response_item:message/assistant > token_usage_record > event_msg:token_count > event_msg:task_complete",
+      "compacted": 0,
+      "turnAborted": null,
+      "taskComplete": true,
+      "markers": []
+    }
+  }
+]
