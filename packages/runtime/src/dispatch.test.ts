@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import type { CapabilityId, HookEvent, RuntimePolicy, ToolAfterEvent, ToolBeforeEvent } from "@hooknostic/sdk";
+import type {
+  CapabilityId,
+  CapabilitySet,
+  HookEvent,
+  RuntimePolicy,
+  ToolAfterEvent,
+  ToolBeforeEvent,
+} from "@hooknostic/sdk";
 import {
   addContext,
   block,
@@ -1149,6 +1156,120 @@ describe("policy-aware hook capability detection", () => {
     expect(result.errors).toEqual([]);
     expect(replacedInput(result)).toEqual({ value: { command: "applied" } });
   });
+});
+
+describe("onHookError block with a block rated below the compatibility floor", () => {
+  // The target can block this event, approximately, as Codex can a PreCompact
+  // and OpenCode a permission request. The floor hides that block from a hook
+  // that does not require it, so a hook cannot rely on it. The policy's block
+  // for a failing handler is the consumer's choice, not a hook's effect, so it
+  // goes by what the target can do (ADR-0039, 2026-12-15 amendment).
+  const APPROXIMATE_BLOCK: CapabilityLevels = { "tool.before.observe": "exact", "tool.before.block": "approximate" };
+  const MINIMUMS = ["exact", "emulated", "approximate"] as const;
+  const FAILURES = [
+    { failure: "throws", kind: "error", message: "observer exploded" },
+    { failure: "times out", kind: "timeout", message: "timed out after 20ms" },
+  ] as const;
+
+  /** A hook that declares nothing, records what its view says of the block, then fails. */
+  const observer = (failure: (typeof FAILURES)[number]["failure"], seen: unknown[]) =>
+    hook("tool.before", {
+      id: "observer",
+      timeoutMs: 20,
+      async run(_event, ctx) {
+        // Typed to the declared keys, which are none: probe as an untyped caller.
+        const view = ctx.capabilities as unknown as CapabilitySet<string>;
+        seen.push(view.has("tool.before.block"), view.level("block"));
+        if (failure === "throws") throw new Error("observer exploded");
+        await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve));
+      },
+    });
+  const later = (ran: string[]) =>
+    hook("tool.before", {
+      id: "later",
+      async run() {
+        ran.push("later");
+      },
+    });
+
+  describe.each(MINIMUMS)("at minimum %s", (minimum) => {
+    it.each(FAILURES)("blocks when an observer $failure, and keeps the floor in its view", async (row) => {
+      const seen: unknown[] = [];
+      const ran: string[] = [];
+      const result = await dispatch([observer(row.failure, seen), later(ran)], toolBefore({ command: "ls" }), {
+        ...OPTIONS,
+        capabilities: APPROXIMATE_BLOCK,
+        minimumCapabilityLevel: minimum,
+        policy: { onHookError: "block" },
+      });
+      // The view is unchanged: below the floor the block is still hidden.
+      const visible = minimum === "approximate";
+      expect(seen).toEqual([visible, visible ? "approximate" : "unsupported"]);
+      expect(result.errors).toEqual([{ hookId: "observer", kind: row.kind, message: row.message }]);
+      expect(result.terminatedBy).toBe("observer");
+      expect(result.effects).toEqual([
+        { hookId: "observer", effect: { kind: "block", reason: `hook "observer" failed: ${row.message}` } },
+      ]);
+      expect(ran).toEqual([]);
+    });
+
+    it.each(FAILURES)("fails open under continue when an observer $failure", async (row) => {
+      const ran: string[] = [];
+      const result = await dispatch([observer(row.failure, []), later(ran)], toolBefore({ command: "ls" }), {
+        ...OPTIONS,
+        capabilities: APPROXIMATE_BLOCK,
+        minimumCapabilityLevel: minimum,
+        policy: { onHookError: "continue" },
+      });
+      expect(result.errors).toEqual([{ hookId: "observer", kind: row.kind, message: row.message }]);
+      expect(result.terminatedBy).toBeUndefined();
+      expect(result.effects).toEqual([]);
+      expect(ran).toEqual(["later"]);
+    });
+
+    it.each([
+      ["rated unsupported", { "tool.before.observe": "exact", "tool.before.block": "unsupported" }],
+      ["not rated", { "tool.before.observe": "exact" }],
+    ] as const)("fails open under block where the block is %s", async (_label, capabilities) => {
+      const ran: string[] = [];
+      const result = await dispatch([observer("throws", []), later(ran)], toolBefore({ command: "ls" }), {
+        ...OPTIONS,
+        capabilities,
+        minimumCapabilityLevel: minimum,
+        policy: { onHookError: "block" },
+      });
+      expect(result.errors).toEqual([{ hookId: "observer", kind: "error", message: "observer exploded" }]);
+      expect(result.terminatedBy).toBeUndefined();
+      expect(ran).toEqual(["later"]);
+    });
+  });
+
+  it.each(["optional", undefined] as const)(
+    "still refuses a returned block below the floor, and fails open, when it is declared %s",
+    async (declared) => {
+      // The policy's block is not a way around the floor: a hook's own block
+      // below it stays an HN401, and the error policy judges that refusal by the
+      // hook's view, as before.
+      const ran: string[] = [];
+      const blocker = hook("tool.before", {
+        id: "blocker",
+        ...(declared === undefined ? {} : { capabilities: { "tool.before.block": declared } }),
+        async run() {
+          return block("no");
+        },
+      });
+      const result = await dispatch([blocker, later(ran)], toolBefore({ command: "ls" }), {
+        ...OPTIONS,
+        capabilities: APPROXIMATE_BLOCK,
+        minimumCapabilityLevel: "emulated",
+        policy: { onHookError: "block" },
+      });
+      expect(result.errors).toEqual([expect.objectContaining({ hookId: "blocker", code: "HN401" })]);
+      expect(result.terminatedBy).toBeUndefined();
+      expect(result.effects).toEqual([]);
+      expect(ran).toEqual(["later"]);
+    },
+  );
 });
 
 describe("effect payload JSON rule at dispatch", () => {

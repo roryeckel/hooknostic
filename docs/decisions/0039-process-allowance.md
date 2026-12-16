@@ -4,6 +4,8 @@
 
 Accepted, 2026-11-13. Amended 2026-12-08: under `onHookError: "block"`, a failure
 past the native deadline blocks where the harness offers a switch (see below).
+Amended 2026-12-15: a handler that throws or times out blocks wherever the target
+rates the event's block, below `compatibility.minimum` too (see below).
 
 ## Context
 
@@ -281,3 +283,83 @@ harness treats differently from the specification, only where the projection
 runs, and `components.onDeviation: "error"` makes it fatal. HN103 is the
 runtime's report of a budget it enforced. Project delivery, other harnesses and
 other events never warn.
+
+## Amendment — 2026-12-15: a failing handler blocks wherever the target can block
+
+Point 2 of the 2026-12-08 amendment puts the native switch on "the native events
+whose `<event>.block` capability the target rates", because those are where the
+dispatcher blocks a failing handler. The dispatcher did not quite do that. It
+asked the failing hook's own capability view, and the compatibility floor
+filters that view: below `compatibility.minimum`, a capability the hook does not
+declare `required` reads as unsupported. An observer declares nothing. Three
+blocks are rated below exact, all approximate: Codex `context.compact.before`,
+and `permission.request` on OpenCode 1.x and 2.x. At the default floor,
+`"emulated"`:
+
+- **Codex.** A `context.compact.before` handler that threw or timed out let the
+  compaction run. The same hook's process exiting 1 blocked the compaction
+  through `onFailure: "block"`, so the guarantee split at the process boundary.
+- **OpenCode 1.x.** A failing `permission.request` handler left the ask pending
+  for the user instead of rejecting it.
+- **OpenCode 2.x.** The same gap, but only in a build that admits the hook below
+  the floor. Its `permission.request.observe` is approximate too, so the build
+  admits such a hook at minimum `"approximate"`, where the block was visible, or
+  under `onBelowMinimum: "warn"`, where it was not.
+
+The owner chose to change the code, not the promise.
+
+1. **A handler that throws or times out is judged against the target's own
+   ratings.** Under `onHookError: "block"` it blocks wherever the target rates
+   `<event>.block` anything but unsupported, at every minimum. The floor says
+   which effects a hook may rely on. The policy's block is the consumer's
+   setting, not an effect any hook returned.
+2. **Nothing else changes.** `ctx.capabilities` keeps the floor, so below it a
+   hook still reads the block as unavailable, and a `block(...)` it returns is
+   still refused as HN401. A refused effect (HN401) still blocks under
+   `"block"` only where the failing hook's own view has the block. Judging it by
+   the target instead would let a hook below the floor get its block through
+   by being refused, which would empty the floor for the one effect it hides.
+3. **The failure stays on record.** The block's reason is
+   `hook "<id>" failed: <message>`, the error is reported as before, and no
+   later handler runs.
+
+Consequences, under `"block"` only. The default `"continue"` is unchanged, and
+so is every generated hook entry; the bundled runtime changes, so the committed
+example bundles differ.
+
+- **Codex ends the turn.** A `context.compact.before` handler that throws or
+  times out now answers `continue: false` at every minimum. Codex then skips the
+  compaction and interrupts the whole turn: no compaction request is sent, no
+  further model request follows, Stop does not run, and `codex exec` exits 1
+  (`.capture/codex-model-request`). That is what the native switch already did
+  for a failed process (2026-12-10 amendment), and why the block is rated
+  approximate. A compaction hook that can throw ends the user's turn; keep such
+  hooks from throwing, or keep `"continue"`.
+- **OpenCode 1.x rejects the ask.** A failing `permission.request` handler now
+  answers the ask with `response: "reject"` through the server API, and the turn
+  halts as for any rejected ask (1.18.25). It is still best-effort, as the
+  rating says: without a client or the ask's ids, or when the reply fails, the
+  ask stays with the user.
+- **OpenCode 2.x denies it,** where the build admits the hook: `deny` is written
+  onto the evaluation. The call fails as an ordinary tool error, and the
+  execution goes on.
+- **Nothing else moves.** Every other `<event>.block` a shipped adapter rates is
+  exact on every range, so no other target or event changes.
+- **Point 2 of the 2026-12-08 amendment now holds as written.** The native
+  switch covers exactly the events where a failing handler blocks, on both sides
+  of the process boundary.
+- **A hook source that throws while it loads is not a failing handler.** On the
+  command harnesses the shim reports it as `hooknostic internal` and exits 0, so
+  neither the dispatcher nor the native switch blocks: the call proceeds without
+  hooks, under `"block"` too.
+- **Point 5 of the 2026-12-08 amendment is about the command shims.** The
+  OpenCode 2.x shim has had one exception since #355. While a hook's
+  `requestApproval` is due, an internal error blocks the call instead of
+  releasing it unapproved, whatever `onHookError` says. That covers an earlier
+  hook's rewrite that cannot be written, and an approval request that cannot be
+  built. The internal error is reported first.
+
+Tests hold all three through their real profiles and shims, the built Codex
+command shim and both OpenCode plugin modules, at each minimum, for a throw and a
+timeout, and under `"continue"` as the control. A mutant that judges refused
+effects by the target fails the HN401 cases.

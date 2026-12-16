@@ -245,6 +245,19 @@ export async function dispatch(
     return true;
   });
 
+  /**
+   * Record a handler failure and, under `onHookError: "block"`, end the
+   * dispatch with a block where `capabilities` says this event can block.
+   *
+   * Which set decides depends on the failure. A handler that throws or times
+   * out is judged against the target's own ratings (`targetCapabilities`),
+   * unfiltered by the compatibility floor (ADR-0039, 2026-12-15 amendment):
+   * the floor tells a hook which effects it may rely on, and the policy's
+   * block is the consumer's choice, not an effect any hook returned. A
+   * returned effect the dispatcher refuses (HN401) is judged against that
+   * hook's own view, so a block below the floor cannot reach the harness by
+   * way of a refused `block(...)`.
+   */
   const failDispatch = (hookId: string, error: HandlerError, capabilities: CapabilitySet): boolean => {
     result.errors.push(error);
     if (policy.onHookError === "block") {
@@ -615,6 +628,9 @@ export async function dispatch(
         }),
       ]);
     } catch (error) {
+      // The target's own ratings, not this hook's view: a thrown or timed-out
+      // handler blocks under onHookError "block" wherever the target can
+      // block, a block rated below the compatibility floor included.
       const terminal = failDispatch(
         hook.id,
         {
@@ -622,7 +638,7 @@ export async function dispatch(
           kind: timedOut ? "timeout" : "error",
           message: errorMessage(error),
         },
-        capabilities,
+        targetCapabilities,
       );
       if (terminal) break;
       continue;
