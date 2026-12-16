@@ -1,84 +1,169 @@
-# Harness evidence refreshed for current builds
+# Ratings that follow the captures, and a rebuild you cannot skip
 
-0.14.2 is a maintenance release. Decoding, effects, capabilities and
-generated-artifact shapes are unchanged, and a project synced with 0.14.1 keeps
-working as it did. The release refreshes the recorded evidence for the newest
-harness builds, makes OpenCode v2 playback follow two 2.4.x harness changes, and
-brings the toolchain and release checks up to date.
+0.15.0 rates each harness from new captures, and some capabilities fall below
+the default `compatibility.minimum` (`emulated`): a hook that requires one now
+fails the build, and one that declares it optional stops using it. Dispatch
+also checks more of what a hook returns, and `onHookError: "block"` now asks
+Claude Code and Codex to block when the hook process itself fails. New fields
+report the directory a tool call runs in (`tool.cwd`) and the model the harness
+reports (`model.id`, `model.provider`).
 
-## What is included
+Every project needs a rebuild, and some need more. Start with the list below;
+the steps are in [upgrading to 0.15.0](upgrading/re-rated-capabilities.md).
 
-- **OpenCode v2 playback follows 2.4.x.** On 2.4.0, a background child's result
-  reaches the parent as a user-role `<background-result kind="subagent" ...>`
-  message instead of `<subagent ...>`, and each remote MCP server receives a
-  `server/discover` POST before `initialize`. The playback lane now derives the
-  expected wrapper from the build's validation record, asserts the discovery
-  POST, and still requires exactly one failed `initialize` on the legacy SSE
-  endpoint with no fallback GET. New records and fixtures cover 2.4.0 and 2.4.1
-  ([capture record](../.capture/opencode-v2/README.md)). No decoder, shim or
-  capability cell changed.
-- **Validation records refreshed.** Scheduled model-free playback recorded
-  Claude Code 2.1.330, Codex 0.171.0, GitHub Copilot CLI 1.0.114, OpenCode
-  1.19.6 and Pi 1.6.0. The drift lane's new OpenCode payload variants — the
-  shell `execute.before` and `execute.after` shapes and the context callback's
-  messages and tools — are now committed fixtures ([harness support](harness-support.md));
-  which build changed each field is not established. The variants are preserved
-  raw, and no normalized view reads them. Recommended ranges, reference builds
-  and support levels are unchanged.
-- **Toolchain updates.** pnpm 12.23.0, Vitest 5.1.1 and typescript-eslint
-  8.73.0. The three minimatch catalog overrides were removed because every
-  lint-tooling consumer now declares a patched 11.x line itself, and the catalog
-  stays at `^11.0.9`, so GHSA-g3hv-75wg-m249 remains covered
-  ([dependency notes](dependencies.md)).
-- **Release checks.** The CI sidecar probe now records every request that
-  reaches its stub and fails with exit 3 unless each case arrives as a single
-  chat-completions request with exactly one leading system message and no
-  `reasoning_effort`. It also pins the thinking request shape that Claude Code
-  2.1.330 uses, so a proxy or model-shim regression surfaces in the required
-  Ubuntu lane instead of a paid drift run
-  ([harness-watch](harness-watch.md)).
-- **Repository housekeeping.** A new `dependency-upgrades` skill documents the
-  Renovate and harness-watch workflow, and the Windows PowerShell streaming test
-  now writes until it reaches 20,000 lines rather than stopping at a 10-second
-  cap, so a slow runner cannot fail it on line count.
+## Upgrading from 0.14.x
 
-## Upgrading from 0.14.1
-
-- **Upgrade the SDK and the CLI together.** Keep `@hooknostic/sdk`,
-  `@hooknostic/agent-plugin` and the `hooknostic` CLI on the same release; the
-  CLI warns HN110 when it and the project's SDK differ. To upgrade:
+- **Upgrade the SDK and the CLI together, fix what `check` reports, then
+  rebuild every package and run `sync` again.** The new CLI cannot build hooks
+  against a 0.14.x SDK: the build fails with HN301,
+  `No matching export ... for import "copyJsonValue"`. Run
+  `npx hooknostic check` before you deploy anything, since some builds now
+  fail and some hooks silently lose a capability (below). Every generated
+  runtime changes, so a project synced with 0.14.x reports its files as
+  modified until it is synced again, and an installed Claude Code plugin needs
+  a version bump and an update
+  ([sections 1 to 3](upgrading/re-rated-capabilities.md#1-upgrade-the-sdk-and-the-cli-together)):
 
   ```sh
-  npm install --save-dev @hooknostic/sdk@0.14.2 hooknostic@0.14.2
+  npm install --save-dev @hooknostic/sdk@0.15.0 hooknostic@0.15.0
   ```
 
-  With pnpm, run `pnpm add -D @hooknostic/sdk@0.14.2 hooknostic@0.14.2`,
-  adding `--allow-build=esbuild` if the project has not
-  [allowed esbuild's install script](getting-started.md#1-install-the-authoring-and-cli-packages)
-  yet.
+- **Codex 0.173.0 and later under `onHookError: "block"`: trust the hook
+  entries again.** The rebuilt `PreToolUse`, `UserPromptSubmit`,
+  `PermissionRequest` and `PreCompact` entries carry `onFailure: "block"`,
+  which changes their trust hash. Until you approve them, Codex can skip them,
+  and your guards fail open. Approve each, then check by effect that a call
+  your guard denies is refused; Codex prints `Completed` for a hook it skipped
+  ([steps](upgrading/re-rated-capabilities.md#codex-under-onhookerror-block-trust-the-changed-entries-again)).
+- **Claude Code: an optional command rewrite stops applying.** Rewrites are
+  now approximate: in auto mode Claude Code can refuse a rewritten call, and
+  drops the rewrite when the call is issued again. At the default minimum a
+  hook that declares `input.replace` optional sees `has("input.replace")`
+  false, a rewrite it returns is refused with HN401, and **the original command
+  runs**. Set `compatibility: { minimum: "approximate" }` on the Claude target
+  to keep rewriting, and block what must not run rather than rewrite it
+  ([details](upgrading/re-rated-capabilities.md#command-rewrites-are-approximate)).
+- **These ratings dropped.** Declared `required`, each fails the build; declared
+  optional, each is unavailable at runtime.
 
-- **Rebuild or re-sync.** Generated artifacts carry the release version, so
-  their bytes change with the upgrade even though their shape does not. A
-  project already synced with 0.14.1 needs no re-sync; the new version is
-  recorded on the next build or sync.
+  | Target | Capability | 0.14.2 | 0.15.0 | What keeps it |
+  | --- | --- | --- | --- | --- |
+  | Claude Code | `tool.before.input.replace` (also `updateShell`) | exact | approximate | `compatibility: { minimum: "approximate" }` on the target |
+  | Claude Code | `permission.request.context.add` | exact | not offered | nothing: remove the declaration and the context the hook returns |
+  | Codex | `tool.before.requestApproval` | exact | unsupported | nothing: declare `block` instead and return `block(...)` |
+  | GitHub Copilot CLI | `turn.stop.prevent` | exact | approximate | `compatibility: { minimum: "approximate" }`, and skip a stop with `correlation.agentId` |
+  | pi | `turn.stop.prevent` | emulated | approximate | `compatibility: { minimum: "approximate" }` on the target |
+
+<!-- CVE-2026-137198: pending the check of fix/sdk-windows-arguments. Change or remove this bullet as one. -->
+
+- **Security, Windows: CVE-2026-137198.** `runProcess` from `@hooknostic/sdk`
+  quoted the arguments of a `.cmd` or `.bat` file (`npx`, `az`, npm global
+  CLIs) with cross-spawn 7.0.x's flawed algorithm. Text someone else controls,
+  passed as one argument, could add arguments (`x\\" --evil` arrived as `x\\`
+  and `--evil`), merge or truncate them, or have an environment variable's
+  value passed in its place. 0.15.0 quotes as cross-spawn 7.1.2 does and refuses
+  an argument holding a line break. Rebuild, since an artifact carries the SDK
+  it was built with
+  ([section 10](upgrading/re-rated-capabilities.md#10-windows-batch-files-and-runprocess-cve-2026-137198)).
+
+<!-- /CVE-2026-137198 -->
+
+- **Windows: a fresh install of 0.14.2 builds broken MCP launchers.** It
+  resolves cross-spawn 7.1.2, released after it, and its generated launcher
+  escapes a batch file's arguments a second time, so an argument holding a
+  `cmd.exe` metacharacter reaches the server corrupted. Launchers built by
+  0.15.0 escape once; rebuild every target with MCP servers.
+
+## Other breaking changes
+
+Each has its step in the [upgrading guide](upgrading/re-rated-capabilities.md).
+
+- **Claude Code targets start at 2.1.139.** Below it the generated hooks never
+  ran. A range reaching lower fails with HN203: set `">=2.1.139 <3"`.
+- **Under `onHookError: "block"`, a failed hook process blocks** on Claude Code
+  from 2.1.295 and Codex from 0.173.0: a crash, a timeout, a missing runtime
+  file or a malformed reply now blocks the call where 0.14.2 let it through.
+- **Claude Code PermissionRequest** no longer offers `context.add`, and no
+  longer rates `correlation.toolCallId` (HN108 if listed in `fields`).
+- **Claude Code Monitor commands are `kind: "shell"`**, and the shell matcher
+  is `Bash|Monitor|PowerShell`. A `Bash`-only hook that can block, beside a
+  hook that admits Monitor, fails the build with HN301.
+- **An accepted replacement is frozen.** A later hook copies it and returns a
+  new effect; writing into it throws, and `onHookError` decides.
+- **Rewrites are checked before they are sent.** Codex takes a plain JSON
+  object with no unpaired surrogate, Copilot the form of the input it replaces
+  (patch text for `apply_patch`, an object elsewhere), and OpenCode an object.
+  Anything else is HN401. Effect payloads, and the SDK's `isJsonValue` and
+  `findNonJsonPath`, refuse array subclasses, cross-realm arrays and disguised
+  `Date`, `Map` or typed arrays.
+- **Copilot `apply_patch` is `file.edit`, without a file view**, so a file
+  guard that refuses an undefined `tool.file` now refuses those edits.
+- **pi does not continue a run it saw cancelled or failed**: `preventStop`
+  after one, or after a run it cannot tie to the stop, is HN401.
+- **MCP `env` keys** spelled `PLUGIN_ROOT` or `PLUGIN_DATA` in any case fail the
+  build with HN503. On Windows the generated launcher makes a declared key
+  replace the host's variable in every spelling, so a declared `path` replaces
+  `PATH`; under Claude Code package delivery, Claude applies the `env` first.
+- **`onHookError: "block"` reaches below the minimum.** A handler that throws or
+  times out blocks wherever the target can block: a failing Codex compaction
+  hook now ends the turn, and an OpenCode permission request is denied. A
+  handler that settles on its abort now counts as timed out.
+- **Version ranges are read as the builds they hold.** A range that names no
+  prerelease and holds no stable build, and a prerelease of an adapter's first
+  build, fail with HN203.
+- **New warnings:** HN111 for a Claude package's `session.end` budgets over
+  1,500 ms (the 5-second default included); HN106
+  `claude:mcp-environment-name-case` for a Claude package's stdio `env` key not
+  in uppercase; HN105 for an `env` key Windows launchers cannot deliver; and
+  HN101 information lines for optional capabilities rated below exact.
+
+## What is new
+
+- **`tool.cwd` and the reported model** on the events and builds where
+  captures show them
+  ([ADR-0045](decisions/0045-tool-working-directory.md),
+  [ADR-0049](decisions/0049-harness-reported-model.md)). Each is set only when
+  every build in the target's range is rated for it.
+- **Claude Code:** tool output replacement (approximate) and PreCompact context
+  (exact).
+- **Codex:** blocking a compaction (approximate; it ends the turn), observing
+  model requests from 0.171.0, and Stop notices.
+- **GitHub Copilot CLI:** tool events carry the model's tool call id from
+  1.0.106, and prompt context uses Copilot's own channel from 1.0.111.
+- **OpenCode:** `oauth: false` for a remote MCP server; on 2.x, approval
+  requests from 2.0.29 and prompt context from 2.2.0, both approximate.
+- **CLI:** `inspect` shows each profile's rating as a range gets it, a field's
+  sources and `tool.cwd`; `doctor` names the OpenCode family of an installed
+  build and reports a prerelease as printed; an invalid target range's HN203
+  lists the adapter's own ranges.
+- **Validated builds:** Claude Code 2.1.347, Codex 0.177.4, GitHub Copilot CLI
+  1.0.126, OpenCode 1.19.6 and 2.5.1, and pi 1.10.0. Recommended ranges are
+  unchanged apart from Claude Code's.
 
 ## Limits
 
-- **Validation evidence, not new capability.** The refreshed records are
-  model-free playback and loopback captures. They confirm the current builds
-  against existing behavior; they do not widen a recommended range, raise a
-  support level, or establish a new capability.
-- **OpenCode 2.4.x discovery is asserted, not implemented.** Playback answers
-  `server/discover` with an empty result, as the captured harness interaction
-  did. How a real 2026-07-28 MCP server answers discovery, and what OpenCode
-  does with a non-empty answer, was not probed.
-- **The new raw shapes stay raw.** The added shell and context fields captured
-  from the 2.4.1 watch run are committed as fixtures only; no normalized view
-  or effect consumes them. Consumers that read `event.raw` see them unchanged.
-- **Thinking routing is recorded, not re-probed on the paid lane.** The sidecar
-  probe pins Claude Code 2.1.330's adaptive-thinking request shape. The paid
-  drift lane has not been rerun, and a Claude Code release that switched to
-  enabled thinking would pass the pre-drive probe before failing on the drive.
+- **Approximate means approximate.** Read a capability's rationale with
+  `hooknostic inspect <target> --config hooknostic.config.ts` before relying on
+  it. A `Bash`-only Claude hook does not see Monitor commands before 2.1.314,
+  and Claude's dropping of a reissued call's rewrite comes from its hooks
+  reference; neither was captured.
+- **Hooknostic never writes Codex trust.** Re-approving changed entries is
+  yours to do, and only a check by effect shows that they run.
+- **`onFailure: "block"` was not tried on Claude Code 2.1.139 to 2.1.237**, nor
+  on Codex between 0.173.0 and 0.175.0.
+- **A Copilot patch's paths** read with `parsePatchPaths` rest on the captured
+  patches; whether Copilot parses every patch the same way is not captured.
+- **On OpenCode 2.x, `replaceOutput` cannot reach a background call's later
+  result**, which arrives as a message no hook sees.
+
+<!-- CVE-2026-137198: pending the check of fix/sdk-windows-arguments. Change or remove this bullet as one. -->
+
+- **What `runProcess` cannot carry through a batch file:** a shim that parses
+  its arguments again (`%1`, `call`, or delayed expansion), and a command line
+  over 8,191 characters, where `cmd.exe` exits 1; past 32,767 characters
+  Windows cannot start `cmd.exe`, and the call returns a `spawn` failure.
+
+<!-- /CVE-2026-137198 -->
 
 Start with the [README](../README.md); the [release runbook](releases.md)
 describes preparation, draft creation, and publication.
