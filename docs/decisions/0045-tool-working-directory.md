@@ -11,8 +11,11 @@ exception to ADR-0043 ([below](#the-exception-to-adr-0043)). Keeping
 reading: on Codex it is omitted after a rewrite until one exists, and a
 rewritten `Bash` command's capture covers `Bash` events only. Field names,
 enrichment sources and migration timing stay open. Proposed 2026-12-08, and
-revised twice on 2026-12-09 after review. Nothing in it is implemented yet:
-the fields land in a later change.
+revised twice on 2026-12-09 after review. Nothing in it was implemented when it
+was accepted. Steps 1, 2 and 4 landed later, with `tool.cwd`, in #384 (the
+2026-12-13 amendment), and Codex 0.177.4's rating under the standing rule in
+#411 (the 2026-12-14 and 2026-12-15 amendments). Step 3, `session.root`, stays
+out by the owner's 2026-12-13 decision.
 
 Builds on ADR-0007 (the shell view), ADR-0023 (dispatching portable events),
 ADR-0026 (the file view, and the amendment PR #336 proposes), ADR-0027

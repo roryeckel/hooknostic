@@ -219,13 +219,26 @@ only when the build projects a `components.root` package.
 `match: { kind: "shell" }` follows each adapter's classification, including shell
 tools a harness adds later. A `nativeName` selection takes the names literally, and
 a harness can run shell commands through a tool you did not name. On Claude Code,
-the `Monitor` tool runs a shell command as a background watch. A hook that names
-`Bash` without `Monitor` still meets those commands, because Claude's own `Bash`
-matcher hands it a Bash-named copy, but Claude ignores that copy's rewrite while
-honouring a deny. To rewrite Monitor commands, select `kind: "shell"` or name
-`Monitor` too: either way the hook receives Monitor's own input, where both apply
-([capture](../.capture/claude-hook-surface/README.md)). A handwritten native
-`Bash` matcher in your own Claude settings has the same gap.
+the `Monitor` tool runs a shell command as a background watch. Whether a hook that
+names `Bash` without `Monitor` meets those commands depends on the build:
+
+- **Before 2.1.314 it does not meet them at all**, so neither its deny nor its
+  rewrite applies. Claude Code's public
+  [changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)
+  adds the Monitor tool in 2.1.98 (in more setups from 2.1.310) and lists under
+  2.1.314 "Fixed hooks matching Bash not running on shell commands started by the
+  Monitor tool". That is doc-derived, read on 2026-12-15; no capture covers those
+  builds. Hooknostic supports Claude Code from 2.1.139, so the recommended target
+  range includes them.
+- **From 2.1.314 it meets them as a Bash-named copy**, which Claude's own `Bash`
+  matcher hands it, and Claude ignores that copy's rewrite while honouring a deny
+  (captured on 2.1.337, [capture](../.capture/claude-hook-surface/README.md)).
+
+So a hook that must see Monitor commands selects `kind: "shell"`, or names `Monitor`
+beside `Bash`. Either way the hook receives Monitor's own input, where a deny and a
+rewrite both apply. That was captured on 2.1.337; no earlier build was driven with
+Monitor. A handwritten native `Bash` matcher in your own Claude settings has the
+same gaps.
 
 A Bash-only selection also depends on its neighbours. Claude gets one native
 matcher per event, covering every hook on it. If another hook on the same event
@@ -289,8 +302,9 @@ are reported as the harness sent them, relative or absolute, never resolved.
 A hook that confines what a tool touches works with three directories, and the event
 names at most one of them ([Decision 0045](decisions/0045-tool-working-directory.md)):
 
-- **A base**, needed only for a relative target. An absolute path names its file without
-  one. `tool.cwd` is the directory the call runs in, where the adapter has established it
+- **A base**, needed only for a relative target. A fully qualified path names its file
+  without one: on Windows that means a drive and a root (`C:\x`) or a UNC path, not every
+  path Node's `isAbsolute` accepts (below). `tool.cwd` is the directory the call runs in, where the adapter has established it
   (`hooknostic inspect <target>` prints where it comes from). It is absent everywhere else,
   and absent means "not established": `session.cwd` is the directory the harness reports
   for the event, which on some harnesses is the hook host's directory, not the call's.
@@ -312,6 +326,13 @@ check itself, resolving each path and comparing it with your root, is left to yo
 ```ts
 import { isAbsolute } from "node:path";
 
+const windows = process.platform === "win32";
+
+/** Names its file with no base: on Windows a drive and a root (C:\x), or a UNC or device path. */
+function fullyQualified(path: string): boolean {
+  return windows ? /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(path) : isAbsolute(path);
+}
+
 hook("tool.before", {
   id: "stay-in-root",
   match: { kind: ["file.write", "file.edit"] },
@@ -321,7 +342,9 @@ hook("tool.before", {
     const paths = tool.file?.paths;
     if (paths === undefined) return block(`Unrecognized ${tool.nativeName} input`);
     for (const path of paths) {
-      if (isAbsolute(path)) continue; // needs no base
+      if (fullyQualified(path)) continue; // needs no base
+      // C:x is relative to drive C's own current directory, which no event reports.
+      if (windows && /^[A-Za-z]:/.test(path)) return block(`No base for the drive-relative path ${path}`);
       if (tool.cwd === undefined) return block(`No base for the relative path ${path}`);
     }
     // Not shown: resolve each path (against tool.cwd when relative), realpath
@@ -330,11 +353,45 @@ hook("tool.before", {
 });
 ```
 
+`isAbsolute` alone gets two Windows forms wrong. It accepts `\x` and `/x`, which name a
+file on the current drive, so they need a base like any relative path: resolved against
+`D:\project` they are `D:\x`. And it rejects `C:x`, which is relative to drive C's own
+current directory, not to `tool.cwd`: resolved against `D:\project` it lands on drive C,
+wherever that drive's directory happens to be. The example refuses `C:x` outright;
+resolving it against `tool.cwd` is right only when `tool.cwd` is on that drive.
+`process.platform` is the platform the hook runs on, the host the harness runs the call
+on for every local call.
+
 Declaring `fields: ["tool.cwd"]` fails the build with HN108 on each target that never
 produces it, until you accept it there (`compatibility.accept`), so you learn where every
 relative target will be refused. File access
 through the shell is not covered by any of this (above), and Hooknostic is not a security
 boundary: a guard like this narrows what an agent does by mistake; it does not sandbox it.
+
+**A guard like this refuses Copilot's `apply_patch`.** Under some model ids (`gpt-5.4`
+and `gpt-5.3-codex` on the Responses wire, in the 1.0.123 capture), Copilot edits files
+through a freeform `apply_patch` tool, whose hook input is the patch text itself, a bare
+string (PascalCase `Edit` carries the same string). Hooknostic classifies it as
+`file.edit` and gives it no file view, so `tool.file` is undefined and the guard blocks
+every such edit ([capture](../.capture/copilot/README.md#tool-payloads-tools)). In 0.14.2
+the camelCase `apply_patch` classified as `other`, so a `file.edit` guard never ran on
+those edits at all. Either keep refusing them, since sessions whose model gets Copilot's
+`create` and `edit` tools have a view, or read the paths from the patch text, and still
+refuse what you cannot read:
+
+```ts
+import { parsePatchPaths } from "@hooknostic/sdk";
+
+const paths = tool.file?.paths ?? (typeof tool.input === "string" ? parsePatchPaths(tool.input) : undefined);
+if (paths === undefined) return block(`Unrecognized ${tool.nativeName} input`);
+```
+
+`parsePatchPaths` returns every file a patch in the Codex patch grammar targets, or
+`undefined` when the text is not one. The captured Copilot patches (an add, an update, a
+move, a delete, two files, an absolute path) used that grammar's file headers, but
+whether Copilot's own parser reads every text the same way has not been captured, so a
+guard that parses the text relies on that. Letting an unreadable input through brings
+back the gap the classification closed.
 
 ## Branch on the shell dialect, and decide what unknown means
 
@@ -399,6 +456,57 @@ each. An effect that ends the dispatch (`block`, `requestApproval`, `preventStop
 HN401, before anything in it applies. `undefined` entries are skipped, so
 `[shouldNotify ? notify(message) : undefined, preventStop(reason)]` works.
 ([Decision 0025](decisions/0025-effect-lists.md))
+
+## Change a tool call by returning an effect
+
+Hooks on one event run in declaration order, and an accepted replacement takes effect at
+once. Dispatch reads `replaceInput`'s input, or the input `updateShell` lowers to, once,
+when it accepts the effect, into a frozen copy. That copy is what later hooks see as
+`event.tool.input` (with `tool.shell` and `tool.file` derived from it), what the target
+checks, and what the harness receives. `replaceOutput` on `tool.after` works the same
+way. A later hook that wants another change copies the input and returns a new effect:
+
+```ts
+hook("tool.before", {
+  id: "npm-no-fund",
+  match: { kind: "shell" },
+  capabilities: { "input.replace": "optional" },
+  run({ tool }, ctx) {
+    const shell = tool.shell;
+    if (!ctx.capabilities.has("input.replace") || shell === undefined) return;
+    if (!shell.command.startsWith("npm install")) return;
+    // tool.input may be an earlier hook's replacement, which is frozen:
+    // copy it, change the copy, and return it.
+    const input = tool.input as Record<string, unknown>;
+    return replaceInput({ ...input, [shell.commandKey]: `${shell.command} --no-fund` });
+  },
+});
+```
+
+Writing into the frozen copy instead fails: in strict-mode code, which an ES module is,
+the write throws and `runtime.onHookError` decides; in non-strict code it is silently
+ignored ([Decision 0003](decisions/0003-one-dispatcher-composition.md)).
+
+An input no hook has replaced is not frozen, and editing it in place without returning
+an effect changes nothing the harness runs: a command hook's harness receives only the
+effects in the reply, and OpenCode and Pi hand hooks a copy of the live arguments. Later
+hooks see the edited object, though. They read it as `event.tool.input`, while
+`tool.shell` and `tool.file` still describe the input as it arrived, so a later guard can
+check a command that will never run, or two views that disagree. Return `replaceInput` or
+`updateShell` instead: dispatch then checks the change, derives the views again, and the
+harness runs what the guards checked.
+
+## A replaced output reaches only the result the hook sees
+
+`replaceOutput` replaces the result `tool.after` carries, and nothing that arrives later.
+On OpenCode 2.x, a shell call moved to the background (given the tool's background
+argument, or, from 2.3.1, outliving its timeout) completes `tool.after` with a launch
+notice. The command's output arrives later as a session message that no tool hook sees,
+so a hook that redacts shell output cannot redact it. A subagent running in the
+background does the same with its result. The captures recorded those messages
+arriving and kept no output text from them, so what such a message carries to the model
+is not established here. `hooknostic inspect <target>` prints the
+`tool.after.observe` and `tool.after.output.replace` ratings with their rationales.
 
 ## A stop hook that prevents must know when to stop
 

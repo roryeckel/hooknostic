@@ -94,6 +94,7 @@ Reading it top to bottom:
 ```ts
 hook("session.end", {
   id: "observe-session-end",
+  timeoutMs: 1_500,
   async run(event) {
     void event.reason;   // observation only: no effect means continue
   },
@@ -103,6 +104,13 @@ hook("session.end", {
 No `capabilities` block at all: merely using an event implies its `observe` capability,
 and observing is all this hook does. A hook that returns nothing never changes
 behavior — useful for logging or metrics.
+
+`timeoutMs` is there because the harnesses cap session teardown themselves. Without the
+line this hook gets the default 5-second budget (`runtime.timeoutMs`). Claude Code gives
+a plugin's `SessionEnd` hooks 1.5 seconds in all by default, so the Claude package build
+warns **HN111**; Codex clamps `SessionEnd` to 3 seconds, so the Codex target fails with
+**HN301**, and `check` with it. See
+[writing hooks safely](../writing-hooks-safely.md#budget-for-what-the-hook-waits-on).
 
 ## Build it
 
