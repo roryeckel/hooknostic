@@ -196,6 +196,40 @@ describe("generated MCP launcher", () => {
     expect(result.stdout.trim()).toBe(join(tree.root, "worker"));
   });
 
+  it.runIf(process.platform === "win32")(
+    "starts a batch file's cmd.exe with /d /e:on /v:off /s /c, whatever the registry sets as its defaults",
+    async () => {
+      // %CMDCMDLINE% is the command line cmd.exe was started with, read with
+      // delayed expansion so that nothing in it is parsed again.
+      const tree = await layout([{ name: "probe", command: "./bin/cmdline.cmd", args: ["x"] }]);
+      await mkdir(join(tree.root, "bin"), { recursive: true });
+      await writeFile(
+        join(tree.root, "bin", "cmdline.cmd"),
+        "@setlocal EnableDelayedExpansion\r\n@echo(!CMDCMDLINE!\r\n",
+      );
+      const result = launch(tree, 0);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toMatch(/cmd\.exe"? \/d \/e:on \/v:off \/s \/c ""/i);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "reports in its own words a line break it cannot pass to a batch file, and starts nothing",
+    async () => {
+      // cross-spawn 7.1+ throws while parsing such an argument, 7.0.x would
+      // pass it to cmd.exe; either way the launcher says what is wrong.
+      const tree = await layout([{ name: "probe", command: "./bin/mark.cmd", args: ["before", "a\nb"] }]);
+      await mkdir(join(tree.root, "bin"), { recursive: true });
+      await writeFile(join(tree.root, "bin", "mark.cmd"), '@echo ran>"%~dp0ran"\r\n');
+      const result = launch(tree, 0);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("hooknostic mcp-launcher: cmd.exe, which runs");
+      expect(result.stderr).toContain("cannot pass an argument holding a line break");
+      expect(result.stderr).not.toContain("TypeError");
+      expect(existsSync(join(tree.root, "bin", "ran"))).toBe(false);
+    },
+  );
+
   it("creates a working directory inside PLUGIN_DATA and nowhere else", async () => {
     const tree = await layout([probeServer({ cwd: "${PLUGIN_DATA}/state" })]);
     const result = launch(tree, 0);
