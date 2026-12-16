@@ -36,8 +36,7 @@ the steps are in [upgrading to 0.15.0](upgrading/re-rated-capabilities.md).
   your guard denies is refused; Codex prints `Completed` for a hook it skipped
   ([steps](upgrading/re-rated-capabilities.md#codex-under-onhookerror-block-trust-the-changed-entries-again)).
 - **Claude Code: an optional command rewrite stops applying.** Rewrites are
-  now approximate: in auto mode Claude Code can refuse a rewritten call, and
-  drops the rewrite when the call is issued again. At the default minimum a
+  now approximate: in auto mode Claude Code can refuse a rewritten call. At the default minimum a
   hook that declares `input.replace` optional sees `has("input.replace")`
   false, a rewrite it returns is refused with HN401, and **the original command
   runs**. Set `compatibility: { minimum: "approximate" }` on the Claude target
@@ -54,20 +53,17 @@ the steps are in [upgrading to 0.15.0](upgrading/re-rated-capabilities.md).
   | GitHub Copilot CLI | `turn.stop.prevent` | exact | approximate | `compatibility: { minimum: "approximate" }`, and skip a stop with `correlation.agentId` |
   | pi | `turn.stop.prevent` | emulated | approximate | `compatibility: { minimum: "approximate" }` on the target |
 
-<!-- CVE-2026-137198: pending the check of fix/sdk-windows-arguments. Change or remove this bullet as one. -->
-
 - **Security, Windows: CVE-2026-137198.** `runProcess` from `@hooknostic/sdk`
-  quoted the arguments of a `.cmd` or `.bat` file (`npx`, `az`, npm global
-  CLIs) with cross-spawn 7.0.x's flawed algorithm. Text someone else controls,
-  passed as one argument, could add arguments (`x\\" --evil` arrived as `x\\`
-  and `--evil`), merge or truncate them, or have an environment variable's
-  value passed in its place. 0.15.0 quotes as cross-spawn 7.1.2 does and refuses
-  an argument holding a line break. Rebuild, since an artifact carries the SDK
-  it was built with
+  quoted the arguments of a `.cmd` or `.bat` file (`npx`, `az`, npm and pnpm
+  global CLIs) with cross-spawn 7.0.x's flawed algorithm. Text someone else
+  controls, passed as one argument, could add arguments (`x\\" --evil` arrived
+  as `x\\` and `--evil`), merge or truncate them, or have an environment
+  variable's value passed in its place. 0.15.0 quotes as cross-spawn 7.1.2
+  does, so a `%*` shim passes each argument on exactly as given, and so does the
+  generated MCP launcher. An argument holding a line break is now refused for a
+  `.cmd` or `.bat` file: pass multi-line text through the `input` option or a
+  temporary file. Rebuild, since an artifact carries the SDK it was built with
   ([section 10](upgrading/re-rated-capabilities.md#10-windows-batch-files-and-runprocess-cve-2026-137198)).
-
-<!-- /CVE-2026-137198 -->
-
 - **Windows: a fresh install of 0.14.2 builds broken MCP launchers.** It
   resolves cross-spawn 7.1.2, released after it, and its generated launcher
   escapes a batch file's arguments a second time, so an argument holding a
@@ -145,8 +141,8 @@ Each has its step in the [upgrading guide](upgrading/re-rated-capabilities.md).
 - **Approximate means approximate.** Read a capability's rationale with
   `hooknostic inspect <target> --config hooknostic.config.ts` before relying on
   it. A `Bash`-only Claude hook does not see Monitor commands before 2.1.314,
-  and Claude's dropping of a reissued call's rewrite comes from its hooks
-  reference; neither was captured.
+  and Claude drops a hook's rewrite of a refused call that the model reissues;
+  both come from Claude Code's own documentation, not from a capture.
 - **Hooknostic never writes Codex trust.** Re-approving changed entries is
   yours to do, and only a check by effect shows that they run.
 - **`onFailure: "block"` was not tried on Claude Code 2.1.139 to 2.1.237**, nor
@@ -156,14 +152,10 @@ Each has its step in the [upgrading guide](upgrading/re-rated-capabilities.md).
 - **On OpenCode 2.x, `replaceOutput` cannot reach a background call's later
   result**, which arrives as a message no hook sees.
 
-<!-- CVE-2026-137198: pending the check of fix/sdk-windows-arguments. Change or remove this bullet as one. -->
-
 - **What `runProcess` cannot carry through a batch file:** a shim that parses
   its arguments again (`%1`, `call`, or delayed expansion), and a command line
   over 8,191 characters, where `cmd.exe` exits 1; past 32,767 characters
   Windows cannot start `cmd.exe`, and the call returns a `spawn` failure.
-
-<!-- /CVE-2026-137198 -->
 
 Start with the [README](../README.md); the [release runbook](releases.md)
 describes preparation, draft creation, and publication.

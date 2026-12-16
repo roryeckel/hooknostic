@@ -162,10 +162,12 @@ minimum:
 
 To keep rewriting, set `compatibility: { minimum: "approximate" }` on the Claude
 target. Know what approximate means here. In auto mode Claude Code can refuse a
-rewritten call, and when the call is issued again it drops the hook's new
-rewrite and runs the input it reviewed (from Claude Code's hooks reference, not
-a capture). A `Bash`-only hook's rewrite of a Monitor command is ignored. So a
-rewrite is not a guard: block what must not run.
+rewritten call: the call does not run, and Claude asks the model to issue it
+again with the hook's input (captured on 2.1.337). By Claude Code's hooks
+reference, a rewrite of the reissued call is dropped, so it runs as the model
+reissues it; no capture has shown a reissue. A `Bash`-only hook's rewrite of a
+Monitor command is ignored. So a rewrite cannot be relied on to make a command
+safe: block what must not run.
 
 `tool.after.output.replace` is new on Claude Code and also approximate, so it
 needs the same setting.
@@ -359,38 +361,41 @@ stop applying. Select `kind: "shell"` in it, or add `Monitor` to its
   `fields` fails with HN108 on a target that never produces it, until you accept
   it there.
 
-<!-- CVE-2026-137198: pending the check of fix/sdk-windows-arguments. Change or remove this whole section as one. -->
-
 ## 10. Windows batch files and `runProcess` (CVE-2026-137198)
 
 On Windows, `runProcess` from `@hooknostic/sdk` runs a `.cmd` or `.bat` file
 (npm and pnpm global CLIs, `npx`, `az`) through `cmd.exe`. Up to 0.14.2 it
 quoted arguments with a copy of cross-spawn 7.0.x's algorithm, which miscounts
-backslashes before a double quote and at the end of an argument. A hook that
+backslashes before a double quote and at the end of an argument. Say a hook
 passed one argument holding text someone else controls, such as a file or
-branch name, or a tool's input, let that text:
+branch name, or a tool's input. That text could:
 
-- add arguments of its own choosing: `x\\" --evil` arrived as `x\\` and
-  `--evil`;
-- merge two arguments into one, or drop a backslash;
+- add arguments of its own choosing (`x\\" --evil` arrived as `x\\` and
+  `--evil`), so any option the program accepts;
+- merge two arguments into one (after one ending in two backslashes), or drop a
+  backslash (after three);
 - have an environment variable's value passed in its place, through
   `%NAME:a=b%`. If a variable in the hook's environment held a `cmd.exe`
-  operator such as `&`, the rest of that value ran as a command;
+  operator such as `&` (a URL with a query string, say), the rest of that value
+  ran as a command;
 - lose everything after a line feed; carriage returns were deleted.
 
 From the argument alone it could not make `cmd.exe` run a command:
 `& | < > ^ ( )` reached the program as plain text, and a plain `%NAME%` stayed
-literal. macOS, Linux and `.exe` programs were not affected.
+literal. macOS, Linux and `.exe` programs were not affected. A launcher built by
+0.14.2 quoted a batch file's arguments with cross-spawn 7.0.x's algorithm when
+the install resolved 7.0.x, and twice over when it resolved 7.1.2 (section 3).
 
-0.15.0 quotes arguments as cross-spawn 7.1.2 does, so a shim that forwards `%*`
-hands each one to its program exactly as given. An argument that contains a
-line break is now refused: the call returns `ok: false` with `failure.kind`
-`"spawn"` and starts nothing, where 0.14.2 ran it truncated. Pass such text on
-stdin with the `input` option instead. The generated MCP launcher now quotes
-batch files the same way itself, whichever cross-spawn the install resolves.
+Arguments are now quoted as cross-spawn 7.1.2 quotes them, and a `%*` shim hands
+each one to its program exactly as given. An argument containing a line break is
+now refused: the call returns `ok: false` with `failure.kind` `"spawn"` and
+starts nothing, where 0.14.2 ran it truncated. This affects only `.cmd` and
+`.bat` files on Windows. Pass multi-line text through the `input` option when
+the program reads stdin, or in a temporary file. A shim in a quoted or relative
+`PATH` entry is now found even when named without its extension, which failed
+in 0.14.2. The generated MCP launcher now quotes a batch file's arguments the
+same way itself, whichever cross-spawn the install resolves.
 
 A hook artifact carries the SDK it was built with, and a launcher carries the
-CLI's, so the fix reaches a project only through the upgrade and rebuild in
-sections 1 and 3.
-
-<!-- /CVE-2026-137198 -->
+CLI's, so an existing build keeps the old quoting until it is rebuilt with
+0.15.0 (sections 1 and 3).
