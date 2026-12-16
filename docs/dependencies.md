@@ -646,13 +646,29 @@ throw:
   refuses that with `EINVAL`, so it fails closed. A name found nowhere reaches
   cmd.exe only when it ends in `.cmd` or `.bat`, where cross-spawn hands cmd.exe
   any name it cannot resolve. Shebangs are not read.
+- The lookup reads each `PATH` entry as cmd.exe does: with all its quotes
+  removed, where cross-spawn's `which` removes only a pair around the whole
+  entry, and with a relative entry taken from the child's working directory.
+  For a quoted bare name it finds on `PATH` itself, cmd.exe sets `%~dp0` to the
+  working directory rather than the shim's folder. Until the lookup read
+  entries this way, a shim named with its extension in a quoted, partly quoted
+  or relative entry reached cmd.exe as such a name. That broke pnpm, Yarn and
+  `az` shims, which read `%~dp0` directly, where 0.14.2's unquoted name ran
+  them. A name the lookup still misses reaches cmd.exe only to be found in the
+  working directory, where `%~dp0` is right, or not found at all: cmd.exe finds
+  no shim through an entry with a trailing space or an unexpanded `%NAME%`
+  either.
 
 The generated MCP launcher now quotes a resolved `.cmd` or `.bat` itself with
 the same algorithm, whichever cross-spawn the CLI's install resolves, instead
 of deferring to 7.1+ and falling back to 7.0.x's quoting. On 7.1.2 its line is
-the one cross-spawn builds. A consumer that pins 7.0.x gets the same, and a line
-break exits 1 with a message rather than reaching cmd.exe. Its detection strips
-trailing dots and spaces as 7.1.2's does. The playback test helper
+the one cross-spawn builds, and a consumer that pins 7.0.x gets the same. An
+argument holding a line break exits 1 with the launcher's own message and
+never reaches cmd.exe; 7.1.2's `TypeError` while parsing is caught and
+reported that way. Its detection strips trailing dots and spaces as 7.1.2's
+does. Tests of the SDK and the launcher pin the cmd.exe switches by reading
+`%CMDCMDLINE%` in a real shim, since the registry defaults the switches
+override cannot be changed in a test. The playback test helper
 (`packages/cli/test/harness-playback.ts`) dropped its 7.0.x copy and refuses a
 batch file when cross-spawn has no `batchArgument`, since the lockfile never
 resolves one without it.
