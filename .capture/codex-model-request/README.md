@@ -101,7 +101,9 @@ appends the `precompact-*` results to `.capture/hook-on-failure/observations.jso
 where the onFailure records live. It redacts scratch paths and any home folder's
 account segment, refuses a record that still holds the running account's name,
 and never drops or changes an existing record. The results are in that
-capture's README.
+capture's README. `compile.mjs [<scratch folder>...]` compiles the scratch
+folders a run leaves into `observations.json`
+([The committed record](#the-committed-record-observationsjson)).
 
 The precompact-* runs (2026-12-10, codex-cli 0.173.0 and 0.175.0) were the
 first with the isolated home. The earlier captures ran with the real HOME,
@@ -135,10 +137,16 @@ the retry got its own. From
 
 **Compaction.** The auto-compaction request is where the builds differ:
 
-| Builds | Around the compaction request | Payload |
+| Builds | Around the compaction request | `PreModelRequest` / `PostModelRequest` payload |
 | --- | --- | --- |
-| 0.164.0, 0.165.0, 0.166.0, 0.169.0, 0.170.0 | **nothing**: `PreCompact`, then the request, then `PostCompact` | `session_id`, `turn_id`, `cwd`, `transcript_path`, `model`; Post adds `status`, `error`, `token_usage` |
-| 0.171.0, 0.172.0, 0.173.0, 0.174.0, 0.175.0 | a pair with `kind: "foreground_compaction"`, between `PreCompact` and `PostCompact` | adds `kind`, `request_id`, `attempt_number`, `thread_id`; Post adds `response_id` |
+| 0.164.0, 0.165.0, 0.166.0, 0.169.0, 0.170.0 | **nothing**: `PreCompact`, then the request, then `PostCompact` | `session_id`, `turn_id`, `cwd`, `transcript_path`, `model`; `PostModelRequest` adds `status`, `error`, `token_usage` |
+| 0.171.0, 0.172.0, 0.173.0, 0.174.0, 0.175.0 | a pair with `kind: "foreground_compaction"`, between `PreCompact` and `PostCompact` | adds `kind`, `request_id`, `attempt_number`, `thread_id`; `PostModelRequest` adds `response_id` |
+
+The payload column is the model-request hooks' payload, on sampling requests
+and, from 0.171.0, on the compaction request too. `PreCompact` and
+`PostCompact` carry the same keys as each other on every build: `session_id`,
+`turn_id`, `transcript_path`, `cwd`, `hook_event_name`, `model` and `trigger`
+(`auto`). `PostCompact` has no `status`, `error` or `token_usage`.
 
 **Output is diagnostic.** On 0.164.0, 0.171.0 and 0.175.0, none of the
 `directives` answers changed anything: both requests were sent, no nonce
@@ -160,8 +168,10 @@ was not driven with it. Hooknostic's generated entries carry only `type`,
 0.171.0 and 0.175.0 it skips the compaction: the compaction request is never
 sent and `PostCompact` never runs. It also interrupts the turn: `hook: PreCompact
 Stopped`, `turn interrupted`, no further request, no `Stop`, and `codex exec`
-exits 1. The `stopReason` appeared nowhere in the output. Answered `{}`, the
-compaction ran (`context compacted`).
+exits 1. The `stopReason` appeared nowhere in the output. With the same
+`PreCompact` hook printing nothing and exiting 0 (the `compact` scenario, whose
+`answers.json` gives the hook no answer), the compaction ran
+(`context compacted`).
 
 ## Consequences
 
@@ -191,5 +201,61 @@ compaction ran (`context compacted`).
 - `kind: "background_compaction"`, which no scenario produced.
 - Manual `/compact` with `PreCompact` `continue: false`.
 
-The captures (`captured/<version>/<scenario>/`, git-ignored) hold each run's
-`hooks.json`, tee log, proxy log, recorded requests, stdout and stderr.
+The captures (`captured/<version>/<scenario>/`, git-ignored) held each run's
+`hooks.json`, tee log, proxy log, recorded requests, stdout and stderr. They
+no longer exist.
+
+## The committed record (`observations.json`)
+
+`observations.json` holds the 36 runs whose scratch folders
+(`hkn-codex-model-request-<scenario>-XXXXXX`) were still in the OS temp folder
+on 2026-12-15. `compile.mjs` compiled it, reading a copy of each folder whose
+files it reads were checked byte for byte against the originals, which were
+not changed. The session records all start between 05:57 and 06:04 UTC on
+2026-12-09, late on 2026-12-08 local time.
+
+Each run has:
+- the scenario and the Codex build (`cli_version` from Codex's own session
+  record);
+- the handlers `hooks.json` configured: event, the tee's label, `matcher`,
+  `timeout`, `onFailure`, `async`;
+- what `answers.json` told each tee to answer;
+- the provider and compaction settings from `config.toml`;
+- every payload the tee recorded, in order: its label, its keys, and the
+  values of the fields the results above rest on;
+- whether the scripted tool call wrote its marker file;
+- the session rollout's record types in order, whether it records a
+  compaction (`compacted`), an aborted turn and its reason, a completed task,
+  and every nonced `HKN-` string in it.
+
+Redaction: no path is kept. Session, thread, turn and request ids become
+`<session-n>`, `<turn-n>` and `<request-n>`, numbered within each run, so ids
+that were equal stay equal. The rollout keeps record types only, never a
+message's text. `compile.mjs` refuses to write the file if a UUID, a home
+folder or the account's name is left in it. Since the file is the only record
+of these runs left, it also writes nothing when it finds no folder, or when
+the compile would drop a run the file holds, unless it is given `--replace`.
+
+Not in these folders, so not in the file: `codex exec`'s stdout, stderr and
+exit code, the proxy log, and the request bodies. The folders' `logs_2.sqlite`
+databases hold no rows.
+
+| Claim above | Backed by the file? |
+| --- | --- |
+| **Cadence**: a pair around each sampling attempt from 0.164.0, after `UserPromptSubmit`; the matcher handler runs every time; 0.163.0 has neither event and its other hooks run | Yes, on the builds `cadence` ran: 0.163.0, 0.164.0, 0.171.0 and 0.175.0. On the other builds `compact` shows only a pair around each sampling request: it configures neither `UserPromptSubmit` nor the matcher handler. |
+| **Retries**: a pair for the failed attempt, `status: "failed"` and Codex's error text, then the retry's; from 0.171.0 one `request_id`, `attempt_number` 1 and 2 | Yes. `retry` on 0.164.0, 0.171.0 and 0.175.0. |
+| **Compaction**: nothing around the compaction request on 0.164.0 to 0.170.0; a `foreground_compaction` pair between `PreCompact` and `PostCompact` from 0.171.0; the payload keys in the table | Yes. `compact` on every build listed, and on 0.148.0, where neither model-request event exists. It ran twice on 0.165.0 and 0.170.0, with the same result each time. |
+| **Output is diagnostic**: both requests sent, no nonce reached a request or the output, exit 2 only logged `hook: PreModelRequest Failed` | In part. Each `directives` run has two requests, each with a `PostModelRequest` of status `completed` (from 0.171.0 with `response_id` `resp_playback_1` and `_2`), a completed task, and no nonce in its rollout. The request bodies and the output are not kept. |
+| **Handler keys**: `async: true` ran on every build; `onFailure: "block"` ran on 0.164.0 to 0.172.0, and from 0.173.0 only that handler is skipped | Which handlers ran, yes, on 0.164.0, 0.165.0, 0.166.0, 0.172.0, 0.173.0, 0.174.0 and 0.175.0. The load warning quoted above was in the output, which is not kept. |
+| **`PreCompact` `continue: false`**: no compaction request, no `PostCompact`, the turn interrupted, no further request, no `Stop` | In part. On all six builds: no `compacted` record, `turn_aborted` with reason `interrupted`, and no `PostCompact`, `Stop` or later hook record. On 0.171.0 and 0.175.0 no `foreground_compaction` pair either, so no compaction request reached the model-request hooks. That no request was sent at all, compaction or other, was read from the proxy log, which is not kept: before 0.171.0 no hook surrounds a compaction request, and 0.148.0 has no model-request hooks. `hook: PreCompact Stopped`, the exit code 1 and the absent `stopReason` were read from the output, also not kept. The `stopReason` is in no rollout. |
+| **Without the block, the compaction ran** | Yes. Every `compact` run has a `compacted` record, a `ContextCompaction` item and a `PostCompact` record. The line `context compacted` was in the output, which is not kept. |
+
+Two passages were corrected against the file:
+- The `compact` control did not answer `{}`. Its `answers.json` gave
+  `PreCompact` no answer, so the hook printed nothing and exited 0.
+- The compaction table's payload column could be read as `PostCompact`'s.
+  It describes the model-request hooks; `PostCompact` has no `status`,
+  `error` or `token_usage`.
+
+The `precompact-*` runs of 2026-12-10 are not here. Their results are in
+`.capture/hook-on-failure/observations.json`.
