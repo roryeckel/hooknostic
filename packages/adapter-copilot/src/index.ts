@@ -32,6 +32,7 @@ import {
   copilotFileCodec,
   copilotShellCodec,
 } from "./toolmap.js";
+import { validateCopilotEffect } from "./validate.js";
 
 export { copilotHarness } from "./harness.js";
 export { copilotHookEntryProblem } from "./hook-entries.js";
@@ -303,6 +304,8 @@ export function copilotAdapter(): HarnessAdapter {
           toolCallIds: toolCallIdsFor(invocation.targetRange),
         });
       },
+      // What the generated shim refuses, `hooknostic dispatch` refuses too.
+      validateEffect: validateCopilotEffect,
       // The encoding a shim built for the same range uses; without a range,
       // the emulation every supported build honours.
       apply: (result, nativeEvent, invocation) =>

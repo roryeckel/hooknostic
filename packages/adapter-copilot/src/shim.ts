@@ -18,6 +18,7 @@ import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 import { applyCopilot, type CopilotPromptContextChannel } from "./apply.js";
 import { CopilotDecodeError, decodeCopilot } from "./decode.js";
 import { copilotFileCodec, copilotShellCodec } from "./toolmap.js";
+import { validateCopilotEffect } from "./validate.js";
 
 export interface CopilotShimOptions {
   targetId?: string;
@@ -103,6 +104,8 @@ export async function runCopilotCommandShim(source: CommandPluginSource, options
       ...(options.policy !== undefined ? { policy: options.policy } : {}),
       shellCodec: copilotShellCodec,
       fileCodec: copilotFileCodec,
+      // A rewrite Copilot would ignore or fail on is refused here (HN401).
+      validateEffect: validateCopilotEffect,
       ...(options.pluginRoot !== undefined ? { plugin: { root: options.pluginRoot } } : {}),
     });
     trace?.(() => describeHookResult(result));

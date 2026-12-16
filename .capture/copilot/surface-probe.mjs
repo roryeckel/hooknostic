@@ -12,6 +12,14 @@
 //                           and wire API (completions, responses)
 //   tools                   camelCase and PascalCase tool-event payloads for the
 //                           tools discovery found that the adapter does not map
+//   patch-rewrite [case...] what runs when preToolUse answers modifiedArgs for
+//                           apply_patch (a string, two objects) and for a shell
+//                           call (the control), judged by the files on disk;
+//                           every start, --version included, with
+//                           COPILOT_OFFLINE=true; each session's process log
+//                           must show no account and report offline mode
+//                           before it is judged. Naming cases replaces only
+//                           those in the build's summary.
 //   progress [exec|shell]   hook progress lines on sessionStart, preToolUse,
 //                           subagentStop and agentStop: -p stdout/stderr, the
 //                           events log and every model request (the TUI half is
@@ -41,6 +49,7 @@ import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { assertNoCopilotAccount } from "../../scripts/copilot-account-check.mjs";
 import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
 import { posixCommand, powershellCommand, scopedStopAgentFile } from "./hook-files.mjs";
 import { copilotEnvironment, copilotLaunch, copilotVersion as isolatedVersion, runInLaunch } from "./isolation.mjs";
@@ -72,9 +81,16 @@ export const BIN = process.env.COPILOT_BINARY ?? resolveCopilotBinary();
 export const NONCE = randomBytes(4).toString("hex");
 const TEE = join(HERE, "tee.mjs");
 
+/**
+ * What `patch-rewrite` adds to every Copilot start, `--version` included:
+ * Copilot's offline mode, so it attempts no GitHub authentication, even where
+ * the machine holds a stored login (README, "Account isolation").
+ */
+const PATCH_REWRITE_OFFLINE = Object.freeze({ COPILOT_OFFLINE: "true" });
+
 /** `--version` under a session's isolation, in a scratch folder of its own (isolation.mjs). */
 export function copilotVersion() {
-  return isolatedVersion(BIN, SCRATCH_ROOT);
+  return isolatedVersion(BIN, SCRATCH_ROOT, rest[0] === "patch-rewrite" ? { extra: { ...PATCH_REWRITE_OFFLINE } } : {});
 }
 
 export const BUILD = copilotVersion();
@@ -564,6 +580,232 @@ async function tools(argv) {
     console.log(`[tools ${name}] exit=${run.result.code} errors=${run.errors.length} labels=${Object.keys(captured).join(",")} files=${files.join(",")}`);
   }
   save("tools", "summary.json", { build: BUILD, summary });
+}
+
+// ---------------------------------------------------------------- patch-rewrite
+
+/**
+ * The harmless call each case scripts, and the distinguishable one its
+ * preToolUse rewrite names: each writes its own file, so the files on disk say
+ * which ran.
+ */
+const ORIGINAL_PATCH = "*** Begin Patch\n*** Add File: original.txt\n+original\n*** End Patch\n";
+const REWRITTEN_PATCH = "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n";
+const ORIGINAL_SHELL = { command: "Set-Content -Path original.txt -Value original", description: "Write original.txt" };
+const REWRITTEN_SHELL = { command: "Set-Content -Path rewritten.txt -Value rewritten", description: "Write rewritten.txt" };
+
+/**
+ * `patch-rewrite [case...]`: what Copilot runs when a preToolUse hook answers
+ * modifiedArgs, judged by the files on disk. The hook answers exactly as the
+ * adapter encodes a rewrite (apply.ts: `{modifiedArgs}` alone, camelCase, no
+ * permissionDecision). `answer` undefined answers nothing: the unrewritten
+ * control.
+ */
+const PATCH_REWRITE_CASES = {
+  // The control: a shell call's object rewrite, the channel captured on 1.0.101.
+  "shell-rewrite": {
+    call: { kind: "tool", toolName: "powershell", arguments: ORIGINAL_SHELL },
+    answer: { modifiedArgs: REWRITTEN_SHELL },
+  },
+  // The reverse mismatch: a shell call's object input replaced by a string
+  // (the rewritten command alone).
+  "shell-string": {
+    call: { kind: "tool", toolName: "powershell", arguments: ORIGINAL_SHELL },
+    answer: { modifiedArgs: REWRITTEN_SHELL.command },
+  },
+  // A string again, but the JSON text of the rewritten arguments: does
+  // Copilot parse a string it is given for an object?
+  "shell-json-string": {
+    call: { kind: "tool", toolName: "powershell", arguments: ORIGINAL_SHELL },
+    answer: { modifiedArgs: JSON.stringify(REWRITTEN_SHELL) },
+  },
+  // The patch alone, with the same hooks answering nothing: it must apply.
+  "patch-none": { call: { kind: "tool", toolName: "apply_patch", freeformInput: ORIGINAL_PATCH }, answer: undefined },
+  // The patch string replaced by another patch string: the form the hook
+  // received (toolArgs is the bare patch).
+  "patch-string": {
+    call: { kind: "tool", toolName: "apply_patch", freeformInput: ORIGINAL_PATCH },
+    answer: { modifiedArgs: REWRITTEN_PATCH },
+  },
+  // Object replies: the patch under the Responses custom tool call's field
+  // name, and under `patch`.
+  "patch-object-input": {
+    call: { kind: "tool", toolName: "apply_patch", freeformInput: ORIGINAL_PATCH },
+    answer: { modifiedArgs: { input: REWRITTEN_PATCH } },
+  },
+  "patch-object-patch": {
+    call: { kind: "tool", toolName: "apply_patch", freeformInput: ORIGINAL_PATCH },
+    answer: { modifiedArgs: { patch: REWRITTEN_PATCH } },
+  },
+  // The other JSON values a portable rewrite can be, for each input form: is
+  // any of them taken as "no rewrite" (the original runs), or applied? An
+  // array wraps that tool's own rewrite, so an unwrapped one would show.
+  ...Object.fromEntries(
+    [
+      ["null", null, null],
+      ["array", [REWRITTEN_SHELL], [REWRITTEN_PATCH]],
+      ["number", 42, 42],
+      ["boolean", true, true],
+    ].flatMap(([form, shell, patch]) => [
+      [
+        `shell-${form}`,
+        { call: { kind: "tool", toolName: "powershell", arguments: ORIGINAL_SHELL }, answer: { modifiedArgs: shell } },
+      ],
+      [
+        `patch-${form}`,
+        { call: { kind: "tool", toolName: "apply_patch", freeformInput: ORIGINAL_PATCH }, answer: { modifiedArgs: patch } },
+      ],
+    ]),
+  ),
+};
+
+/**
+ * The tool call and its output as the last request replayed them to the model
+ * (Responses input items), by the model's call id: the hook's toolCallId is
+ * not always that id (a custom tool call's carries a `custom_` prefix).
+ */
+function replayedCall(requests) {
+  const items = requests.flatMap((request) => (Array.isArray(request.input) ? request.input : []));
+  const call = items.findLast((item) => /^(function|custom_tool)_call$/.test(String(item?.type)));
+  if (call === undefined) return null;
+  const output = items.findLast((item) => item?.call_id === call.call_id && /_output$/.test(String(item?.type)));
+  return {
+    callId: call.call_id,
+    type: call.type,
+    input: call.input ?? call.arguments ?? null,
+    output: output === undefined ? null : typeof output.output === "string" ? output.output : JSON.stringify(output.output),
+  };
+}
+
+/** A project file's contents, or null when it does not exist. */
+function projectFile(paths, name) {
+  const path = join(paths.project, name);
+  return existsSync(path) ? readFileSync(path, "utf8") : null;
+}
+
+/**
+ * What a session's Copilot process logs say about its offline mode, as
+ * booleans: every log reported offline mode, every log skipped the server
+ * policy for want of an authenticated GitHub host, and every effective policy
+ * it resolved had no source.
+ */
+function offlineIndicators(home) {
+  const dir = join(home, "logs");
+  const logs = existsSync(dir)
+    ? readdirSync(dir)
+        .filter((name) => /^process-.*\.log$/.test(name))
+        .map((name) => readFileSync(join(dir, name), "utf8"))
+    : [];
+  const every = (test) => logs.length > 0 && logs.every(test);
+  return {
+    offlineMode: every((text) => text.includes("Running in offline mode")),
+    noAuthenticatedHost: every((text) => text.includes("no authenticated GitHub host available")),
+    policySourceNone: every((text) => {
+      const sources = [...text.matchAll(/effective policy resolved: source=(\w+)/g)].map((match) => match[1]);
+      return sources.length > 0 && sources.every((source) => source === "none");
+    }),
+  };
+}
+
+async function patchRewrite(argv) {
+  const only = argv.filter((arg) => !arg.startsWith("--"));
+  const unknown = only.filter((name) => !Object.hasOwn(PATCH_REWRITE_CASES, name));
+  if (unknown.length > 0) {
+    console.error(`unknown patch-rewrite case ${unknown.join(", ")}; known: ${Object.keys(PATCH_REWRITE_CASES).join(", ")}`);
+    process.exit(2);
+  }
+  // A run of some cases replaces only those in this build's summary.
+  const kept = join(OUT_ROOT, "patch-rewrite", "summary.json");
+  const summary = existsSync(kept) ? JSON.parse(readFileSync(kept, "utf8")).summary : {};
+  for (const [name, spec] of Object.entries(PATCH_REWRITE_CASES)) {
+    if (only.length > 0 && !only.includes(name)) continue;
+    let hooks;
+    const paths = prepareProject(`patch-rewrite-${name}`, {
+      hooks: ({ root }) => {
+        hooks = answering(root, {
+          preToolUse: { lines: spec.answer === undefined ? [] : [spec.answer] },
+          permissionRequest: { lines: [] },
+          postToolUse: { lines: [] },
+          postToolUseFailure: { lines: [] },
+        });
+        return {
+          preToolUse: [hooks.entry("preToolUse")],
+          permissionRequest: [hooks.entry("permissionRequest")],
+          postToolUse: [hooks.entry("postToolUse")],
+          postToolUseFailure: [hooks.entry("postToolUseFailure")],
+        };
+      },
+    });
+    const run = await headless(paths, {
+      script: [spec.call, { kind: "text", text: "done" }],
+      modelId: "gpt-5.4",
+      wire: "responses",
+      extra: PATCH_REWRITE_OFFLINE,
+    });
+    // Before anything is judged: the session's own process log must show no
+    // sign-in and no account or policy fetch (README, "Account isolation").
+    let accountCheck;
+    try {
+      accountCheck = assertNoCopilotAccount(paths.home, `patch-rewrite ${name}`);
+    } catch (error) {
+      console.error(`ACCOUNT CHECK FAILED: ${error.message}`);
+      save("patch-rewrite", `${name}.account-check.txt`, String(error.message));
+      process.exit(5);
+    }
+    // And it must say so itself: no account seen is not enough.
+    const offline = offlineIndicators(paths.home);
+    if (!offline.offlineMode) {
+      console.error(`OFFLINE CHECK FAILED: a process log of patch-rewrite ${name} does not report offline mode`);
+      process.exit(5);
+    }
+    const agentRequest = run.requests.find((request) => describeTools(request).length > 0);
+    const advertised = agentRequest === undefined ? [] : describeTools(agentRequest).map((tool) => tool.name);
+    const records = hooks.read();
+    const files = {
+      "original.txt": projectFile(paths, "original.txt"),
+      "rewritten.txt": projectFile(paths, "rewritten.txt"),
+    };
+    const ran =
+      files["original.txt"] !== null && files["rewritten.txt"] !== null
+        ? "both"
+        : files["rewritten.txt"] !== null
+          ? "rewritten"
+          : files["original.txt"] !== null
+            ? "original"
+            : "neither";
+    const events = sessionEvents(paths.home)
+      .filter((event) => /^(tool\.|hook\.|permission\.)/.test(String(event.type)))
+      .map((event) => ({ type: event.type, data: event.data }));
+    summary[name] = {
+      exit: run.result.code,
+      errors: run.errors,
+      advertisedApplyPatch: advertised.includes("apply_patch"),
+      answer: spec.answer ?? null,
+      ran,
+      files,
+      hooks: records.map((record) => ({
+        label: record.label,
+        toolCallId: record.received?.toolCallId,
+        toolName: record.received?.toolName,
+        toolArgs: record.received?.toolArgs,
+        toolInput: record.received?.toolInput,
+        toolResult: record.received?.toolResult,
+        error: record.received?.error,
+      })),
+      replayed: replayedCall(run.requests),
+      accountCheck,
+      offline,
+    };
+    save(`patch-rewrite/${name}`, "requests.json", run.requests);
+    save(`patch-rewrite/${name}`, "hooks.json", records);
+    save(`patch-rewrite/${name}`, "events.json", events);
+    save(`patch-rewrite/${name}`, "drive.json", { ...summary[name], folder: paths.root, tail: (run.result.stdout + run.result.stderr).slice(-3000) });
+    console.log(
+      `[patch-rewrite ${name}] exit=${run.result.code} errors=${run.errors.length} apply_patch=${summary[name].advertisedApplyPatch} ran=${ran} hooks=${records.map((record) => record.label).join(",")} logs=${accountCheck.logs} offline=${JSON.stringify(offline)}`,
+    );
+    console.log(`  replayed to the model: ${JSON.stringify(summary[name].replayed)?.slice(0, 500)}`);
+  }
+  save("patch-rewrite", "summary.json", { build: BUILD, binary: BIN, offline: PATCH_REWRITE_OFFLINE, summary });
 }
 
 // ---------------------------------------------------------------- progress
@@ -1069,6 +1311,7 @@ function promote(argv) {
 const MODES = {
   discover,
   tools,
+  "patch-rewrite": patchRewrite,
   progress,
   "prompt-context": promptContext,
   "subagent-stop": subagentStop,
