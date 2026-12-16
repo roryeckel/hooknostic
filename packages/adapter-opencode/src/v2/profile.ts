@@ -212,7 +212,11 @@ const opencodeV2Matrix: CapabilityProfile["matrix"] = {
   "tool.after.output.replace": {
     level: "approximate",
     rationale:
-      "Replaces model-visible result.content; non-string portable values are serialized, and structured result.output and metadata remain native.",
+      "Replaces model-visible result.content; non-string portable values are serialized, and structured result.output and metadata remain native. " +
+      "It replaces only what execute.after carries. For a shell call moved to the background (given the tool's background argument, or, " +
+      "from 2.3.1, outliving its timeout) and for a background subagent, that is the launch notice: the command's or the child's result " +
+      "reaches the session later as a message no tool hook sees (see tool.after.observe), so this replacement cannot redact it. The " +
+      "captures recorded that message arriving and kept no output text from it.",
   },
   "model.request.before.observe": {
     level: "approximate",
