@@ -1002,7 +1002,8 @@ policy reaches them at every minimum:
 An effect dispatch refuses (HN401) is still judged by the failing hook's own view, so a
 block below the floor cannot get through as a refused `block(...)`. The runtime provides
 an `AbortSignal` and translates the timeout to native hook timeout settings where
-possible.
+possible. A timeout fails the handler before its signal aborts, so a handler whose
+promise settles on the abort has still timed out, and its result is dropped.
 
 `onHookError: "block"` also covers a failure of the hook *process*, where a harness has
 a switch for it. Such a failure is one the dispatcher never sees: the process cannot

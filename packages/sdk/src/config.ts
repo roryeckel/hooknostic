@@ -39,8 +39,8 @@ export interface RuntimePolicy {
    * Fail-open by default: a general SDK must not block on hook bugs. `"block"`
    * blocks the event when a handler throws or times out, wherever the target
    * can block it, a block rated below `compatibility.minimum` included: that
-   * floor hides the block from hooks, not from this policy (ADR-0039,
-   * 2026-12-15 amendment). On Codex a blocked PreCompact interrupts the whole
+   * floor hides the block from hooks that do not declare it `required`, not
+   * from this policy (ADR-0039, 2026-12-15 amendment). On Codex a blocked PreCompact interrupts the whole
    * turn. An effect the dispatcher refuses (HN401) blocks only where the
    * failing hook could see the block. A hook source that throws while it loads
    * is not a handler failure: a command shim reports it and lets the call

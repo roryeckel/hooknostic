@@ -314,18 +314,29 @@ The owner chose to change the code, not the promise.
    which effects a hook may rely on. The policy's block is the consumer's
    setting, not an effect any hook returned.
 2. **Nothing else changes.** `ctx.capabilities` keeps the floor, so below it a
-   hook still reads the block as unavailable, and a `block(...)` it returns is
-   still refused as HN401. A refused effect (HN401) still blocks under
+   hook that does not declare the block `required` still reads it as
+   unavailable, and a `block(...)` it returns is still refused as HN401. A hook
+   that declares it `required` sees it and can return it, as before, in a build
+   that admits the hook below the floor (`onBelowMinimum: "warn"`). A refused effect (HN401) still blocks under
    `"block"` only where the failing hook's own view has the block. Judging it by
    the target instead would let a hook below the floor get its block through
    by being refused, which would empty the floor for the one effect it hides.
 3. **The failure stays on record.** The block's reason is
    `hook "<id>" failed: <message>`, the error is reported as before, and no
    later handler runs.
+4. **A timeout counts even when the handler settles on the abort.** The timer
+   used to abort the hook's signal before it failed the race. A handler whose
+   own promise resolved in an abort listener was then first in line, so the race
+   took its result: no timeout was recorded, nothing blocked, and later handlers
+   ran, under either policy and at any minimum. The timer now fails the race
+   first and aborts after.
 
-Consequences, under `"block"` only. The default `"continue"` is unchanged, and
-so is every generated hook entry; the bundled runtime changes, so the committed
-example bundles differ.
+Consequences of points 1 to 3 apply under `"block"` only. The default
+`"continue"` is unchanged by them, and so is every generated hook entry; the
+bundled runtime changes, so the committed example bundles differ. Point 4 applies
+under either policy: a handler that settles on the abort after its budget is now
+reported as `hooknostic timeout [<id>]`, whatever it returned is dropped, and
+under `"block"` it blocks where the target can.
 
 - **Codex ends the turn.** A `context.compact.before` handler that throws or
   times out now answers `continue: false` at every minimum. Codex then skips the
@@ -361,5 +372,5 @@ example bundles differ.
 
 Tests hold all three through their real profiles and shims, the built Codex
 command shim and both OpenCode plugin modules, at each minimum, for a throw and a
-timeout, and under `"continue"` as the control. A mutant that judges refused
-effects by the target fails the HN401 cases.
+timeout that settles on the abort, and under `"continue"` as the control. A
+mutant that judges refused effects by the target fails the HN401 cases.

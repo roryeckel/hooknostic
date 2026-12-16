@@ -1169,6 +1169,7 @@ describe("onHookError block with a block rated below the compatibility floor", (
   const FAILURES = [
     { failure: "throws", kind: "error", message: "observer exploded" },
     { failure: "times out", kind: "timeout", message: "timed out after 20ms" },
+    { failure: "times out and settles on the abort", kind: "timeout", message: "timed out after 20ms" },
   ] as const;
 
   /** A hook that declares nothing, records what its view says of the block, then fails. */
@@ -1176,12 +1177,18 @@ describe("onHookError block with a block rated below the compatibility floor", (
     hook("tool.before", {
       id: "observer",
       timeoutMs: 20,
-      async run(_event, ctx) {
+      run(_event, ctx) {
         // Typed to the declared keys, which are none: probe as an untyped caller.
         const view = ctx.capabilities as unknown as CapabilitySet<string>;
         seen.push(view.has("tool.before.block"), view.level("block"));
-        if (failure === "throws") throw new Error("observer exploded");
-        await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve));
+        if (failure === "throws") return Promise.reject(new Error("observer exploded"));
+        if (failure === "times out")
+          return (async () => {
+            await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve));
+          })();
+        // Its own promise settles inside the abort, with no await in between,
+        // so it is ready before a timeout raised after the abort would be.
+        return new Promise<void>((resolve) => ctx.signal.addEventListener("abort", () => resolve()));
       },
     });
   const later = (ran: string[]) =>

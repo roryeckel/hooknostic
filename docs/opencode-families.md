@@ -401,8 +401,9 @@ below the default minimum: v1 rejects the ask through the server API, and v2
 writes a deny onto the evaluation. On v2 the hook's own observation is rated
 approximate too, so a build admits it only at minimum `"approximate"` or under
 `onBelowMinimum: "warn"`. On v1 the reply is best-effort, so without a
-client, or when it fails, the ask stays with the user. Hooks below the minimum
-still cannot see or return that block (ADR-0039, 2026-12-15 amendment).
+client, or when it fails, the ask stays with the user. A hook that does not
+declare that block `required` still cannot see or return it below the minimum
+(ADR-0039, 2026-12-15 amendment).
 
 Typed tool failures support approximate `tool.error` observation: a missing-file
 read is captured, while a plain exception from a custom tool bypasses the native

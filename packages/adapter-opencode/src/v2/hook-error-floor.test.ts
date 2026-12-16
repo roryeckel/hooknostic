@@ -37,10 +37,11 @@ const FAILURE_KEY = "__hooknosticFloorFailureV2";
 const PLUGIN = `
 import { definePlugin, hook } from "@hooknostic/sdk";
 export default definePlugin({ name: "floor", hooks: [
-  hook("permission.request", { id: "observer", timeoutMs: 50, async run(_event, ctx) {
+  hook("permission.request", { id: "observer", timeoutMs: 50, run(_event, ctx) {
     console.error("observer sees block " + ctx.capabilities.has("permission.request.block"));
     if (globalThis[${JSON.stringify(FAILURE_KEY)}] === "throws") throw new Error("observer exploded");
-    await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve));
+    // Settles inside the abort, with no await in between: still a timeout.
+    return new Promise((resolve) => ctx.signal.addEventListener("abort", () => resolve()));
   } }),
   hook("permission.request", { id: "later", async run() { console.error("later ran"); } }),
 ] });

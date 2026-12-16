@@ -33,10 +33,11 @@ const ALIAS = {
 const PLUGIN = `
 import { definePlugin, hook } from "@hooknostic/sdk";
 export default definePlugin({ name: "floor", hooks: [
-  hook("context.compact.before", { id: "observer", timeoutMs: 50, async run(_event, ctx) {
+  hook("context.compact.before", { id: "observer", timeoutMs: 50, run(_event, ctx) {
     process.stderr.write("observer sees block " + ctx.capabilities.has("context.compact.before.block") + "\\n");
     if (process.env.HKN_FAILURE === "throws") throw new Error("observer exploded");
-    await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve));
+    // Settles inside the abort, with no await in between: still a timeout.
+    return new Promise((resolve) => ctx.signal.addEventListener("abort", () => resolve()));
   } }),
   hook("context.compact.before", { id: "later", async run() { process.stderr.write("later ran\\n"); } }),
 ] });

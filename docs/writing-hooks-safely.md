@@ -133,8 +133,9 @@ process. It fails that handler with `the hook source called process.exit(<code>)
 Claude Code. To block, return `block(...)`; to fail closed when a handler throws, set
 `onHookError: "block"`. Both are portable, but they do not reach equally far. A
 returned `block(...)` applies only where your hook can see the block in
-`ctx.capabilities`, and a block rated below your `compatibility.minimum` is hidden
-there. `onHookError: "block"` blocks wherever the target can block the event at all,
+`ctx.capabilities`. A block rated below your `compatibility.minimum` is hidden there,
+unless the hook declares it `required` and the build admits it anyway
+(`onBelowMinimum: "warn"`). `onHookError: "block"` blocks wherever the target can block the event at all,
 below the minimum too. On Codex that includes a compaction, and blocking it ends the
 user's turn ([below](#fail-closed-when-the-hook-process-itself-fails)).
 
@@ -471,8 +472,9 @@ seconds cut, and nothing in between was measured.
 
 `runtime.onHookError: "block"` turns a handler that throws or times out into a block
 wherever the target can block that event. That includes a block rated below your
-`compatibility.minimum`, which your hooks cannot see in `ctx.capabilities` and cannot
-return. Three are rated approximate:
+`compatibility.minimum`, which a hook cannot see in `ctx.capabilities` or return
+unless it declares the block `required` in a build that admits it
+(`onBelowMinimum: "warn"`). Three are rated approximate:
 
 - Codex PreCompact: the dispatcher answers `continue: false`, which ends the whole
   turn (below).
@@ -517,12 +519,13 @@ timeout fails natively, and the `onFailure` entry turns that into the same block
 Either way Codex does not just skip the compaction: it interrupts the whole turn. No
 compaction request is sent, no further model request follows, PostCompact and Stop do
 not run, and `codex exec` exits 1. So under `"block"`, a compaction hook that throws
-ends the user's turn. This was observed on an auto-compaction on codex-cli 0.173.0 and
-0.175.0. On
-both builds, the same failing process with no `onFailure`, or with `"continue"`, let
-the compaction run, as did a hook that succeeded under `"block"`
-([capture](../.capture/codex-model-request/README.md)). A manual `/compact`, and
-Codex builds in between, were not driven.
+ends the user's turn. On an auto-compaction, a `continue: false` reply did that on
+codex-cli 0.148.0, 0.164.0, 0.165.0, 0.170.0, 0.171.0 and 0.175.0, and a failing
+process under `onFailure: "block"` did it on 0.173.0 and 0.175.0. On those two builds,
+the same failing process with no `onFailure`, or with `"continue"`, let the compaction
+run, as did a hook that succeeded under `"block"`
+([capture](../.capture/codex-model-request/README.md)). A manual `/compact` was not
+driven, and neither was the native switch on the builds between 0.173.0 and 0.175.0.
 
 The model is told why, in the harness's own words: Claude Code says
 `failed; blocking because onFailure is "block"`, and Codex says

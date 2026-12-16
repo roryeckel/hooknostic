@@ -622,8 +622,11 @@ export async function dispatch(
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             timedOut = true;
-            controller.abort();
+            // Rejected before the abort: a handler whose own promise settles in
+            // an abort listener would otherwise be first in line, and the race
+            // would take its result as if it had finished in time.
             reject(new Error(`timed out after ${budgetMs}ms`));
+            controller.abort();
           }, budgetMs);
         }),
       ]);
