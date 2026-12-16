@@ -212,8 +212,23 @@ hook("session.start", {
   killed (for example, `taskkill` is denied access), the direct child is still
   terminated and the failure reports `treeKilled: false`.
 - On Windows a bare command name is looked up on `PATH` with `PATHEXT`. A `.cmd` or
-  `.bat` file runs through `cmd.exe` with its arguments escaped for a shim that
-  forwards `%*`.
+  `.bat` file runs through `cmd.exe`. Each argument is quoted so that a shim
+  forwarding `%*` to its program, as npm, pnpm and `az` shims do, passes it on
+  exactly as given. That holds for spaces, double quotes, backslashes, empty
+  strings, `cmd.exe` metacharacters, `%` and `!`, and non-ASCII text. `cmd.exe`
+  cannot carry a line break, so an argument holding one is refused: the call
+  returns a `spawn` failure and starts nothing. Only `.cmd` and `.bat` files on
+  Windows are affected; an `.exe`, and any program on macOS or Linux, receives
+  line breaks intact. Pass multi-line text through the `input` option when the
+  program reads it from stdin, or write it to a temporary file and pass that
+  file's path. A shim that parses its arguments
+  again can still change them, for example one that reads `%1` or `%~1`,
+  forwards through `call`, or turns on delayed expansion. `cmd.exe` also refuses
+  a command line over 8,191 characters, counting the shim's path and every
+  quoted argument. Then nothing starts, and the call ends with exit code 1 and
+  `The command line is too long.` on stderr. Past Windows' own limit of 32,767
+  characters `cmd.exe` cannot be started at all, and the call returns a `spawn`
+  failure.
 - It never throws. A missing program, a timeout or an abort comes back as a
   `failure`, and a non-zero exit as `ok: false` with its `exitCode`.
 

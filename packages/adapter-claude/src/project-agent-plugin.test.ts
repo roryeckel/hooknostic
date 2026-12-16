@@ -491,7 +491,22 @@ describe("Agent Plugin to Claude projection", () => {
           join(bin, "probe.cjs"),
           "console.log(JSON.stringify({cwd:process.cwd(),args:process.argv.slice(2)}));process.exit(7);",
         );
-        const args = ["", "with spaces", 'a"quote', "trailing\\", "%PATH%", "!literal!", "a&b|c<d>e^f(g)"];
+        const args = [
+          "",
+          "with spaces",
+          'a"quote',
+          "trailing\\",
+          "%PATH%",
+          "%PATH:a=b%",
+          "!literal!",
+          "a&b|c<d>e^f(g)",
+          // Backslashes before a quote, or at the end, which the 7.0.x quoting
+          // miscounted (CVE-2026-137198); `next` shows a swallowed neighbour.
+          'x\\\\" --evil',
+          "two\\\\",
+          "next",
+          "héllo 日本語",
+        ];
         const portable = source();
         portable.mcp!.mcpServers = { worker: { type: "stdio", command, args } };
         const plan = await projectAgentPluginToClaude(portable, {
