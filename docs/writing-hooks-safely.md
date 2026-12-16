@@ -211,7 +211,11 @@ hook("session.start", {
   exactly as given. That holds for spaces, double quotes, backslashes, empty
   strings, `cmd.exe` metacharacters, `%` and `!`, and non-ASCII text. `cmd.exe`
   cannot carry a line break, so an argument holding one is refused: the call
-  returns a `spawn` failure and starts nothing. A shim that parses its arguments
+  returns a `spawn` failure and starts nothing. Only `.cmd` and `.bat` files on
+  Windows are affected; an `.exe`, and any program on macOS or Linux, receives
+  line breaks intact. Pass multi-line text through the `input` option when the
+  program reads it from stdin, or write it to a temporary file and pass that
+  file's path. A shim that parses its arguments
   again can still change them, for example one that reads `%1` or `%~1`,
   forwards through `call`, or turns on delayed expansion. `cmd.exe` also refuses
   a command line over 8,191 characters, counting the shim's path and every

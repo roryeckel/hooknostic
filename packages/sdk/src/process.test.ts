@@ -313,9 +313,55 @@ describe("runProcess", () => {
         const result = await runProcess(join(dir, "mark.cmd"), ["before", broken, "after"]);
         expect(result.failure?.kind, JSON.stringify(broken)).toBe("spawn");
         expect(result.failure?.message).toContain("argument 2 holds a line break");
+        expect(result.failure?.message).toContain("through the input option when the program reads stdin");
         expect(result.exitCode).toBeNull();
       }
       expect(existsSync(join(dir, "ran"))).toBe(false);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "starts cmd.exe with /d /e:on /v:off /s /c, whatever the registry sets as its defaults",
+    async () => {
+      // %CMDCMDLINE% is the command line cmd.exe was started with, read with
+      // delayed expansion so that nothing in it is parsed again.
+      const dir = scratch();
+      writeFileSync(join(dir, "cmdline.cmd"), "@setlocal EnableDelayedExpansion\r\n@echo(!CMDCMDLINE!\r\n");
+      const result = await runProcess(join(dir, "cmdline.cmd"), ["x"]);
+      expect(result.stdout).toMatch(/cmd\.exe"? \/d \/e:on \/v:off \/s \/c ""/i);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "finds a shim in a quoted or relative PATH entry, so that its %~dp0 is its own folder",
+    async () => {
+      // cmd.exe reads each PATH entry without its quotes, and a relative one
+      // from its working directory. Were the lookup to miss the shim there,
+      // cmd.exe would find it itself under a quoted bare name, and set %~dp0
+      // to the working directory: the shim's `"%~dp0echo.mjs"` would then name
+      // a file that is not there, as in pnpm, Yarn and az shims.
+      const root = scratch();
+      const bin = join(root, "bin dir");
+      const work = join(root, "work");
+      const tools = join(work, "tools");
+      mkdirSync(bin);
+      mkdirSync(tools, { recursive: true });
+      echoShim(bin);
+      echoShim(tools);
+      for (const [entry, name] of [
+        [`"${bin}"`, "hn-echo.cmd"],
+        [`"${bin}"`, "hn-echo"],
+        [`${root}\\"bin dir"`, "hn-echo.cmd"],
+        ["tools", "hn-echo.cmd"],
+        ["tools", "hn-echo"],
+      ] as const) {
+        const result = await runProcess(name, ["ok"], {
+          cwd: work,
+          env: { ...process.env, PATH: `${entry}${delimiter}${process.env["PATH"] ?? ""}` },
+        });
+        expect(result.stderr, `${entry} ${name}`).toBe("");
+        expect(JSON.parse(result.stdout), `${entry} ${name}`).toEqual(["ok"]);
+      }
     },
   );
 

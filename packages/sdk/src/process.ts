@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
-import { delimiter, extname, isAbsolute, join } from "node:path";
+import { delimiter, extname, isAbsolute, join, resolve } from "node:path";
 
 /**
  * Run a subprocess from a hook, the way a hook should.
@@ -129,7 +129,9 @@ function batchFileArguments(file: string, args: readonly string[]): { argv: stri
   const broken = args.findIndex((argument) => /[\r\n]/.test(argument));
   if (broken !== -1) {
     return {
-      refused: `argument ${broken + 1} holds a line break, which cmd.exe cannot pass to a batch file intact`,
+      refused:
+        `argument ${broken + 1} holds a line break, which cmd.exe cannot pass to a .cmd or .bat file intact. ` +
+        "Pass multi-line text through the input option when the program reads stdin, or in a temporary file",
     };
   }
   const line = [`"${escapePercent(file)}"`, ...args.map(quoteBatchArgument)].join(" ");
@@ -186,15 +188,26 @@ function commandInterpreter(env: Record<string, string | undefined>): string {
   return candidates.find((candidate) => candidate !== undefined && candidate !== "" && isFile(candidate)) ?? "cmd.exe";
 }
 
-/** A bare Windows command name resolved the way cmd.exe would, or the name unchanged. */
-function resolveWindowsCommand(command: string, env: Record<string, string | undefined>): string {
+/**
+ * A bare Windows command name resolved the way cmd.exe would, or the name
+ * unchanged.
+ *
+ * Each PATH entry is read as cmd.exe reads it: without its quotes, which no
+ * Windows path holds, and a relative entry from the child's working directory
+ * `cwd`. A batch file this lookup missed would reach cmd.exe as a quoted bare
+ * name, and for one it then finds on PATH itself cmd.exe sets `%~dp0` to the
+ * working directory rather than the file's folder, which breaks the pnpm, Yarn
+ * and `az` shims that read it.
+ */
+function resolveWindowsCommand(command: string, env: Record<string, string | undefined>, cwd: string): string {
   if (isAbsolute(command) || command.includes("/") || command.includes("\\")) return command;
   const extensions = (envValue(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
   const candidates = extname(command) === "" ? extensions.map((extension) => command + extension) : [command];
-  for (const directory of (envValue(env, "PATH") ?? "").split(delimiter)) {
+  for (const entry of (envValue(env, "PATH") ?? "").split(delimiter)) {
+    const directory = entry.replace(/"/g, "");
     if (directory === "") continue;
     for (const candidate of candidates) {
-      const path = join(directory, candidate);
+      const path = resolve(cwd, directory, candidate);
       if (isFile(path)) return path;
     }
   }
@@ -283,7 +296,7 @@ export function runProcess(
   let verbatim = false;
   let refused: string | undefined;
   if (process.platform === "win32") {
-    file = resolveWindowsCommand(command, env);
+    file = resolveWindowsCommand(command, env, options.cwd ?? process.cwd());
     if (/\.(cmd|bat)$/i.test(file)) {
       const batch = batchFileArguments(file, args);
       if ("refused" in batch) refused = batch.refused;
