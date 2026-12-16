@@ -272,6 +272,64 @@ describe("the builds a range holds (ADR-0043, amendment of 2026-12-15)", () => {
     expect(resolve("1.0.0-beta.1", spelled).diagnostics[0]).toMatchObject({ code: "HN203" });
   });
 
+  it("hands a prerelease on only through an upper bound that is the build itself", () => {
+    const profile = (range: string): CapabilityProfile => ({ range, source: SRC, matrix: {} });
+    // A profile that ends at 1.2.3 itself, exactly or through `<=`, holds no
+    // 1.2.4 prerelease, though no build lies between 1.2.3 and 1.2.4-0 (review).
+    for (const earlier of ["1.2.3", ">=1.0.0 <=1.2.3"]) {
+      const profiles = [profile(earlier), profile(">=1.2.4 <2")];
+      expect(resolve("1.2.4-beta.1", profiles).diagnostics[0], earlier).toMatchObject({ code: "HN203" });
+      expect(placeBuild("1.2.4-beta.1", [earlier, ">=1.2.4 <2"]), earlier).toBe("outside");
+    }
+    // `<1.2.4`, in full or as node-semver writes `<1.2`'s like, is that build.
+    for (const earlier of [">=1.0.0 <1.2.4", ">=1.0.0 <1.2.4-0"]) {
+      expect(used("1.2.4-beta.1", [profile(earlier), profile(">=1.2.4 <2")]), earlier).toEqual([earlier]);
+    }
+  });
+
+  it("starts a profile at a stable build even where node-semver drops its bound", () => {
+    // node-semver parses `>=0.0.0` away; the profile still starts at 0.0.0 (review).
+    const profile = (range: string): CapabilityProfile => ({ range, source: SRC, matrix: {} });
+    for (const range of [">=0.0.0 <1", "0.0.0 - 0.9.0", "<1", ">=0.0.0 <0.0.0"]) {
+      expect(resolve("0.0.0-beta.1", [profile(range)]).diagnostics[0], range).toMatchObject({ code: "HN203" });
+    }
+    expect(resolve("0.5.0-beta.1", [profile(">=0.0.0 <1")]).diagnostics).toEqual([]);
+    // A prerelease floor written as one still admits its build's prereleases.
+    expect(resolve("0.0.0-beta.1", [profile(">=0.0.0-0 <1")]).diagnostics).toEqual([]);
+  });
+
+  it("resolves every valid range, at node-semver's limits too, without throwing", () => {
+    // A successor past those limits (patch 2^53, 256 characters) is still compared (review).
+    const huge = `1.2.${Number.MAX_SAFE_INTEGER}`;
+    const long = `1.2.3-${"a".repeat(250)}`;
+    for (const range of [huge, long, `>=1.2.0 <=${huge}`, `>${huge} <1.5`]) {
+      expect(() => resolve(range), range).not.toThrow();
+    }
+    expect(used(huge)).toEqual([older.range]);
+    expect(used(long)).toEqual([older.range]);
+    expect(resolve(long, [modelScoped]).fields?.["tool.before.model.id"]).toBeUndefined();
+    expect(placeBuild(huge, [older.range, newer.range])).toBe("within");
+    expect(placeBuild(long, [older.range, newer.range])).toBe("within");
+  });
+
+  it("reads a prerelease beside a wildcard arm as a prerelease target", () => {
+    // node-semver reduces `* || 1.0.0-beta` to `*`, dropping the prerelease (review).
+    const anywhere: CapabilityProfile = {
+      ...modelScoped,
+      range: "*",
+      fields: { "tool.before.model.id": { level: "exact", sources: ["Pre"] } },
+    };
+    expect(profileFieldsFor(anywhere, "*")["tool.before.model.id"]).toMatchObject({ level: "exact" });
+    expect(profileFieldsFor(anywhere, "* || 1.0.0-beta")["tool.before.model.id"]).toBeUndefined();
+    expect(profileFieldsFor(anywhere, "1.0.0-beta || *")["tool.before.model.id"]).toBeUndefined();
+  });
+
+  it("ignores an arm of a range that holds no build", () => {
+    // `>3.0.0 <3.0.1` holds no stable build, so the range is `1.2.0` (review).
+    expect(resolve("1.2.0 || >3.0.0 <3.0.1")).toEqual(resolve("1.2.0"));
+    expect(resolve(">3.0.0 <3.0.1").diagnostics[0]?.message).toContain("is outside");
+  });
+
   it("selects any profile-shaped list the same way", () => {
     const projections = [
       { range: older.range, name: "early" },

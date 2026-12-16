@@ -14,10 +14,11 @@ import semver from "semver";
  *   prereleases included, and is read over all of them.
  * - A bound that names a stable build starts or ends at that build, however
  *   it is spelled: `>=1.4` starts at 1.4.0, never at a 1.4.0 prerelease.
- * - A profile's builds start at the stable build its lower bound names. A
- *   prerelease of that build comes before it, and is one of the builds of the
- *   profile that ends there, where one does; where none does, it is outside
- *   the data.
+ * - A profile's builds start at the stable build its lower bound names, or
+ *   at the least stable build where it names none. A prerelease of that
+ *   build comes before it, and is one of the builds of a profile whose upper
+ *   bound is that build (`<X.Y`, or `<X.Y.Z` written in full), where one is;
+ *   where none is, it is outside the data.
  *
  * Ranges are parsed with node-semver's default options, so its comparators
  * name the bounds as written; each comparator set is then read as one span of
@@ -33,64 +34,109 @@ export interface Span {
 /** Which builds a span holds: stable builds only, or every build, prereleases included. */
 export type Reading = "stable" | "all";
 
-const version = (text: string) => new semver.SemVer(text);
-const release = (build: semver.SemVer) => version(`${build.major}.${build.minor}.${build.patch}`);
+/**
+ * The version with these parts. Built field by field, not parsed, so that a
+ * successor of a valid version is representable even where node-semver's
+ * input limits would refuse its text (a patch past 2^53 - 1, a version past
+ * 256 characters): every valid range then resolves instead of throwing.
+ * node-semver compares such an object as it is.
+ */
+function versionOf(
+  major: number,
+  minor: number,
+  patch: number,
+  prerelease: readonly (string | number)[],
+): semver.SemVer {
+  const built = new semver.SemVer("0.0.0");
+  built.major = major;
+  built.minor = minor;
+  built.patch = patch;
+  built.prerelease = [...prerelease];
+  built.format();
+  return built;
+}
+const release = (build: semver.SemVer) => versionOf(build.major, build.minor, build.patch, []);
+/** `build` without build metadata. */
+const exactly = (build: semver.SemVer) => versionOf(build.major, build.minor, build.patch, build.prerelease);
 const isPrerelease = (build: semver.SemVer) => build.prerelease.length > 0;
 
 /** The least build of the reading. */
-const LEAST: Record<Reading, semver.SemVer> = { stable: version("0.0.0"), all: version("0.0.0-0") };
+const LEAST: Record<Reading, semver.SemVer> = { stable: versionOf(0, 0, 0, []), all: versionOf(0, 0, 0, [0]) };
 
 /** The least build of the reading above `build`. */
 function successor(build: semver.SemVer, reading: Reading): semver.SemVer {
   if (reading === "stable") {
-    return isPrerelease(build) ? release(build) : version(`${build.major}.${build.minor}.${build.patch + 1}`);
+    return isPrerelease(build) ? release(build) : versionOf(build.major, build.minor, build.patch + 1, []);
   }
   // Nothing lies between X.Y.Z and X.Y.(Z+1)-0, or between a prerelease and
   // the same prerelease with a further `.0` identifier.
   return isPrerelease(build)
-    ? version(`${build.version}.0`)
-    : version(`${build.major}.${build.minor}.${build.patch + 1}-0`);
+    ? versionOf(build.major, build.minor, build.patch, [...build.prerelease, 0])
+    : versionOf(build.major, build.minor, build.patch + 1, [0]);
 }
 
 /** The least build of the reading at or above `build`. */
 function atOrAbove(build: semver.SemVer, reading: Reading): semver.SemVer {
-  return reading === "stable" && isPrerelease(build) ? release(build) : version(build.version);
+  return reading === "stable" && isPrerelease(build) ? release(build) : exactly(build);
 }
 
 /** The exclusive upper bound, in the reading, of the builds below `build`. */
 function exclusiveUpper(build: semver.SemVer, reading: Reading): semver.SemVer {
   // A stable build is below X.Y.Z-pre exactly when it is below X.Y.Z.
-  return reading === "stable" && isPrerelease(build) ? release(build) : version(build.version);
+  return reading === "stable" && isPrerelease(build) ? release(build) : exactly(build);
 }
 
-const later = (a: semver.SemVer, b: semver.SemVer) => (semver.compare(a, b) >= 0 ? a : b);
+const later = (a: semver.SemVer | undefined, b: semver.SemVer) =>
+  a !== undefined && semver.compare(a, b) >= 0 ? a : b;
 const earlier = (a: semver.SemVer | null, b: semver.SemVer) => (a === null || semver.compare(b, a) < 0 ? b : a);
 
-/** One comparator set as a span of the reading; undefined when it holds no build of it. */
-function spanOf(set: readonly semver.Comparator[], reading: Reading): Span | undefined {
-  let lower = LEAST[reading];
+/** How a profile's comparator sets are read, beyond a target's. */
+interface ProfileReading {
+  /**
+   * The stable builds some profile starts at: a `<X.Y.Z-0` bound (how
+   * node-semver writes `<X.Y`) before one of them ends at X.Y.Z itself, so
+   * that X.Y.Z's prereleases are this profile's. Only that bound, as written:
+   * a span that ends there through `<=` or an exact build does not reach on.
+   */
+  readonly starts: ReadonlySet<string>;
+}
+
+/**
+ * One comparator set as a span of the reading; undefined when it holds no
+ * build of it. A profile's set with no lower bound starts at the least stable
+ * build, as one with a stable lower bound starts at that build (node-semver
+ * drops a written `>=0.0.0`); a target's admits every build below its upper.
+ */
+function spanOf(set: readonly semver.Comparator[], reading: Reading, profile?: ProfileReading): Span | undefined {
+  let bounded: semver.SemVer | undefined;
   let upper: semver.SemVer | null = null;
   for (const comparator of set) {
     if (comparator.value === "") continue; // matches every build
     const bound = comparator.semver;
     switch (comparator.operator) {
       case ">=":
-        lower = later(lower, atOrAbove(bound, reading));
+        bounded = later(bounded, atOrAbove(bound, reading));
         break;
       case ">":
-        lower = later(lower, successor(bound, reading));
+        bounded = later(bounded, successor(bound, reading));
         break;
       case "<":
-        upper = earlier(upper, exclusiveUpper(bound, reading));
+        upper = earlier(
+          upper,
+          reading === "all" && profile?.starts.has(release(bound).version) === true && isSentinel(bound)
+            ? release(bound)
+            : exclusiveUpper(bound, reading),
+        );
         break;
       case "<=":
         upper = earlier(upper, successor(bound, reading));
         break;
       default: // "" or "=": exactly this build
-        lower = later(lower, atOrAbove(bound, reading));
+        bounded = later(bounded, atOrAbove(bound, reading));
         upper = earlier(upper, successor(bound, reading));
     }
   }
+  const lower = bounded ?? (profile === undefined ? LEAST[reading] : LEAST.stable);
   return upper !== null && semver.compare(lower, upper) >= 0 ? undefined : { lower, upper };
 }
 
@@ -102,12 +148,15 @@ function setsOf(range: string): readonly (readonly semver.Comparator[])[] {
 /**
  * Whether `range` admits a prerelease build: one of its comparators names a
  * prerelease, other than the `<X.Y.Z-0` node-semver writes for `<X.Y`, which
- * admits none of its own. Unparsable input counts.
+ * admits none of its own. Each `||` arm is parsed alone, since node-semver
+ * reduces a union with a `*` arm to `*` and would drop a prerelease beside it.
+ * Unparsable input counts.
  */
 export function admitsPrerelease(range: string): boolean {
-  let sets: readonly (readonly semver.Comparator[])[];
+  let sets: (readonly semver.Comparator[])[];
   try {
-    sets = setsOf(range);
+    sets = range.split("||").flatMap((arm) => [...setsOf(arm)]);
+    setsOf(range);
   } catch {
     return true;
   }
@@ -137,25 +186,21 @@ export function targetSpans(range: string, reading: Reading): Span[] {
 }
 
 /**
- * The builds of each profile range, in the reading, aligned with `ranges`.
- * Over all builds, a span that ends just below every prerelease of a stable
- * build where another span of these profiles starts (`<X.Y` before `>=X.Y`)
- * reaches up to that build: its prereleases are builds of the profile that
- * ends there, not of the one whose evidence starts on the stable build.
- * Throws on an invalid range.
+ * The builds of each profile range, in the reading, aligned with `ranges`. A
+ * profile starts at the stable build its lower bound names, or at the least
+ * stable build where it names none. Over all builds, an upper bound written
+ * `<X.Y.Z-0` (node-semver's `<X.Y`) where another span of these profiles
+ * starts at X.Y.Z reaches up to X.Y.Z: its prereleases are builds of the
+ * profile that ends there, not of the one whose evidence starts on the stable
+ * build. Throws on an invalid range.
  */
 export function profileSpans(ranges: readonly string[], reading: Reading): Span[][] {
-  const spans = ranges.map((range) => targetSpans(range, reading));
+  const read = (starts: ReadonlySet<string>) =>
+    ranges.map((range) => setsOf(range).flatMap((set) => spanOf(set, reading, { starts }) ?? []));
+  const spans = read(new Set());
   if (reading === "stable") return spans;
-  const starts = new Set(
-    spans.flatMap((list) => list.flatMap((span) => (isPrerelease(span.lower) ? [] : [span.lower.version]))),
-  );
-  return spans.map((list) =>
-    list.map((span) =>
-      span.upper !== null && isSentinel(span.upper) && starts.has(release(span.upper).version)
-        ? { lower: span.lower, upper: release(span.upper) }
-        : span,
-    ),
+  return read(
+    new Set(spans.flatMap((list) => list.flatMap((span) => (isPrerelease(span.lower) ? [] : [span.lower.version])))),
   );
 }
 
