@@ -96,6 +96,18 @@ describe("resolveAgentPluginProjection", () => {
     expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: "HN203", severity: "error" }));
   });
 
+  // Read as capability resolution reads a range (ADR-0043, amendment of 2026-12-15).
+  it("resolves a range as capability resolution does", () => {
+    const at = (version: string) => resolveAgentPluginProjection({ ...target, version }, projector);
+    // `<3.0.0-0` is how node-semver writes `<3`: the same target.
+    expect(at(">=2.1 <3.0.0-0").diagnostics).toEqual([]);
+    expect(at(">=2.1 <3.0.0-0")).toEqual(at(">=2.1 <3"));
+    // A prerelease of the build the second profile starts at is the first's.
+    expect(at("2.5.0-beta.1").profilesUsed).toEqual([projector.profiles[0]]);
+    expect(at("2.5.0-beta.1").matrix?.["agent-plugin.skills"]).toMatchObject({ level: "exact" });
+    expect(at(">=2.4.0-beta.1 <3").diagnostics).toEqual([]);
+  });
+
   // A build ships into every version its range admits, so a deviation any of
   // them has belongs to the whole range, even when another profile's level
   // is the one chosen.

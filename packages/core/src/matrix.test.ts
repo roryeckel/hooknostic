@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { CapabilityProfile } from "./adapter.js";
-import { modelSourcesOf, resolveCapabilityMatrix } from "./matrix.js";
+import {
+  isRangeFullyCovered,
+  modelSourcesOf,
+  placeBuild,
+  profileFieldsFor,
+  profilesForRange,
+  resolveCapabilityMatrix,
+} from "./matrix.js";
 
 // Synthetic profiles need a syntactically valid source; provenance is
 // meaningless for a fake harness, so one shared stub keeps the noise down.
@@ -152,6 +159,155 @@ describe("resolveCapabilityMatrix", () => {
   it("reports HN203 for an invalid semver range", () => {
     const result = resolveCapabilityMatrix("fake", [older], "not-a-range");
     expect(result.diagnostics[0]).toMatchObject({ code: "HN203", severity: "error" });
+  });
+});
+
+describe("the builds a range holds (ADR-0043, amendment of 2026-12-15)", () => {
+  const split = [older, newer];
+  const resolve = (range: string, profiles: readonly CapabilityProfile[] = split) =>
+    resolveCapabilityMatrix("fake", profiles, range);
+  const used = (range: string, profiles: readonly CapabilityProfile[] = split) =>
+    resolve(range, profiles).profilesUsed.map((profile) => profile.range);
+  // A model rating scoped to the later builds of its profile, as Claude Code's and pi's are.
+  const modelScoped: CapabilityProfile = {
+    range: ">=1.0 <2",
+    source: SRC,
+    matrix: { "tool.before.observe": { level: "exact" } },
+    fields: {
+      "tool.before.correlation.turnId": { level: "exact" },
+      "tool.before.model.id": { level: "exact", sources: ["Pre"], range: ">=1.5.0 <2" },
+    },
+  };
+
+  it("resolves a range that differs only by a <X.Y.Z-0 bound as its plain form", () => {
+    // `<2` is `<2.0.0-0` to node-semver, which admits no prerelease of its own:
+    // the two spell one target. Across split profiles the -0 form was refused.
+    for (const [written, plain] of [
+      [">=1.0 <2.0.0-0", ">=1.0 <2"],
+      [">=1.2.0 <1.7.0-0", ">=1.2.0 <1.7"],
+      [">=1.0 <1.5.0-0", ">=1.0 <1.5"],
+    ] as const) {
+      expect(resolve(written).diagnostics, written).toEqual([]);
+      expect(resolve(written), written).toEqual(resolve(plain));
+      expect(isRangeFullyCovered(written, [older.range, newer.range]), written).toBe(true);
+    }
+    // The model rating, too: such a bound is no prerelease target.
+    const model = (range: string) => resolve(range, [modelScoped]).fields?.["tool.before.model.id"];
+    expect(model(">=1.5.0 <2.0.0-0")).toMatchObject({ level: "exact" });
+    expect(model(">=1.5.0 <2.0.0-0")).toEqual(model(">=1.5.0 <2"));
+  });
+
+  it("covers a range admitting prereleases wherever the profiles' union does, and leaves the model unrated", () => {
+    for (const range of [">=1.2.0-beta.1 <2", ">=1.0 <2 || 1.6.0-beta.1", ">=1.4.9-rc.1 <1.6"]) {
+      const result = resolve(range);
+      expect(result.diagnostics, range).toEqual([]);
+      expect(result.matrix?.["tool.before.block"]?.level, range).toBe("emulated");
+    }
+    expect(used(">=1.6.0-beta.1 <2")).toEqual([newer.range]);
+    const withModel = resolve(">=1.5.0-beta.1 <2", [modelScoped]);
+    expect(withModel.diagnostics).toEqual([]);
+    expect(withModel.fields?.["tool.before.model.id"]).toBeUndefined();
+    expect(withModel.fields?.["tool.before.correlation.turnId"]).toEqual({ level: "exact" });
+    // A real gap stays a gap, prereleases or not.
+    const gapped = [older, { ...newer, range: ">=1.6 <2" }];
+    expect(resolve(">=1.4.0-beta.1 <1.7", gapped).diagnostics[0]?.message).toContain("not fully covered");
+    expect(resolve(">=1.4.0 <1.7", gapped).diagnostics[0]?.message).toContain("not fully covered");
+  });
+
+  it("reaches a profile only through a build both hold", () => {
+    // As Codex's tool.cwd profile holds one build between two arms of another.
+    const around: CapabilityProfile = {
+      range: ">=1.0 <1.2.0 || >1.2.0 <2",
+      source: SRC,
+      matrix: { "tool.before.observe": { level: "exact" } },
+    };
+    const single: CapabilityProfile = {
+      range: ">=1.2.0 <=1.2.0",
+      source: SRC,
+      matrix: { "tool.before.observe": { level: "exact" }, "tool.before.block": { level: "exact" } },
+      fields: {
+        "tool.before.tool.cwd": { level: "exact" },
+        "tool.before.model.id": { level: "exact", sources: ["Pre"], range: ">=1.2.0 <=1.2.0" },
+      },
+    };
+    const profiles = [around, single];
+    // `>=1.2.0 <1.2.1` holds the one stable build 1.2.0; 1.2.1's prereleases
+    // between are no build of a target that names no prerelease.
+    for (const range of [">=1.2.0 <1.2.1", ">=1.2.0 <=1.2.0", "1.2.0"]) {
+      expect(resolve(range, profiles), range).toEqual(resolve("1.2.0", profiles));
+    }
+    expect(used("1.2.0", profiles)).toEqual([single.range]);
+    expect(resolve("1.2.0", profiles).fields?.["tool.before.tool.cwd"]).toEqual({ level: "exact" });
+    expect(resolve("1.2.0", profiles).fields?.["tool.before.model.id"]).toMatchObject({ level: "exact" });
+    // A range holding no stable build at all reaches nothing.
+    expect(resolve(">1.2.0 <1.2.1", profiles).diagnostics[0]?.message).toContain("is outside");
+    // A prerelease target is read over every build: 1.2.1's prereleases are after 1.2.0.
+    expect(used("1.2.1-beta.1", profiles)).toEqual([around.range]);
+    expect(used(">=1.2.0 <1.2.1 || 1.1.0-beta.1", profiles)).toEqual([around.range, single.range]);
+  });
+
+  it("resolves a prerelease of the build a profile starts at by the profile that ends there", () => {
+    // The later profile's evidence starts on stable 1.5.0; 1.5.0-beta.1 comes
+    // before it, and gets the earlier profile's ratings, not the later one's.
+    for (const target of ["1.5.0-beta.1", "1.5.0-0", ">=1.5.0-alpha <1.5.0"]) {
+      expect(used(target), target).toEqual([older.range]);
+      expect(resolve(target).matrix, target).toEqual(older.matrix);
+      expect(resolve(target).diagnostics, target).toEqual([]);
+    }
+    expect(used(">=1.5.0-beta.1 <1.6")).toEqual([older.range, newer.range]);
+    expect(used("1.5.0")).toEqual([newer.range]);
+    expect(used("1.6.0-beta.1")).toEqual([newer.range]);
+    // However the bound is spelled.
+    const spelled = [
+      { ...older, range: ">=1.0.0 <1.5.0" },
+      { ...newer, range: ">=1.5.0 <2.0.0" },
+    ];
+    expect(used("1.5.0-beta.1", spelled)).toEqual([">=1.0.0 <1.5.0"]);
+    // Where no profile ends there, the prerelease is outside the data: before
+    // the first profile, and past the last, whose `<2` leaves 2.0.0's out.
+    for (const target of ["1.0.0-beta.1", "2.0.0-beta.1", ">=1.0.0-beta.1 <1.2"]) {
+      expect(resolve(target).matrix, target).toBeUndefined();
+      expect(resolve(target).diagnostics[0], target).toMatchObject({ code: "HN203" });
+    }
+    expect(resolve("1.0.0-beta.1", spelled).diagnostics[0]).toMatchObject({ code: "HN203" });
+  });
+
+  it("selects any profile-shaped list the same way", () => {
+    const projections = [
+      { range: older.range, name: "early" },
+      { range: newer.range, name: "late" },
+    ] as const;
+    expect(profilesForRange(projections, "1.5.0-beta.1").map((profile) => profile.name)).toEqual(["early"]);
+    expect(profilesForRange(projections, ">=1.0 <2.0.0-0").map((profile) => profile.name)).toEqual(["early", "late"]);
+    expect(profilesForRange(projections, ">1.4.9 <1.4.10")).toEqual([]);
+    expect(isRangeFullyCovered("1.5.0-beta.1", [older.range, newer.range])).toBe(true);
+    expect(isRangeFullyCovered("1.5.0-beta.1", [newer.range])).toBe(false);
+  });
+
+  it("places one build as resolution would place a target of exactly it", () => {
+    const ranges = [older.range, newer.range];
+    expect(placeBuild("1.3.0", ranges)).toBe("within");
+    expect(placeBuild("1.3.0+linux.1", ranges)).toBe("within");
+    expect(placeBuild("1.5.0-beta.1", ranges)).toBe("within");
+    expect(placeBuild("1.0.0-beta.1", ranges)).toBe("outside");
+    expect(placeBuild("0.9.0", ranges)).toBe("outside");
+    expect(placeBuild("2.0.0-beta.1", ranges)).toBe("above");
+    expect(placeBuild("2.0.0", ranges)).toBe("above");
+    expect(placeBuild("1.5.0-beta.1", [newer.range])).toBe("outside");
+    // node-semver's gtr calls nothing newer than a range of single builds.
+    expect(placeBuild("2.0.0", [">=1.2.0 <=1.2.0 || >=1.4.0 <=1.4.0"])).toBe("above");
+    expect(placeBuild("1.3.0", [">=1.2.0 <=1.2.0 || >=1.4.0 <=1.4.0"])).toBe("outside");
+    expect(placeBuild("not-a-version", ranges)).toBeUndefined();
+  });
+
+  it("gives a profile's fields as the range's builds in it get them", () => {
+    const model = (range: string) => profileFieldsFor(modelScoped, range)["tool.before.model.id"];
+    expect(model(">=1.5.0 <2")).toMatchObject({ level: "exact" });
+    expect(model("1.4.0 || 1.6.0")).toBeUndefined();
+    expect(model("1.6.0-beta.1")).toBeUndefined();
+    expect(profileFieldsFor(modelScoped, "1.4.0")["tool.before.correlation.turnId"]).toEqual({ level: "exact" });
+    // A profile with no scoped or model field is returned as it is.
+    expect(profileFieldsFor(older, "1.2.0-beta.1")).toEqual({});
   });
 });
 
