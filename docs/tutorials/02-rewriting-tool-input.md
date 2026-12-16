@@ -87,7 +87,11 @@ Two, in increasing rawness — the portable path never replaces them:
    `shell.commandKey` (and `shell.cwdKey`, where the tool has a working-directory
    key) is the same data `updateShell` uses, so it can't drift from the adapter's
    fixtures. Note `replaceInput` replaces the *whole* input object — spread the
-   original and change only what you mean to.
+   original and change only what you mean to. The spread is also how you change an
+   earlier hook's replacement: `tool.input` is then that replacement, frozen, and
+   writing into it fails. Writing into an input no hook replaced changes nothing the
+   harness runs, but later hooks see the edit
+   ([writing hooks safely](../writing-hooks-safely.md#change-a-tool-call-by-returning-an-effect)).
 
 2. **Fully native.** When `tool.shell` is undefined, the shape is uncaptured or the
    input does not match it: read `tool.input` directly, treat the tool as unknown

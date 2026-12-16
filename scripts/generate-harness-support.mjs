@@ -13,6 +13,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { tableCell } from "./markdown-table.mjs";
+import { declaredProfiles, narrowerFieldRows, supportPageAdapters } from "./narrower-field-rows.mjs";
 import { validationEvidenceRows } from "./validation-evidence-rows.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -20,16 +21,7 @@ const { defaultAdapterRegistry, resolveAgentPluginProjection } = await import(
   new URL("../packages/cli/dist/index.js", import.meta.url).href
 );
 
-const registry = defaultAdapterRegistry();
-const adapters = Object.values(registry).flatMap((adapter) =>
-  adapter.harnessFamilies
-    ? adapter.harnessFamilies.map(
-        (harness) =>
-          adapter.resolveTarget({ id: adapter.id, version: harness.recommendedRange, delivery: "project", output: "." })
-            .adapter,
-      )
-    : [adapter],
-);
+const adapters = supportPageAdapters(defaultAdapterRegistry());
 
 // --- docs/harness-support.md -------------------------------------------------
 
@@ -83,14 +75,34 @@ for (const adapter of adapters) {
   lines.push(...validationEvidenceRows(resolution.profilesUsed));
   lines.push("");
   // Optional event fields (ADR-0027): what a hook declaring `fields` gets here.
-  // A field this table omits is never produced, and a hook that declares it
-  // fails the build with HN108 unless the author accepts it.
+  // The first table resolves the recommended range, so it keeps only what every
+  // build there produces; a field rated on part of the builds follows with its
+  // ranges (scripts/narrower-field-rows.mjs). A field the page lists nowhere is
+  // never produced, and a hook that declares it fails the build with HN108
+  // unless the author accepts it.
   lines.push("#### Optional event fields", "");
   lines.push("| Field | Support | Rationale |", "| --- | --- | --- |");
   for (const [field, support] of Object.entries(resolution.fields ?? {})) {
     lines.push(`| \`${field}\` | ${support.level} | ${tableCell(support.rationale ?? "—")} |`);
   }
-  lines.push("", "Fields not listed are never produced; declaring one reports `HN108`.", "");
+  const narrower = narrowerFieldRows(adapter, new Set(Object.keys(resolution.fields ?? {})));
+  if (narrower.length > 0) {
+    lines.push(
+      "",
+      `The table above is the recommended range \`${meta.recommendedRange}\`. These fields are produced only on`,
+      "part of it: a target gets one only when its version range lies within the ranges listed.",
+      "",
+      "| Range | Field | Support | Rationale |",
+      "| --- | --- | --- | --- |",
+      ...narrower,
+    );
+  }
+  lines.push(
+    "",
+    "`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;",
+    "declaring one reports `HN108`.",
+    "",
+  );
   if (adapter.projectComponentProfiles) {
     lines.push("#### Project delivery", "");
     componentTables(
@@ -165,12 +177,7 @@ for (const adapter of adapters) {
   // native events whose payload fills it. Most are narrower than the
   // recommended range, so the table above can omit them.
   const modelRows = [];
-  const profiles = new Map();
-  for (const range of adapter.supportedHarnessVersions()) {
-    const resolved = adapter.capabilities({ id: adapter.id, version: range, delivery: "project", output: "." });
-    for (const profile of resolved.profilesUsed) profiles.set(profile.range, profile);
-  }
-  for (const profile of profiles.values()) {
+  for (const profile of declaredProfiles(adapter)) {
     for (const [id, entry] of Object.entries(profile.fields ?? {})) {
       if (!/\.model\.(id|provider)$/.test(id) || entry.level === "unsupported") continue;
       modelRows.push(

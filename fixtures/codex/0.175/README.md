@@ -1,8 +1,10 @@
 # Codex CLI fixtures for 0.175.0's `tool.cwd`
 
-Hook payloads decoded for `CODEX_TOOL_CWD_RANGE` (0.175.0,
-`packages/adapter-codex/src/profile.ts`), the one build whose tool events carry
-`tool.cwd` (ADR-0045). They live apart from `fixtures/codex/0.148` because the
+Hook payloads decoded for 0.175.0, one of the two builds of
+`CODEX_TOOL_CWD_RANGE` (`packages/adapter-codex/src/profile.ts`) whose tool
+events carry `tool.cwd` (ADR-0045). The other is 0.177.4, which qualified under
+ADR-0045's 2026-12-15 amendment; its fixtures are in `fixtures/codex/0.177`.
+They live apart from `fixtures/codex/0.148` because the
 adapter contract reads that directory against the reference build, where the
 field is never produced. `decode.test.ts` decodes these for this build, and
 holds the profile's `tool.cwd` ratings to them.

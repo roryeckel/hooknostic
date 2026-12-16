@@ -261,20 +261,30 @@ Known limits worth reading before you rely on a harness:
   below 2.1.139 fails the build with HN203
   ([what to change](docs/getting-started.md#claude-code-before-21139)).
 - **Codex CLI**: installed-plugin (package) hooks need a newer Codex than repository
-  hooks, so package support has a narrower version range.
+  hooks, so package support has a narrower version range. A hook cannot ask the user to
+  approve a tool call: Codex rejects the request and runs the call as if the hook had
+  not answered, so `tool.before.requestApproval` is unsupported. Use `block` where a
+  call must not run unreviewed.
 - **GitHub Copilot CLI**: repository hooks load only in a trusted folder and from the
   directory the session starts in. Copilot also reads Claude Code's
   `.claude/settings.json` hooks and root `.mcp.json`, so Hooknostic keeps each harness
   on its own generated output when a project targets both
   ([ADR-0033](docs/decisions/0033-no-cross-harness-compatibility-reads.md),
-  [installation](docs/installing-artifacts.md#github-copilot-cli)).
+  [installation](docs/installing-artifacts.md#github-copilot-cli)). Stop prevention is
+  approximate: Copilot also reports a subagent finishing as a turn stop, where
+  `preventStop` is ignored (check `correlation.agentId`), and the eight-block guard
+  Copilot documents did not bound a subagent stop hook in the captures, so an
+  `agent.stop` hook that always prevents can loop indefinitely.
 - **OpenCode v2**: context injection and stop behavior are approximate, and Code Mode
   MCP calls are not normalized to `kind: "mcp"`. Read
   [OpenCode families](docs/opencode-families.md) before relying on those capabilities.
 - **Pi**: has no permission event, so permission hooks are unsupported. Pi 1.x runs
   stdio and streamable-HTTP MCP servers through its native client and rejects SSE
   ([details above](#one-package-multiple-targets),
-  [installation](docs/installing-artifacts.md#pi)).
+  [installation](docs/installing-artifacts.md#pi)). Stop prevention is approximate:
+  Pi has no channel for it, so `preventStop` starts another run carrying the reason.
+  On Pi 1.x that run can follow a prompt sent while the stop hooks ran, and in Pi 0.84's
+  print mode (`-p`) it never reaches the model.
 
 Release notes: [release highlights](docs/release-highlights.md).
 

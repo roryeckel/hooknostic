@@ -113,8 +113,14 @@ request's, and it can change from one event to the next. `provider` appears only
 the harness states one apart from the id (OpenCode and pi). It is set only on the events
 and versions where a captured payload carried it: Claude Code's tool and stop events from
 2.1.347, most Codex events, OpenCode's prompt (1.x) or request callbacks (2.x), and
-pi's `before_agent_start` from 1.10.0, never on Copilot. `hooknostic inspect <target>`
-lists each rating and the native events that fill it. A hook that reads it declares
+pi's `before_agent_start` from 1.10.0, never on Copilot. Whether a build sets it is
+decided at build time from the target's version range, not from the harness that later
+runs the artifact: a target gets `model` on an event only when every build its range
+admits is rated there. The recommended ranges of Claude Code, pi and OpenCode 2.x reach
+builds where it is not, so a target that keeps them never gets it, even when the
+installed harness sends one; narrow the target's range to rated builds to get it.
+`hooknostic inspect <target>` lists each rating and the native events that fill it. A
+hook that reads it declares
 `fields: ["model.id"]`; it should not assume a canonical spelling, since an alias and a
 full id are different strings.
 ([Decision 0049](decisions/0049-harness-reported-model.md))
@@ -255,7 +261,10 @@ order you declared them; input/output replacements take effect immediately so la
 handlers see them; context additions and notifications accumulate; `block`,
 `requestApproval`, `preventStop`, and `blockContinuation` end the dispatch. A list
 returned by one hook applies in order under the same rules. Same rules on every
-harness.
+harness. An accepted replacement is frozen for the hooks after it: one that wants another
+change copies it and returns a new effect. Editing `event.tool.input` in place, without
+returning an effect, changes nothing the harness runs, but the hooks after it see the
+edit ([writing hooks safely](writing-hooks-safely.md#change-a-tool-call-by-returning-an-effect)).
 ([Decision 0003](decisions/0003-one-dispatcher-composition.md),
 [Decision 0005](decisions/0005-terminal-effects.md),
 [Decision 0025](decisions/0025-effect-lists.md))

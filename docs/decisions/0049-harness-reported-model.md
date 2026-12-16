@@ -4,9 +4,10 @@
 
 Accepted, 2026-12-14: the owner accepted the decision below, answering each
 question the proposal left open as it recommended (decisions 9 to 13). The
-capture order in "Capture plan" is a plan, not a decision. Nothing in it is
-implemented yet: the field, its ratings and the dispatch rule land in a later
-change.
+capture order in "Capture plan" is a plan, not a decision. Nothing in it was
+implemented when it was accepted. The field, its ratings, the dispatch rule and
+the per-adapter source data decision 7 calls future work landed later, in #412,
+which the 2026-12-15 amendment describes.
 
 Proposed the same day. The owner had decided that a record should propose an
 optional, portable field for the model a harness reports, with three
@@ -336,7 +337,8 @@ selector. Both stay in `raw` under every option.
    exist yet. Nothing maps a native event to the fields it fills today: each
    decoder's per-callback knowledge lives in its code. The implementing change
    adds that data, and with it the second rule's refusal of a named native
-   event that is not a declared source.
+   event that is not a declared source. *Landed in #412:* each rated `model`
+   field lists its native `sources`.
 8. **Hooks declare what they read.** A hook that reads the model lists
    `fields: ["model.id"]`, and `HN108` reports a target that never produces
    it. A hook using the value for policy must decide what to do without it.
@@ -391,7 +393,8 @@ The questions the proposal left open, as the owner answered them:
   canonicals. That is additive.
 - Claude's and pi's profiles split at the build where the key starts, as
   Codex's did for `tool.cwd` (ADR-0045). The contract suite holds each rated
-  cell to a fixture.
+  cell to a fixture. *Not so as implemented:* the profiles do not split, and
+  each rating names the builds it holds for instead (2026-12-15 amendment, (a)).
 - The field's meaning stays narrow on purpose. A hook that needs "the
   session's model" or "the model of the next request" has to read `raw`, and
   be content with what its one harness promises.

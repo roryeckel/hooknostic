@@ -55,7 +55,7 @@ each request's headers.
 | `codemode-structured` | default exposure; a codemode script returns `probe_structured`'s value, with no handler |
 | `codemode-replace` | the same script, with the `direct-replace` handler |
 | `direct-coerce` | the direct registration; the model calls `probe_typed` with `{count: "42", tags: "one"}` |
-| `direct-coerce-mutate` | the same call, with a `tool_call` handler that sets `event.input.count = 7` in place |
+| `direct-coerce-mutate` | the same call, with a `tool_call` handler that sets `event.input.count = "seven"` in place, a string the integer schema rejects |
 | `codemode-coerce` | default exposure; a codemode script calls `probe_typed` with the same arguments |
 | `extension-unset-env` | the same, with one env value naming an unset variable |
 | `extension-default-exposure` | the same registration with pi's default exposure |

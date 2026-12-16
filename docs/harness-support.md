@@ -130,7 +130,8 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | `turn.stop.lastMessage` | exact | — |
 | `turn.stop.correlation.turnId` | exact | — |
 
-Fields not listed are never produced; declaring one reports `HN108`.
+`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;
+declaring one reports `HN108`.
 
 #### Project delivery
 
@@ -431,7 +432,7 @@ Projection validation records:
 | 0.177.4 | 2026-12-14 | live-probe | `.capture/codex-tool-cwd/workdir-omit-0.177.4.json` | The same call with no workdir: Bash PreToolUse and PostToolUse cwd named the project, the selected environment's directory, and the marker landed there; neither event carried a marker field. An empty workdir was not driven on this build. |
 | 0.177.4 | 2026-12-14 | live-probe | `.capture/codex-tool-cwd/background-0.177.4.json` | A background exec_command (workdir sub/) whose completion a write_stdin poll observed: the call returned a running session and fired no PostToolUse; one Bash PostToolUse came on completion, naming the original call with cwd sub/, where the marker landed, and no marker field. |
 | 0.177.4 | 2026-12-14 | live-probe | `.capture/codex-tool-cwd/intercepted-patch-0.177.4.json` | An apply_patch heredoc in an exec_command with workdir sub/, which Codex intercepts and applies itself: its apply_patch PreToolUse and PostToolUse carried parent_tool_use_id (the outer call's id), workspace_cwd (the project) and tool_target_is_remote false, with cwd sub/, and the patch's relative path landed under sub/. |
-| 0.177.4 | 2026-12-14 | captured | `fixtures/codex/0.177` | Seven payloads from those four runs, verbatim apart from the account name: each Bash PreToolUse and PostToolUse pair from one session (with and without a workdir), the background command's PostToolUse, and the intercepted apply_patch pair; decoded for this build, tool.cwd is each payload's cwd. |
+| 0.177.4 | 2026-12-14 | captured | `fixtures/codex/0.177` | Supersedes the last sentence of the first 0.177.4 record (.capture/codex-tool-cwd/observations.json), "tool.cwd stays unrated here", written before ADR-0045's 2026-12-15 amendment qualified this build and kept as written: this range rates tool.cwd on 0.177.4. Seven payloads from those four runs, verbatim apart from the account name: each Bash PreToolUse and PostToolUse pair from one session (with and without a workdir), the background command's PostToolUse, and the intercepted apply_patch pair; decoded for this build, tool.cwd is each payload's cwd. |
 | 0.175.0 | 2026-12-09 | captured | `fixtures/codex/0.175` | The captured 0.175.0 PreToolUse (pre-tool-bash, pre-tool-apply-patch-intercepted) and PostToolUse (post-tool-apply-patch-intercepted) payloads carry a top-level model string ("hooknostic-playback") and no provider; decoded for this build they carry it as model.id (ADR-0049). post-tool-bash-projected's model is another session's, as its README says, and is not this evidence. |
 | 0.175.0 | 2026-12-09 | captured | `fixtures/codex/0.175/model` | The retained 0.175.0 SessionStart, UserPromptSubmit and Stop payloads (.capture/interrupt, the normal case, interactive TUI) and PreModelRequest payloads (fixtures/codex/0.171, .capture/codex-model-request) each carry a top-level model string ("hooknostic-playback") and no provider; decoded for this build they carry it as model.id (ADR-0049). |
 | 0.177.4 | 2026-12-14 | captured | `fixtures/codex/0.177` | The seven captured 0.177.4 PreToolUse and PostToolUse payloads each carry a top-level model string ("hooknostic-playback") and no provider; decoded for this range they carry it as model.id (ADR-0049). No 0.177.4 SessionStart, UserPromptSubmit, Stop or PreModelRequest payload was retained, so those events carry no model on 0.177.4. |
@@ -466,7 +467,15 @@ Projection validation records:
 | `turn.stop.lastMessage` | exact | — |
 | `turn.stop.correlation.turnId` | exact | — |
 
-Fields not listed are never produced; declaring one reports `HN108`.
+The table above is the recommended range `>=0.148 <1`. These fields are produced only on
+part of it: a target gets one only when its version range lies within the ranges listed.
+
+| Range | Field | Support | Rationale |
+| --- | --- | --- | --- |
+| `>=0.171 <0.175.0 \|\| >0.175.0 <0.177.4 \|\| >0.177.4 <1`, `>=0.175.0 <=0.175.0 \|\| >=0.177.4 <=0.177.4` | `model.request.before.correlation.turnId` | exact | — |
+
+`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;
+declaring one reports `HN108`.
 
 #### Project delivery
 
@@ -775,7 +784,16 @@ Projection validation records:
 | `turn.stop.correlation.agentId` | exact | — |
 | `turn.stop.correlation.parentAgentId` | exact | — |
 
-Fields not listed are never produced; declaring one reports `HN108`.
+The table above is the recommended range `>=1.0.101 <2`. These fields are produced only on
+part of it: a target gets one only when its version range lies within the ranges listed.
+
+| Range | Field | Support | Rationale |
+| --- | --- | --- | --- |
+| `>=1.0.106 <1.0.111`, `>=1.0.111 <2` | `tool.before.correlation.toolCallId` | exact | The model's own tool call id, which Copilot passes through as toolCallId (tool_use_id in the PascalCase format) on preToolUse and postToolUse: the same before and after one call, and each call's own when a turn makes two (1.0.106, 1.0.108, 1.0.110 and 1.0.123 over the loopback model; 1.0.105 sent none). It is unique only as far as the model provider makes its call ids unique. No permissionRequest observed carried one: not the captured 1.0.123 writes, nor the two (camelCase and PascalCase) a create drew on 1.0.110; the two-read probes drew none, so permission.request stays unrated. |
+| `>=1.0.106 <1.0.111`, `>=1.0.111 <2` | `tool.after.correlation.toolCallId` | exact | The model's own tool call id, which Copilot passes through as toolCallId (tool_use_id in the PascalCase format) on preToolUse and postToolUse: the same before and after one call, and each call's own when a turn makes two (1.0.106, 1.0.108, 1.0.110 and 1.0.123 over the loopback model; 1.0.105 sent none). It is unique only as far as the model provider makes its call ids unique. No permissionRequest observed carried one: not the captured 1.0.123 writes, nor the two (camelCase and PascalCase) a create drew on 1.0.110; the two-read probes drew none, so permission.request stays unrated. |
+
+`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;
+declaring one reports `HN108`.
 
 #### Project delivery
 
@@ -1023,7 +1041,8 @@ Projection validation records:
 | `turn.stop.lastMessage` | emulated | session.idle carries only the session id, so the shim reads the session back with client.session.messages and joins the text parts of the latest assistant message of the turn that has any (synthetic and ignored parts skipped). One assistant message per model step, as on Claude. Absent when the host supplies no client, the read fails or exceeds its 10 s bound, or the turn produced no text. Read only when a turn.stop hook declares this field or correlation.turnId. On an aborted turn the text is whatever was stored at the first of its two idles. |
 | `turn.stop.correlation.turnId` | emulated | the parentID of the turn's last assistant message, from the same session read as lastMessage: the id prompt.before reports for the prompt that started the turn. Absent under the same conditions as lastMessage, or when no assistant message followed the last user message. |
 
-Fields not listed are never produced; declaring one reports `HN108`.
+`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;
+declaring one reports `HN108`.
 
 #### Project delivery
 
@@ -1353,7 +1372,8 @@ Projection validation records:
 | `turn.stop.correlation.agentId` | exact | on a subagent child's own turn.stop only: the child's session id, which the completion carries. Set for a child whose session.created the plugin saw in its own location, or whose parent session.get found when the child's prompt reached this plugin instance (see agent.stop.observe). Absent on a top-level session's turn.stop. |
 | `turn.stop.correlation.parentAgentId` | emulated | on a subagent child's own turn.stop only: the parent's session id, remembered from the child's session.created or found by session.get, for the same children as correlation.agentId. The completion does not carry it. |
 
-Fields not listed are never produced; declaring one reports `HN108`.
+`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;
+declaring one reports `HN108`.
 
 #### Project delivery
 
@@ -1510,7 +1530,8 @@ Projection validation records:
 | `tool.after.correlation.toolCallId` | exact | — |
 | `tool.error.correlation.toolCallId` | exact | — |
 
-Fields not listed are never produced; declaring one reports `HN108`.
+`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;
+declaring one reports `HN108`.
 
 #### Project delivery
 
