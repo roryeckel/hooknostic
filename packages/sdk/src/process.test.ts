@@ -1,5 +1,5 @@
 import type * as ChildProcess from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 
@@ -220,17 +220,22 @@ describe("runProcess", () => {
     expect(result.stdout.length).toBe(10_000);
   });
 
+  /** The shape of an npm or az shim: a .cmd in `dir` that forwards %* to a program printing its arguments. */
+  function echoShim(dir: string): string {
+    writeFileSync(join(dir, "echo.mjs"), "console.log(JSON.stringify(process.argv.slice(2)));\n");
+    writeFileSync(join(dir, "hn-echo.cmd"), `@"${node}" "%~dp0echo.mjs" %*\r\n`);
+    return join(dir, "hn-echo.cmd");
+  }
+  const withPath = (dir: string) => ({ ...process.env, PATH: `${dir}${delimiter}${process.env["PATH"] ?? ""}` });
+
   it.runIf(process.platform === "win32")(
     "runs a batch-file shim found on PATH, passing arguments through it unaltered",
     async () => {
-      // The shape of an npm or az shim: a .cmd that forwards %* to a program.
       const dir = scratch();
-      writeFileSync(join(dir, "echo.mjs"), "console.log(JSON.stringify(process.argv.slice(2)));\n");
-      writeFileSync(join(dir, "hn-echo.cmd"), `@"${node}" "%~dp0echo.mjs" %*\r\n`);
-      // Quote-flipping cases matter most: an embedded quote turns cmd's quoting
-      // off for what follows, so a metacharacter after it is live on the second
-      // pass unless it was escaped twice.
+      echoShim(dir);
       const args = [
+        // Quote-flipping cases: cmd.exe parses the line twice, its own and the
+        // shim's, and a metacharacter outside quotes on either is live.
         "plain",
         "with space",
         'a "quoted" word',
@@ -240,14 +245,98 @@ describe("runProcess", () => {
         "(parens)",
         "caret^",
         "<angle>",
-        "trailing\\",
         "",
+        // Backslashes count only before a quote, the closing one included
+        // (CVE-2026-137198). Each case is followed by another argument, so one
+        // that split, or swallowed its neighbour, shows.
+        'x\\\\" --evil', // two backslashes, then a quote
+        'x\\" --evil',
+        'x\\\\\\" --evil',
+        "one\\",
+        "next",
+        "two\\\\",
+        "next",
+        "three\\\\\\",
+        "next",
+        "\\\\",
+        "next",
+        "\\\\server\\share\\",
+        "C:\\",
+        "C:\\dir with space\\file",
+        // cmd.exe expands these on its own line, even inside quotes.
+        "%PATH%",
+        "%PATH:a=b%",
+        "100%",
+        "%%",
+        "%cd:~,%",
+        "%~dp0",
+        "!PATH!",
+        "a!b!c",
+        "héllo wörld",
+        "日本語 ✓",
+        "😀",
+        '"',
+        '""',
+        "tab\there",
+        "a,b;c=d",
+        "`tick` $dollar 'single' ~tilde",
       ];
-      const result = await runProcess("hn-echo", args, {
-        env: { ...process.env, PATH: `${dir}${delimiter}${process.env["PATH"] ?? ""}` },
-      });
+      const result = await runProcess("hn-echo", args, { env: withPath(dir) });
       expect(result.stderr).toBe("");
       expect(JSON.parse(result.stdout)).toEqual(args);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "passes every character cmd.exe or the C runtime treats specially, before or after any run of backslashes",
+    async () => {
+      const dir = scratch();
+      echoShim(dir);
+      const special = ['"', "\\", "%", "!", "^", "&", "|", "<", ">", "(", ")", " ", "\t", ",", ";", "=", "`", "*", "?"];
+      const args = special.flatMap((char) =>
+        ["", "\\", "\\\\", "\\\\\\"].flatMap((run) => [`a${run}${char}b`, `${run}${char}`, `${char}${run}`]),
+      );
+      const result = await runProcess("hn-echo", args, { env: withPath(dir) });
+      expect(result.stderr).toBe("");
+      expect(JSON.parse(result.stdout)).toEqual(args);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "refuses an argument holding a line break for a batch file, and starts nothing",
+    async () => {
+      // cmd.exe ends the command at a line feed, dropping every later argument,
+      // and deletes a carriage return: neither reaches the program intact.
+      const dir = scratch();
+      writeFileSync(join(dir, "mark.cmd"), `@echo ran>"%~dp0ran"\r\n`);
+      for (const broken of ["a\nb", "a\rb", "a\r\nb"]) {
+        const result = await runProcess(join(dir, "mark.cmd"), ["before", broken, "after"]);
+        expect(result.failure?.kind, JSON.stringify(broken)).toBe("spawn");
+        expect(result.failure?.message).toContain("argument 2 holds a line break");
+        expect(result.exitCode).toBeNull();
+      }
+      expect(existsSync(join(dir, "ran"))).toBe(false);
+    },
+  );
+
+  it.runIf(process.platform === "win32")("runs a batch file whose path cmd.exe would split or expand", async () => {
+    // cmd.exe ends a command name at `=` even when caret-escaped, and expands
+    // `%NAME%` in it.
+    const dir = join(scratch(), "a,b;c=d %PATH% (x) & y^ !z! é");
+    mkdirSync(dir);
+    const result = await runProcess(echoShim(dir), ["ok"]);
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout)).toEqual(["ok"]);
+  });
+
+  it.runIf(process.platform === "win32")(
+    "refuses a batch-file path holding a double quote, which would end its quoting",
+    async () => {
+      const dir = scratch();
+      const marker = join(dir, "injected");
+      const result = await runProcess(`${dir}\\" & echo hit>"${marker}" & ".cmd`);
+      expect(result.failure?.kind).toBe("spawn");
+      expect(existsSync(marker)).toBe(false);
     },
   );
 

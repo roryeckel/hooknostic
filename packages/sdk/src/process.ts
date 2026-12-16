@@ -18,9 +18,10 @@ import { delimiter, extname, isAbsolute, join } from "node:path";
  * - **It starts on Windows.** Node refuses to spawn a `.cmd`/`.bat` file
  *   directly, and much of what a hook calls is one (`az`, `npx`, npm global
  *   shims). A bare command name is looked up on PATH with PATHEXT, and a batch
- *   file is run through `cmd.exe` with the argument escaping this module
- *   implements. It mirrors the 7.0.x strategy the MCP launcher used; cross-spawn
- *   7.1+ handles batch files differently (see core's mcp-launcher).
+ *   file is run through `cmd.exe` with each argument quoted so that a shim
+ *   forwarding `%*` hands it to its program exactly as given: cross-spawn
+ *   7.1.2's batch-file quoting ({@link quoteBatchArgument}). The one thing
+ *   cmd.exe cannot carry, a line break, is refused rather than altered.
  * - **It never throws.** A missing program, a timeout or an abort is a result
  *   with a `failure`, so a hook can degrade to "no effect" without a
  *   try/catch around every call.
@@ -43,6 +44,10 @@ export interface RunProcessOptions {
   maxOutputBytes?: number;
 }
 
+/**
+ * `spawn`: the program could not be started, or was not, because its
+ * arguments could not reach it intact (a line break for a Windows batch file).
+ */
 export type ProcessFailureKind = "spawn" | "aborted" | "timeout" | "output-limit";
 
 export interface ProcessResult {
@@ -66,22 +71,71 @@ export interface ProcessResult {
   };
 }
 
-/** cmd.exe metacharacters, as cross-spawn 7.0.x escaped them. */
-const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
-
-function escapeCommand(command: string): string {
-  return command.replace(CMD_META, "^$1");
+/**
+ * Keep cmd.exe from expanding `%NAME%`, or `%NAME:a=b%`, which it does on the
+ * line it is given even inside double quotes and after a caret. Each `%`
+ * becomes `%%cd:~,%`, which reads back as one `%`: cmd.exe keeps a `%` that
+ * opens no variable, and `%cd:~,%` is an empty substring of `cd`, which is
+ * always defined with command extensions on (`/e:on`), or is the caller's own
+ * `CD`. Expansion does not rescan what it produced, and a shim's `%*` is not
+ * expanded again, so the `%` stays literal from there on.
+ */
+function escapePercent(text: string): string {
+  return text.replace(/%/g, "%%cd:~,%");
 }
 
 /**
- * Quote one argument for `cmd.exe /s /c "..."`, then caret-escape it twice:
- * once for the outer cmd.exe and once for a batch file that forwards `%*` to
- * the program it wraps, which is what npm and `az` shims do.
+ * Quote one argument for a batch file that `cmd.exe /d /e:on /v:off /s /c`
+ * runs, so that a shim forwarding `%*` to its program (npm, pnpm and `az`
+ * shims) hands it over exactly as given. This is cross-spawn 7.1.2's
+ * `batchArgument`, the approach Rust took after BatBadBut (CVE-2024-24576).
+ *
+ * cmd.exe parses the argument twice: once on the line it is given and again
+ * on the shim's line after `%*` is substituted. A caret escape is spent on the
+ * first parse and leaves the second unprotected, so nothing is caret-escaped.
+ * Instead the argument is quoted whole and an embedded quote is doubled (`""`),
+ * which keeps cmd.exe's quote state on for every character of the argument in
+ * both parses, so no metacharacter is ever live. The program then reads `""`
+ * inside quotes as one `"`, under the Microsoft C runtime rules, where
+ * backslashes are literal except before a quote: a run of them before an
+ * embedded quote or before the closing quote is doubled, and every other
+ * backslash is copied as is. (The 7.0.x quoting this replaces doubled only
+ * one backslash of such a run, so `x\\" --evil` reached the program as two
+ * arguments: CVE-2026-137198.)
  */
-function escapeArgument(argument: string): string {
-  let quoted = argument.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"').replace(/(?=(\\+?)?)\1$/, "$1$1");
-  quoted = `"${quoted}"`.replace(CMD_META, "^$1");
-  return quoted.replace(CMD_META, "^$1");
+function quoteBatchArgument(argument: string): string {
+  let quoted = '"';
+  let backslashes = 0;
+  for (const char of argument) {
+    if (char === "\\") {
+      backslashes += 1;
+      continue;
+    }
+    quoted += char === '"' ? `${"\\".repeat(backslashes * 2)}""` : `${"\\".repeat(backslashes)}${char}`;
+    backslashes = 0;
+  }
+  return escapePercent(`${quoted}${"\\".repeat(backslashes * 2)}"`);
+}
+
+/**
+ * The cmd.exe arguments that run batch file `file` with `args`, or why they
+ * cannot be built without altering what the program would receive.
+ */
+function batchFileArguments(file: string, args: readonly string[]): { argv: string[] } | { refused: string } {
+  // A quote would end the quoted path early; no Windows file name holds one.
+  if (/["\r\n]/.test(file)) return { refused: "a batch file path cannot hold a double quote or a line break" };
+  // cmd.exe ends the command at a line feed, dropping every later argument,
+  // and deletes a carriage return; no quoting or escape carries either.
+  const broken = args.findIndex((argument) => /[\r\n]/.test(argument));
+  if (broken !== -1) {
+    return {
+      refused: `argument ${broken + 1} holds a line break, which cmd.exe cannot pass to a batch file intact`,
+    };
+  }
+  const line = [`"${escapePercent(file)}"`, ...args.map(quoteBatchArgument)].join(" ");
+  // /e:on for the `%cd:~,%` above and /v:off so `!NAME!` stays literal, each
+  // whatever the registry sets as cmd.exe's default.
+  return { argv: ["/d", "/e:on", "/v:off", "/s", "/c", `"${line}"`] };
 }
 
 function isFile(path: string): boolean {
@@ -227,12 +281,17 @@ export function runProcess(
   let file = command;
   let argv = [...args];
   let verbatim = false;
+  let refused: string | undefined;
   if (process.platform === "win32") {
     file = resolveWindowsCommand(command, env);
     if (/\.(cmd|bat)$/i.test(file)) {
-      argv = ["/d", "/s", "/c", `"${[escapeCommand(file), ...args.map(escapeArgument)].join(" ")}"`];
-      file = commandInterpreter(env);
-      verbatim = true;
+      const batch = batchFileArguments(file, args);
+      if ("refused" in batch) refused = batch.refused;
+      else {
+        argv = batch.argv;
+        file = commandInterpreter(env);
+        verbatim = true;
+      }
     }
   }
 
@@ -262,6 +321,10 @@ export function runProcess(
 
     if (options.signal?.aborted) {
       finish(null, { kind: "aborted", message: `${command} was not started: the hook was already aborted` });
+      return;
+    }
+    if (refused !== undefined) {
+      finish(null, { kind: "spawn", message: `${command} was not started: ${refused}` });
       return;
     }
 
