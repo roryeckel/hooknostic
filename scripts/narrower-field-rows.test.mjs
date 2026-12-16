@@ -1,0 +1,89 @@
+import { readFileSync } from "node:fs";
+
+import { describe, expect, it } from "vitest";
+
+import { declaredProfiles, hasOwnSection, narrowerFieldRows, supportPageAdapters } from "./narrower-field-rows.mjs";
+
+const { defaultAdapterRegistry } = await import("../packages/cli/dist/index.js");
+
+/** An adapter with these profiles, each resolved by its own range as the page resolves it. */
+const fakeAdapter = (profiles) => ({
+  id: "fake",
+  supportedHarnessVersions: () => profiles.map((profile) => profile.range),
+  capabilities: ({ version }) => ({ profilesUsed: profiles.filter((profile) => profile.range === version) }),
+});
+
+describe("narrowerFieldRows", () => {
+  it("lists a field only part of the builds rate, with every range that rates it", () => {
+    const rows = narrowerFieldRows(
+      fakeAdapter([
+        { range: ">=1 <1.5", fields: { everywhere: { level: "exact" } } },
+        {
+          range: ">=1.5 <2",
+          fields: {
+            everywhere: { level: "exact" },
+            later: { level: "exact", rationale: "from 1.5" },
+            "tool.before.model.id": { level: "exact", range: ">=1.6 <2" },
+            "tool.before.tool.cwd": { level: "exact" },
+            never: { level: "unsupported" },
+          },
+        },
+        {
+          range: ">=2 <3",
+          fields: { everywhere: { level: "exact" }, later: { level: "exact", rationale: "from 1.5" } },
+        },
+      ]),
+      new Set(["everywhere"]),
+    );
+    expect(rows).toEqual(["| `>=1.5 <2`, `>=2 <3` | `later` | exact | from 1.5 |"]);
+  });
+
+  it("gives a field's own range inside its profile, and a pipe in a range does not end the cell", () => {
+    const rows = narrowerFieldRows(
+      fakeAdapter([
+        {
+          range: ">=1 <2 || >=3 <4",
+          fields: { a: { level: "approximate", range: ">=1.5 <2" }, b: { level: "exact" } },
+        },
+      ]),
+      new Set(),
+    );
+    expect(rows).toEqual(["| `>=1.5 <2` | `a` | approximate | — |", "| `>=1 <2 \\|\\| >=3 <4` | `b` | exact | — |"]);
+  });
+});
+
+describe("docs/harness-support.md", () => {
+  const doc = readFileSync(new URL("../docs/harness-support.md", import.meta.url), "utf8");
+  // One "### <harness>" section per adapter, under "## Validation evidence".
+  const sections = new Map(
+    doc
+      .slice(doc.indexOf("\n## Validation evidence\n"))
+      .split(/\n(?=### )/)
+      .slice(1)
+      .map((section) => [section.slice(4, section.indexOf("\n")), section]),
+  );
+  const adapters = supportPageAdapters(defaultAdapterRegistry());
+
+  // Review finding: Copilot rates toolCallId from 1.0.106, its recommended
+  // range starts at 1.0.101, and the page listed it nowhere while saying a
+  // field not listed is never produced.
+  it.each(adapters.map((adapter) => [adapter.harness.displayName, adapter]))(
+    "lists, in the %s section, every field a profile rates",
+    (_name, adapter) => {
+      const section = sections.get(adapter.harness.displayName);
+      expect(section, adapter.harness.displayName).toBeDefined();
+      const missing = [];
+      for (const profile of declaredProfiles(adapter)) {
+        for (const [field, entry] of Object.entries(profile.fields ?? {})) {
+          if (entry.level === "unsupported") continue;
+          // tool.cwd's section names the field once, with the ranges that rate it.
+          const shown = /\.tool\.cwd$/.test(field)
+            ? section.includes("`tool.cwd` comes from") && !section.includes("`tool.cwd` is **never set**")
+            : section.includes(`\`${field}\``) && (!hasOwnSection(field) || section.includes("#### Reported model"));
+          if (!shown) missing.push(`${field} on ${profile.range}`);
+        }
+      }
+      expect(missing).toEqual([]);
+    },
+  );
+});

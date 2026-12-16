@@ -130,7 +130,8 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | `turn.stop.lastMessage` | exact | — |
 | `turn.stop.correlation.turnId` | exact | — |
 
-Fields not listed are never produced; declaring one reports `HN108`.
+`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;
+declaring one reports `HN108`.
 
 #### Project delivery
 
@@ -466,7 +467,15 @@ Projection validation records:
 | `turn.stop.lastMessage` | exact | — |
 | `turn.stop.correlation.turnId` | exact | — |
 
-Fields not listed are never produced; declaring one reports `HN108`.
+The table above is the recommended range `>=0.148 <1`. These fields are produced only on
+part of it: a target gets one only when its version range lies within the ranges listed.
+
+| Range | Field | Support | Rationale |
+| --- | --- | --- | --- |
+| `>=0.171 <0.175.0 \|\| >0.175.0 <0.177.4 \|\| >0.177.4 <1`, `>=0.175.0 <=0.175.0 \|\| >=0.177.4 <=0.177.4` | `model.request.before.correlation.turnId` | exact | — |
+
+`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;
+declaring one reports `HN108`.
 
 #### Project delivery
 
@@ -772,7 +781,16 @@ Projection validation records:
 | `turn.stop.correlation.agentId` | exact | — |
 | `turn.stop.correlation.parentAgentId` | exact | — |
 
-Fields not listed are never produced; declaring one reports `HN108`.
+The table above is the recommended range `>=1.0.101 <2`. These fields are produced only on
+part of it: a target gets one only when its version range lies within the ranges listed.
+
+| Range | Field | Support | Rationale |
+| --- | --- | --- | --- |
+| `>=1.0.106 <1.0.111`, `>=1.0.111 <2` | `tool.before.correlation.toolCallId` | exact | The model's own tool call id, which Copilot passes through as toolCallId (tool_use_id in the PascalCase format) on preToolUse and postToolUse: the same before and after one call, and each call's own when a turn makes two (1.0.106, 1.0.108, 1.0.110 and 1.0.123 over the loopback model; 1.0.105 sent none). It is unique only as far as the model provider makes its call ids unique. No permissionRequest observed carried one: not the captured 1.0.123 writes, nor the two (camelCase and PascalCase) a create drew on 1.0.110; the two-read probes drew none, so permission.request stays unrated. |
+| `>=1.0.106 <1.0.111`, `>=1.0.111 <2` | `tool.after.correlation.toolCallId` | exact | The model's own tool call id, which Copilot passes through as toolCallId (tool_use_id in the PascalCase format) on preToolUse and postToolUse: the same before and after one call, and each call's own when a turn makes two (1.0.106, 1.0.108, 1.0.110 and 1.0.123 over the loopback model; 1.0.105 sent none). It is unique only as far as the model provider makes its call ids unique. No permissionRequest observed carried one: not the captured 1.0.123 writes, nor the two (camelCase and PascalCase) a create drew on 1.0.110; the two-read probes drew none, so permission.request stays unrated. |
+
+`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;
+declaring one reports `HN108`.
 
 #### Project delivery
 
@@ -1014,7 +1032,8 @@ Projection validation records:
 | `turn.stop.lastMessage` | emulated | session.idle carries only the session id, so the shim reads the session back with client.session.messages and joins the text parts of the latest assistant message of the turn that has any (synthetic and ignored parts skipped). One assistant message per model step, as on Claude. Absent when the host supplies no client, the read fails or exceeds its 10 s bound, or the turn produced no text. Read only when a turn.stop hook declares this field or correlation.turnId. On an aborted turn the text is whatever was stored at the first of its two idles. |
 | `turn.stop.correlation.turnId` | emulated | the parentID of the turn's last assistant message, from the same session read as lastMessage: the id prompt.before reports for the prompt that started the turn. Absent under the same conditions as lastMessage, or when no assistant message followed the last user message. |
 
-Fields not listed are never produced; declaring one reports `HN108`.
+`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;
+declaring one reports `HN108`.
 
 #### Project delivery
 
@@ -1344,7 +1363,8 @@ Projection validation records:
 | `turn.stop.correlation.agentId` | exact | on a subagent child's own turn.stop only: the child's session id, which the completion carries. Set for a child whose session.created the plugin saw in its own location, or whose parent session.get found when the child's prompt reached this plugin instance (see agent.stop.observe). Absent on a top-level session's turn.stop. |
 | `turn.stop.correlation.parentAgentId` | emulated | on a subagent child's own turn.stop only: the parent's session id, remembered from the child's session.created or found by session.get, for the same children as correlation.agentId. The completion does not carry it. |
 
-Fields not listed are never produced; declaring one reports `HN108`.
+`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;
+declaring one reports `HN108`.
 
 #### Project delivery
 
@@ -1501,7 +1521,8 @@ Projection validation records:
 | `tool.after.correlation.toolCallId` | exact | — |
 | `tool.error.correlation.toolCallId` | exact | — |
 
-Fields not listed are never produced; declaring one reports `HN108`.
+`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;
+declaring one reports `HN108`.
 
 #### Project delivery
 
