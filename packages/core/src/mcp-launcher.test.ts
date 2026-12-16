@@ -536,7 +536,7 @@ async function splitDependencies(): Promise<SplitDependencies> {
   dirs.push(dir);
   const crossSpawn = join(dir, "a", "node_modules", "cross-spawn");
   const which = join(dir, "b", "node_modules", "which");
-  await mkdir(join(crossSpawn, "lib", "util"), { recursive: true });
+  await mkdir(crossSpawn, { recursive: true });
   await mkdir(which, { recursive: true });
   const manifest = (name: string) => JSON.stringify({ name, version: "1.0.0", main: "index.js" });
   await writeFile(join(crossSpawn, "package.json"), manifest("cross-spawn"));
@@ -544,10 +544,6 @@ async function splitDependencies(): Promise<SplitDependencies> {
   await writeFile(
     join(crossSpawn, "index.js"),
     'const which = require("which");\nmodule.exports = { _parse: (command) => ({ command: which(command) }) };\n',
-  );
-  await writeFile(
-    join(crossSpawn, "lib", "util", "escape.js"),
-    "module.exports = { command: (value) => value, argument: (value) => value };\n",
   );
   await writeFile(join(which, "package.json"), manifest("which"));
   await writeFile(join(which, "LICENSE"), "which stand-in licence");
@@ -776,19 +772,17 @@ describe("bundleMcpLauncher's dependency resolution", () => {
     // resolves, never what esbuild does, so they must not change the bytes.
     const dir = await mkdtemp(join(tmpdir(), "hooknostic-launcher-node-"));
     dirs.push(dir);
-    const elsewhere = join(dir, "node_modules", "cross-spawn");
-    await mkdir(join(elsewhere, "lib", "util"), { recursive: true });
-    await writeFile(join(elsewhere, "package.json"), JSON.stringify({ name: "cross-spawn", version: "0.0.0" }));
+    // cross-spawn's own dependency: the launcher's entry is located through
+    // Node's resolver on purpose, so a bare import below it is what must not be.
+    const elsewhere = join(dir, "node_modules", "which");
+    await mkdir(elsewhere, { recursive: true });
+    await writeFile(join(elsewhere, "package.json"), JSON.stringify({ name: "which", version: "0.0.0" }));
     await writeFile(join(elsewhere, "LICENSE"), "elsewhere licence");
-    await writeFile(
-      join(elsewhere, "lib", "util", "escape.js"),
-      'module.exports = { command: (value) => "node-resolver-marker:" + value, argument: (value) => value };\n',
-    );
+    await writeFile(join(elsewhere, "index.js"), 'module.exports = (command) => "node-resolver-marker:" + command;\n');
     const expected = await withPnpRuntime(undefined, () => bundleMcpLauncher({ frontEnd: "client-expanded" }));
     const launcher = await withPnpRuntime(undefined, () =>
       withNodeResolver(
-        (request) =>
-          request === "cross-spawn/lib/util/escape.js" ? join(elsewhere, "lib", "util", "escape.js") : undefined,
+        (request) => (request === "which" ? join(elsewhere, "index.js") : undefined),
         () => bundleMcpLauncher({ frontEnd: "client-expanded" }),
       ),
     );
