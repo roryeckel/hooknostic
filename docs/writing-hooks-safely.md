@@ -225,7 +225,8 @@ hook("session.start", {
   again can still change them, for example one that reads `%1` or `%~1`,
   forwards through `call`, or turns on delayed expansion. `cmd.exe` also refuses
   a command line over 8,191 characters, counting the shim's path and every
-  quoted argument. Then nothing starts, and the call ends with exit code 1 and
+  quoted argument; each `%` takes 8 characters on that encoded line, so 1,000
+  of them use 8,000. Then nothing starts, and the call ends with exit code 1 and
   `The command line is too long.` on stderr. Past Windows' own limit of 32,767
   characters `cmd.exe` cannot be started at all, and the call returns a `spawn`
   failure.

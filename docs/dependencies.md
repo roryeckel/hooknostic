@@ -680,3 +680,15 @@ Windows shim tests fail with their batch path mutated back to 7.0.x's quoting.
 The launcher's path was also checked against a real cross-spawn 7.0.6 outside
 the workspace: unpatched 7.0.6 and the old fallback altered arguments, and the
 new quoting did not.
+
+Correction (2026-12-17): this record and the correction above it say carets do
+not stop `%` expansion, but not what that allowed. In the 0.14.2 SDK, and in a
+0.14.2 launcher bundling 7.0.6 for a batch file it recognizes, one controlled
+argument could make cmd.exe run a command under default Windows settings, with
+no attacker-controlled environment variable. On a Windows 11 host, 10 such
+cases ran a marker command against the old SDK and 5 against that launcher.
+Across about 28,000 runs of the new quoting, in the SDK and in the launcher
+with 7.0.6 and 7.1.2, no marker command ran. Apart from overlong command lines
+and an npm shim whose installation path fails without any arguments, arguments
+arrived intact or were refused. Each `%` takes 8 characters on the encoded
+command line, which count toward cmd.exe's 8,191.

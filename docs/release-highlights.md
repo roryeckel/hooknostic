@@ -55,19 +55,27 @@ list below; the steps are in
   | GitHub Copilot CLI | `turn.stop.prevent` | exact | approximate | `compatibility: { minimum: "approximate" }`, and skip a stop with `correlation.agentId` |
   | pi | `turn.stop.prevent` | emulated | approximate | `compatibility: { minimum: "approximate" }` on the target |
 
-- **Security, Windows: `runProcess` and batch files** (the same quoting defect
-  as cross-spawn's CVE-2026-137198). `runProcess` from `@hooknostic/sdk`
-  quoted the arguments of a `.cmd` or `.bat` file (`npx`, `az`, npm and pnpm
-  global CLIs) with cross-spawn 7.0.x's flawed algorithm. Text someone else
-  controls, passed as one argument, could add arguments (`x\\" --evil` arrived
+- **Security, Windows: `runProcess` and batch files** (corrected 2026-12-17:
+  this bullet first described only a command run through an environment
+  variable's value; one argument alone was enough). `runProcess` from
+  `@hooknostic/sdk` quoted the arguments of a `.cmd` or `.bat` file (`npx`,
+  `az`, npm and pnpm global CLIs) with cross-spawn 7.0.x's flawed algorithm.
+  Under default Windows settings, `%` expansion could bypass its caret
+  escaping and let one argument holding text someone else controls run a
+  command as the hook's user. No attacker-controlled environment variable was
+  required. Such an argument could also add arguments (`x\\" --evil` arrived
   as `x\\` and `--evil`), merge or truncate them, or have an environment
-  variable's value passed in its place, which could run a command when that
-  value held `&` or `|`. 0.15.0 quotes as cross-spawn 7.1.2 does, so a shim
-  that forwards `%*` straight to its program receives each argument as given,
-  within the limits below, and the generated MCP launcher quotes the same way.
-  An argument holding a line break is now refused for a `.cmd` or `.bat` file:
-  pass multi-line text through the `input` option or a temporary file.
-  Rebuild, since an artifact carries the SDK it was built with
+  variable's value passed in its place. The splitting is the defect behind
+  cross-spawn's CVE-2026-137198, which on its own runs no command; the `%`
+  protection in cross-spawn's fix for CVE-2026-137199, which 0.15.0 carries,
+  closes the expansion. **If a hook passes text it does not control to a
+  `.cmd` or `.bat` file on Windows, upgrade to 0.15.0 and rebuild**, since an
+  artifact carries the SDK it was built with. 0.15.0 quotes as cross-spawn
+  7.1.2 does, so a shim that forwards `%*` straight to its program receives
+  each argument as given, within the limits below, and the generated MCP
+  launcher quotes the same way. An argument holding a line break is now
+  refused for a `.cmd` or `.bat` file: pass multi-line text through the
+  `input` option or a temporary file
   ([section 10](upgrading/re-rated-capabilities.md#10-windows-batch-files-and-runprocess)).
 - **Security, Windows: generated MCP launchers.** A launcher built by 0.14.2 or
   earlier replaces cross-spawn's quoting of a batch file's arguments with its
@@ -75,7 +83,8 @@ list below; the steps are in
   2026-11-28, it escapes them once where a `%*` shim needs two levels. A double
   quote inside an argument can then expose `&` or `|` in that or a later
   argument and let `cmd.exe` run argument text as a command. With 7.0.6 it
-  inherits cross-spawn's own flaws, CVE-2026-137198 among them. A launcher built
+  inherits cross-spawn's own flaws, and there too one argument alone could run
+  a command (corrected 2026-12-17). A launcher built
   by 0.15.0 quotes as cross-spawn 7.1.2 does, whichever cross-spawn is
   installed: rebuild and redeploy every target with MCP servers.
 
@@ -166,8 +175,10 @@ Each has its step in the [upgrading guide](upgrading/re-rated-capabilities.md).
 
 - **What `runProcess` cannot carry through a batch file:** a shim that parses
   its arguments again (`%1`, `call`, or delayed expansion), and a command line
-  over 8,191 characters, where `cmd.exe` exits 1; past 32,767 characters
-  Windows cannot start `cmd.exe`, and the call returns a `spawn` failure.
+  over 8,191 characters, where `cmd.exe` exits 1. Each `%` takes 8 characters
+  on the encoded command line, so 1,000 of them use 8,000. Past 32,767
+  characters Windows cannot start `cmd.exe`, and the call returns a `spawn`
+  failure.
 
 Start with the [README](../README.md); the [release runbook](releases.md)
 describes preparation, draft creation, and publication.
