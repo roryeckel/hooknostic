@@ -22,6 +22,8 @@ belong in subsequent reviewed PRs. Contribution scope remains in
 | Hooknostic release versions | Workspace manifests, managed by `scripts/set-versions.mjs` | Existing human-reviewed [release flow](releases.md) | `node scripts/set-versions.mjs --check <release-version>`; release workflow tests |
 | Locked resolutions | Root `pnpm-lock.yaml` and the standalone runtime's npm lockfile | Package managers after requirement changes; monthly Renovate maintenance | `pnpm dedupe --check` (root pnpm lockfile only); frozen install; lint, build, test; pack and example drift checks |
 | Generated dependency manifests and bundled versions | Build outputs, including both committed example `dist` directories | Compiler regeneration, never direct bot edits | `pnpm build:examples`; existing CI artifact drift gate |
+| Third-party code built into the SDK (cross-spawn's batch quoting) | The default catalog's `cross-spawn`, as the SDK's devDependency, and `REVIEWED` in `packages/sdk/scripts/inline-vendored.mjs` | Renovate npm manager, in a pull request of its own; then the [review below](#reviewing-a-cross-spawn-release), which updates `REVIEWED` | The SDK build refuses an unreviewed release; Windows batch-file tests ([ADR-0050](decisions/0050-third-party-code.md)) |
+| Code translated from other projects | A provenance comment where the code is, and the package's `NOTICE` | Manual, when its origin is reviewed | [ADR-0050](decisions/0050-third-party-code.md) point 3 |
 | Captures, fixtures, historical observations | `.capture/`, `fixtures/`, dated docs and provenance records | Historical evidence; new captures record new observations | Existing fixture replay and provenance checks; never dependency-bot upgrades |
 
 ## Catalogs and lockfiles
@@ -280,6 +282,52 @@ dependency files added to Git so they appear in Renovate's file inventory. The
 token-free local extraction discovers Action references but reports that GitHub
 lookups require a token; it neither looks up upgrades nor opens PRs. The hosted
 app supplies that token. See [Renovate local dry runs](https://docs.renovatebot.com/modules/platform/local/).
+
+### Reviewing a cross-spawn release
+
+cross-spawn is built into the SDK, where `runProcess` quotes a batch file's
+arguments with its `escape.js`, and it starts every server a generated MCP
+launcher runs ([ADR-0050](decisions/0050-third-party-code.md)). When
+cross-spawn publishes a security advisory or a new version, someone reviews
+**all of `runProcess` and the launcher** against it, not only the quoting.
+An earlier fix reached the quoting and left a copy behind, and a flaw in any
+step alters what reaches the program as surely as one in the quoting:
+
+1. Read the advisory and every release note since the reviewed version, and
+   diff the package: `lib/parse.js`, `lib/util/escape.js`,
+   `lib/util/resolveCommand.js`, `lib/enoent.js` and `index.js`. These
+   download tarballs; never run them.
+2. For each change, decide whether `runProcess` has the same exposure in its
+   own code: program lookup (`resolveWindowsCommand`), batch-file
+   recognition, how cmd.exe is started (`commandInterpreter`, the switches,
+   the outer quotes, `windowsVerbatimArguments`), the refusals, and the
+   quoting. Its lookup and refusals differ from cross-spawn's on purpose
+   ("Windows batch-file quoting", below); a change there may still need the
+   same fix in a different form.
+3. For the launcher, which uses cross-spawn whole, decide whether
+   `LAUNCHER_CROSS_SPAWN_FLOOR` must rise so that no launcher is built on the
+   flawed release.
+4. Update `REVIEWED` in `packages/sdk/scripts/inline-vendored.mjs` to the new
+   version and its `escape.js` SHA-256; the SDK build refuses the release
+   until then. If the build's vectors then fail, cross-spawn changed what
+   `runProcess` relies on: work out why before changing a vector.
+5. Run the Windows batch-file tests with a few seeds and more cases
+   (`HOOKNOSTIC_QUOTING_SEED`, `HOOKNOSTIC_QUOTING_CASES`; see
+   `packages/testkit/src/batch-file-cases.ts`), and record the review in a
+   dated section below.
+
+Renovate keeps cross-spawn out of the grouped non-major pull request and puts
+the rule above in the body of its own, so that the review does not hold the
+other updates; releases that arrive between its runs can share one pull
+request. That pull request fails CI until `REVIEWED` changes, and its branch
+cannot take a commit (Renovate discards one; see the dependency-upgrades
+skill). So the review lands as one pull request to `master` that carries both
+the bump (the catalog entry and `pnpm-lock.yaml`, deduplicated with
+`pnpm dedupe --lockfile-only` as a human branch must be) and the new `REVIEWED`,
+with any fix the review calls for. Renovate then finds the update already on
+`master` and closes its own pull request. A major (8.0.0 is ESM, with an
+`exports` map that closes `lib/util/escape.js`) also needs Dependency
+Dashboard approval and a decision on how to build it in.
 
 ## Artifact refresh
 
@@ -705,6 +753,10 @@ and an npm shim whose installation path fails without any arguments, arguments
 arrived intact or were refused. Each `%` takes 8 characters on the encoded
 command line, which count toward cmd.exe's 8,191.
 
+Superseded (2026-12-16): neither copy remains. The record "cross-spawn's
+quoting built in" below builds cross-spawn's own quoting into the SDK and has
+the launcher use cross-spawn whole.
+
 ### Renovate dedupes its own lockfile: 2026-12-16
 
 [npm PR #393](https://github.com/roryeckel/hooknostic/pull/393) raised the
@@ -748,6 +800,124 @@ Installing `a2a-sdk` as well was rejected: it adds a dependency only to work
 around the defect, and `harness-watch.yml` installs the requirements file's one
 line through pipx. Remove the rule once a release that contains the fix is the
 newest stable one.
+
+### cross-spawn's quoting built in: 2026-12-16
+
+[ADR-0050](decisions/0050-third-party-code.md) replaces both hand copies of
+cross-spawn 7.1.2's batch quoting with cross-spawn's own code.
+
+**SDK.** `runProcess` loads `batchCommand` and `batchArgument` from
+`dist/vendor/cross-spawn/escape.js`, which the SDK's build bundles from
+`cross-spawn/lib/util/escape.js`, the default catalog's `cross-spawn` taken
+as a devDependency (`packages/sdk/scripts/inline-vendored.mjs`). The
+published SDK still has no `dependencies`. The build:
+
+- refuses any cross-spawn but the reviewed one: 7.1.2, with `escape.js`
+  SHA-256 `7009f31c…49f7` ([reviewing a release](#reviewing-a-cross-spawn-release));
+- fails if the file has moved, imports anything, or no longer gives fixed
+  vectors their 7.1.2 output, or no longer throws for a line break;
+- marks esbuild's CommonJS wrapper pure, and writes cross-spawn's LICENSE and
+  a manifest naming `cross-spawn@7.1.2` beside the file, so that a consumer's
+  build carries the code and its MIT notice into exactly the hooks that call
+  `runProcess`;
+- names neither the staging directory nor the install layout in the output,
+  so two builds give the same bytes.
+
+`scripts/build-package-dist.mjs` now fails a build whose staged output
+imports, in the forms tsc emits (`from "x"`, `import "x"`, `import("x")`,
+`require("x")`), a package the manifest does not declare as a dependency or
+peer, so an SDK built without the inlining step cannot publish. It is a text
+scan, not a parser: it does not see an import built at runtime.
+
+`runProcess`'s lookup, recognition of `.cmd`/`.bat`, cmd.exe switches and
+refusals are unchanged, and still come before the quoting: an argument or
+path the quoting would throw for never reaches it. It copies its arguments
+and options, and resolves its working directory, before loading the module,
+so a caller changing them, or the process's own directory, afterwards
+changes nothing. Loading or calling the module, if it ever failed, is a
+`spawn` refusal with nothing started, and any other throw from the call is a
+`spawn` failure too: `runProcess` still never rejects. The CLI's own bundle
+drops the chunk esbuild made of the module, which the CLI never loads.
+
+**Launcher.** The generated MCP launcher starts a server with cross-spawn's
+public `spawn` alone; `spawn._parse` and the copied quoting are gone.
+`_parse` was needed only to overwrite its arguments with the copy, and the
+public `spawn` throws the same line-break `TypeError`, which the launcher
+still reports in its own words (only that error, and only when an argument
+holds a line break). Two differences come with the public call: cross-spawn
+turns a Windows exit code 1 from a command it could not resolve into a spawn
+`ENOENT` error, which the launcher prints before exiting 1, and the launcher
+now names the command as declared rather than as resolved in its line-break
+message. `bundleMcpLauncher` reads the version of the cross-spawn the
+template's import actually resolved to (esbuild's metafile, then the nearest
+`cross-spawn` manifest) and fails below 7.1.2 with a message naming that
+directory and version, which a build reports as HN301. Launchers shrank by
+754 bytes (25,213 to 24,459 for the Claude example's).
+
+**Tests.** `packages/testkit/src/batch-file-cases.ts` generates argument
+lists, program directories, namings (absolute, forward slashes, bare with and
+without extension, quoted, partly quoted and relative PATH entries, the
+launcher's `./`-relative command), environments (inherited, no ComSpec and no
+System32, a stale or directory ComSpec) and refusal cases. Each runs through
+a real npm-style shim that finds its program by `%~dp0` and reports
+`%CMDCMDLINE%`, with a same-named decoy later on PATH: 42 `runProcess` cases
+and 30 launcher cases by default (the launcher's in the inherited environment
+only; its generator exercises no quoted, partly quoted or relative PATH entry) (about 4 s and 2 s on Windows 11), seed
+20261216, every message naming the seed and the case. Seeds 1 to 3, 5 to 8,
+99 and 4242, at 120 cases each, passed too. Deterministic cases pin what a generated
+one cannot tell apart: PATH order before PATHEXT order, an omitted PATHEXT
+extension, the exact interpreter started, refusals before any quoting, a line
+break reaching a native program, trailing dots failing closed, and arguments
+changed after the call, a working directory the process changes after the
+call, options a class's getters supply, and, on POSIX, a working directory
+whose `..` follows a symlink. Forty-seven mutants of lookup, recognition, how
+cmd.exe is started, the refusals, the working directory, the options, the
+never-throw boundaries, the quoting, the launcher, the build step and how it
+is started, the notices, the CLI bundle and the Pi evidence check each fail a
+test; the generated round trip alone kills 21 of the 29 `runProcess`
+mutants.
+
+The generator found one limit, which predates this change and is not a
+quoting fault: on Windows 11 (26300) cmd.exe cannot run a batch file through
+a quoted path whose directory holds two consecutive semicolons (`a;;b`). It
+prints "The system cannot find the path specified." and exits 1, with nothing
+run. cross-spawn 7.1.2 builds the same line as `runProcess`, and fails the
+same way. The generator leaves `;;` out; whether `runProcess` should refuse
+such a path is open. The 2026-12-17 correction above also met an npm shim
+whose installation path fails without any arguments; whether that is this
+limit is not established.
+
+**Sizes**, from a real `hooknostic build` of a Claude package with packed
+tarballs installed by npm in a scratch project:
+
+| Hook | 0.15.0 base | runProcess change | With the NOTICE below |
+| --- | --- | --- | --- |
+| Does not call `runProcess` | 306,934 | 306,934 (byte-identical) | 307,308 (+374) |
+| Calls `runProcess` | 315,418 | 321,119 (+5,701) | 321,493 (+6,075) |
+
+The 5,701 bytes are cross-spawn's file, esbuild's CommonJS interop,
+cross-spawn's MIT notice and `runProcess`'s new code (the failure boundary,
+the copies of its arguments and options), less the copy they replace. The SDK ships them
+unminified, as the rest of its `dist/`.
+
+**Translated code.** The arborist, Codex and OpenCode code stays translated
+(ADR-0050 point 3) and now records its origin, version and licence where it
+is. The SDK and `@hooknostic/agent-plugin` ship a `NOTICE`; `@hooknostic/core`
+and `@hooknostic/adapter-opencode` have one that the CLI's
+`THIRD_PARTY_NOTICES.txt` carries. `licenseNoticesPlugin` keeps a Hooknostic
+package's NOTICE as an entry of its own, so packages sharing the Apache
+licence still share one copy of it, and carries a NOTICE that a private
+package's manifest scopes to some files (`hooknostic.notice`) only where those
+files have bytes. The SDK's NOTICE, which names the Codex code in every
+artifact, accounts for the 374 bytes above. A generated OpenCode module that
+holds the copied matcher carries OpenCode's full MIT notice beside it.
+`.capture/pi`'s evidence check, which compares the SDK's `dist/` with a fresh
+compile, now runs the package's `--after` step on that compile too, and counts
+`packages/*/scripts/*.mjs` among its sources.
+
+cross-spawn 8.0.0 (ESM, with an `exports` map that closes
+`lib/util/escape.js`, and an `escape.js` without `batchCommand`) is
+available. The SDK build refuses it by design; moving to it needs a decision.
 
 ### PyPI release age: 2026-12-17
 

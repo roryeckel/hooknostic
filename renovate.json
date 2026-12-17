@@ -62,6 +62,15 @@
       "groupName": "npm dependencies (non-major)"
     },
     {
+      "description": "cross-spawn is built into the SDK and starts every server a generated MCP launcher runs: it gets PRs of its own, because the SDK build refuses it until runProcess and the launcher are reviewed against it",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["cross-spawn"],
+      "groupName": null,
+      "prBodyNotes": [
+        "Review all of runProcess and the MCP launcher against this release, not only the quoting, then land this bump and the new REVIEWED in packages/sdk/scripts/inline-vendored.mjs together, in one PR to master: docs/dependencies.md, \"Reviewing a cross-spawn release\" (ADR-0050)."
+      ]
+    },
+    {
       "description": "CI runtimes, actions, and sidecar tooling share a weekly PR",
       "matchManagers": ["nodenv", "github-actions", "pip_requirements"],
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],

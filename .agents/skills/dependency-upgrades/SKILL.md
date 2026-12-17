@@ -1,6 +1,6 @@
 ---
 name: dependency-upgrades
-description: Work through every open version upgrade mostly autonomously — Renovate PRs (`renovate/` branches, "chore(deps)" titles), the Dependency Dashboard issue (pending-approval majors, awaiting-schedule, lock file maintenance), Dependabot/vulnerability alerts, and harness-watch record PRs and issues (`harness-watch/<harness>` branches, playback-failure and range-extension issues). Use when asked to "handle the upgrades", update or bump dependencies, review or merge Renovate or harness-watch PRs, approve a major on the dashboard, research breaking changes, or when touching `renovate.json`, `pnpm-workspace.yaml` catalogs, `packageManager`, `.github/node/*/.node-version`, `.github/requirements/*.txt`, or Action `uses:` pins.
+description: Work through every open version upgrade mostly autonomously — Renovate PRs (`renovate/` branches, "chore(deps)" titles), the Dependency Dashboard issue (pending-approval majors, awaiting-schedule, lock file maintenance), Dependabot/vulnerability alerts, and harness-watch record PRs and issues (`harness-watch/<harness>` branches, playback-failure and range-extension issues). Use when asked to "handle the upgrades", update or bump dependencies, review or merge Renovate or harness-watch PRs, approve a major on the dashboard, research breaking changes, or when touching `renovate.json`, `pnpm-workspace.yaml` catalogs, cross-spawn or `packages/sdk/scripts/inline-vendored.mjs` (REVIEWED), `packageManager`, `.github/node/*/.node-version`, `.github/requirements/*.txt`, or Action `uses:` pins.
 ---
 
 # Dependency upgrades
@@ -87,6 +87,16 @@ A grouped PR is one row per member package.
 - Translators and validators: `litellm` (behavior changes ship in patch
   releases) and the Renovate validator image (schema vs the hosted app).
 - Any 0.x package; any major; any GitHub Action major.
+- `cross-spawn`, at any version or advisory: it is built into the SDK and
+  starts every server a generated MCP launcher runs, and the SDK build refuses a release until `REVIEWED`
+  in `packages/sdk/scripts/inline-vendored.mjs` names it. Review **all** of
+  `runProcess` and the launcher against it, not only the quoting, as
+  `docs/dependencies.md` "Reviewing a cross-spawn release" lays out
+  (ADR-0050). Renovate gives it a PR of its own for that reason. That PR
+  fails CI until `REVIEWED` changes and its branch cannot take a commit, so
+  the reviewed bump lands as one PR to `master` carrying the catalog entry,
+  the lockfile and `REVIEWED` together; Renovate then closes its own PR. This
+  is the one exception to "bot PRs first".
 
 **Medium** — every intervening release note: other dev tooling whose output
 is checked (`prettier`, `eslint` and its plugins, `@types/*` within the
