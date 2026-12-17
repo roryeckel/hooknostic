@@ -54,7 +54,12 @@ async function packageNotice(input, workingDir, cache) {
           throw new Error(
             `Bundled dependency ${manifest.name}@${manifest.version} has no license/notice file; supply its redistribution notice before bundling.`,
           );
-        cache.set(directory, { id: `${manifest.name}@${manifest.version}`, text });
+        // A package's code that a Hooknostic package's build inlined sits under
+        // a manifest of the Hooknostic package's own, beside the origin's
+        // LICENSE, and names its origin (packages/sdk/scripts/inline-vendored.mjs).
+        const vendored =
+          own && typeof manifest.hooknostic?.vendored === "string" ? manifest.hooknostic.vendored : undefined;
+        cache.set(directory, { id: vendored ?? `${manifest.name}@${manifest.version}`, text });
       }
       return cache.get(directory);
     }

@@ -409,6 +409,11 @@ const INVENTORY = {
   ".capture/pi/probe-sessions-runner.mjs": [
     ["exec(process.execPath, [tsc,", 1, "checked: childEnvironment, assertInside the case root (#362)"],
     [
+      'exec(process.execPath, ["--input-type=module", "-e", script]',
+      1,
+      "checked: the package's --after build step (ADR-0050), with the same childEnvironment as the tsc compile",
+    ],
+    [
       'const git = (args) => String(exec("git", ["--no-optional-locks"',
       1,
       "checked: gitEnvironment, assertInside the case root (#362)",

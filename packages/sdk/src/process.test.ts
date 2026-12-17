@@ -1,24 +1,43 @@
 import type * as ChildProcess from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { runProcess } from "./process.js";
+import { runProcess, type RunProcessOptions } from "./process.js";
+import type * as Vendor from "./vendor/cross-spawn/escape.js";
+import { batchArgument, batchCommand } from "./vendor/cross-spawn/escape.js";
 
 // Lets a test make taskkill refuse, as it does under a restricted token or a
-// job object, without needing such an environment.
-const killer = vi.hoisted(() => ({ refuse: false }));
+// job object, without needing such an environment, and see which program
+// runProcess handed to Node.
+const killer = vi.hoisted(() => ({ refuse: false, started: [] as string[] }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return {
     ...actual,
-    spawn: (command: string, args: readonly string[], options: ChildProcess.SpawnOptions) =>
-      killer.refuse && command === "taskkill"
+    spawn: (command: string, args: readonly string[], options: ChildProcess.SpawnOptions) => {
+      if (command !== "taskkill") killer.started.push(command);
+      return killer.refuse && command === "taskkill"
         ? actual.spawn(process.execPath, ["-e", "console.error('ERROR: Access is denied.'); process.exit(1)"], options)
-        : actual.spawn(command, args, options),
+        : actual.spawn(command, args, options);
+    },
   };
+});
+// cross-spawn's own quoting, watched: a refusal must come before it.
+vi.mock("./vendor/cross-spawn/escape.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof Vendor>();
+  return { batchCommand: vi.fn(actual.batchCommand), batchArgument: vi.fn(actual.batchArgument) };
 });
 
 const node = process.execPath;
@@ -73,6 +92,71 @@ describe("runProcess", () => {
     expect(result).toMatchObject({ ok: false, exitCode: 3 });
     expect(result.failure).toBeUndefined();
   });
+
+  it("never throws, even for a command that is not a string, as a plain-JavaScript hook can pass", async () => {
+    for (const command of [undefined, 42, Symbol("x"), { toString: () => "x" }]) {
+      const result = await runProcess(command as unknown as string, ["x"]);
+      expect(result.ok, String(typeof command)).toBe(false);
+      expect(result.failure?.kind).toBe("spawn");
+    }
+  });
+
+  it("never throws, even when an option's getter throws an error with no printable message", async () => {
+    const error = new Error();
+    Object.defineProperty(error, "message", { value: Symbol("unprintable") });
+    const options = {
+      get signal(): AbortSignal {
+        throw error;
+      },
+    };
+    const result = await runProcess(node, ["-e", "0"], options);
+    expect(result.ok).toBe(false);
+    expect(result.failure?.kind).toBe("spawn");
+  });
+
+  it("honours options an object inherits, such as a class's getters", async () => {
+    const dir = scratch();
+    const controller = new AbortController();
+    controller.abort();
+    class Aborted {
+      get signal() {
+        return controller.signal;
+      }
+      get cwd() {
+        return dir;
+      }
+    }
+    const marker = join(dir, "started");
+    const refused = await runProcess(
+      node,
+      ["-e", `require("fs").writeFileSync(${JSON.stringify(marker)}, "")`],
+      new Aborted() as RunProcessOptions,
+    );
+    expect(refused.failure?.kind).toBe("aborted");
+    expect(existsSync(marker)).toBe(false);
+    class InDir {
+      get cwd() {
+        return dir;
+      }
+    }
+    const ran = await runProcess(node, ["-e", "console.log(process.cwd())"], new InDir() as RunProcessOptions);
+    expect(realpathSync(ran.stdout.trim())).toBe(realpathSync(dir));
+  });
+
+  it.runIf(process.platform !== "win32")(
+    "gives the child its working directory as given, so `..` after a symlink is the link target's parent",
+    async () => {
+      // Resolving the path by its text would collapse `..` before the
+      // filesystem sees the link, and run the child somewhere else.
+      const root = scratch();
+      const real = join(root, "real");
+      mkdirSync(join(real, "sub"), { recursive: true });
+      symlinkSync(join(real, "sub"), join(root, "link"));
+      const result = await runProcess(node, ["-e", "console.log(process.cwd())"], { cwd: `${join(root, "link")}/..` });
+      expect(result.failure).toBeUndefined();
+      expect(realpathSync(result.stdout.trim())).toBe(realpathSync(real));
+    },
+  );
 
   it("never throws for a program that does not exist", async () => {
     const result = await runProcess("hooknostic-no-such-program", ["x"]);
@@ -442,6 +526,145 @@ describe("runProcess", () => {
         expect(result.failure, JSON.stringify(Object.keys(env).filter((k) => /^path$/i.test(k)))).toBeUndefined();
         expect(JSON.parse(result.stdout)).toEqual([dir, "ok"]);
       }
+    },
+  );
+
+  // The cases below pin what a generated round trip cannot tell apart
+  // (process-batch-files.test.ts): which of several candidates the lookup
+  // takes, which interpreter is started, and that a refusal comes before the
+  // quoting rather than leaning on cross-spawn's own throw.
+
+  /** A batch file `name` in `dir` that says which one it is. */
+  function identified(dir: string, name: string): void {
+    writeFileSync(join(dir, name), `@echo ${basename(dir)}\\${name}\r\n`);
+  }
+
+  it.runIf(process.platform === "win32")(
+    "takes PATH entries in order and PATHEXT in order within each, as cmd.exe does",
+    async () => {
+      const root = scratch();
+      const [first, second] = [join(root, "first"), join(root, "second")];
+      mkdirSync(first);
+      mkdirSync(second);
+      identified(first, "hn-id.bat");
+      identified(second, "hn-id.cmd");
+      identified(second, "hn-id.bat");
+      const run = async (path: string, pathext: string) =>
+        (await runProcess("hn-id", [], { env: { ...process.env, PATH: path, PATHEXT: pathext } })).stdout.trim();
+      // Directory first: the .bat in the first entry beats a .cmd PATHEXT prefers.
+      expect(await run(`${first}${delimiter}${second}`, ".CMD;.BAT")).toBe("first\\hn-id.bat");
+      // Within one directory, PATHEXT's order, either way round.
+      expect(await run(second, ".CMD;.BAT")).toBe("second\\hn-id.cmd");
+      expect(await run(second, ".BAT;.CMD")).toBe("second\\hn-id.bat");
+      // An extension PATHEXT leaves out is not tried.
+      const result = await runProcess("hn-id", [], { env: { ...process.env, PATH: first, PATHEXT: ".CMD" } });
+      expect(result.failure?.kind).toBe("spawn");
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "starts the caller's ComSpec when it is a file, and the system's cmd.exe in place of a directory",
+    async () => {
+      const dir = scratch();
+      writeFileSync(join(dir, "ok.cmd"), "@echo ran\r\n");
+      const systemRoot = process.env["SystemRoot"] ?? "C:\\Windows";
+      const spelled = join(systemRoot, "SYSTEM32", "CMD.EXE");
+      for (const [comspec, expected] of [
+        [spelled, spelled],
+        [dir, join(systemRoot, "System32", "cmd.exe")],
+      ] as const) {
+        killer.started.length = 0;
+        const result = await runProcess(join(dir, "ok.cmd"), [], { env: { ...process.env, ComSpec: comspec } });
+        expect(result.stdout.trim(), comspec).toBe("ran");
+        expect(killer.started, comspec).toEqual([expected]);
+      }
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "refuses a line break in a batch file's path or arguments before it quotes anything",
+    async () => {
+      const dir = scratch();
+      writeFileSync(join(dir, "mark.cmd"), `@echo ran>"%~dp0ran"\r\n`);
+      vi.mocked(batchCommand).mockClear();
+      vi.mocked(batchArgument).mockClear();
+      killer.started.length = 0;
+      for (const [command, args, said] of [
+        [join(dir, "mark.cmd"), ["ok", "a\nb"], "argument 2 holds a line break"],
+        [join(dir, "mark.cmd"), ["a\rb"], "argument 1 holds a line break"],
+        [`${dir}\\x\n.cmd`, [], "cannot hold a double quote or a line break"],
+        [`${dir}\\x\r.cmd`, [], "cannot hold a double quote or a line break"],
+      ] as const) {
+        const result = await runProcess(command, args);
+        expect(result.failure?.kind, JSON.stringify(command)).toBe("spawn");
+        expect(result.failure?.message).toContain(said);
+      }
+      expect(batchCommand).not.toHaveBeenCalled();
+      expect(batchArgument).not.toHaveBeenCalled();
+      expect(killer.started).toEqual([]);
+      expect(existsSync(join(dir, "ran"))).toBe(false);
+    },
+  );
+
+  it("passes a line break to a program that is not a batch file", async () => {
+    // Only cmd.exe cannot carry one; a native program gets it as given.
+    const args = ["a\nb", "c\r\nd", "e\rf"];
+    const result = await runProcess(node, ["-e", "console.log(JSON.stringify(process.argv.slice(1)))", "--", ...args]);
+    expect(result.failure).toBeUndefined();
+    expect(JSON.parse(result.stdout)).toEqual(args);
+  });
+
+  it.runIf(process.platform === "win32")(
+    "fails closed for a batch file named with trailing dots or spaces, which only cmd.exe would run",
+    async () => {
+      // Windows drops them, so `x.cmd.` is x.cmd to cmd.exe; it is not a
+      // batch file name to runProcess, and Node refuses it.
+      const dir = scratch();
+      writeFileSync(join(dir, "mark.cmd"), `@echo ran>"%~dp0ran"\r\n`);
+      for (const name of ["mark.cmd.", "mark.cmd ", "mark.cmd. ."]) {
+        const result = await runProcess(join(dir, name), ["ok"]);
+        expect(result.failure?.kind, JSON.stringify(name)).toBe("spawn");
+      }
+      expect(existsSync(join(dir, "ran"))).toBe(false);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "runs a batch file in the directory current at the call, whatever the process changes after",
+    async () => {
+      // The quoting is loaded before the child starts: the lookup and the
+      // child must still share the directory the call was made in.
+      const [first, second] = [scratch(), scratch()];
+      writeFileSync(join(first, "where.cmd"), "@echo %CD%\r\n");
+      const before = process.cwd();
+      process.chdir(first);
+      try {
+        const pending = runProcess("where.cmd", [], { env: { ...process.env, PATH: "." } });
+        process.chdir(second);
+        const result = await pending;
+        expect(result.failure).toBeUndefined();
+        expect(result.stdout.trim().toLowerCase()).toBe(first.toLowerCase());
+      } finally {
+        process.chdir(before);
+      }
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "runs the arguments it was given, whatever the caller changes after",
+    async () => {
+      // The quoting is loaded on first use; what is checked must be what runs.
+      const dir = scratch();
+      const shim = echoShim(dir);
+      const args = ["one", "two"];
+      const options = { env: withPath(dir) };
+      const pending = runProcess(shim, args, options);
+      args[0] = "a\nchanged";
+      args.push("added");
+      options.env = { PATH: "" };
+      const result = await pending;
+      expect(result.failure).toBeUndefined();
+      expect(JSON.parse(result.stdout)).toEqual(["one", "two"]);
     },
   );
 });

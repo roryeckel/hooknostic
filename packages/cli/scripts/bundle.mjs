@@ -21,7 +21,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -108,6 +108,30 @@ try {
         },
       });
 
+      // An output that is neither index.js nor main.js and that no output
+      // imports, statically or dynamically, is dead: code splitting makes an
+      // entry of every import() target it sees, even in code it then drops.
+      // The SDK's runProcess loads its inlined quoting that way (ADR-0050),
+      // and the CLI never calls it. Removing one can leave another
+      // unimported, so until none is left.
+      const workingDir = realpathSync(process.cwd());
+      const configured = new Set(
+        [join(packageDir, "src/index.ts"), join(packageDir, "src/main.ts")].map((path) =>
+          relative(workingDir, path).split("\\").join("/"),
+        ),
+      );
+      for (let removed = true; removed;) {
+        removed = false;
+        const outputs = entries.metafile.outputs;
+        const imported = new Set(Object.values(outputs).flatMap(({ imports }) => imports.map(({ path }) => path)));
+        for (const [output, { entryPoint }] of Object.entries(outputs)) {
+          if (configured.has(entryPoint) || imported.has(output) || !output.endsWith(".js")) continue;
+          await rm(resolve(workingDir, output));
+          delete outputs[output];
+          removed = true;
+        }
+      }
+
       // 2. Binary: transpile only; it imports ./main.js.
       const binary = await build({
         ...node,
@@ -146,7 +170,6 @@ try {
       // Each output still declares the exports esbuild reported for it: a
       // chunk torn down to its license notices declares none. Metafile paths
       // are relative to the working directory as esbuild resolved it.
-      const workingDir = realpathSync(process.cwd());
       const missingExports = [entries, binary, shims].flatMap((result) =>
         Object.entries(result.metafile.outputs).flatMap(([output, { exports }]) =>
           exports?.length ? exportProblems(resolve(workingDir, output), exports) : [],

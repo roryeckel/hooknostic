@@ -578,6 +578,12 @@ importers:
 
   packages/sdk:
     devDependencies:
+      cross-spawn:
+        specifier: 'catalog:'
+        version: 7.1.2
+      esbuild:
+        specifier: 'catalog:'
+        version: 0.28.2
       zod:
         specifier: catalog:zod4
         version: 4.6.7

@@ -340,10 +340,14 @@ re-run:
 - `--evidence` requires more than the package sources to equal HEAD
   (`EVIDENCE_SOURCES`): `packages/cli/test/harness-playback.ts`, which writes
   the prevention hook and builds the extension, the package manifests,
-  tsconfig files and `pnpm-lock.yaml`, `scripts/*.mjs`, and the runner's own
-  files, tee included. The built `sdk` and `agent-plugin` dist folders, which
-  git does not track, must equal a fresh `tsc -p tsconfig.build.json` of their
-  sources: the same files, and the same bytes for each `.js` one. A loader
+  tsconfig files and `pnpm-lock.yaml`, `scripts/*.mjs`, a package's own
+  `scripts/*.mjs` (the SDK's inlining of cross-spawn's quoting), and the
+  runner's own files, tee included. The built `sdk` and `agent-plugin` dist
+  folders, which git does not track, must equal a fresh
+  `tsc -p tsconfig.build.json` of their sources, followed by the step the
+  package's `bundle` script runs after it (`--after`, ADR-0050): the same files,
+  and the same bytes for each file but the source maps and declarations, whose
+  paths name the folder they were built in. A loader
   hook (`load-recorder.mjs`) records every file the run loads, and esbuild's
   own input list (its metafile, returned by `bundleRuntime` and passed on by
   `buildPlaybackArtifact`) names every file bundled into the extension. Any
