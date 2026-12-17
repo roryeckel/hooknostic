@@ -109,7 +109,8 @@ in that or a later argument and let `cmd.exe` run argument text as a command:
 the repository's own launcher test exited 255 with `'b' is not recognized`
 ([dependency record](../dependencies.md#cross-spawn-71-batch-escaping-2026-11-30)).
 With cross-spawn 7.0.6 it inherits the argument-quoting and expansion defects
-described in section 10. A launcher built by 0.15.0 quotes as cross-spawn
+described in section 10, through which one argument alone could run a command.
+A launcher built by 0.15.0 quotes as cross-spawn
 7.1.2 does, whichever cross-spawn is installed.
 
 ### Codex under `onHookError: "block"`: trust the changed entries again
@@ -385,24 +386,28 @@ branch name, or a tool's input. That text could:
   `--evil`), so any option the program accepts;
 - merge two arguments into one (after one ending in two backslashes), or drop a
   backslash (after three);
-- have an environment variable's value passed in its place, through
-  `%NAME:a=b%`. If a variable in the hook's environment held a `cmd.exe`
-  operator such as `&` (a URL with a query string, say), the rest of that value
-  could run as a command;
+- run a command as the hook's user: under default Windows settings, `%`
+  expansion could bypass the caret escaping, and no attacker-controlled
+  environment variable was required;
+- have an environment variable's value passed in its place;
 - lose everything after a line feed; carriage returns were deleted.
 
-From the argument alone it could not make `cmd.exe` run a command:
-`& | < > ^ ( )` reached the program as plain text, and a plain `%NAME%` stayed
-literal unless a variable named `NAME^^^` existed. Where the registry turns on
-delayed expansion, `!NAME!` could be expanded. macOS, Linux and `.exe` programs
-were not affected. A launcher built by 0.14.2 quoted a batch file's arguments
-with cross-spawn 7.0.x's flawed algorithm when the build resolved 7.0.x. When it
+This section first said the argument alone could not make `cmd.exe` run a
+command; that was wrong (corrected 2026-12-17). In the tested cases, operators
+such as `& | < > ^ ( )` stayed literal only when no expansion was involved.
+Where the registry turns on delayed expansion, `!NAME!` could be expanded too.
+macOS, Linux and `.exe` programs were not affected. **If a hook passes text it
+does not control to a `.cmd` or `.bat` file on Windows, upgrade to 0.15.0 and
+rebuild.** A launcher built by 0.14.2 quoted a batch file's arguments with
+cross-spawn 7.0.x's flawed algorithm when the build resolved 7.0.x, with the
+same effects, running a command included. When it
 resolved 7.1.x, it used a single escape that a `%*` shim undoes, which could let
 `cmd.exe` run argument text (section 3).
 
 Arguments are now quoted as cross-spawn 7.1.2 quotes them. A shim that forwards
 `%*` straight to its program hands each one over exactly as given, within
-`cmd.exe`'s 8,191-character command line; a shim that parses its arguments
+`cmd.exe`'s 8,191-character command line, where each `%` takes 8 characters on
+the encoded line; a shim that parses its arguments
 again can still change them. An argument containing a line break is now
 refused: the call returns `ok: false` with `failure.kind` `"spawn"` and starts
 nothing, where 0.14.2 removed carriage returns and discarded everything from a
