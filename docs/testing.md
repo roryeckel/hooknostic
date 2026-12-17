@@ -873,16 +873,34 @@ starts from, the launch's credential filter (`CREDENTIALS` in
 runs on it before any `--pass` name is set back, so a runner's own settings,
 such as a loopback provider key, go in as `extra`, after the filter.
 
-**Known limit: a stored GitHub login on Windows.** None of this keeps Copilot
-from a login stored outside its home folders. On Windows, loopback runs on
-2026-12-11 used the account's stored GitHub login, probably from Windows
-Credential Manager (not confirmed), with no token variable set. Copilot was
-signed in to the account through a stored login, and fetched its
-managed-settings policy (empty). Every model request went to the local
-playback model; no Copilot model credit was spent. Run Copilot locally, any
-runner or lane, only under a Windows user with no stored login, and check that
-its process log (`<COPILOT_HOME>/logs/process-*.log`) has no `Signed in to`
-line. CI runners hold no stored login (`.capture/copilot/README.md`, "Account
+**A stored GitHub login.** No home folder keeps Copilot from a login stored
+outside it. On Windows, loopback runs on 2026-12-11 used the account's stored
+GitHub login, probably from Windows Credential Manager (not confirmed), with
+no token variable set. Copilot was signed in to the account through a stored
+login, and fetched its managed-settings policy (empty). Every model request
+went to the local playback model; no Copilot model credit was spent. By
+GitHub's docs the macOS Keychain and Linux Secret Service would serve the
+same way (doc-derived, not observed).
+
+- **The playback lane, the drift drive and the shell-dialect drive** start
+  every Copilot process with `COPILOT_OFFLINE=true`, Copilot's offline mode,
+  which attempts no GitHub authentication (GitHub's Copilot CLI docs,
+  "Offline mode"). `playbackLaunch` sets it for every Copilot launch: drives,
+  the version probe and adapter detection. `assertPlaybackLaunch` refuses a
+  Copilot start without it. A launch drops every inherited `COPILOT_*`, so
+  setting the variable outside has no effect. With it, Copilot 1.0.126 lane
+  runs on Windows under an account with a stored login logged
+  `Running in offline mode` and no `Signed in to` line, and its Copilot cases
+  passed.
+- **The Copilot capture runners** (`.capture/copilot/`, and the Copilot
+  clients in `.capture/mcp-header-auth`, `.capture/interrupt` and
+  `.capture/reply-surrogates`) do not set it, except `surface-probe.mjs`'s
+  `patch-rewrite` mode. Some of them take a real login through `--pass`. Run
+  them locally only under a Windows user with no stored login, and check that
+  each process log (`<COPILOT_HOME>/logs/process-*.log`) has no `Signed in to`
+  line.
+
+CI runners hold no stored login (`.capture/copilot/README.md`, "Account
 isolation").
 
 The lane removes its scratch folders when it ends, Copilot's logs with them.
@@ -1622,8 +1640,9 @@ starts nothing.
     `COPILOT_PROVIDER_*` and `COPILOT_MODEL` names are the only ones passed
     through. With them, the session uses that provider and no GitHub login,
     so nothing refreshes.
-  - The Windows stored-login limit under "How a launch is isolated" still
-    applies: run it only under a user with no stored login.
+  - The test also sets `COPILOT_OFFLINE=true`. Still run it only under a
+    user with no stored login (see "A stored GitHub login" under "How a
+    launch is isolated").
 - **OpenCode**, unless its `auth.json` holds an API-key login for
   `ollama-cloud`, the smoke model's provider. Connect it with
   `opencode auth login --provider ollama-cloud` and an API key. In 1.18.18
