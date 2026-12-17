@@ -257,6 +257,13 @@ const PATCH_MOVE = "*** Move to: ";
  * other `***` line is off-grammar and yields `undefined`. Hunk bodies are not
  * validated -- only headers name files. Paths come back in patch order,
  * de-duplicated; a patch with no file operation targets nothing (`[]`).
+ *
+ * Origin: the header handling of openai/codex `codex-rs/apply-patch/src/
+ * parser.rs` and `streaming_parser.rs` at rust-v0.156.1 (commit b412ff32; both
+ * files are the same at rust-v0.157.1), translated from Rust and reduced to
+ * the paths. Apache-2.0, Copyright 2025 OpenAI; Codex's NOTICE is reproduced
+ * in this package's NOTICE. Translated because Codex publishes no package this
+ * could use (ADR-0050); it is reviewed with the Codex captures (ADR-0026).
  */
 export function parsePatchPaths(text: string): string[] | undefined {
   const lines = text.trim().split(/\r?\n/);

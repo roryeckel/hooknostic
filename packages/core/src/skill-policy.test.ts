@@ -663,6 +663,10 @@ describe("skill invocation policy builds", () => {
       expect(native["disable-model-invocation"]).toBe(true);
       if (id === "oc2") expect(native.metadata["opencode/autoinvoke"]).toBe("false");
       else {
+        // The copied matcher travels with OpenCode's MIT notice (ADR-0050).
+        const source = await readFile(join(f.root, ".opencode/plugins/hooknostic-components.js"), "utf8");
+        expect(source).toContain("* Copyright (c) 2025 opencode");
+        expect(source).toContain("* The above copyright notice and this permission notice shall be included in all");
         const module = await import(pathToFileURL(join(f.root, ".opencode/plugins/hooknostic-components.js")).href);
         const config = { permission: { skill: { review: "ask" } }, mcp: { untouched: true } };
         (await module.default()).config(config);

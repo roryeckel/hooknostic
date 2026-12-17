@@ -8782,6 +8782,20 @@ Apache License
 Bundled package notices
 
 @hooknostic/sdk@0.15.0
+NOTICE
+@hooknostic/sdk is licensed under the Apache License 2.0 (LICENSE).
+
+src/tools.ts (parsePatchPaths) is translated from OpenAI Codex
+(https://github.com/openai/codex, codex-rs/apply-patch, rust-v0.156.1),
+licensed under the Apache License 2.0. Codex's NOTICE reads, in the part that
+concerns that code:
+
+OpenAI Codex
+Copyright 2025 OpenAI
+
+---
+
+@hooknostic/sdk@0.15.0
 hooknostic@0.15.0
 LICENSE
 Apache License

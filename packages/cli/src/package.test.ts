@@ -73,7 +73,7 @@ describe("public package outputs", () => {
   it("ships the Agent Plugins loader, declarations, and bundled schemas", async () => {
     const root = resolve(REPO, "packages/agent-plugin");
     const manifest = await manifestOf(root);
-    expect(manifest.files).toEqual(["dist", "schemas", "LICENSE"]);
+    expect(manifest.files).toEqual(["dist", "schemas", "LICENSE", "NOTICE"]);
     expect(await readFile(resolve(root, "schemas/1.0.0/plugin.schema.json"), "utf8")).toContain(
       "agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     );
@@ -83,7 +83,7 @@ describe("public package outputs", () => {
   it("ships the SDK as runnable ESM with declarations", async () => {
     const packageRoot = resolve(REPO, "packages/sdk");
     const manifest = await manifestOf(packageRoot);
-    expect(manifest.files).toEqual(["dist", "LICENSE"]);
+    expect(manifest.files).toEqual(["dist", "LICENSE", "NOTICE"]);
     expect(manifest.exports["."]).toEqual({
       types: "./dist/index.d.ts",
       default: "./dist/index.js",

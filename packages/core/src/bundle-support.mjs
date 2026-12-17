@@ -1,5 +1,5 @@
 import { readdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { cwd } from "node:process";
 import { TextEncoder } from "node:util";
 
@@ -18,9 +18,12 @@ async function manifestAt(directory) {
   }
 }
 
-async function licenseText(directory) {
+const LICENSE_FILE = /^(licen[cs]e|copying|notice|copyright)(?:[._-].*)?$/i;
+const NOTICE_FILE = /^notice(?:[._-].*)?$/i;
+
+async function licenseText(directory, accept = () => true) {
   const names = (await readdir(directory, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && /^(licen[cs]e|copying|notice|copyright)(?:[._-].*)?$/i.test(entry.name))
+    .filter((entry) => entry.isFile() && LICENSE_FILE.test(entry.name) && accept(entry.name))
     .map((entry) => entry.name)
     .sort();
   const parts = await Promise.all(
@@ -32,7 +35,7 @@ async function licenseText(directory) {
 }
 
 async function packageNotice(input, workingDir, cache) {
-  if (input.startsWith("<")) return undefined;
+  if (input.startsWith("<")) return [];
   const absolute = resolve(workingDir, input);
   const dependency = /[/\\]node_modules[/\\]/.test(absolute);
   let directory = dirname(absolute);
@@ -41,9 +44,12 @@ async function packageNotice(input, workingDir, cache) {
     const manifest = await manifestAt(directory);
     if (manifest?.name) {
       const own = manifest.name === "hooknostic" || manifest.name.startsWith("@hooknostic/");
-      if (!dependency && !own) return undefined; // authored source retains its legal comments
+      if (!dependency && !own) return []; // authored source retains its legal comments
       if (!cache.has(directory)) {
-        let text = await licenseText(directory);
+        // A Hooknostic package's NOTICE (the code it translated from another
+        // project, ADR-0050) is an entry of its own, so that the packages
+        // sharing one licence text still share one copy of it.
+        let text = await licenseText(directory, (name) => !own || !NOTICE_FILE.test(name));
         if (!text && own) {
           // Private workspace libraries use the root license. Published packages
           // have their own LICENSE; never search an installed consumer's parents.
@@ -59,13 +65,21 @@ async function packageNotice(input, workingDir, cache) {
         // LICENSE, and names its origin (packages/sdk/scripts/inline-vendored.mjs).
         const vendored =
           own && typeof manifest.hooknostic?.vendored === "string" ? manifest.hooknostic.vendored : undefined;
-        cache.set(directory, { id: vendored ?? `${manifest.name}@${manifest.version}`, text });
+        const id = vendored ?? `${manifest.name}@${manifest.version}`;
+        const notice = own ? await licenseText(directory, (name) => NOTICE_FILE.test(name)) : "";
+        // A NOTICE may concern only some of the package's files (`hooknostic.notice`,
+        // paths from the package root); then it goes only where they have bytes.
+        const scope =
+          own && Array.isArray(manifest.hooknostic?.notice) ? new Set(manifest.hooknostic.notice) : undefined;
+        cache.set(directory, { license: { id, text }, notice: notice ? { id, text: notice } : undefined, scope });
       }
-      return cache.get(directory);
+      const { license, notice, scope } = cache.get(directory);
+      const file = relative(directory, absolute).split(sep).join("/");
+      return notice !== undefined && (scope === undefined || scope.has(file)) ? [license, notice] : [license];
     }
     directory = dirname(directory);
   }
-  return undefined;
+  return [];
 }
 
 function formatNotices(notices) {
@@ -99,8 +113,7 @@ export function licenseNoticesPlugin({ noticeFile, additionalSources = [] } = {}
           const included = new Set();
           // Generated stdin templates have no module path in the metafile.
           for (const source of additionalSources) {
-            const notice = await packageNotice(source, workingDir, packages);
-            if (notice) {
+            for (const notice of await packageNotice(source, workingDir, packages)) {
               included.add(notice);
               all.add(notice);
             }
@@ -108,8 +121,7 @@ export function licenseNoticesPlugin({ noticeFile, additionalSources = [] } = {}
           for (const [input, contribution] of Object.entries(metadata.inputs)) {
             if (contribution.bytesInOutput === 0) continue;
             if (!notices.has(input)) notices.set(input, await packageNotice(input, workingDir, packages));
-            const notice = notices.get(input);
-            if (notice) {
+            for (const notice of notices.get(input)) {
               included.add(notice);
               all.add(notice);
             }
