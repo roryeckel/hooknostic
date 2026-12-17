@@ -21,6 +21,15 @@ it("aligns Renovate npm release ages with the explicit pnpm install guard", () =
   expect(ageRule?.internalChecksFilter).toBe("strict");
 });
 
+it("has Renovate dedupe the pnpm lockfile it writes, as the dependency-policy job requires", () => {
+  // A catalog bump otherwise leaves transitive users on the old resolution,
+  // and `pnpm dedupe --check` fails the bot's own PR (#393: minimatch 11.0.10).
+  const config = JSON.parse(readFileSync(new URL("../renovate.json", import.meta.url), "utf8"));
+  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  expect(ci).toMatch(/pnpm dedupe --check --lockfile-only/);
+  expect(config.postUpdateOptions).toContain("pnpmDedupe");
+});
+
 it("requires every package engine declaration to match the authoritative root", () => {
   const root = { engines: { node: ">=99.1.0" } };
   expect(() => checkEngines({ "package.json": root, "packages/example/package.json": root })).not.toThrow();

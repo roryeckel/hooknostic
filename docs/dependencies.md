@@ -118,9 +118,12 @@ example bundles inline every reachable copy, so a grouped catalog bump that
 widens a requirement can add a complete extra copy, and a notices entry, to the
 committed artifacts without changing any manifest. The `dependency-policy` job
 therefore runs `pnpm dedupe --check --lockfile-only` after the frozen install.
+Renovate runs `pnpm dedupe` itself after every lockfile update
+(`postUpdateOptions: ["pnpmDedupe"]`), so its PRs arrive deduplicated.
 `ERR_PNPM_DEDUPE_CHECK_ISSUES` means pnpm's own dedupe would rewrite the
-lockfile: run `pnpm dedupe --lockfile-only`, commit the result, and regenerate
-the examples. Any other nonzero status is operational — registry access,
+lockfile: on a human branch, run `pnpm dedupe --lockfile-only`, commit the
+result, and regenerate the examples. On a `renovate/` branch, find out why
+Renovate's dedupe did not run instead of pushing there. Any other nonzero status is operational — registry access,
 configuration, or the release-age policy — and is not a dedupe finding. The
 check compares the lockfile pnpm's dedupe would produce, so it applies to the
 root pnpm lockfile only and says nothing about the standalone runtime's npm
@@ -582,6 +585,25 @@ The `dependency-policy` job now requires `pnpm dedupe --check --lockfile-only`,
 so a grouped catalog bump that leaves a stale resolution fails the pull request
 instead of only surfacing at the next monthly refresh. The check runs after
 generation, so it prevents the merge rather than the artifact commit.
+
+### Renovate dedupes its own lockfile: 2026-12-16
+
+[npm PR #393](https://github.com/roryeckel/hooknostic/pull/393) raised the
+`minimatch` catalog to `^11.0.13`. The importers moved to 11.0.13, but ESLint,
+`@eslint/config-array` and `@typescript-eslint/typescript-estree`, whose own
+`^11` ranges 11.0.13 also satisfies, kept their 11.0.10 resolution, and the
+dedupe check failed the bot's PR. The check was doing its job; the gap was
+that nothing on Renovate's side ran the dedupe it requires, and a commit pushed
+onto a `renovate/` branch is discarded at the next rebase (this checkout's
+author is in `gitIgnoredAuthors`).
+
+`renovate.json` now sets `postUpdateOptions: ["pnpmDedupe"]`, so Renovate runs
+`pnpm dedupe` after writing `pnpm-lock.yaml`. On #393's head,
+`pnpm dedupe --lockfile-only` removes only `minimatch@11.0.10` and repoints those
+three lint-tooling snapshots; no bundled package moves, so the examples do not
+change, and `pnpm dedupe --check --lockfile-only` then passes. A test fails
+unless the option is set while CI requires the check. The option does not touch
+the standalone runtime's npm lockfile, which the check does not cover either.
 
 ### cross-spawn 7.1 batch escaping: 2026-11-30
 
