@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
+import semver from "semver";
+
 import type { DetectionResult } from "./adapter.js";
 
 const execFileAsync = promisify(execFile);
@@ -12,11 +14,29 @@ const execFileAsync = promisify(execFile);
 const DETECT_TIMEOUT_MS = 15_000;
 
 /**
- * The first `MAJOR.MINOR.PATCH` in the probe's output. Every harness so far
- * prints its version somewhere in a one-line banner ("codex-cli 0.151.0"),
- * and an adapter whose harness does not can implement `detect` itself.
+ * The first SemVer version in the probe's output, with the prerelease and
+ * build metadata it is printed with. Every harness so far prints its version
+ * somewhere in a one-line banner ("codex-cli 0.151.0"), and an adapter whose
+ * harness does not can implement `detect` itself.
  */
-const VERSION_PATTERN = /(\d+\.\d+\.\d+)/;
+const VERSION_PATTERN =
+  /(\d+\.\d+\.\d+)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?/;
+
+/**
+ * The installed build a version probe printed, as it printed it: a prerelease
+ * such as `0.171.0-beta.1` is reported as such, never as its release, since
+ * `doctor` judges a prerelease differently (ADR-0043, amendment of
+ * 2026-12-15). A suffix that is not valid SemVer (a numeric identifier with a
+ * leading zero) is left off, leaving `MAJOR.MINOR.PATCH`. Undefined when the
+ * output names no version.
+ */
+export function versionFromProbeOutput(output: string): string | undefined {
+  const match = VERSION_PATTERN.exec(output);
+  if (match === null) return undefined;
+  const core = match[1]!;
+  const printed = match[0];
+  return printed !== core && semver.valid(printed) !== null ? printed : core;
+}
 
 /**
  * Only literals, so joining them into a shell line below cannot change the
@@ -92,7 +112,7 @@ export async function detectCommandVersion(
       timeout: DETECT_TIMEOUT_MS,
     });
     const detail = stdout.trim();
-    const version = VERSION_PATTERN.exec(stdout)?.[1];
+    const version = versionFromProbeOutput(stdout);
     return version !== undefined ? { installed: true, version, detail } : { installed: true, detail };
   } catch {
     return {

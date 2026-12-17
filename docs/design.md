@@ -985,9 +985,25 @@ runtime: {
 }
 ```
 
-Fail-open by default; security-sensitive users may opt into `onHookError: "block"` only
-for events where the adapter can reliably block. The runtime provides an `AbortSignal`
-and translates the timeout to native hook timeout settings where possible.
+Fail-open by default; security-sensitive users may opt into `onHookError: "block"`. It
+turns a handler that throws or times out into a terminal block, recorded with the hook's
+id and error, on every event whose `<event>.block` the target rates, at any fidelity. The
+compatibility floor (§7.5) filters what a hook sees in `ctx.capabilities`, not this
+policy (ADR-0039, 2026-12-15 amendment). Three such blocks are approximate, and the
+policy reaches them at every minimum:
+
+- Codex PreCompact. `continue: false` skips the compaction and interrupts the whole
+  turn: `codex exec` exits 1.
+- OpenCode 1.x `permission.request`. The ask is rejected through the server API, best
+  effort.
+- OpenCode 2.x `permission.request`, where the build admits the hook. The evaluation
+  becomes a deny.
+
+An effect dispatch refuses (HN401) is still judged by the failing hook's own view, so a
+block below the floor cannot get through as a refused `block(...)`. The runtime provides
+an `AbortSignal` and translates the timeout to native hook timeout settings where
+possible. A timeout fails the handler before its signal aborts, so a handler whose
+promise settles on the abort has still timed out, and its result is dropped.
 
 `onHookError: "block"` also covers a failure of the hook *process*, where a harness has
 a switch for it. Such a failure is one the dispatcher never sees: the process cannot
@@ -1012,15 +1028,23 @@ hook loop, and end the turn on SessionStart (ADR-0039, 2026-12-08 amendment;
 
 Shims also fail open on their own internal errors: a defect in Hooknostic, such as a
 rewrite the host object will not take, must not become a block. A deliberate block is
-the one exception. The OpenCode shims, where a block is a throw, tell the two apart by
-throwing blocks as a dedicated class. Every shim asks its block and decode-error class
-checks through the runtime's `isInstance`, which answers false where `instanceof` would
-throw, as it does on a revoked proxy.
+not an internal error: the OpenCode shims, where a block is a throw, tell the two apart
+by throwing blocks as a dedicated class. Every shim asks its block and
+decode-error class checks through the runtime's `isInstance`, which answers false where
+`instanceof` would throw, as it does on a revoked proxy.
+
+One internal error does block, on OpenCode 2.x, whatever `onHookError` says (#355).
+While a hook's `requestApproval` is due on `execute.before`, failing open would run the
+call unapproved. So two internal errors are reported and then block the call: an
+earlier hook's rewrite that cannot be written, and an approval request that cannot be
+built.
+
 `onHookError: "block"` governs hook failures only, not internal errors. A command shim
 that catches its own internal error still exits 0 with an empty or valid reply, so the
-native switch above cannot turn it into a block. An error the shim cannot catch, such
-as a bundle that fails to load or a process that dies, is a process failure, and blocks
-where the switch is emitted.
+native switch above cannot turn it into a block. That includes a hook source that
+throws while it loads: the shim reports it, and the call proceeds without hooks under
+`"block"` too. An error the shim cannot catch, such as a bundle that fails to load or a
+process that dies, is a process failure, and blocks where the switch is emitted.
 
 Every shim reports what it fails open over, as
 `hooknostic internal [<native hook>]: <message>`, with the stack on the following lines
@@ -1306,6 +1330,12 @@ const capabilityProfiles = [
 When a requested range overlaps incompatible profiles, resolve the least-capable
 guaranteed intersection or require the user to narrow the range. Never assume the newest
 profile for a broad range.
+
+A requested range is read as the builds it admits: stable builds only unless it names a
+prerelease (node-semver's `<X.Y.Z-0` for `<X.Y` names none), and a prerelease of the build
+a profile starts at belongs to the profile that ends there, never to the one whose
+evidence starts on the stable build. `inspect` and `doctor` read ranges the same way
+([ADR-0043, amendment of 2026-12-15](decisions/0043-capability-evidence.md#amendment--2026-12-15-which-builds-a-target-range-holds)).
 
 ## 12. Initial target adapters
 

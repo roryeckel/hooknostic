@@ -460,7 +460,23 @@ describe.each([WAIT_FOR_MCP, TOOL_SEARCH])("model playback tool discovery: $name
 });
 
 describe("runProcess argument passing", () => {
-  const ARGS = ["plain", "has space", 'has "quote"', "100%", "%PATH%", "a&b|c", String.raw`C:\dir with space\file`];
+  const ARGS = [
+    "plain",
+    "has space",
+    'has "quote"',
+    "100%",
+    "%PATH%",
+    "%PATH:a=b%",
+    "a&b|c",
+    String.raw`C:\dir with space\file`,
+    // Backslashes before a quote, or at the end, which the 7.0.x quoting
+    // miscounted (CVE-2026-137198); `next` shows a swallowed neighbour.
+    'x\\\\" --evil',
+    "two\\\\",
+    "next",
+    "",
+    "héllo 日本語",
+  ];
   const echoArgv = "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n";
 
   it("passes arguments with spaces to a script at a spaced path intact", async () => {

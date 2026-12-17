@@ -346,6 +346,105 @@ describe("Copilot command shim", () => {
   });
 });
 
+// The shim sends a rewrite only in the form of the input it replaces: patch
+// text for apply_patch, an object for a tool that takes arguments. Copilot
+// failed the call on the other forms it was given, the original unrun, or
+// ignored null (on 1.0.110 and 1.0.126), so the shim refuses them at dispatch
+// (HN401) and never sends them (.capture/copilot/README.md, "Rewriting
+// apply_patch").
+describe("Copilot command shim rewrite forms", () => {
+  const CAPS = { "tool.before.observe": "exact", "tool.before.input.replace": "exact" } as const;
+  const PATCH = "*** Begin Patch\n*** Add File: rewritten.txt\n+rewritten\n*** End Patch\n";
+  const REFUSED =
+    /^hooknostic HN401 \[rewrite\]: hook "rewrite" returned "replaceInput" that target "copilot" cannot apply: /m;
+  const rewriting = (input: string) => `import { definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+    export default definePlugin({ name: "rewrite", hooks: [hook("tool.before", {
+      id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+      async run() { return replaceInput(${input}); }
+    })] });`;
+  const policy = (onHookError: "continue" | "block") => ({
+    policy: { onHookError, timeoutMs: 5_000, contextCharLimit: 4_000_000, notifyCharLimit: 4_000 },
+  });
+
+  it("sends a patch string in place of apply_patch's patch", async () => {
+    const result = await runShim(
+      rewriting(JSON.stringify(PATCH)),
+      await fixture("tool-before-apply-patch.input.json"),
+      CAPS,
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ modifiedArgs: PATCH });
+    expect(result.stderr).not.toMatch(/HN401/);
+  });
+
+  it.each([
+    ["an object", `{ input: ${JSON.stringify(PATCH)} }`],
+    ["null", "null"],
+    ["an array", `[${JSON.stringify(PATCH)}]`],
+  ])("refuses %s in place of apply_patch's patch: the call goes on as it stands", async (_form, input) => {
+    const result = await runShim(rewriting(input), await fixture("tool-before-apply-patch.input.json"), CAPS);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toMatch(REFUSED);
+  });
+
+  it("blocks the call over a refused rewrite under onHookError block", async () => {
+    // A failed hook blocks where it may block (dispatch's failDispatch).
+    const result = await runShim(
+      rewriting(`{ input: ${JSON.stringify(PATCH)} }`).replace(
+        `{ "tool.before.input.replace": "required" }`,
+        `{ "tool.before.input.replace": "required", "tool.before.block": "optional" }`,
+      ),
+      await fixture("tool-before-apply-patch.input.json"),
+      { ...CAPS, "tool.before.block": "exact" },
+      ["preToolUse"],
+      5_000,
+      {},
+      undefined,
+      policy("block"),
+    );
+    expect(result.code).toBe(0);
+    const reply = JSON.parse(result.stdout) as { permissionDecision?: string; modifiedArgs?: unknown };
+    expect(reply.permissionDecision).toBe("deny");
+    expect(reply).not.toHaveProperty("modifiedArgs");
+    // Blocked for the refusal, not for some other failure.
+    expect(result.stderr).toMatch(REFUSED);
+  });
+
+  it("keeps an earlier accepted rewrite when a later one is refused, and later hooks see it", async () => {
+    const result = await runShim(
+      `import { addContext, definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+       const rewrites = { "tool.before.input.replace": "required" };
+       export default definePlugin({ name: "composed", hooks: [
+         hook("tool.before", { id: "first", capabilities: rewrites, async run() { return replaceInput(${JSON.stringify(PATCH)}); } }),
+         hook("tool.before", { id: "rewrite", capabilities: rewrites, async run() { return replaceInput({ input: ${JSON.stringify(PATCH)} }); } }),
+         hook("tool.before", {
+           id: "observe", capabilities: { "tool.before.context.add": "required" },
+           async run(event) { return addContext("seen " + JSON.stringify(event.tool.input)); }
+         }),
+       ] });`,
+      await fixture("tool-before-apply-patch.input.json"),
+      { ...CAPS, "tool.before.context.add": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      modifiedArgs: PATCH,
+      additionalContext: `seen ${JSON.stringify(PATCH)}`,
+    });
+    expect(result.stderr).toMatch(REFUSED);
+  });
+
+  it.each([
+    ["a bare command", JSON.stringify("echo rewritten")],
+    ["the arguments' JSON text", JSON.stringify(JSON.stringify({ command: "echo rewritten" }))],
+  ])("refuses a string in place of a shell call's arguments: %s", async (_form, input) => {
+    const result = await runShim(rewriting(input), await fixture("tool-before.input.json"), CAPS);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toMatch(REFUSED);
+  });
+});
+
 /**
  * A hook source that does not expect to share its process: the shapes a
  * bundled CLI brings along (#186). On preToolUse any non-zero exit is a

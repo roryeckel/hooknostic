@@ -282,3 +282,88 @@ The cell is now `approximate` by that observation, and cites it
 (`pi-stop-prevent-0.84.4`) with the abort-prevent and settle-delivery probes
 on the same build. It is no longer unevidenced; the lists above record the
 audit as it ran.
+
+## Amendment — 2026-12-15: which builds a target range holds
+
+Decision 2 makes a rating's evidence a record of its own profile. Which
+profiles a target range reaches decides whose ratings it gets, so resolution
+must place each build the range admits in the profile whose evidence covers
+it. A review after the Codex, Copilot and OpenCode 2.x profiles were split
+found four ways it did not:
+
+- A target ending in node-semver's own spelling of an upper bound
+  (`<2.0.0-0` for `<2`) was read as a prerelease target. Coverage was then
+  proved only by node-semver's `subset`, which needs one arm of one profile to
+  hold the whole range, so such a target failed with HN203 wherever it spanned
+  split profiles, or selected no OpenCode family. Each had built on 0.14.2,
+  before the splits. A target that does admit a prerelease failed the same way.
+- A target reached every profile node-semver's `intersects` matched. That
+  counts prerelease builds a target that names none does not admit, so a range
+  holding the one Codex build 0.175.0 also reached the profile of the builds
+  around it, and lost `tool.cwd` and the model fields.
+- With prereleases included, node-semver reads a lower bound written with a
+  partial version as starting at its build's first prerelease. A prerelease
+  of the build a profile starts at was then that profile's, although the
+  profile's evidence starts on the stable build.
+- `doctor` read only `MAJOR.MINOR.PATCH` from a version banner, and judged a
+  prerelease install as its release.
+
+From this change, one reading serves resolution, Agent Plugin projection,
+`inspect` and `doctor` (`packages/core/src/version-spans.ts`):
+
+1. **A target range that names no prerelease is about stable builds only.**
+   The `<X.Y.Z-0` node-semver writes for `<X.Y` names none. Such a target
+   reaches a profile only through a stable build both hold, and is covered
+   when each of its stable builds lies in a profile it reaches, across as many
+   profiles as that takes. `<2.0.0-0` and `<2` resolve alike, and a range
+   holding one build resolves as that build does.
+2. **A target range that names a prerelease admits every build within its
+   bounds, prereleases included,** as before, and is covered wherever the
+   profiles it reaches hold those builds. ADR-0049's rule stands: such a
+   target leaves the model fields unrated.
+3. **A bound starts or ends at the build it names, however it is spelled.**
+   A lower bound written with a partial version starts at that stable build,
+   never at one of its prereleases. A profile that names no lower bound, or
+   only one node-semver drops (a written `>=0.0.0`), starts at the least
+   stable build.
+4. **A prerelease of the build a profile starts at is not one of that
+   profile's builds.** It comes before that build in SemVer order, and the
+   profile's evidence starts on the stable build. Where another profile's
+   upper bound is that build itself, as `<X.Y` (which node-semver writes
+   `<X.Y.0-0`) or written in full, the prerelease belongs to it. A profile
+   that ends on the build before, through `<=` or a single build, does not
+   take it: its evidence stops there. Where no profile ends at the build,
+   before an adapter's first build for one, the prerelease is outside the
+   data, and a target of it fails with HN203, as one already did where that
+   first build is written in full. At the top of the data the `<X.Y` bound
+   keeps node-semver's reading, so a prerelease of the next major stays
+   outside.
+5. **`doctor` reports a build as the harness printed it,** prerelease and
+   build metadata included, and judges it as `build` would judge a target of
+   exactly that build: validated when the profiles cover it, recommended when
+   the recommended range does, newer than validated when it lies above every
+   build the profiles hold. The last replaces node-semver's `gtr`, which calls
+   no build newer than a profile of single builds.
+6. **`inspect`**, on a range that spans several profiles, prints per profile
+   a field's rating as the target's builds in that profile get it. Where a
+   rating scoped within its profile (ADR-0049, amendment (a)) does not hold
+   for them, it names the stable builds it holds for instead (`ratedOnlyFor`
+   in `--json`). On a range within one profile it prints the field as the
+   range resolves it, as before.
+
+Consequences:
+
+- Targets that failed now build: those written with a `<X.Y.Z-0` upper bound,
+  prerelease targets spanning split profiles, and ranges whose exclusive lower
+  bound lies just below an adapter's first build.
+- A range that holds no stable build, such as one between a build and the
+  next patch with both bounds exclusive, fails with HN203 instead of resolving
+  to a profile. An arm of a range that holds none is ignored, where it used
+  to fail the whole range with HN203.
+- A prerelease target of a profile's first build gets the earlier profile's
+  ratings: Codex's 0.171.0 prereleases get the profile before the model
+  request, and pi's 1.0.0 prereleases its 0.x profile. A prerelease of an
+  adapter's first build fails with HN203.
+- `rangeCoversVersion` keeps node-semver's reading with prereleases included.
+  It places validation records, and no record is of a prerelease build; one
+  would need this rule first.

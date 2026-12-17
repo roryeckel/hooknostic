@@ -7,7 +7,7 @@ import semver from "semver";
 import { describe, expect, it, vi } from "vitest";
 
 import { claudeAdapter, claudeCapabilityProfiles, claudeHarness } from "@hooknostic/adapter-claude";
-import { codexAdapter, codexHarness } from "@hooknostic/adapter-codex";
+import { CODEX_MODEL_REQUEST_RANGE, codexAdapter, codexHarness } from "@hooknostic/adapter-codex";
 import {
   opencodeAdapter,
   opencodeHarness,
@@ -341,6 +341,45 @@ describe("doctor version comparison", () => {
     expect(await statusFor("1.1.0")).toMatchObject({ status: "outside-recommended" });
     expect(await statusFor("0.9.0")).toMatchObject({ status: "outside-validated" });
     expect(await statusFor("3.0.0")).toMatchObject({ status: "newer-than-validated" });
+  });
+
+  it("reports a prerelease build as installed, judged as a target of exactly that build", async () => {
+    // ADR-0043, amendment of 2026-12-15: the suffix is kept, and a prerelease
+    // is placed by SemVer order, before its release. The fake profile is
+    // ">=1.0 <2", recommended ">=1.2 <2".
+    expect(await statusFor("1.3.0-beta.1")).toMatchObject({ version: "1.3.0-beta.1", status: "ok" });
+    // Before the recommended range's first build, though inside the profile.
+    expect(await statusFor("1.2.0-beta.1")).toMatchObject({ version: "1.2.0-beta.1", status: "outside-recommended" });
+    // Before the first build any evidence starts at: no profile ends there.
+    expect(await statusFor("1.0.0-beta.1")).toMatchObject({ version: "1.0.0-beta.1", status: "outside-validated" });
+    // After every validated build: `<2` leaves 2.0.0's prereleases out.
+    expect(await statusFor("2.0.0-beta.1")).toMatchObject({ version: "2.0.0-beta.1", status: "newer-than-validated" });
+    // Build metadata changes nothing.
+    expect(await statusFor("1.3.0+linux.1")).toMatchObject({ version: "1.3.0+linux.1", status: "ok" });
+    // What is no SemVer version is reported, not compared.
+    expect(await statusFor("nightly")).toMatchObject({
+      version: "nightly",
+      status: "unknown-version",
+      installed: true,
+    });
+  });
+
+  it("places a real adapter's prerelease and newer builds by its profiles", async () => {
+    // The first build of Codex's model-request profile: a prerelease of it
+    // belongs to the profile before, and is a validated build.
+    const first = semver.minVersion(CODEX_MODEL_REQUEST_RANGE)!.version;
+    const ceiling = new semver.Range(codexHarness.recommendedRange).set[0]!.find((c) => c.operator === "<")!.semver;
+    const report = async (version: string) => {
+      const detect = vi.fn(async () => ({ installed: true, version }));
+      const { io, out } = fakeIO();
+      await runDoctor({ json: true, registry: { codex: { ...codexAdapter(), detect } }, io });
+      return (JSON.parse(out.join("")) as { harnesses: Record<string, unknown>[] }).harnesses[0];
+    };
+    expect(await report(`${first}-beta.1`)).toMatchObject({ version: `${first}-beta.1`, status: "ok" });
+    // Newer than every profile, the single-build tool.cwd profile included,
+    // which node-semver's gtr never calls anything newer than.
+    const newer = `${ceiling.major}.${ceiling.minor}.${ceiling.patch}`;
+    expect(await report(newer)).toMatchObject({ version: newer, status: "newer-than-validated" });
   });
 
   it("reports the newest validated build so OUR staleness is visible", async () => {

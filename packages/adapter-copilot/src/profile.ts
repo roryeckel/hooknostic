@@ -56,6 +56,32 @@ const SIGNED_IN =
 const NO_LOGIN =
   "Run as a separate local Windows user with no stored GitHub login: every Copilot process log kept from the run showed no sign-in and no account or policy fetch. Every model request went to the local playback model; no Copilot model credit was spent.";
 
+/**
+ * The 2026-12-15 runs on Windows, in Copilot's offline mode
+ * (.capture/copilot/README.md, "Rewriting apply_patch").
+ */
+const OFFLINE =
+  "Run with COPILOT_OFFLINE=true: every session's Copilot process log reported offline mode, no authenticated GitHub host and a policy with no source, and showed no sign-in and no account or policy fetch. Every model request went to the local playback model; no Copilot model credit was spent.";
+
+/**
+ * surface-probe.mjs patch-rewrite, as it ran on each build, cited as
+ * copilot-patch-rewrite-<version>. `nullReply` is what modifiedArgs null did
+ * there, the one answer the builds differ on.
+ */
+function patchRewriteProbe(
+  version: string,
+  nullReply: string,
+): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
+  return {
+    id: `copilot-patch-rewrite-${version}`,
+    version,
+    date: "2026-12-15",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: `preToolUse modifiedArgs by effect over the loopback model (surface-probe.mjs patch-rewrite, Windows, gpt-5.4 on the Responses wire), judged by the files on disk, with the hook answering as the adapter encodes a rewrite: apply_patch's patch text replaced by another patch string applied the replacement and not the original, and the permission request and postToolUse named the replacement; a powershell call's arguments replaced by an object ran the replacement (the control), and so did a string holding the arguments' JSON text. An object (the patch under input or patch), an array, a number or a boolean in place of the patch was JSON-encoded into it and failed to parse, and the bare command string, an array, a number or a boolean in place of the shell call's arguments failed the call: neither the original nor the replacement ran, and postToolUseFailure fired. ${nullReply} ${OFFLINE}`,
+  };
+}
+
 /** interactive-approval-probe.mjs allow|esc --loopback without a sign-in, on each build of the 1.0.106 to 1.0.110 profile. */
 function cleanApprovalProbe(version: string): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
   return {
@@ -290,6 +316,10 @@ const copilotLegacyValidationRecords: AgentPluginProjectionProfile["source"]["va
     "1.0.105",
     "No preToolUse or postToolUse payload carried a tool call id, in either format, as on 1.0.101; the next build, 1.0.106, does.",
   ),
+  patchRewriteProbe(
+    "1.0.101",
+    "modifiedArgs null failed the call too, for the patch and the shell call alike. 1.0.101 is the adapter's floor, and it already advertised apply_patch.",
+  ),
 ];
 
 /** Records from the builds of {@link COPILOT_LEGACY_TOOL_CALL_ID_RANGE}. */
@@ -341,6 +371,10 @@ const copilotLegacyToolCallIdValidationRecords: AgentPluginProjectionProfile["so
     artifact: CAPTURE,
     what: `Permission requests over the loopback model (surface-probe.mjs tools create-claude, Windows: claude-sonnet-4.5, completions, a scripted create): permissionRequest and PermissionRequest each fired once, reporting the create as edit with {file_path, diff}, and neither carried a tool call id (toolCallId or tool_use_id, or any other call id); the same call's preToolUse and postToolUse carried the model's id in both spellings. Copilot exited 0. ${NO_LOGIN}`,
   },
+  patchRewriteProbe(
+    "1.0.110",
+    "modifiedArgs null was read as no rewrite: the original patch, and the original shell call, ran.",
+  ),
 ];
 
 /** Records from the builds of {@link COPILOT_RANGE}; the newer profile cites them. */
@@ -439,6 +473,11 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
   // separate local Windows user with no stored GitHub login (NO_LOGIN).
   stopPreventProbe("1.0.111", "2026-12-14"),
   stopPreventProbe("1.0.123", "2026-12-14"),
+  // The newest build the adapter validates (the scheduled-playback record).
+  patchRewriteProbe(
+    "1.0.126",
+    "modifiedArgs null was read as no rewrite: the original patch, and the original shell call, ran.",
+  ),
 ];
 
 /**
@@ -558,7 +597,11 @@ function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matri
       rationale:
         'permissionDecision "ask" surfaces the native "Hook permission request" dialog in an interactive session. Yes runs the call; No denies it and the agent continues with the denial; Esc cancels it and ends the turn (1.0.123, as the 1.0.115 changelog says; 1.0.101 captured Yes and No/Esc; on 1.0.106 and 1.0.110 Yes ran it and Esc denied it with the agent continuing). A headless -p session has no user and denies with "unable to ask user for confirmation".',
     },
-    "tool.before.input.replace": { level: "exact" },
+    "tool.before.input.replace": {
+      level: "exact",
+      rationale:
+        "Lowered to preToolUse modifiedArgs, which replaces the call's input at execution. A rewrite is sent only in the form of the input it replaces: patch text (a string) for apply_patch, whose input is the bare patch, and an object for a call whose input is an object of arguments. Observed by effect: a shell call's object rewrite ran on 1.0.101 (the effect-channel probe), and on 1.0.101, 1.0.110 and 1.0.126 a string rewrite of apply_patch applied the replacement patch and an object rewrite of a powershell call ran the replacement (surface-probe.mjs patch-rewrite). The other forms lost the rewrite there: Copilot JSON-encoded an object, array, number or boolean into the patch, which failed to parse, and failed a powershell call given an array, a number, a boolean or the bare command string, so neither the original nor the replacement ran; null was read as no rewrite on 1.0.110 and 1.0.126, so the original ran, and failed the call on 1.0.101. A string holding the arguments' JSON text ran in place of the powershell arguments, but is outside the contract: later hooks would hold a string where the call takes an object. Every rewrite outside the contract is refused at dispatch as HN401 under onHookError, before any later hook sees it: under continue the call goes on as it stands, under block it is blocked. Only powershell was driven for an object input; other tools that take an object of arguments, MCP tools included, are held to the same contract.",
+    },
     "tool.before.context.add": {
       level: "exact",
       rationale:
@@ -664,21 +707,25 @@ function citing(
 function legacyToolCallIdMatrix(): CapabilityProfile["matrix"] {
   const cited = citing(
     citing(
-      copilotMatrix({
-        level: "emulated",
-        rationale:
-          "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
-      }),
-      [
-        { record: "copilot-interactive-approval-1.0.106" },
-        { record: "copilot-interactive-approval-1.0.110" },
-        { record: "copilot-interactive-approval-clean-1.0.106" },
-        { record: "copilot-interactive-approval-clean-1.0.110" },
-      ],
-      ["tool.before.requestApproval"],
+      citing(
+        copilotMatrix({
+          level: "emulated",
+          rationale:
+            "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
+        }),
+        [
+          { record: "copilot-interactive-approval-1.0.106" },
+          { record: "copilot-interactive-approval-1.0.110" },
+          { record: "copilot-interactive-approval-clean-1.0.106" },
+          { record: "copilot-interactive-approval-clean-1.0.110" },
+        ],
+        ["tool.before.requestApproval"],
+      ),
+      [{ record: "copilot-stop-prevent-1.0.106" }, { record: "copilot-stop-prevent-1.0.110" }],
+      ["turn.stop.prevent"],
     ),
-    [{ record: "copilot-stop-prevent-1.0.106" }, { record: "copilot-stop-prevent-1.0.110" }],
-    ["turn.stop.prevent"],
+    [{ record: "copilot-patch-rewrite-1.0.110" }],
+    ["tool.before.input.replace"],
   );
   const matrix = withStopGuard(
     cited,
@@ -702,13 +749,17 @@ function legacyToolCallIdMatrix(): CapabilityProfile["matrix"] {
 function currentMatrix(): CapabilityProfile["matrix"] {
   return withStopGuard(
     citing(
-      copilotMatrix({
-        level: "exact",
-        rationale:
-          "Lowered to userPromptSubmitted additionalContext, which reaches the model appended to the user message as a system reminder after the prompt, every hook's in order (captured on 1.0.111 and 1.0.123; 1.0.110 delivered only the last of two hooks' contexts). The PascalCase hookSpecificOutput.additionalContext does not reach it; the adapter emits the top-level field.",
-      }),
-      [{ record: "copilot-stop-prevent-1.0.111" }, { record: "copilot-stop-prevent-1.0.123" }],
-      ["turn.stop.prevent"],
+      citing(
+        copilotMatrix({
+          level: "exact",
+          rationale:
+            "Lowered to userPromptSubmitted additionalContext, which reaches the model appended to the user message as a system reminder after the prompt, every hook's in order (captured on 1.0.111 and 1.0.123; 1.0.110 delivered only the last of two hooks' contexts). The PascalCase hookSpecificOutput.additionalContext does not reach it; the adapter emits the top-level field.",
+        }),
+        [{ record: "copilot-stop-prevent-1.0.111" }, { record: "copilot-stop-prevent-1.0.123" }],
+        ["turn.stop.prevent"],
+      ),
+      [{ record: "copilot-patch-rewrite-1.0.126" }],
+      ["tool.before.input.replace"],
     ),
     "On 1.0.111 and 1.0.123 a run of top-level blocks drew nine blocks and eight continuations, then the turn ended, with stop_hook_active on every call after the first (stop-prevent-probe.mjs).",
   );
@@ -742,16 +793,20 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
     matrix: withStopGuard(
       citing(
         citing(
-          copilotMatrix({
-            level: "emulated",
-            rationale:
-              "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
-          }),
-          [{ record: "copilot-interactive-approval-1.0.101" }],
-          ["tool.before.requestApproval"],
+          citing(
+            copilotMatrix({
+              level: "emulated",
+              rationale:
+                "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
+            }),
+            [{ record: "copilot-interactive-approval-1.0.101" }],
+            ["tool.before.requestApproval"],
+          ),
+          [{ record: "copilot-effect-channels-1.0.101" }],
+          ["turn.stop.prevent"],
         ),
-        [{ record: "copilot-effect-channels-1.0.101" }],
-        ["turn.stop.prevent"],
+        [{ record: "copilot-effect-channels-1.0.101" }, { record: "copilot-patch-rewrite-1.0.101" }],
+        ["tool.before.input.replace"],
       ),
       "On 1.0.101 the harness stopped after eight consecutive blocks and set stop_hook_active (the effect-channel probe).",
     ),

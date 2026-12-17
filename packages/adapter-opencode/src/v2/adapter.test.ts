@@ -70,6 +70,26 @@ const resetInstances = () => void delete (globalThis as Record<symbol, unknown>)
 beforeEach(resetInstances);
 afterEach(resetInstances);
 
+describe("tool.after.output.replace", () => {
+  // Review finding: tool.after.observe says a background shell command's
+  // result reaches the session later as a message no tool hook sees, but the
+  // replacement's rationale did not, so a redacting hook looked complete. A
+  // background child's text was captured in such a message; the shell
+  // commands captured printed nothing, so the rationale claims no observed
+  // command output there.
+  it.each(opencodeV2CapabilityProfiles.map((profile) => [profile.range, profile]))(
+    "says on %s that a background call's later result is out of its reach",
+    (_range, profile) => {
+      const rationale = profile.matrix["tool.after.output.replace"]?.rationale ?? "";
+      expect(rationale).toMatch(/shell\b[^.]*\bbackground/i);
+      expect(rationale).toMatch(/no tool hook/i);
+      expect(rationale).toMatch(/cannot (redact|reach|replace)/i);
+      // The evidence limit is the shell's: a child's text was captured.
+      expect(rationale).toMatch(/shell commands?[^.]*(printed nothing|no output)/i);
+    },
+  );
+});
+
 describe("OpenCode family selection", () => {
   it("selects complete implementations from named target ranges", () => {
     const detect = vi.fn(async () => ({ installed: true, version: opencodeHarness.referenceVersion }));

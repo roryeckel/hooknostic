@@ -7959,8 +7959,8 @@ async function dispatch(hooks, event, options) {
         new Promise((_, reject) => {
           timer = setTimeout(() => {
             timedOut = true;
-            controller.abort();
             reject(new Error(`timed out after ${budgetMs}ms`));
+            controller.abort();
           }, budgetMs);
         })
       ]);
@@ -7972,7 +7972,7 @@ async function dispatch(hooks, event, options) {
           kind: timedOut ? "timeout" : "error",
           message: errorMessage(error2)
         },
-        capabilities
+        targetCapabilities
       );
       if (terminal) break;
       continue;
@@ -8577,6 +8577,26 @@ function decodeCopilot(nativeEvent, invocation, nativeEventName, options = {}) {
       throw new CopilotDecodeError(`unmapped canonical event "${canonical}"`);
   }
 }
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function inputForm(input) {
+  if (typeof input === "string") return "text";
+  if (isPlainRecord(input)) return "object";
+  return void 0;
+}
+function validateCopilotEffect(effect, event) {
+  if (effect.kind !== "replaceInput") return void 0;
+  const input = "tool" in event ? event.tool.input : void 0;
+  const form = inputForm(input);
+  if (form === void 0) {
+    return "this call's input is neither patch text nor an object of tool arguments, the two forms a Copilot rewrite was observed in";
+  }
+  if (inputForm(effect.input) === form) return void 0;
+  return form === "text" ? "a rewrite of this call must be patch text (a string), the form of its input: Copilot JSON-encodes anything else into the patch, which then fails to parse, or ignores null" : "a rewrite of this call must be an object of tool arguments, the form of its input: Copilot fails the call on an array, a number, a boolean or a string that is not JSON text of the arguments, or ignores null";
+}
 async function readStdin() {
   let data = "";
   process.stdin.setEncoding("utf8");
@@ -8620,6 +8640,8 @@ async function runCopilotCommandShim(source, options) {
       ...options.policy !== void 0 ? { policy: options.policy } : {},
       shellCodec: copilotShellCodec,
       fileCodec: copilotFileCodec,
+      // A rewrite Copilot would ignore or fail on is refused here (HN401).
+      validateEffect: validateCopilotEffect,
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     trace?.(() => describeHookResult(result));

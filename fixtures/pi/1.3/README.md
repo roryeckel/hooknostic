@@ -122,5 +122,8 @@ Its `dist/core/extensions/types.d.ts` declares the `before_agent_start` union
 byte for byte as 1.3.0 does. Pi's changelog (doc-derived) says the system
 prompt gained a `model` section in 1.9.1, and that 1.10.0 fixed
 `before_agent_start` reporting the model of the last reload instead of the
-current one after a model switch. 1.9.x was not captured. The adapter does not
-read the key.
+current one after a model switch. 1.9.x was not captured. The adapter reads the
+key's `id` and `provider` as `prompt.before`'s `model` for targets within 1.10.0
+and later 1.x builds (ADR-0049); the canonicals that carry it are in `model/`.
+This directory's canonicals are decoded for the recommended range, which reaches
+builds before 1.10.0, so they carry no `model`.

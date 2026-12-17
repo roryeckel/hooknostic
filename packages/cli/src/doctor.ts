@@ -17,6 +17,7 @@ import {
   HOOKNOSTIC_VERSION,
   loadConfig,
   mcpAmbientCommands,
+  placeBuild,
   type ProjectCommandResult,
   projectSdkRelease,
   projectSdkReleaseSkew,
@@ -311,12 +312,26 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
       });
       continue;
     }
-    const inRange = ranges.some((range) => semver.satisfies(detection.version!, range));
-    const inRecommended = semver.satisfies(detection.version!, adapter.harness.recommendedRange);
+    // The build as the harness printed it, prerelease included, judged as
+    // `build` judges a target of exactly that build (placeBuild): a
+    // prerelease of the build a profile's evidence starts at lies in the
+    // profile that ends there, or outside the validated data.
+    const placement = placeBuild(detection.version, ranges);
+    if (placement === undefined) {
+      entries.push({
+        ...base,
+        installed: true,
+        version: detection.version,
+        status: "unknown-version",
+        ...(detection.detail !== undefined ? { detail: detection.detail } : {}),
+      });
+      continue;
+    }
+    const inRange = placement === "within";
+    const inRecommended = placeBuild(detection.version, [adapter.harness.recommendedRange]) === "within";
     let status: DoctorEntry["status"] = "ok";
     if (!inRange) {
-      const newer = ranges.every((range) => semver.gtr(detection.version!, range));
-      status = newer ? "newer-than-validated" : "outside-validated";
+      status = placement === "above" ? "newer-than-validated" : "outside-validated";
     } else if (!inRecommended) {
       // Validated but outside the range consumers are told to target -- its
       // own advisory, distinct from outside-validated.

@@ -196,6 +196,40 @@ describe("generated MCP launcher", () => {
     expect(result.stdout.trim()).toBe(join(tree.root, "worker"));
   });
 
+  it.runIf(process.platform === "win32")(
+    "starts a batch file's cmd.exe with /d /e:on /v:off /s /c, whatever the registry sets as its defaults",
+    async () => {
+      // %CMDCMDLINE% is the command line cmd.exe was started with, read with
+      // delayed expansion so that nothing in it is parsed again.
+      const tree = await layout([{ name: "probe", command: "./bin/cmdline.cmd", args: ["x"] }]);
+      await mkdir(join(tree.root, "bin"), { recursive: true });
+      await writeFile(
+        join(tree.root, "bin", "cmdline.cmd"),
+        "@setlocal EnableDelayedExpansion\r\n@echo(!CMDCMDLINE!\r\n",
+      );
+      const result = launch(tree, 0);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toMatch(/cmd\.exe"? \/d \/e:on \/v:off \/s \/c ""/i);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "reports in its own words a line break it cannot pass to a batch file, and starts nothing",
+    async () => {
+      // cross-spawn 7.1+ throws while parsing such an argument, 7.0.x would
+      // pass it to cmd.exe; either way the launcher says what is wrong.
+      const tree = await layout([{ name: "probe", command: "./bin/mark.cmd", args: ["before", "a\nb"] }]);
+      await mkdir(join(tree.root, "bin"), { recursive: true });
+      await writeFile(join(tree.root, "bin", "mark.cmd"), '@echo ran>"%~dp0ran"\r\n');
+      const result = launch(tree, 0);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("hooknostic mcp-launcher: cmd.exe, which runs");
+      expect(result.stderr).toContain("cannot pass an argument holding a line break");
+      expect(result.stderr).not.toContain("TypeError");
+      expect(existsSync(join(tree.root, "bin", "ran"))).toBe(false);
+    },
+  );
+
   it("creates a working directory inside PLUGIN_DATA and nowhere else", async () => {
     const tree = await layout([probeServer({ cwd: "${PLUGIN_DATA}/state" })]);
     const result = launch(tree, 0);
@@ -536,7 +570,7 @@ async function splitDependencies(): Promise<SplitDependencies> {
   dirs.push(dir);
   const crossSpawn = join(dir, "a", "node_modules", "cross-spawn");
   const which = join(dir, "b", "node_modules", "which");
-  await mkdir(join(crossSpawn, "lib", "util"), { recursive: true });
+  await mkdir(crossSpawn, { recursive: true });
   await mkdir(which, { recursive: true });
   const manifest = (name: string) => JSON.stringify({ name, version: "1.0.0", main: "index.js" });
   await writeFile(join(crossSpawn, "package.json"), manifest("cross-spawn"));
@@ -544,10 +578,6 @@ async function splitDependencies(): Promise<SplitDependencies> {
   await writeFile(
     join(crossSpawn, "index.js"),
     'const which = require("which");\nmodule.exports = { _parse: (command) => ({ command: which(command) }) };\n',
-  );
-  await writeFile(
-    join(crossSpawn, "lib", "util", "escape.js"),
-    "module.exports = { command: (value) => value, argument: (value) => value };\n",
   );
   await writeFile(join(which, "package.json"), manifest("which"));
   await writeFile(join(which, "LICENSE"), "which stand-in licence");
@@ -776,19 +806,17 @@ describe("bundleMcpLauncher's dependency resolution", () => {
     // resolves, never what esbuild does, so they must not change the bytes.
     const dir = await mkdtemp(join(tmpdir(), "hooknostic-launcher-node-"));
     dirs.push(dir);
-    const elsewhere = join(dir, "node_modules", "cross-spawn");
-    await mkdir(join(elsewhere, "lib", "util"), { recursive: true });
-    await writeFile(join(elsewhere, "package.json"), JSON.stringify({ name: "cross-spawn", version: "0.0.0" }));
+    // cross-spawn's own dependency: the launcher's entry is located through
+    // Node's resolver on purpose, so a bare import below it is what must not be.
+    const elsewhere = join(dir, "node_modules", "which");
+    await mkdir(elsewhere, { recursive: true });
+    await writeFile(join(elsewhere, "package.json"), JSON.stringify({ name: "which", version: "0.0.0" }));
     await writeFile(join(elsewhere, "LICENSE"), "elsewhere licence");
-    await writeFile(
-      join(elsewhere, "lib", "util", "escape.js"),
-      'module.exports = { command: (value) => "node-resolver-marker:" + value, argument: (value) => value };\n',
-    );
+    await writeFile(join(elsewhere, "index.js"), 'module.exports = (command) => "node-resolver-marker:" + command;\n');
     const expected = await withPnpRuntime(undefined, () => bundleMcpLauncher({ frontEnd: "client-expanded" }));
     const launcher = await withPnpRuntime(undefined, () =>
       withNodeResolver(
-        (request) =>
-          request === "cross-spawn/lib/util/escape.js" ? join(elsewhere, "lib", "util", "escape.js") : undefined,
+        (request) => (request === "which" ? join(elsewhere, "index.js") : undefined),
         () => bundleMcpLauncher({ frontEnd: "client-expanded" }),
       ),
     );

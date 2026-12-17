@@ -1,6 +1,32 @@
 import { describe, expect, it } from "vitest";
 
-import { detectCommandVersion, detectSpawnArgs } from "./detect.js";
+import { detectCommandVersion, detectSpawnArgs, versionFromProbeOutput } from "./detect.js";
+
+describe("versionFromProbeOutput", () => {
+  it("reports a prerelease build as printed, never as its release", () => {
+    // doctor judges 1.4.0-beta.1 apart from 1.4.0 (ADR-0043, amendment of
+    // 2026-12-15); it used to be read as 1.4.0.
+    expect(versionFromProbeOutput("fake-cli 1.4.0-beta.1\n")).toBe("1.4.0-beta.1");
+    expect(versionFromProbeOutput("fake-cli 1.4.0-0")).toBe("1.4.0-0");
+    expect(versionFromProbeOutput("1.4.0-rc.2+build.7 (Fake)")).toBe("1.4.0-rc.2+build.7");
+    expect(versionFromProbeOutput("fake-cli 1.4.0+linux.x64")).toBe("1.4.0+linux.x64");
+  });
+
+  it("keeps the banners every harness prints today as they were read", () => {
+    expect(versionFromProbeOutput("fake-cli 1.4.0\n")).toBe("1.4.0");
+    expect(versionFromProbeOutput("1.4.0 (Fake)\n")).toBe("1.4.0");
+    expect(versionFromProbeOutput("Fake CLI 1.4.0.\nCommit: abc1234\n")).toBe("1.4.0");
+    expect(versionFromProbeOutput("1.4.0")).toBe("1.4.0");
+    // The first version wins, as before.
+    expect(versionFromProbeOutput("fake 1.4.0-beta.1 (node 24.15.0)")).toBe("1.4.0-beta.1");
+  });
+
+  it("leaves off a suffix that is not SemVer, and reports none where none is printed", () => {
+    // A numeric identifier with a leading zero is not a SemVer prerelease.
+    expect(versionFromProbeOutput("fake-cli 1.4.0-01")).toBe("1.4.0");
+    expect(versionFromProbeOutput("fake-cli, development build")).toBeUndefined();
+  });
+});
 
 describe("detectSpawnArgs", () => {
   it("puts the whole line in the command on Windows, with no args array", () => {

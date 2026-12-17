@@ -5,190 +5,70 @@ import { ALL_CAPABILITY_IDS, ALL_EVENT_FIELD_IDS, isModelField, leastCapable } f
 
 import type { CapabilityEntry, CapabilityProfile, CapabilityResolutionResult, FieldMatrix } from "./adapter.js";
 import type { Diagnostic } from "./diagnostics.js";
-
-interface StableInterval {
-  lower?: semver.SemVer;
-  lowerInclusive: boolean;
-  upper?: semver.SemVer;
-  upperInclusive: boolean;
-}
-
-function withoutSentinelPrerelease(version: semver.SemVer): semver.SemVer {
-  if (version.prerelease.length === 1 && version.prerelease[0] === 0) {
-    return new semver.SemVer(`${version.major}.${version.minor}.${version.patch}`);
-  }
-  return version;
-}
-
-function strongerLower(
-  current: Pick<StableInterval, "lower" | "lowerInclusive">,
-  candidate: semver.SemVer,
-  inclusive: boolean,
-): Pick<StableInterval, "lower" | "lowerInclusive"> {
-  if (!current.lower) return { lower: candidate, lowerInclusive: inclusive };
-  const compared = candidate.compare(current.lower);
-  if (compared > 0) return { lower: candidate, lowerInclusive: inclusive };
-  if (compared < 0) return current;
-  return { lower: current.lower, lowerInclusive: current.lowerInclusive && inclusive };
-}
-
-function strongerUpper(
-  current: Pick<StableInterval, "upper" | "upperInclusive">,
-  candidate: semver.SemVer,
-  inclusive: boolean,
-): Pick<StableInterval, "upper" | "upperInclusive"> {
-  if (!current.upper) return { upper: candidate, upperInclusive: inclusive };
-  const compared = candidate.compare(current.upper);
-  if (compared < 0) return { upper: candidate, upperInclusive: inclusive };
-  if (compared > 0) return current;
-  return { upper: current.upper, upperInclusive: current.upperInclusive && inclusive };
-}
-
-/** Convert node-semver comparator sets into intervals over stable versions. */
-function stableIntervals(range: semver.Range): StableInterval[] {
-  return range.set.map((comparators) => {
-    let interval: StableInterval = { lowerInclusive: false, upperInclusive: false };
-    for (const comparator of comparators) {
-      if (comparator.value === "") continue;
-      const operator = comparator.operator;
-      const version = withoutSentinelPrerelease(comparator.semver);
-      if (operator === ">" || operator === ">=") {
-        interval = {
-          ...interval,
-          ...strongerLower(interval, version, operator === ">="),
-        };
-      } else if (operator === "<" || operator === "<=") {
-        interval = {
-          ...interval,
-          ...strongerUpper(interval, version, operator === "<="),
-        };
-      } else {
-        interval = {
-          lower: version,
-          lowerInclusive: true,
-          upper: version,
-          upperInclusive: true,
-        };
-      }
-    }
-    return interval;
-  });
-}
-
-function compareLower(a: StableInterval, b: StableInterval): number {
-  if (!a.lower) return b.lower ? -1 : 0;
-  if (!b.lower) return 1;
-  const compared = a.lower.compare(b.lower);
-  if (compared !== 0) return compared;
-  return Number(b.lowerInclusive) - Number(a.lowerInclusive);
-}
-
-function intervalsConnect(left: StableInterval, right: StableInterval): boolean {
-  if (!left.upper || !right.lower) return true;
-  const compared = left.upper.compare(right.lower);
-  return compared > 0 || (compared === 0 && (left.upperInclusive || right.lowerInclusive));
-}
-
-function widerUpper(left: StableInterval, right: StableInterval): StableInterval {
-  if (!left.upper || !right.upper) {
-    const unbounded: StableInterval = {
-      lowerInclusive: left.lowerInclusive,
-      upperInclusive: false,
-    };
-    if (left.lower) unbounded.lower = left.lower;
-    return unbounded;
-  }
-  const compared = left.upper.compare(right.upper);
-  if (compared > 0) return left;
-  if (compared < 0) {
-    return { ...left, upper: right.upper, upperInclusive: right.upperInclusive };
-  }
-  return { ...left, upperInclusive: left.upperInclusive || right.upperInclusive };
-}
-
-function containsInterval(container: StableInterval, candidate: StableInterval): boolean {
-  const lowerCovered =
-    !container.lower ||
-    (candidate.lower !== undefined &&
-      (container.lower.compare(candidate.lower) < 0 ||
-        (container.lower.compare(candidate.lower) === 0 && (container.lowerInclusive || !candidate.lowerInclusive))));
-  const upperCovered =
-    !container.upper ||
-    (candidate.upper !== undefined &&
-      (container.upper.compare(candidate.upper) > 0 ||
-        (container.upper.compare(candidate.upper) === 0 && (container.upperInclusive || !candidate.upperInclusive))));
-  return lowerCovered && upperCovered;
-}
-
-function hasExplicitPrerelease(range: string): boolean {
-  return /\d+\.\d+\.\d+-[0-9A-Za-z]/.test(range);
-}
+import {
+  admitsPrerelease,
+  covers,
+  coversWithin,
+  isAbove,
+  profileSpans,
+  reaches,
+  readingOf,
+  targetSpans,
+} from "./version-spans.js";
 
 /**
- * Whether a target range admits any prerelease build, by node-semver's own
- * parse of its comparators, so every SemVer spelling counts (`2.1.347--alpha`,
- * `2.1.347-0`). The `<X.Y.Z-0` bound node-semver writes for `<X` admits none of
- * its own and does not count. Unparsable input counts. Used only for the model
- * fields (ADR-0049): such a target leaves them unrated. Target coverage keeps
- * {@link hasExplicitPrerelease}.
+ * Whether the profile ranges cover every build of the requested range, read
+ * as capability resolution reads it (ADR-0043, amendment of 2026-12-15): a
+ * range that names no prerelease over stable builds only, so `<2.0.0-0` and
+ * `<2` cover alike, and one that names a prerelease over every build in its
+ * bounds. Throws on an invalid range.
  */
-function admitsPrerelease(range: string): boolean {
-  let parsed: semver.Range;
-  try {
-    parsed = new semver.Range(range);
-  } catch {
-    return true;
-  }
-  return parsed.set.some((set) =>
-    set.some(
-      (comparator) =>
-        comparator.value !== "" &&
-        comparator.semver.prerelease.length > 0 &&
-        !(
-          comparator.operator === "<" &&
-          comparator.semver.prerelease.length === 1 &&
-          comparator.semver.prerelease[0] === 0
-        ),
-    ),
-  );
-}
-
 export function isRangeFullyCovered(requestedRange: string, profileRanges: readonly string[]): boolean {
-  const union = profileRanges.join(" || ");
-  const options = hasExplicitPrerelease(requestedRange) ? { includePrerelease: true } : undefined;
-  if (semver.subset(requestedRange, union, options)) return true;
-  // node-semver treats the synthetic `-0` boundaries used for `<major/minor>`
-  // ranges as prerelease gaps. Retry over stable-version intervals so adjacent
-  // profiles such as `<1.5 || >=1.5` are recognized as continuous. Explicit
-  // prerelease requests still require node-semver's exact subset proof above.
-  if (hasExplicitPrerelease(requestedRange) || profileRanges.some(hasExplicitPrerelease)) {
-    return false;
-  }
-
-  const coverage = profileRanges.flatMap((range) => stableIntervals(new semver.Range(range))).sort(compareLower);
-  const merged: StableInterval[] = [];
-  for (const interval of coverage) {
-    const previous = merged.at(-1);
-    if (!previous || !intervalsConnect(previous, interval)) {
-      merged.push(interval);
-    } else {
-      merged[merged.length - 1] = widerUpper(previous, interval);
-    }
-  }
-  return stableIntervals(new semver.Range(requestedRange)).every((requested) =>
-    merged.some((validated) => containsInterval(validated, requested)),
-  );
+  const reading = readingOf(requestedRange);
+  return covers(targetSpans(requestedRange, reading), profileSpans(profileRanges, reading).flat());
 }
 
 /**
- * Resolve an adapter's versioned capability profiles against a requested
- * version range.
- *
- * - No intersecting profile → HN203 (target version outside adapter data).
- * - Multiple intersecting profiles → the least-capable guaranteed
- *   intersection per capability. Never assume the newest profile for a broad
- *   range.
+ * The profiles a requested range reaches, in declaration order: each that
+ * holds one of its builds, read as {@link isRangeFullyCovered} reads them. A
+ * range that names no prerelease reaches a profile only through a stable build
+ * both hold, so `>=1.2.0 <1.2.1` reaches what `1.2.0` reaches. A prerelease of
+ * the stable build a profile starts at reaches the profile that ends there
+ * instead. Throws on an invalid range.
  */
+export function profilesForRange<Profile extends { readonly range: string }>(
+  profiles: readonly Profile[],
+  requestedRange: string,
+): Profile[] {
+  const reading = readingOf(requestedRange);
+  const target = targetSpans(requestedRange, reading);
+  const spans = profileSpans(
+    profiles.map((profile) => profile.range),
+    reading,
+  );
+  return profiles.filter((_, index) => reaches(target, spans[index]!));
+}
+
+/**
+ * Where one harness build stands against version ranges, as capability
+ * resolution would judge a target of exactly that build (ADR-0043, amendment
+ * of 2026-12-15): `within` when they cover it, `above` when it is newer than
+ * every build they admit, `outside` otherwise. A prerelease build is judged
+ * as it is, never as its release: a prerelease of the build where a profile's
+ * evidence starts lies within the profile that ends there, if any. Undefined
+ * for a build that is not a SemVer version.
+ */
+export function placeBuild(build: string, ranges: readonly string[]): "within" | "above" | "outside" | undefined {
+  const parsed = semver.parse(build);
+  if (parsed === null) return undefined;
+  const target = parsed.version;
+  const reading = readingOf(target);
+  const spans = targetSpans(target, reading);
+  const profiles = profileSpans(ranges, reading).flat();
+  if (covers(spans, profiles)) return "within";
+  return isAbove(spans, profiles) ? "above" : "outside";
+}
+
 /**
  * Whether an exact harness version falls inside a validated range. Exported so
  * the contract suite (and third-party adapters) can pin metadata like
@@ -211,6 +91,15 @@ export interface CapabilityResolutionOptions {
   rangeRemediation?: (requestedRange: string) => string | undefined;
 }
 
+/**
+ * Resolve an adapter's versioned capability profiles against a requested
+ * version range, read as {@link isRangeFullyCovered} reads it.
+ *
+ * - No profile the range reaches ({@link profilesForRange}) → HN203 (target
+ *   version outside adapter data).
+ * - Multiple profiles reached → the least-capable guaranteed intersection per
+ *   capability. Never assume the newest profile for a broad range.
+ */
 export function resolveCapabilityMatrix(
   adapterId: string,
   profiles: readonly CapabilityProfile[],
@@ -229,13 +118,28 @@ export function resolveCapabilityMatrix(
       severity: "error",
       target: adapterId,
       message: `"${requestedRange}" is not a valid semver range.`,
-      remediation: 'use a bounded semver range such as ">=2.1 <3" in the target\'s version field.',
+      // The adapter's own ranges, never a fixed example: no one range resolves
+      // on every adapter, and a harness's range fails HN203 on the others.
+      remediation:
+        profiles.length === 0
+          ? "the adapter has no validated capability data for any range."
+          : `set the target's version field to a valid semver range that the adapter's validated capability data covers: ${profiles.map((profile) => JSON.stringify(profile.range)).join(", ")}, or any range they cover together.`,
     });
     return { profilesUsed: [], diagnostics };
   }
 
-  const rangeOptions = hasExplicitPrerelease(requestedRange) ? { includePrerelease: true } : undefined;
-  const used = profiles.filter((p) => semver.intersects(p.range, requestedRange, rangeOptions));
+  // One reading of the range and of every profile, so that a prerelease of
+  // the build one profile starts at is placed in the profile that ends there.
+  const reading = readingOf(requestedRange);
+  const target = targetSpans(requestedRange, reading);
+  const spans = profileSpans(
+    profiles.map((profile) => profile.range),
+    reading,
+  );
+  const reached = profiles.flatMap((profile, index) =>
+    reaches(target, spans[index]!) ? [{ profile, spans: spans[index]! }] : [],
+  );
+  const used = reached.map((entry) => entry.profile);
   if (used.length === 0) {
     diagnostics.push({
       code: "HN203",
@@ -250,9 +154,9 @@ export function resolveCapabilityMatrix(
   }
 
   if (
-    !isRangeFullyCovered(
-      requestedRange,
-      used.map((profile) => profile.range),
+    !covers(
+      target,
+      reached.flatMap((entry) => entry.spans),
     )
   ) {
     diagnostics.push({
@@ -269,8 +173,7 @@ export function resolveCapabilityMatrix(
 
   // Each profile's fields as this range sees them: a rating scoped to part of
   // its profile counts only where the range stays within that part (ADR-0049).
-  const prerelease = admitsPrerelease(requestedRange);
-  const scoped = used.map((profile) => scopedFields(profile, requestedRange, prerelease));
+  const scoped = used.map((profile) => profileFieldsFor(profile, requestedRange));
 
   if (used.length === 1) {
     return { matrix: used[0]!.matrix, fields: scoped[0]!, profilesUsed: [...used], diagnostics };
@@ -288,23 +191,27 @@ export function resolveCapabilityMatrix(
 }
 
 /**
- * `profile`'s field ratings for `requestedRange` (ADR-0049). Every field but
- * the model's is returned as the profile states it. The model's are kept only
+ * `profile`'s field ratings for `requestedRange` (ADR-0049), as resolution
+ * gives them for the builds of the range in this profile. Every field but the
+ * model's is returned as the profile states it. The model's are kept only
  * where they are proved to hold:
  *
  * - a target range admitting any prerelease build leaves them all unrated,
- *   since node-semver's per-comparator prerelease rules are not proved here;
+ *   since no model rating rests on a prerelease's payload;
  * - a rating with its own range stays only when every build of the target in
  *   THIS profile is proved to lie in that range (see {@link withinScope}).
  *   Each intersecting profile is judged on its own builds, so another profile,
  *   even an overlapping one, never vouches for this one's.
  *
- * Left out reads as never produced, and resolves the field to the least capable.
+ * Left out reads as never produced, and resolves the field to the least
+ * capable. `inspect` prints it per profile, so a profile never shows a rating
+ * the range's builds in it do not get.
  */
-function scopedFields(profile: CapabilityProfile, requestedRange: string, prerelease: boolean): FieldMatrix {
+export function profileFieldsFor(profile: CapabilityProfile, requestedRange: string): FieldMatrix {
   const fields = profile.fields ?? {};
   const entries = Object.entries(fields) as [EventFieldId, NonNullable<FieldMatrix[EventFieldId]>][];
   if (entries.every(([id, entry]) => !isModelField(id) && entry.range === undefined)) return fields;
+  const prerelease = admitsPrerelease(requestedRange);
   const result: FieldMatrix = {};
   for (const [id, entry] of entries) {
     if (isModelField(id) && prerelease) continue;
@@ -315,125 +222,22 @@ function scopedFields(profile: CapabilityProfile, requestedRange: string, prerel
 
 /**
  * Whether every build of (requested ∩ profile) lies in `scope`, for a target
- * range that admits no prerelease, so over stable versions only. Each
- * conjunction of a request arm with a profile arm becomes an interval, dropped
- * when it holds no stable version; the scope's arms are merged wherever no
- * stable version lies between them; and each nonempty interval must lie inside
- * one merged arm. Anything it cannot compute is answered false: the field is
- * then unrated, never wrongly rated.
+ * range that admits no prerelease, so over stable versions only: each
+ * nonempty conjunction of a request arm with a profile arm must lie inside the
+ * scope's arms, joined wherever no stable version lies between them. Anything
+ * it cannot compute is answered false: the field is then unrated, never
+ * wrongly rated.
  */
 function withinScope(requestedRange: string, profileRange: string, scope: string): boolean {
   try {
-    const arms = (range: string) => new semver.Range(range).set;
-    const covering = mergeIntervals(arms(scope).flatMap((arm) => stableInterval(intervalOf(arm)) ?? []));
-    for (const requested of arms(requestedRange)) {
-      for (const profile of arms(profileRange)) {
-        const both = stableInterval(intervalOf([...requested, ...profile]));
-        if (both === undefined) continue; // no stable build of the request in this arm of the profile
-        if (!covering.some((arm) => intervalContains(arm, both))) return false;
-      }
-    }
-    return true;
+    return coversWithin(
+      targetSpans(requestedRange, "stable"),
+      targetSpans(profileRange, "stable"),
+      targetSpans(scope, "stable"),
+    );
   } catch {
     return false;
   }
-}
-
-/** A bound of the SemVer order; `null` is unbounded. */
-type Bound = { version: semver.SemVer; inclusive: boolean } | null;
-/** An interval of stable versions, its lower bound an inclusive stable version. */
-interface Interval {
-  lower: semver.SemVer;
-  upper: Bound;
-}
-
-/** The bounds one comparator conjunction sets. */
-function intervalOf(set: readonly semver.Comparator[]): { lower: Bound; upper: Bound } {
-  let lower: Bound = null;
-  let upper: Bound = null;
-  for (const comparator of set) {
-    if (comparator.value === "") continue; // matches anything
-    const bound = (inclusive: boolean) => ({ version: comparator.semver, inclusive });
-    const op = comparator.operator;
-    if (op === ">" || op === ">=" || op === "" || op === "=") {
-      const candidate = bound(op !== ">");
-      const order = lower === null ? 1 : semver.compare(candidate.version, lower.version);
-      if (lower === null || order > 0 || (order === 0 && !candidate.inclusive)) lower = candidate;
-    }
-    if (op === "<" || op === "<=" || op === "" || op === "=") {
-      const candidate = bound(op !== "<");
-      const order = upper === null ? -1 : semver.compare(candidate.version, upper.version);
-      if (upper === null || order < 0 || (order === 0 && !candidate.inclusive)) upper = candidate;
-    }
-  }
-  return { lower, upper };
-}
-
-const release = (version: semver.SemVer) => new semver.SemVer(`${version.major}.${version.minor}.${version.patch}`);
-const nextPatch = (version: semver.SemVer) =>
-  new semver.SemVer(`${version.major}.${version.minor}.${version.patch + 1}`);
-
-/** The stable versions between the bounds, as an interval; undefined when there are none. */
-function stableInterval(bounds: { lower: Bound; upper: Bound }): Interval | undefined {
-  const from = bounds.lower;
-  // A prerelease bound's least stable version above it is its release.
-  const lower =
-    from === null
-      ? new semver.SemVer("0.0.0")
-      : from.version.prerelease.length > 0
-        ? release(from.version)
-        : from.inclusive
-          ? from.version
-          : nextPatch(from.version);
-  let upper = bounds.upper;
-  // A stable version is below X.Y.Z-pre exactly when it is below X.Y.Z.
-  if (upper !== null && upper.version.prerelease.length > 0)
-    upper = { version: release(upper.version), inclusive: false };
-  if (upper !== null) {
-    const order = semver.compare(lower, upper.version);
-    if (order > 0 || (order === 0 && !upper.inclusive)) return undefined;
-  }
-  return { lower, upper };
-}
-
-/** Whether the stable versions below `upper` reach up to `version` with none missing. */
-function reaches(upper: Bound, version: semver.SemVer): boolean {
-  if (upper === null) return true;
-  return semver.compare(version, upper.inclusive ? nextPatch(upper.version) : upper.version) <= 0;
-}
-
-function higherUpper(a: Bound, b: Bound): Bound {
-  if (a === null || b === null) return null;
-  const order = semver.compare(a.version, b.version);
-  if (order !== 0) return order > 0 ? a : b;
-  return a.inclusive ? a : b;
-}
-
-/** Arms merged wherever no stable version lies between them. */
-function mergeIntervals(intervals: readonly Interval[]): Interval[] {
-  const sorted = [...intervals].sort((a, b) => semver.compare(a.lower, b.lower));
-  const merged: Interval[] = [];
-  for (const interval of sorted) {
-    const last = merged.at(-1);
-    if (last !== undefined && reaches(last.upper, interval.lower)) {
-      merged[merged.length - 1] = { lower: last.lower, upper: higherUpper(last.upper, interval.upper) };
-    } else {
-      merged.push(interval);
-    }
-  }
-  return merged;
-}
-
-/** Whether every stable version of `inner` lies in `outer`. */
-function intervalContains(outer: Interval, inner: Interval): boolean {
-  if (semver.compare(outer.lower, inner.lower) > 0) return false;
-  if (outer.upper === null) return true;
-  if (inner.upper === null) return false;
-  const order = semver.compare(inner.upper.version, outer.upper.version);
-  if (inner.upper.inclusive) return outer.upper.inclusive ? order <= 0 : order < 0;
-  // Below inner's bound, exclusive: within outer's, or just above an inclusive one.
-  if (order <= 0) return true;
-  return outer.upper.inclusive && semver.compare(inner.upper.version, nextPatch(outer.upper.version)) === 0;
 }
 
 /** Whether two semver ranges share a build, prereleases included. */

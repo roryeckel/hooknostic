@@ -726,6 +726,10 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
             "(.capture/codex-hook-ask, native control): tool_input carries the justification as description beside command, " +
             "there is no tool_use_id, and cwd is the session's directory. Replaces the schema-derived payload.",
         },
+        // Its "answered {}" does not hold: the control gave PreCompact no
+        // answer (.capture/codex-model-request/observations.json). Records are
+        // append-only (ADR-0043), so the record after it names the words as
+        // superseded instead.
         {
           version: "0.148.0",
           date: "2026-12-09",
@@ -735,6 +739,18 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
             "PreCompact on auto-compaction over the loopback model (one response reporting usage above model_auto_compact_token_limit): " +
             "{continue: false} kept the compaction request from being sent and PostCompact from running, interrupted the turn before any " +
             "further request or Stop, and codex exec exited 1; answered {}, the compaction ran. The same on 0.164.0, 0.165.0 and 0.170.0.",
+        },
+        {
+          version: "0.148.0",
+          date: "2026-12-09",
+          method: "live-probe",
+          artifact: ".capture/codex-model-request/observations.json",
+          what:
+            'Supersedes "answered {}" in the PreCompact record of .capture/codex-model-request above: the same runs, compiled on ' +
+            "2026-12-15, show that the control gave PreCompact " +
+            "no answer, so the hook printed nothing and exited 0, and the compaction ran (a compacted record, then PostCompact and Stop). " +
+            "The {continue: false} runs have no compacted record, end in a turn aborted as interrupted, and record no hook after " +
+            "PreCompact. The same on 0.164.0, 0.165.0 and 0.170.0.",
         },
         {
           version: "0.164.0",
@@ -1075,6 +1091,9 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
         // Recorded 2026-12-14 in the profile for every other model-request
         // build, before 0.177.4 qualified; moved here unchanged when this
         // range took 0.177.4 in (ADR-0045, 2026-12-14 and 2026-12-15 amendments).
+        // Its last sentence no longer holds. Records are append-only
+        // (ADR-0043), so the fixtures/codex/0.177 record below names it as
+        // superseded instead.
         {
           version: "0.177.4",
           date: "2026-12-14",
@@ -1136,9 +1155,11 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           method: "captured",
           artifact: "fixtures/codex/0.177",
           what:
-            "Seven payloads from those four runs, verbatim apart from the account name: each Bash PreToolUse and PostToolUse pair " +
-            "from one session (with and without a workdir), the background command's PostToolUse, and the intercepted apply_patch " +
-            "pair; decoded for this build, tool.cwd is each payload's cwd.",
+            'Supersedes the last sentence of the first 0.177.4 record (.capture/codex-tool-cwd/observations.json), "tool.cwd stays ' +
+            "unrated here\", written before ADR-0045's 2026-12-15 amendment qualified this build and kept as written: this range " +
+            "rates tool.cwd on 0.177.4. Seven payloads from those four runs, verbatim apart from the account name: each Bash " +
+            "PreToolUse and PostToolUse pair from one session (with and without a workdir), the background command's PostToolUse, " +
+            "and the intercepted apply_patch pair; decoded for this build, tool.cwd is each payload's cwd.",
         },
         {
           id: "codex-model-tool-0.175.0",

@@ -198,30 +198,57 @@ export interface McpLauncherOptions {
 }
 
 /**
- * Spawn, Windows shim escaping, signal forwarding and exit propagation.
+ * Spawn, Windows shim quoting, signal forwarding and exit propagation.
  *
- * The `.cmd`/`.bat` double-escape is load-bearing under cross-spawn 7.0.x and
- * was measured, not reasoned: those versions apply it only to shims under
- * `node_modules/.bin`. cross-spawn 7.1+ escapes every batch file itself, so the
- * manual pass is skipped there.
+ * A batch file's arguments are quoted here rather than by cross-spawn, so that
+ * a shim forwarding `%*` passes them on intact whichever cross-spawn the CLI's
+ * install resolves. 7.0.x caret-escapes them with a backslash count that
+ * splits or merges arguments around a quote (CVE-2026-137198), and a consumer
+ * can still pin it. The quoting is 7.1.2's `batchArgument` (the SDK's
+ * `runProcess` carries the same, with its reasoning), so on 7.1.2 the command
+ * line is the one cross-spawn built. A line break cannot be carried. 7.1.2
+ * throws for one while parsing, and 7.0.x passes it on, so the launcher
+ * reports it with the same message in both cases.
  */
 const LAUNCHER_CORE = `import spawn from "cross-spawn";
 import { spawn as nativeSpawn } from "node:child_process";
 import { normalize } from "node:path";
-import escape from "cross-spawn/lib/util/escape.js";
+function batchQuote(value) {
+  let quoted = '"';
+  let backslashes = 0;
+  for (const char of value) {
+    if (char === "\\\\") {
+      backslashes += 1;
+      continue;
+    }
+    quoted += char === '"' ? "\\\\".repeat(backslashes * 2) + '""' : "\\\\".repeat(backslashes) + char;
+    backslashes = 0;
+  }
+  return quoted + "\\\\".repeat(backslashes * 2) + '"';
+}
+function refuseLineBreak(command) {
+  console.error(
+    "hooknostic mcp-launcher: cmd.exe, which runs " + command + ", cannot pass an argument holding a line break; " +
+      "give the server multi-line text another way, such as a file it reads",
+  );
+  process.exitCode = 1;
+}
 function run({ cwd, command, args, env }) {
   const options = env === undefined ? { cwd, stdio: "inherit" } : { cwd, stdio: "inherit", env };
-  const parsed = spawn._parse(command, args, options);
-  // cross-spawn 7.1+ escapes every batch file itself, with quoting that keeps a
-  // forwarded %* literal. Older versions only double-escape shims under
-  // node_modules/.bin, so apply that protection to other batch files too.
-  if (
-    process.platform === "win32" &&
-    typeof escape.batchArgument !== "function" &&
-    /\\.(cmd|bat)$/i.test(parsed.file ?? "")
-  ) {
-    const line = [escape.command(normalize(parsed.file)), ...args.map(arg => escape.argument(arg, true))].join(" ");
-    parsed.args = ["/d", "/s", "/c", '"' + line + '"'];
+  const lineBreak = args.some((arg) => /[\\r\\n]/.test(arg));
+  let parsed;
+  try {
+    parsed = spawn._parse(command, args, options);
+  } catch (error) {
+    // cross-spawn 7.1+ throws for a line break it would hand to cmd.exe.
+    if (process.platform === "win32" && lineBreak) return refuseLineBreak(command);
+    throw error;
+  }
+  // Windows ignores trailing dots and spaces in a file name, as cross-spawn 7.1.2 does here.
+  if (process.platform === "win32" && /\\.(cmd|bat)$/i.test((parsed.file ?? "").replace(/[.\\s]+$/, ""))) {
+    if (lineBreak) return refuseLineBreak(parsed.file);
+    const line = ['"' + normalize(parsed.file) + '"', ...args.map(batchQuote)].join(" ").replace(/%/g, "%%cd:~,%");
+    parsed.args = ["/d", "/e:on", "/v:off", "/s", "/c", '"' + line + '"'];
   }
   const child = nativeSpawn(parsed.command, parsed.args, parsed.options);
   for (const signal of ["SIGINT", "SIGTERM"]) {

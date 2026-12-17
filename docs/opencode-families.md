@@ -363,8 +363,8 @@ returns. `run --standalone` terminates its private server without calling plugin
 cleanup, so a hook still running then is cut off.
 [Capture](../.capture/opencode-dispose/README.md).
 
-Both families report a failed handler on `console.error` and let the call
-through. On v2 that report was visible only under
+Both families report a failed handler on `console.error` and, under the default
+`onHookError: "continue"`, let the call through. On v2 that report was visible only under
 `opencode run --standalone --print-logs` on the builds measured; the TUI and the
 background service are unmeasured.
 [Capture](../.capture/opencode-v2-plugin-stderr/README.md).
@@ -388,6 +388,22 @@ the handler-error report, it was visible only under
 `opencode run --standalone --print-logs`. A deny that cannot be applied leaves
 the host's own permission evaluation in place. Only deliberate blocks still
 throw. [Capture](../.capture/opencode-v2-plugin-throw/README.md).
+
+The v2 shim makes one exception, since #355 and whatever `onHookError` says.
+While a `tool.before` hook's `requestApproval` is due, letting the call proceed
+would run it unapproved. So two internal errors there are reported and then block the call:
+an earlier hook's rewrite that cannot be written, and an approval request that
+cannot be built (see the approval list above).
+
+Under `onHookError: "block"`, a `permission.request` handler that throws or
+times out blocks on both families, though the block is rated approximate,
+below the default minimum: v1 rejects the ask through the server API, and v2
+writes a deny onto the evaluation. On v2 the hook's own observation is rated
+approximate too, so a build admits it only at minimum `"approximate"` or under
+`onBelowMinimum: "warn"`. On v1 the reply is best-effort, so without a
+client, or when it fails, the ask stays with the user. A hook that does not
+declare that block `required` still cannot see or return it below the minimum
+(ADR-0039, 2026-12-15 amendment).
 
 Typed tool failures support approximate `tool.error` observation: a missing-file
 read is captured, while a plain exception from a custom tool bypasses the native
