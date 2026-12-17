@@ -82,7 +82,7 @@ import {
 } from "./sdk-resolution.js";
 import { type AuthoredProjectSkill, planProjectSkillPolicies } from "./skill-policy.js";
 
-export const HOOKNOSTIC_VERSION = "0.14.2";
+export const HOOKNOSTIC_VERSION = "0.15.0";
 
 export interface BuildOptions {
   configPath: string;
