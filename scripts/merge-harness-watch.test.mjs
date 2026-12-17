@@ -7,8 +7,10 @@ import {
   assertEvidence,
   assertValidationOnly,
   githubClient,
+  mergeBatch,
   mergeCandidate,
   NO_RUNNER,
+  RerunNeeded,
 } from "./merge-harness-watch.mjs";
 import { rewriteRollingRecord, ROLLING_WHAT } from "./record-playback-validation.mjs";
 
@@ -104,9 +106,6 @@ function fixture() {
     job: vi.fn(async (id) => unstarted(id, head)),
     annotations: vi.fn(async () => noRunner),
     workflowRun: vi.fn(async () => ({ status: "completed" })),
-    rerun: vi.fn(async (id) => {
-      events.push(["rerun", id]);
-    }),
   };
   return {
     client,
@@ -370,65 +369,86 @@ describe("required jobs no hosted runner took", () => {
   const check = (state, job) => ({ name: macos, state, link: link(job) });
   const noWait = async () => {};
 
-  it("re-runs one, waits afresh for it, then merges", async () => {
+  // The coordinator's job token cannot write to Actions: it asks the
+  // workflow's automerge-rerun job to re-run the job, and never re-runs it.
+  it("requests a re-run of one, with its job link, and merges nothing", async () => {
+    const f = fixture();
+    f.client.checks.mockResolvedValueOnce([check("QUEUED", 1)]).mockResolvedValueOnce([check("CANCELLED", 1)]);
+    // GitHub gives up on the job on the wait's last poll, as on 2026-12-07.
+    const request = mergeCandidate({ entry, client: f.client, attempts: 2, sleep: noWait });
+    await expect(request).rejects.toBeInstanceOf(RerunNeeded);
+    await expect(request).rejects.toMatchObject({
+      jobs: [{ id: "1", name: macos, link: link(1) }],
+      state: { number: 10, head: "head-a", updates: 0 },
+    });
+    expect(f.client.annotations).toHaveBeenCalledWith("1");
+    expect(f.client.merge).not.toHaveBeenCalled();
+  });
+
+  const resumed = (state = {}) => ({
+    number: 10,
+    head: "head-a",
+    updates: 0,
+    jobs: [{ id: "1", name: macos, link: link(1) }],
+    ...state,
+  });
+
+  it("resumed after the re-run, waits afresh while GitHub still shows the old attempt, then merges", async () => {
     const f = fixture();
     f.client.checks
-      .mockResolvedValueOnce([check("QUEUED", 1)])
       .mockResolvedValueOnce([check("CANCELLED", 1)])
       .mockResolvedValueOnce([check("QUEUED", 2)])
       .mockResolvedValueOnce([check("SUCCESS", 2)]);
-    const log = vi.fn();
-    // GitHub gives up on the job on the wait's last poll, as on 2026-12-07.
-    await expect(mergeCandidate({ entry, client: f.client, attempts: 2, sleep: noWait, log })).resolves.toContain(
-      "merged",
-    );
-    expect(f.events).toEqual([
-      ["rerun", "1"],
-      ["merge", "head-a"],
-    ]);
-    expect(f.client.annotations).toHaveBeenCalledWith("1");
-    expect(log).toHaveBeenCalledExactlyOnceWith(`re-ran ${macos}, which no hosted runner took: ${link(1)}`);
-  });
-
-  it("keeps waiting while GitHub still shows the attempt it is re-running", async () => {
-    const f = fixture();
-    f.client.checks
-      .mockResolvedValueOnce([check("CANCELLED", 1)])
-      .mockResolvedValueOnce([check("CANCELLED", 1)])
-      .mockResolvedValueOnce([check("SUCCESS", 2)]);
-    await mergeCandidate({ entry, client: f.client, attempts: 3, sleep: noWait });
-    expect(f.events).toEqual([
-      ["rerun", "1"],
-      ["merge", "head-a"],
-    ]);
+    await expect(
+      mergeCandidate({ entry, client: f.client, attempts: 3, sleep: noWait, resumed: resumed() }),
+    ).resolves.toContain("merged");
+    expect(f.client.job).not.toHaveBeenCalled();
+    expect(f.events).toEqual([["merge", "head-a"]]);
   });
 
   it("holds a job no runner took again after the lane's one re-run", async () => {
     const f = fixture();
     f.client.checks.mockResolvedValueOnce([check("CANCELLED", 1)]).mockResolvedValueOnce([check("CANCELLED", 2)]);
-    await expect(mergeCandidate({ entry, client: f.client, attempts: 3, sleep: noWait })).rejects.toThrow(
-      `one re-run: ${macos}`,
-    );
-    expect(f.events).toEqual([["rerun", "1"]]);
+    await expect(
+      mergeCandidate({ entry, client: f.client, attempts: 3, sleep: noWait, resumed: resumed() }),
+    ).rejects.toThrow(`one re-run: ${macos}`);
+    expect(f.client.merge).not.toHaveBeenCalled();
   });
 
-  it("re-runs only once the job's workflow run has finished", async () => {
+  // Review finding: the hand-off between jobs must not forget what the wait
+  // had checked. A push or another PR during it holds the lane, and the
+  // branch-update budget carries over.
+  it("holds a resumed lane whose PR or head changed during the hand-off, and keeps its update budget", async () => {
+    for (const [state, error] of [
+      [{ head: "head-before-push" }, /head changed/],
+      [{ number: 11 }, /PR changed during the re-run/],
+    ]) {
+      const f = fixture();
+      await expect(
+        mergeCandidate({ entry, client: f.client, attempts: 3, sleep: noWait, resumed: resumed(state) }),
+      ).rejects.toThrow(error);
+      expect(f.client.merge).not.toHaveBeenCalled();
+    }
     const f = fixture();
-    f.client.checks.mockResolvedValueOnce([check("CANCELLED", 1)]).mockResolvedValueOnce([check("CANCELLED", 1)]);
-    f.client.workflowRun.mockResolvedValueOnce({ status: "in_progress" });
-    const reruns = [];
-    await mergeCandidate({
-      entry,
-      client: f.client,
-      attempts: 3,
-      sleep: async () => reruns.push(f.client.rerun.mock.calls.length),
-    });
-    expect(f.client.workflowRun).toHaveBeenCalledWith(47877667986);
-    expect(reruns).toEqual([0, 1]);
-    expect(f.client.merge).toHaveBeenCalledOnce();
+    f.setBehind();
+    await expect(
+      mergeCandidate({ entry, client: f.client, attempts: 3, sleep: noWait, resumed: resumed({ updates: 3 }) }),
+    ).rejects.toThrow(/Base kept moving/);
+    expect(f.client.update).not.toHaveBeenCalled();
   });
 
-  it("holds a real failure beside a job no runner took, without re-running it", async () => {
+  it("requests a re-run only once the job's workflow run has finished", async () => {
+    const f = fixture();
+    f.client.checks.mockResolvedValue([check("CANCELLED", 1)]);
+    f.client.workflowRun.mockResolvedValueOnce({ status: "in_progress" });
+    const sleep = vi.fn(async () => {});
+    await expect(mergeCandidate({ entry, client: f.client, attempts: 3, sleep })).rejects.toBeInstanceOf(RerunNeeded);
+    expect(f.client.workflowRun).toHaveBeenCalledWith(47877667986);
+    expect(f.client.workflowRun).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenCalledOnce();
+  });
+
+  it("holds a real failure beside a job no runner took, without requesting a re-run", async () => {
     const f = fixture();
     f.client.checks.mockResolvedValue([
       check("CANCELLED", 1),
@@ -437,7 +457,6 @@ describe("required jobs no hosted runner took", () => {
     await expect(mergeCandidate({ entry, client: f.client, attempts: 2, sleep: noWait })).rejects.toThrow(
       /checks failed/,
     );
-    expect(f.client.rerun).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -454,7 +473,7 @@ describe("required jobs no hosted runner took", () => {
     ["GitHub gives no reason", { annotations: [noRunner[1]] }],
     ["the reason is only a notice", { annotations: [{ annotation_level: "notice", message: NO_RUNNER }] }],
     ["the check links to no job", { details: "https://example.com/checks/1" }],
-  ])("holds a cancellation when %s, without re-running it", async (_reason, { job, annotations, details }) => {
+  ])("holds a cancellation when %s, without requesting a re-run", async (_reason, { job, annotations, details }) => {
     const f = fixture();
     f.client.checks.mockResolvedValue([{ ...check("CANCELLED", 1), ...(details ? { link: details } : {}) }]);
     if (job) f.client.job.mockImplementation(async (id) => ({ ...unstarted(id, "head-a"), ...job }));
@@ -462,7 +481,72 @@ describe("required jobs no hosted runner took", () => {
     await expect(mergeCandidate({ entry, client: f.client, attempts: 2, sleep: noWait })).rejects.toThrow(
       /checks failed/,
     );
-    expect(f.client.rerun).not.toHaveBeenCalled();
+  });
+});
+
+describe("a batch around its one re-run", () => {
+  const lanes = [
+    { harness: "claude", latest: "9.0.1", jump: "patch" },
+    { harness: "codex", latest: "9.0.1", jump: "patch" },
+    { harness: "pi", latest: "9.0.1", jump: "patch" },
+  ];
+  const read = (name) => {
+    const harness = name.match(/^(?:watch-outcome|drift-verdict)-(.+)\.json$/)[1];
+    return name.startsWith("watch-outcome")
+      ? { harness, latest: "9.0.1", outcome: "pass" }
+      : { harness, latest: "9.0.1", verdict: "clean", exitCode: "0" };
+  };
+  const job = { id: "1", name: macos, link: link(1) };
+  const state = { number: 12, head: "head-c", updates: 1 };
+
+  it("stops at the first lane that needs a re-run and returns the request", async () => {
+    const merge = vi.fn(async ({ entry }) => {
+      if (entry.harness === "codex") throw new RerunNeeded([job], state);
+      return "merged";
+    });
+    const report = vi.fn();
+    const request = await mergeBatch({ lanes, read, client: {}, report, merge });
+    expect(request).toEqual({ harness: "codex", latest: "9.0.1", ...state, jobs: [job] });
+    expect(merge.mock.calls.map(([{ entry }]) => entry.harness)).toEqual(["claude", "codex"]);
+    expect(report.mock.calls.map(([line]) => line)).toEqual([
+      "claude 9.0.1: merged",
+      `codex 9.0.1: re-running ${macos}, which no hosted runner took: ${link(1)}`,
+    ]);
+  });
+
+  it("resumes at that lane with its re-run spent, and holds a later lane's for the next run", async () => {
+    const merge = vi.fn(async ({ entry, resumed }) => {
+      if (entry.harness === "pi") throw new RerunNeeded([{ ...job, id: "5", link: link(5) }], state);
+      return resumed ? `merged #${resumed.number} after re-running ${resumed.jobs[0].id}` : "merged";
+    });
+    const report = vi.fn();
+    const resume = { harness: "codex", latest: "9.0.1", ...state, jobs: [job] };
+    expect(await mergeBatch({ lanes, read, client: {}, report, merge, resume })).toBeUndefined();
+    expect(report.mock.calls.map(([line]) => line)).toEqual([
+      "codex 9.0.1: merged #12 after re-running 1",
+      expect.stringMatching(/^pi 9\.0\.1: held for the next run: .*one re-run went to an earlier lane$/),
+    ]);
+  });
+
+  // Review finding: a re-run GitHub refused abandoned every later lane.
+  it("holds the resumed lane when its re-run failed, and carries on with the later lanes", async () => {
+    const merge = vi.fn(async ({ resumed }) => (resumed ? "merged after a re-run" : "merged"));
+    const report = vi.fn();
+    const resume = { harness: "claude", latest: "9.0.1", ...state, jobs: [job] };
+    await mergeBatch({ lanes, read, client: {}, report, merge, resume, rerunFailed: "HTTP 403" });
+    expect(merge.mock.calls.map(([{ entry }]) => entry.harness)).toEqual(["codex", "pi"]);
+    expect(report.mock.calls.map(([line]) => line)).toEqual([
+      "claude 9.0.1: held for the next run: the re-run failed: HTTP 403",
+      "codex 9.0.1: merged",
+      "pi 9.0.1: merged",
+    ]);
+  });
+
+  it("refuses to resume at a lane outside the batch", async () => {
+    const resume = { harness: "copilot", latest: "9.0.1", jobs: [job] };
+    await expect(mergeBatch({ lanes, read, client: {}, report: () => {}, resume })).rejects.toThrow(
+      /not in this batch/,
+    );
   });
 });
 
@@ -552,18 +636,17 @@ describe("trusted recorder artifacts", () => {
   });
 });
 
-it("reads and re-runs jobs with the job token, and asks gh for each check's job link", () => {
+it("reads jobs with the job token, re-runs none, and asks gh for each check's job link", () => {
   const run = vi.fn(() => "{}");
   const client = githubClient("owner/repo", run, "job-token");
   client.job("11");
   client.annotations("11");
   client.workflowRun("22");
-  client.rerun("11");
+  expect(client).not.toHaveProperty("rerun");
   expect(run.mock.calls.map(([command, args, options]) => [command, args.join(" "), options.env?.GH_TOKEN])).toEqual([
     ["gh", "api repos/owner/repo/actions/jobs/11", "job-token"],
     ["gh", "api repos/owner/repo/check-runs/11/annotations", "job-token"],
     ["gh", "api repos/owner/repo/actions/runs/22", "job-token"],
-    ["gh", "api repos/owner/repo/actions/jobs/11/rerun --method POST", "job-token"],
   ]);
   run.mockReturnValueOnce("[]");
   client.checks(10);

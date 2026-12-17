@@ -31,7 +31,8 @@ check that v1 remains unchanged.
 | Report surface | `report-surface` | `GITHUB_TOKEN` (issues) only | One issue per lane, commented when findings change; a lane-level incident for persistent extraction failure, closed on recovery |
 | Drift | `drift` | Free (playback transport) / paid (`force_llm`) | Capture-compare of a real harness session's native hook payloads against committed fixtures |
 | Publish | `publish-verdict` | `GITHUB_TOKEN` only | Verdict writer: step summary + PR/issue comment + reconciliation |
-| Merge | `automerge` | PAT; opt-in, never runs PR code | Validation-only diff gate, branch updates, required checks, serial squash merges |
+| Merge | `automerge`, `automerge-resume` | PAT and a read-only `GITHUB_TOKEN`; opt-in, never runs PR code | Validation-only diff gate, branch updates, required checks, serial squash merges |
+| Re-run | `automerge-rerun` | `GITHUB_TOKEN` (Actions write) only; no dependencies | Re-runs the required jobs `automerge` found no hosted runner took |
 
 The drift lane's two transports (issue #1 §6–7):
 
@@ -202,10 +203,12 @@ auto-merge requests that could later merge a contributor's additional code.
 
 The coordinator runs trusted code from the workflow run's commit, with
 `HARNESS_WATCH_PAT` (Contents RW + Pull requests RW). Candidate PR content is
-read as text and never executed. Artifact reads and job re-runs use the job's
-`GITHUB_TOKEN` (`WATCH_JOB_TOKEN`), with Actions write and Checks read
-permission; the PAT needs no additional permissions. It processes the detected
-lanes serially:
+read as text and never executed. Artifact, run and job reads use the job's
+`GITHUB_TOKEN` (`WATCH_JOB_TOKEN`), with Actions read and Checks read
+permission; the PAT needs no additional permissions. Both credentials reach
+the merge step alone, never `pnpm install` or the third-party steps. Merging
+and branch updates go through the PAT; the coordinator sets no labels and
+dispatches no workflow. It processes the detected lanes serially:
 
 1. Require this run's matching successful playback outcome and a matching
    `clean` drift artifact with exit code 0, whatever the jump: drift runs for
@@ -232,11 +235,21 @@ lanes serially:
    A cancelled required job holds the PR, with one exception: a job GitHub
    cancelled because no hosted runner took it. Such a job ran no steps on no
    runner, and carries GitHub's failure annotation "The job was not acquired
-   by Runner of type hosted even after multiple attempts". Once its workflow
-   run has finished, the coordinator re-runs it and starts the wait over.
-   This happens once per lane. A second such cancellation, any other
-   cancellation, or a failed check beside it still holds the PR. Each re-run
-   is listed in the step summary.
+   by Runner of type hosted even after multiple attempts". Re-running a job
+   takes Actions write, which also lets a token cancel, dispatch and delete
+   runs, so the coordinator's token cannot do it. Once the job's workflow run
+   has finished, `automerge` stops at that lane and hands the job to
+   `automerge-rerun`, the only job with Actions write. That job installs
+   no dependencies and runs one script that imports only Node built-ins
+   (`scripts/rerun-harness-watch-jobs.mjs`). Then `automerge-resume`, as
+   read-only as `automerge`, starts at the same lane and waits over, on the
+   PR, head SHA and branch-update count `automerge` recorded: a push or a
+   new PR during the hand-off holds the lane. A re-run GitHub refuses holds
+   that lane too, and the later lanes are still checked. This
+   happens once per lane. A second such cancellation, any other
+   cancellation, or a failed check beside it still holds the PR. A batch
+   gets one re-run: a later lane that needs one is held for the next run.
+   Each re-run is listed in the step summary.
 4. Re-read the PR, base, and content immediately before merging, and squash
    only the checked head SHA. A concurrent contributor push holds the PR;
    a moving base triggers another freshness check. GitHub remains the final
@@ -244,11 +257,11 @@ lanes serially:
    PR open, with the reason in the job log and step summary.
 
 Each lane polls at most 100 times, 15 seconds apart, with at most three branch
-updates; re-running a job no runner took starts another 100. These 25 minutes
-outlast GitHub's own wait for a hosted runner: it cancelled such jobs 15 to 19
-minutes after they queued (2026-11-30 and 2026-12-07). The job has a
-180-minute ceiling for the batch, so a slow lane does not cut off the lanes
-after it. Held lanes do not prevent other eligible lanes from being checked.
+updates; `automerge-resume` starts the re-run lane's 100 over. These 25
+minutes outlast GitHub's own wait for a hosted runner: it cancelled such jobs
+15 to 19 minutes after they queued (2026-11-30 and 2026-12-07). Each
+coordinator job has a 180-minute ceiling for its lanes, so a slow lane does
+not cut off the lanes after it. Held lanes do not prevent other eligible lanes from being checked.
 The next scheduled run can retry a still-open matching PR even when record
 creation skipped it as already present, using the original recorder artifact.
 Missing or expired recorder evidence requires manual review, including PRs

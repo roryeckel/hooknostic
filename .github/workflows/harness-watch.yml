@@ -43,8 +43,11 @@ name: Harness watch
 #                  with no destination, and closes reconciled failure issues.
 #   automerge     — opt-in PAT coordinator after publish-verdict: compares exact
 #                  generated changes, updates stale branches, waits for required
-#                  checks (re-running once a job no hosted runner took), and
-#                  squash-merges serially with expected head SHAs.
+#                  checks, and squash-merges serially with expected head SHAs.
+#                  Its job token only reads. It stops at the first lane with a
+#                  required job no hosted runner took; automerge-rerun (the
+#                  only Actions-write job, no dependencies) re-runs it, and
+#                  automerge-resume carries on from that lane.
 #
 # The version-facts hard rule (ADR-0008) holds end to end: nothing here moves
 # referenceVersion, fixtureDir, recommendedRange, or profile ranges. The drift
@@ -1322,22 +1325,19 @@ jobs:
     needs: [detect, verify, record, drift, publish-verdict]
     if: ${{ always() && needs.detect.result == 'success' && needs.detect.outputs.count != '0' && needs.publish-verdict.result == 'success' && vars.HARNESS_WATCH_AUTOMERGE == 'true' && inputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
-    # Each lane waits up to 25 minutes for its checks, and once more after
-    # re-running a job no hosted runner took; a slow lane must not cut off the
-    # lanes after it.
+    # Each lane waits up to 25 minutes for its checks; a slow lane must not cut
+    # off the lanes after it.
     timeout-minutes: 180
+    # The coordinator only reads with the job token: artifacts, runs and jobs
+    # (Actions read) and a cancelled job's annotations (Checks read). It stops
+    # at the first lane whose required job no hosted runner took and hands
+    # that job to automerge-rerun, the one job that may write to Actions.
     permissions:
       contents: read
-      # Re-run a required job no hosted runner took, after reading GitHub's
-      # annotation that says so.
-      actions: write
+      actions: read
       checks: read
-    env:
-      GH_TOKEN: ${{ secrets.HARNESS_WATCH_PAT }}
-      # Artifact reads and job re-runs use the job token; the PAT keeps its existing scopes.
-      WATCH_JOB_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      WATCH_MATRIX: ${{ needs.detect.outputs.matrix }}
+    outputs:
+      rerun: ${{ steps.merge.outputs.rerun }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1365,4 +1365,87 @@ jobs:
           path: watch-evidence
           merge-multiple: true
       - name: Merge validation-only PRs after current required checks
+        id: merge
+        # Credentials reach this step alone, never the install or third-party steps.
+        env:
+          GH_TOKEN: ${{ secrets.HARNESS_WATCH_PAT }}
+          # Artifact and job reads use the job token; the PAT keeps its existing scopes.
+          WATCH_JOB_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WATCH_MATRIX: ${{ needs.detect.outputs.matrix }}
+        run: node scripts/merge-harness-watch.mjs watch-evidence
+
+  automerge-rerun:
+    # Re-run the required jobs automerge found no hosted runner took, once per
+    # batch. The only job with Actions write: it installs no dependencies and
+    # runs one built-ins-only script that POSTs each job's re-run.
+    needs: [automerge]
+    if: ${{ !cancelled() && needs.automerge.result == 'success' && needs.automerge.outputs.rerun != '' && inputs.dry_run != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      failed: ${{ steps.rerun.outputs.failed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .github/node/ci/.node-version
+      - name: Re-run required jobs no hosted runner took
+        id: rerun
+        # A failed re-run is reported, not a failed job: automerge-resume then
+        # holds that lane and carries on with the later ones.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WATCH_RERUN: ${{ needs.automerge.outputs.rerun }}
+        run: node scripts/rerun-harness-watch-jobs.mjs
+
+  automerge-resume:
+    # Resume the batch at the lane whose jobs were re-run, waiting afresh for
+    # them on the PR and head automerge recorded. Same read-only access as
+    # automerge; a later lane that needs a re-run is held for the next run.
+    needs: [detect, automerge, automerge-rerun]
+    if: ${{ !cancelled() && needs.automerge-rerun.result == 'success' && inputs.dry_run != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .github/node/ci/.node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: watch-outcome-*
+          path: watch-evidence
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: drift-verdict-*
+          path: watch-evidence
+          merge-multiple: true
+      - name: Resume merging after the re-run
+        env:
+          GH_TOKEN: ${{ secrets.HARNESS_WATCH_PAT }}
+          WATCH_JOB_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WATCH_MATRIX: ${{ needs.detect.outputs.matrix }}
+          WATCH_RESUME: ${{ needs.automerge.outputs.rerun }}
+          WATCH_RERUN_FAILED: ${{ needs.automerge-rerun.outputs.failed }}
         run: node scripts/merge-harness-watch.mjs watch-evidence
