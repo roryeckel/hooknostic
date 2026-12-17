@@ -23,10 +23,9 @@ it("aligns Renovate npm release ages with the explicit pnpm install guard", () =
 
 it("has Renovate dedupe the pnpm lockfile it writes, as the dependency-policy job requires", () => {
   // A catalog bump otherwise leaves transitive users on the old resolution,
-  // and `pnpm dedupe --check` fails the bot's own PR (#393: minimatch 11.0.10).
+  // and `pnpm dedupe --check` (pinned in actions-readiness.test.mjs) fails the
+  // bot's own PR (#393: minimatch 11.0.10).
   const config = JSON.parse(readFileSync(new URL("../renovate.json", import.meta.url), "utf8"));
-  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-  expect(ci).toMatch(/pnpm dedupe --check --lockfile-only/);
   expect(config.postUpdateOptions).toContain("pnpmDedupe");
 });
 
