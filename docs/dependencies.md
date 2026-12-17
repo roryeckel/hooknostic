@@ -605,6 +605,31 @@ change, and `pnpm dedupe --check --lockfile-only` then passes. A test fails
 unless the option is set while CI requires the check. The option does not touch
 the standalone runtime's npm lockfile, which the check does not cover either.
 
+### LiteLLM 1.114.x held: 2026-12-16
+
+[CI/tooling PR #392](https://github.com/roryeckel/hooknostic/pull/392) raised
+`litellm[proxy]` from 1.112.2 to 1.114.0, and the sidecar probe failed with
+`Proxy exited before becoming healthy`. The proxy dies while loading any config
+file, before it reads ours: 1.114.0's `_load_yaml_settings_stores` newly imports
+`litellm.a2a_protocol.providers.bedrock_agentcore.caller_token` with no gate,
+and `a2a_protocol/card_resolver.py` then subclasses `_SdkCardResolver`, which is
+`None` when `a2a-sdk` is not installed (`TypeError: NoneType takes no
+arguments`). `card_resolver.py` is byte-identical in 1.112.2, and `a2a-sdk` is
+only in the `extra-proxy` extra, not `proxy`, in both versions; the new import
+exposed the old fallback bug. This is an upstream defect
+([BerriAI/litellm#59330](https://github.com/BerriAI/litellm/issues/59330)),
+not a feature we use. The fix,
+[BerriAI/litellm#57905](https://github.com/BerriAI/litellm/pull/57905),
+replaces the `None` with a placeholder class; it is in 1.115.0rc1, not in
+1.114.0.
+
+A `renovate.json` rule excludes `1.114.*` for the pip manager, so the CI/tooling
+group proposes the newest other stable release, which the probe then validates.
+Installing `a2a-sdk` as well was rejected: it adds a dependency only to work
+around the defect, and `harness-watch.yml` installs the requirements file's one
+line through pipx. Remove the rule once a release that contains the fix is the
+newest stable one.
+
 ### cross-spawn 7.1 batch escaping: 2026-11-30
 
 Renovate's npm group (#314) raised `cross-spawn` to 7.1.2 and exposed a

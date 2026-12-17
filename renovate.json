@@ -67,6 +67,12 @@
       "groupName": "CI and tooling (non-major)"
     },
     {
+      "description": "Hold LiteLLM 1.114.x: its proxy crashes at config load without a2a-sdk (BerriAI/litellm#59330); see docs/dependencies.md, 2026-12-16",
+      "matchManagers": ["pip_requirements"],
+      "matchPackageNames": ["litellm"],
+      "allowedVersions": "!/^1\\.114\\./"
+    },
+    {
       "description": "Major migrations require dashboard approval and individual PRs",
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true,
