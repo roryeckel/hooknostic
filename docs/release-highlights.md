@@ -55,22 +55,29 @@ list below; the steps are in
   | GitHub Copilot CLI | `turn.stop.prevent` | exact | approximate | `compatibility: { minimum: "approximate" }`, and skip a stop with `correlation.agentId` |
   | pi | `turn.stop.prevent` | emulated | approximate | `compatibility: { minimum: "approximate" }` on the target |
 
-- **Security, Windows: CVE-2026-137198.** `runProcess` from `@hooknostic/sdk`
+- **Security, Windows: `runProcess` and batch files** (the same quoting defect
+  as cross-spawn's CVE-2026-137198). `runProcess` from `@hooknostic/sdk`
   quoted the arguments of a `.cmd` or `.bat` file (`npx`, `az`, npm and pnpm
   global CLIs) with cross-spawn 7.0.x's flawed algorithm. Text someone else
   controls, passed as one argument, could add arguments (`x\\" --evil` arrived
   as `x\\` and `--evil`), merge or truncate them, or have an environment
-  variable's value passed in its place. 0.15.0 quotes as cross-spawn 7.1.2
-  does, so a `%*` shim passes each argument on exactly as given, and so does the
-  generated MCP launcher. An argument holding a line break is now refused for a
-  `.cmd` or `.bat` file: pass multi-line text through the `input` option or a
-  temporary file. Rebuild, since an artifact carries the SDK it was built with
-  ([section 10](upgrading/re-rated-capabilities.md#10-windows-batch-files-and-runprocess-cve-2026-137198)).
-- **Windows: a fresh install of 0.14.2 builds broken MCP launchers.** It
-  resolves cross-spawn 7.1.2, released after it, and its generated launcher
-  escapes a batch file's arguments a second time, so an argument holding a
-  `cmd.exe` metacharacter reaches the server corrupted. Launchers built by
-  0.15.0 escape once; rebuild every target with MCP servers.
+  variable's value passed in its place, which could run a command when that
+  value held `&` or `|`. 0.15.0 quotes as cross-spawn 7.1.2 does, so a shim
+  that forwards `%*` straight to its program receives each argument as given,
+  within the limits below, and the generated MCP launcher quotes the same way.
+  An argument holding a line break is now refused for a `.cmd` or `.bat` file:
+  pass multi-line text through the `input` option or a temporary file.
+  Rebuild, since an artifact carries the SDK it was built with
+  ([section 10](upgrading/re-rated-capabilities.md#10-windows-batch-files-and-runprocess)).
+- **Security, Windows: generated MCP launchers.** A launcher built by 0.14.2 or
+  earlier replaces cross-spawn's quoting of a batch file's arguments with its
+  own. With cross-spawn 7.1.x, which an unlocked install could resolve from
+  2026-11-28, it escapes them once where a `%*` shim needs two levels. A double
+  quote inside an argument can then expose `&` or `|` in that or a later
+  argument and let `cmd.exe` run argument text as a command. With 7.0.6 it
+  inherits cross-spawn's own flaws, CVE-2026-137198 among them. A launcher built
+  by 0.15.0 quotes as cross-spawn 7.1.2 does, whichever cross-spawn is
+  installed: rebuild and redeploy every target with MCP servers.
 
 ## Other breaking changes
 
