@@ -119,7 +119,7 @@ widens a requirement can add a complete extra copy, and a notices entry, to the
 committed artifacts without changing any manifest. The `dependency-policy` job
 therefore runs `pnpm dedupe --check --lockfile-only` after the frozen install.
 Renovate runs `pnpm dedupe` itself after every lockfile update
-(`postUpdateOptions: ["pnpmDedupe"]`), so its PRs arrive deduplicated.
+(`postUpdateOptions: ["pnpmDedupe"]`), so its PRs should arrive deduplicated.
 `ERR_PNPM_DEDUPE_CHECK_ISSUES` means pnpm's own dedupe would rewrite the
 lockfile: on a human branch, run `pnpm dedupe --lockfile-only`, commit the
 result, and regenerate the examples. On a `renovate/` branch, find out why
@@ -610,7 +610,7 @@ the standalone runtime's npm lockfile, which the check does not cover either.
 [CI/tooling PR #392](https://github.com/roryeckel/hooknostic/pull/392) raised
 `litellm[proxy]` from 1.112.2 to 1.114.0, and the sidecar probe failed with
 `Proxy exited before becoming healthy`. The proxy dies while loading any config
-file, before it reads ours: 1.114.0's `_load_yaml_settings_stores` newly imports
+file, before it applies any of our settings: 1.114.0's `_load_yaml_settings_stores` newly imports
 `litellm.a2a_protocol.providers.bedrock_agentcore.caller_token` with no gate,
 and `a2a_protocol/card_resolver.py` then subclasses `_SdkCardResolver`, which is
 `None` when `a2a-sdk` is not installed (`TypeError: NoneType takes no
