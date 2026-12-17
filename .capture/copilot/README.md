@@ -75,6 +75,11 @@ offline mode and no authenticated GitHub host, and none showed a sign-in or an
 account or policy fetch
 ([Rewriting `apply_patch`](#rewriting-apply_patch-patch-rewrite)).
 
+The playback lane and the drift drive now start every Copilot process that
+way (`playbackLaunch`, checked by `assertPlaybackLaunch`; `docs/testing.md`,
+"A stored GitHub login"). The runners in this folder do not, apart from
+`patch-rewrite`, so the rule above still holds for them.
+
 The runners that drive a terminal (`surface-probe-pty.mjs`,
 `session-start-notify-pty.mjs`, and the interactive approval, compact and
 skill probes) own none themselves. A host process of its own, the shared one

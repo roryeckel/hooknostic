@@ -3410,6 +3410,43 @@ describe("Copilot lane case layouts", () => {
     await mkdir(beside);
     expect(() => launchedEnv(launch, beside)).toThrow(/is not inside the scratch folder/);
   });
+
+  // On Windows, loopback runs on 2026-12-11 used the account's stored GitHub
+  // login (docs/testing.md): every inherited COPILOT_* is dropped, so a launch
+  // must set offline mode itself. Every Copilot start here goes through one of
+  // these launches: a drive's (copilotLaunch), the version probe's and
+  // detection's (harnessLaunch), and the drift drive's (playbackLaunch).
+  it("starts every Copilot launch offline, whatever the host sets", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-copilot-offline-"));
+    tempDirs.push(dir);
+    vi.stubEnv("COPILOT_OFFLINE", "false");
+    try {
+      const launches = [copilotLaunch(dir), await harnessLaunch("copilot", join(dir, "probe"))];
+      const drift = join(dir, "drift");
+      await mkdir(drift);
+      tempDirs.push(playbackHomesRoot(drift));
+      launches.push(playbackLaunch(drift, "copilot", { own: { COPILOT_HOME: "copilot-home" } }));
+      for (const launch of launches) {
+        expect(launchedEnv(launch, launch.project)["COPILOT_OFFLINE"], launch.project).toBe("true");
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("refuses a Copilot start without COPILOT_OFFLINE=true", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-copilot-online-"));
+    tempDirs.push(dir);
+    const launch = copilotLaunch(dir);
+    // A start that overrides it, and a launch built without it.
+    expect(() => launchedEnv(launch, dir, { COPILOT_OFFLINE: "false" })).toThrow(/COPILOT_OFFLINE=true/);
+    const { COPILOT_OFFLINE: _offline, ...online } = launch.values;
+    expect(() => launchedEnv({ ...launch, values: online }, dir)).toThrow(/COPILOT_OFFLINE=true/);
+    // Another harness's launch needs no such value.
+    const codex = join(dir, "codex");
+    await mkdir(codex);
+    expect(launchedEnv(codexLaunch(codex), codex)["COPILOT_OFFLINE"]).toBeUndefined();
+  });
 });
 
 /**

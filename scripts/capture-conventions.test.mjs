@@ -261,6 +261,8 @@ if (name === "opencode") {
     if (mode === "cache-beside" && process.env.XDG_CACHE_HOME)
       put(join(process.env.XDG_CACHE_HOME, "copilot.other", "stand-in-cache.json"), "{}\\n");
     payload = { sessionId: id };
+    // Whether the drive started Copilot offline (COPILOT_OFFLINE).
+    writeFileSync(join(process.cwd(), "stand-in-offline.json"), JSON.stringify(process.env.COPILOT_OFFLINE ?? null));
   }
   writeFileSync(join(process.cwd(), "stand-in-env.json"), JSON.stringify(homes));
   // The hook the harness fires, through the tee the drive installed.
@@ -997,6 +999,18 @@ process.exit(result.code ?? 1);
         ...(platform === "linux" ? { cache: join(caseFolder(scratch, "copilot"), "xdg", "cache") } : {}),
       }),
     );
+  });
+
+  // A machine with a stored GitHub login (Windows Credential Manager, macOS
+  // Keychain) lent it to a loopback Copilot run that was not offline
+  // (docs/testing.md). The drift drive starts Copilot offline whatever the
+  // driver inherits: every COPILOT_* is dropped, then COPILOT_OFFLINE set.
+  it("drive copilot offline, whatever the driver inherits", () => {
+    const { scratch, result } = driveStandIn("copilot", { COPILOT_OFFLINE: "false" });
+    expect(
+      JSON.parse(readFileSync(join(scratch, "stand-in-offline.json"), "utf8")),
+      result.stdout + result.stderr,
+    ).toBe("true");
   });
 
   it("fail a POSIX copilot drive whose harness wrote a cache under the launch's LOCALAPPDATA", () => {

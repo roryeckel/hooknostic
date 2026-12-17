@@ -2160,9 +2160,32 @@ export function playbackLaunch(
   if (realpathSync.native(root) !== join(realpathSync.native(dirname(root)), basename(root))) {
     throw new Error(`${root} is a link or junction; a launch's homes must be a folder of its own`);
   }
-  const launch = caseLaunch({ scratch: root, caseRoot: join(root, harness), own, set, roots, keep, drop, platform });
+  const values = harness === "copilot" ? { ...set, ...COPILOT_OFFLINE } : set;
+  const launch = caseLaunch({
+    scratch: root,
+    caseRoot: join(root, harness),
+    own,
+    set: values,
+    roots,
+    keep,
+    drop,
+    platform,
+  });
   return { harness, project: projectDir, root, ...launch } as PlaybackLaunch;
 }
+
+/**
+ * Copilot's offline mode, which every Copilot launch here sets
+ * (playbackLaunch: the lanes, the drift drives, the shell-dialect drive).
+ * Copilot then attempts no GitHub authentication (GitHub's Copilot CLI docs,
+ * "Offline mode"), so a login stored outside its temporary homes is never
+ * used: on Windows, loopback runs on 2026-12-11 used the account's stored
+ * login without it, and with it 29 lane runs on 1.0.126 logged offline mode
+ * and no sign-in (docs/testing.md). BYOK traffic to the loopback still flows.
+ * A launch drops every inherited COPILOT_*, so an outer value never reaches
+ * it; assertPlaybackLaunch refuses a Copilot start without this.
+ */
+export const COPILOT_OFFLINE = { COPILOT_OFFLINE: "true" } as const;
 
 /**
  * A package step's launch (npm or pnpm, run by a drive itself, not by a
@@ -2235,8 +2258,9 @@ export function launchEnvironment(
 
 /**
  * Throws unless a child of `launch` may start in `cwd` with `env`: its working
- * folder is the project or inside it (`workRoot`, the project by default), and
- * its environment is exactly the launch's (assertLaunch).
+ * folder is the project or inside it (`workRoot`, the project by default), its
+ * environment is exactly the launch's (assertLaunch), and a Copilot launch's
+ * sets COPILOT_OFFLINE=true.
  */
 export function assertPlaybackLaunch(
   launch: PlaybackLaunch,
@@ -2246,6 +2270,11 @@ export function assertPlaybackLaunch(
   workRoot: string = launch.project,
 ): void {
   assertCaseLaunch(launch, cwd, env, expected, workRoot);
+  if (launch.harness === "copilot" && env["COPILOT_OFFLINE"] !== COPILOT_OFFLINE.COPILOT_OFFLINE) {
+    throw new Error(
+      "A Copilot launch must set COPILOT_OFFLINE=true, so a GitHub login stored outside its homes is never used",
+    );
+  }
 }
 
 /** runProcess for a child of `launch`: its environment built and checked first, in the project unless `cwd` names a folder in it. */

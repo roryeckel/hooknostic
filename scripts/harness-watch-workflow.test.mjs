@@ -37,7 +37,15 @@ function jobSource(name) {
 describe("harness-watch workflow structure", () => {
   it("rehearses free drift without running any writer job", () => {
     expect(source).toContain("      dry_run:");
-    for (const name of ["record", "report-failure", "report-surface", "publish-verdict", "automerge"]) {
+    for (const name of [
+      "record",
+      "report-failure",
+      "report-surface",
+      "publish-verdict",
+      "automerge",
+      "automerge-rerun",
+      "automerge-resume",
+    ]) {
       const job = jobSource(name);
       expect(job.match(/^ {4}if:.*$/m)?.[0], name).toContain("inputs.dry_run != 'true'");
     }
@@ -525,17 +533,63 @@ describe("harness-watch workflow structure", () => {
     expect(evidence).toContain("name: watch-record-${{ matrix.harness }}-${{ matrix.latest }}");
     expect(evidence).toContain("retention-days: 90");
     const merge = jobSource("automerge");
-    expect(merge).toContain("actions: write");
     expect(merge).toContain("WATCH_JOB_TOKEN: ${{ github.token }}");
   });
 
-  it("lets the job token re-run a required job no runner took, and read why", () => {
-    const merge = jobSource("automerge");
-    const permissions = merge.match(/^ {4}permissions:\r?\n((?: {6}.*\r?\n)+)/m)?.[1];
-    expect(permissions?.split(/\r?\n/).filter((line) => /^ {6}[a-z-]+:/.test(line))).toEqual([
-      "      contents: read",
-      "      actions: write",
-      "      checks: read",
-    ]);
+  const permissionsOf = (job) =>
+    jobSource(job)
+      .match(/^ {4}permissions:\r?\n((?: {6}.*\r?\n)+)/m)?.[1]
+      ?.split(/\r?\n/)
+      .filter((line) => /^ {6}[a-z-]+:/.test(line));
+
+  // The coordinators read jobs and why GitHub cancelled them; only the job
+  // that re-runs one may write to Actions (which also lets a token cancel,
+  // dispatch and delete runs), and it installs nothing.
+  it("confines Actions write to the job that re-runs a required job no runner took", () => {
+    for (const job of ["automerge", "automerge-resume"]) {
+      expect(permissionsOf(job), job).toEqual(["      contents: read", "      actions: read", "      checks: read"]);
+    }
+    expect(permissionsOf("automerge-rerun")).toEqual(["      contents: read", "      actions: write"]);
+    expect(source.match(/^ +actions: write\r?$/gm)).toHaveLength(1);
+    const rerun = jobSource("automerge-rerun");
+    expect(rerun).toMatch(/^ {4}needs: \[automerge\]\r?$/m);
+    // !cancelled(): automerge itself runs after failed lanes (always()), and
+    // a plain success() would skip the re-run for them.
+    expect(rerun).toContain("if: ${{ !cancelled() && needs.automerge.result == 'success'");
+    expect(rerun).toContain("needs.automerge.outputs.rerun != ''");
+    expect(rerun).toContain("failed: ${{ steps.rerun.outputs.failed }}");
+    expect(rerun).toMatch(/^ {8}id: rerun\r?$/m);
+    expect(rerun).not.toMatch(/pnpm|npm |secrets\.|cache:/);
+    expect(rerun).toContain("persist-credentials: false");
+    expect(rerun.match(/GH_TOKEN: \$\{\{ github\.token \}\}/g)).toHaveLength(1);
+    expect(rerun).toContain("WATCH_RERUN: ${{ needs.automerge.outputs.rerun }}");
+    expect(rerun).toContain("run: node scripts/rerun-harness-watch-jobs.mjs");
+    expect(jobSource("automerge")).toContain("rerun: ${{ steps.merge.outputs.rerun }}");
+    expect(jobSource("automerge")).toMatch(/^ {8}id: merge\r?$/m);
+    const resume = jobSource("automerge-resume");
+    expect(resume).toMatch(/^ {4}needs: \[detect, automerge, automerge-rerun\]\r?$/m);
+    expect(resume).toContain("if: ${{ !cancelled() && needs.automerge-rerun.result == 'success'");
+    expect(resume).toContain("WATCH_RESUME: ${{ needs.automerge.outputs.rerun }}");
+    expect(resume).toContain("WATCH_RERUN_FAILED: ${{ needs.automerge-rerun.outputs.failed }}");
+    expect(resume).toContain("node scripts/merge-harness-watch.mjs watch-evidence");
+  });
+
+  // pnpm install and third-party actions run in these jobs; neither the PAT
+  // nor the job token may reach them through the job's environment.
+  it("hands the coordinators' credentials to their merge step alone", () => {
+    const required = {
+      automerge: ["GH_TOKEN: ${{ secrets.HARNESS_WATCH_PAT }}", "WATCH_JOB_TOKEN: ${{ github.token }}"],
+      "automerge-resume": ["GH_TOKEN: ${{ secrets.HARNESS_WATCH_PAT }}", "WATCH_JOB_TOKEN: ${{ github.token }}"],
+      "automerge-rerun": ["GH_TOKEN: ${{ github.token }}"],
+    };
+    for (const [job, entries] of Object.entries(required)) {
+      const text = jobSource(job);
+      expect(text, job).not.toMatch(/^ {4}env:/m);
+      const step = text.slice(text.lastIndexOf("      - name:"));
+      for (const entry of entries) expect(step, `${job} ${entry}`).toContain(entry);
+      for (const token of ["secrets.HARNESS_WATCH_PAT", "github.token"]) {
+        expect(text.split(token).length, `${job} ${token}`).toBe(step.split(token).length);
+      }
+    }
   });
 });

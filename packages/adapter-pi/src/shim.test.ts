@@ -883,6 +883,37 @@ describe("createHooknosticExtension", () => {
       }
     });
 
+    // pi's own flag decides, whatever the run's last message says. Every
+    // captured settle with aborted: true also ends on an aborted stop reason,
+    // so this pins the flag on its own: a constructed run whose last message
+    // stopped otherwise (an abort while a tool ran, after a toolUse reply; or
+    // a reply that ended before the abort landed).
+    it.each(["toolUse", "stop"])(
+      "posts nothing after a settle pi flags aborted, though the last message stopped on %s",
+      async (stopReason) => {
+        const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+          const { pi, seen } = preventing();
+          await emit(pi, "before_agent_start", { type: "before_agent_start", prompt: "a prompt" });
+          await emit(pi, "agent_start", { type: "agent_start" });
+          await emit(pi, "message_end", { type: "message_end", message: { role: "assistant", stopReason } });
+          await emit(pi, "agent_settled", { type: "agent_settled", aborted: true });
+          expect(seen).toHaveLength(1);
+          expect(pi.sendMessage).not.toHaveBeenCalled();
+          expect(reported.mock.calls.flat().join("\n")).toContain("the run did not complete");
+          // The same run without the flag completed, and is continued.
+          const control = preventing();
+          await emit(control.pi, "before_agent_start", { type: "before_agent_start", prompt: "a prompt" });
+          await emit(control.pi, "agent_start", { type: "agent_start" });
+          await emit(control.pi, "message_end", { type: "message_end", message: { role: "assistant", stopReason } });
+          await emit(control.pi, "agent_settled", { type: "agent_settled", aborted: false });
+          expect(control.pi.sendMessage).toHaveBeenCalledTimes(1);
+        } finally {
+          reported.mockRestore();
+        }
+      },
+    );
+
     it("judges each run by its own messages", async () => {
       const { pi } = preventing();
       await settle(pi, piHarness.fixtureDir, "agent-settled-error");

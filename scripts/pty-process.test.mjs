@@ -393,9 +393,13 @@ describe.runIf(terminalSkip === undefined)("startPtyHost", () => {
     await until(() => term.pid !== undefined, 20_000, "the terminal's program");
     started.push(term.pid);
     const exit = await settles(exited, 20_000);
+    // The observed exit is the proof the program ended, whatever its code.
+    // Probing its pid now could meet a reused one (Windows reuses pids under a
+    // loaded parallel suite), and cleanup must never kill that.
+    retire(term.pid);
     expect(exit.exitCode).toBe(0);
     await until(() => !alive(term.hostPid), 5_000, "the host to end");
-    expect(alive(term.pid)).toBe(false);
+    retire(term.hostPid);
   }, 40_000);
 
   // A caller that starts a long-running terminal and exits, without killing or

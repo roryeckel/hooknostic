@@ -170,6 +170,23 @@ it("runs the pinned LiteLLM compatibility probe in the required Ubuntu CI lane",
   expect(probe).not.toContain("secrets.");
 });
 
+// pnpm/action-setup runs `npm ci` with npm from PATH or beside the runner's
+// own Node. The Renovate container has no npm, and the runner's tools folder
+// it mounts lacked npm on ubuntu-26.04 20261214.36.1 (spawn npm ENOENT). The
+// lane must put a Node with npm on PATH itself, before the action.
+it("gives pnpm/action-setup an npm of its own in the Renovate container lane", () => {
+  const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const policy = ci.split("  dependency-policy:")[1].split(/\r?\n {2}\S/)[0];
+  expect(policy).toMatch(/^ {4}container:\r?$/m);
+  const steps = policy.split(/\r?\n {6}- /).slice(1);
+  const node = steps.findIndex((step) => /^uses: actions\/setup-node@/.test(step));
+  const pnpm = steps.findIndex((step) => /^uses: pnpm\/action-setup@/.test(step));
+  expect(node, "a setup-node step").toBeGreaterThanOrEqual(0);
+  expect(node, "setup-node before pnpm/action-setup").toBeLessThan(pnpm);
+  expect(steps[node]).toMatch(/^ {10}node-version-file: \.github\/node\/ci\/\.node-version\r?$/m);
+  expect(steps[node]).not.toMatch(/^ {8}if:/m);
+});
+
 it("requires a deduped lockfile in the dependency policy lane", () => {
   const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
   const policy = ci.split("  dependency-policy:")[1].split(/\r?\n {2}\S/)[0];
