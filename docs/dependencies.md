@@ -118,9 +118,12 @@ example bundles inline every reachable copy, so a grouped catalog bump that
 widens a requirement can add a complete extra copy, and a notices entry, to the
 committed artifacts without changing any manifest. The `dependency-policy` job
 therefore runs `pnpm dedupe --check --lockfile-only` after the frozen install.
+Renovate runs `pnpm dedupe` itself when it regenerates `pnpm-lock.yaml`
+(`postUpdateOptions: ["pnpmDedupe"]`), so its PRs should arrive deduplicated.
 `ERR_PNPM_DEDUPE_CHECK_ISSUES` means pnpm's own dedupe would rewrite the
-lockfile: run `pnpm dedupe --lockfile-only`, commit the result, and regenerate
-the examples. Any other nonzero status is operational — registry access,
+lockfile: on a human branch, run `pnpm dedupe --lockfile-only`, commit the
+result, and regenerate the examples. On a `renovate/` branch, investigate why
+Renovate's dedupe did not produce a clean lockfile instead of pushing there. Any other nonzero status is operational — registry access,
 configuration, or the release-age policy — and is not a dedupe finding. The
 check compares the lockfile pnpm's dedupe would produce, so it applies to the
 root pnpm lockfile only and says nothing about the standalone runtime's npm
@@ -692,3 +695,47 @@ with 7.0.6 and 7.1.2, no marker command ran. Apart from overlong command lines
 and an npm shim whose installation path fails without any arguments, arguments
 arrived intact or were refused. Each `%` takes 8 characters on the encoded
 command line, which count toward cmd.exe's 8,191.
+
+### Renovate dedupes its own lockfile: 2026-12-16
+
+[npm PR #393](https://github.com/roryeckel/hooknostic/pull/393) raised the
+`minimatch` catalog to `^11.0.13`. The importers moved to 11.0.13, but ESLint,
+`@eslint/config-array` and `@typescript-eslint/typescript-estree`, whose own
+`^11` ranges 11.0.13 also satisfies, kept their 11.0.10 resolution, and the
+dedupe check failed the bot's PR. The check was doing its job; the gap was
+that nothing on Renovate's side ran the dedupe it requires, and a commit pushed
+onto a `renovate/` branch is discarded at the next rebase (this checkout's
+author is in `gitIgnoredAuthors`).
+
+`renovate.json` now sets `postUpdateOptions: ["pnpmDedupe"]`, so Renovate runs
+`pnpm dedupe` after writing `pnpm-lock.yaml`. On #393's head,
+`pnpm dedupe --lockfile-only` removes only `minimatch@11.0.10` and repoints those
+three lint-tooling snapshots; no bundled package moves, so the examples do not
+change, and `pnpm dedupe --check --lockfile-only` then passes. A test fails
+unless the option is set while CI requires the check. The option does not touch
+the standalone runtime's npm lockfile, which the check does not cover either.
+
+### LiteLLM 1.114.x held: 2026-12-16
+
+[CI/tooling PR #392](https://github.com/roryeckel/hooknostic/pull/392) raised
+`litellm[proxy]` from 1.112.2 to 1.114.0, and the sidecar probe failed with
+`Proxy exited before becoming healthy`. The proxy dies while loading any config
+file, before it applies any of our settings: 1.114.0's `_load_yaml_settings_stores` newly imports
+`litellm.a2a_protocol.providers.bedrock_agentcore.caller_token` with no gate,
+and `a2a_protocol/card_resolver.py` then subclasses `_SdkCardResolver`, which is
+`None` when `a2a-sdk` is not installed (`TypeError: NoneType takes no
+arguments`). `card_resolver.py` is byte-identical in 1.112.2, and `a2a-sdk` is
+only in the `extra-proxy` extra, not `proxy`, in both versions; the new import
+exposed the old fallback bug. This is an upstream defect
+([BerriAI/litellm#59330](https://github.com/BerriAI/litellm/issues/59330)),
+not a feature we use. The fix,
+[BerriAI/litellm#57905](https://github.com/BerriAI/litellm/pull/57905),
+replaces the `None` with a placeholder class; it is in 1.115.0rc1, not in
+1.114.0.
+
+A `renovate.json` rule excludes `1.114.*` for the pip manager, so the CI/tooling
+group proposes the newest other stable release, which the probe then validates.
+Installing `a2a-sdk` as well was rejected: it adds a dependency only to work
+around the defect, and `harness-watch.yml` installs the requirements file's one
+line through pipx. Remove the rule once a release that contains the fix is the
+newest stable one.
