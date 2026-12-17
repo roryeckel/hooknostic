@@ -55,6 +55,7 @@ Read these when you want to know *why* something works the way it does, not just
 | [0047 — OpenCode v2 permission requests could carry an MCP call's input (proposed)](0047-opencode-v2-permission-mcp-input.md) | Can a v2 permission hook see what an MCP call is about to send? |
 | [0048 — A `nativeName` selection covers its harness's captured aliases (proposed)](0048-native-name-aliases.md) | Why can a Bash-only guard on Claude Code miss Monitor commands, and how should a hook say "this tool and its aliases"? |
 | [0049 — An event can carry the model the harness reports](0049-harness-reported-model.md) | How does a hook read which model the harness says it is running, and where is that not sent? |
+| [0050 — Import a package, build it in, or copy it](0050-third-party-code.md) | When does Hooknostic depend on a package, when does it build one into what it ships, and when may it copy code? |
 
 Each record is immutable once accepted; a change of course gets a new record that
 supersedes the old one rather than a silent edit.
