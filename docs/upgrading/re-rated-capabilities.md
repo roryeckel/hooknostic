@@ -101,13 +101,16 @@ output deployed:
   the way you installed it before.
 
 On Windows, rebuild every target that carries MCP servers even if nothing else
-changed. A fresh install of 0.14.2 resolves cross-spawn 7.1.2, released after
-it, and 0.14.2's generated launcher escapes a batch file's arguments a second
-time on top of cross-spawn's own escaping. An argument holding a `cmd.exe`
-metacharacter then reaches the server corrupted: the repository's own launcher
-test exited 255 with `'b' is not recognized`
+changed. A launcher built by 0.14.2 replaces cross-spawn's quoting of a batch
+file's arguments with its own. With cross-spawn 7.1.x, which an unlocked install
+of 0.14.2 could resolve from 2026-11-28, it escapes them once where a `%*` shim
+needs two levels. A double quote inside an argument can then expose `&` or `|`
+in that or a later argument and let `cmd.exe` run argument text as a command:
+the repository's own launcher test exited 255 with `'b' is not recognized`
 ([dependency record](../dependencies.md#cross-spawn-71-batch-escaping-2026-11-30)).
-A launcher built by 0.15.0 escapes once.
+With cross-spawn 7.0.6 it inherits the argument-quoting and expansion defects
+described in section 10. A launcher built by 0.15.0 quotes as cross-spawn
+7.1.2 does, whichever cross-spawn is installed.
 
 ### Codex under `onHookError: "block"`: trust the changed entries again
 
@@ -369,7 +372,7 @@ stop applying. Select `kind: "shell"` in it, or add `Monitor` to its
   `fields` fails with HN108 on a target that never produces it, until you accept
   it there.
 
-## 10. Windows batch files and `runProcess` (CVE-2026-137198)
+## 10. Windows batch files and `runProcess`
 
 On Windows, `runProcess` from `@hooknostic/sdk` runs a `.cmd` or `.bat` file
 (npm and pnpm global CLIs, `npx`, `az`) through `cmd.exe`. Up to 0.14.2 it
@@ -385,19 +388,25 @@ branch name, or a tool's input. That text could:
 - have an environment variable's value passed in its place, through
   `%NAME:a=b%`. If a variable in the hook's environment held a `cmd.exe`
   operator such as `&` (a URL with a query string, say), the rest of that value
-  ran as a command;
+  could run as a command;
 - lose everything after a line feed; carriage returns were deleted.
 
 From the argument alone it could not make `cmd.exe` run a command:
 `& | < > ^ ( )` reached the program as plain text, and a plain `%NAME%` stayed
-literal. macOS, Linux and `.exe` programs were not affected. A launcher built by
-0.14.2 quoted a batch file's arguments with cross-spawn 7.0.x's algorithm when
-the install resolved 7.0.x, and twice over when it resolved 7.1.2 (section 3).
+literal unless a variable named `NAME^^^` existed. Where the registry turns on
+delayed expansion, `!NAME!` could be expanded. macOS, Linux and `.exe` programs
+were not affected. A launcher built by 0.14.2 quoted a batch file's arguments
+with cross-spawn 7.0.x's flawed algorithm when the build resolved 7.0.x. When it
+resolved 7.1.x, it used a single escape that a `%*` shim undoes, which could let
+`cmd.exe` run argument text (section 3).
 
-Arguments are now quoted as cross-spawn 7.1.2 quotes them, and a `%*` shim hands
-each one to its program exactly as given. An argument containing a line break is
-now refused: the call returns `ok: false` with `failure.kind` `"spawn"` and
-starts nothing, where 0.14.2 ran it with that argument altered. This affects
+Arguments are now quoted as cross-spawn 7.1.2 quotes them. A shim that forwards
+`%*` straight to its program hands each one over exactly as given, within
+`cmd.exe`'s 8,191-character command line; a shim that parses its arguments
+again can still change them. An argument containing a line break is now
+refused: the call returns `ok: false` with `failure.kind` `"spawn"` and starts
+nothing, where 0.14.2 removed carriage returns and discarded everything from a
+line feed onward, including later arguments. This affects
 only `.cmd` and `.bat` files on Windows. Pass multi-line text through the
 `input` option when the program reads stdin, or in a temporary file. A shim in
 a quoted or relative `PATH` entry is now found even when named without its
@@ -405,6 +414,7 @@ extension, which failed in 0.14.2. The generated MCP launcher now quotes a batch
 file's arguments the same way itself, whichever cross-spawn the install
 resolves; given a line break for a batch file, it reports that and exits 1.
 
-A hook artifact carries the SDK it was built with, and a launcher carries the
-CLI's, so an existing build keeps the old quoting until it is rebuilt with
-0.15.0 (sections 1 and 3).
+A hook artifact bundles the SDK code it uses, and a generated launcher bundles
+its own launch code and the cross-spawn installed where it was built, so an
+existing build keeps the old quoting until it is rebuilt with 0.15.0 (sections
+1 and 3).

@@ -133,7 +133,7 @@ function modelFor(range: string | undefined): ModelSources | undefined {
 export function codexAdapter(): HarnessAdapter {
   return {
     id: "codex",
-    adapterVersion: "0.14.2", // kept equal to package.json by versions.test.ts
+    adapterVersion: "0.15.0", // kept equal to package.json by versions.test.ts
     harness: codexHarness,
     projectPaths: [".codex/hooks.json", ".codex/config.toml", ".agents/skills"],
     // Live-probed on 0.156.1 (.capture/codex-worktree-hooks). config.toml's

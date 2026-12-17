@@ -589,10 +589,11 @@ Renovate's npm group (#314) raised `cross-spawn` to 7.1.2 and exposed a
 compatibility bug in the MCP launcher. cross-spawn 7.1.2 detects every `.cmd`
 and `.bat`, escapes its arguments itself through `batchArgument`, neutralizes
 `%`, and runs cmd.exe with `/e:on /v:off`. (The 7.1.0 and 7.1.1 releases had
-detection gaps; the lockfile pins 7.1.2.) The generated launcher still applied
-the 7.0.x double-escape for batch files, so the second pass corrupted arguments
-containing cmd metacharacters: the Windows launcher test exited 255 instead of
-7 and reported `'b' is not recognized`.
+detection gaps; the lockfile pins 7.1.2.) The generated launcher still replaced
+cross-spawn's batch quoting with `escape.argument(arg, true)`, which in 7.1.x
+escapes only once, so cmd.exe's second parse of a `%*` shim's line exposed
+metacharacters: the Windows launcher test exited 255 instead of 7 and reported
+`'b' is not recognized`.
 
 The launcher and the playback test helper then applied that manual pass only
 when the cross-spawn they resolved had no `batchArgument`, meaning 7.0.x. The

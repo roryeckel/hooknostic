@@ -8487,8 +8487,8 @@ export {
 /*!
 Bundled package notices
 
-@hooknostic/adapter-pi@0.14.2
-@hooknostic/runtime@0.14.2
+@hooknostic/adapter-pi@0.15.0
+@hooknostic/runtime@0.15.0
 LICENSE
 Apache License
                            Version 2.0, January 2004
@@ -8696,8 +8696,8 @@ Apache License
 /*!
 Bundled package notices
 
-@hooknostic/sdk@0.14.2
-hooknostic@0.14.2
+@hooknostic/sdk@0.15.0
+hooknostic@0.15.0
 LICENSE
 Apache License
                            Version 2.0, January 2004
