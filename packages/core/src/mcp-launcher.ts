@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
 import nodePath, { dirname, isAbsolute, type PlatformPath } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { build, type Plugin } from "esbuild";
+import { build, type Metafile, type Plugin } from "esbuild";
+import semver from "semver";
 
 import {
   type AgentPluginLauncherServer,
@@ -198,34 +200,28 @@ export interface McpLauncherOptions {
 }
 
 /**
+ * The oldest cross-spawn whose own quoting the launcher accepts: 7.1.2 quotes
+ * a batch file's arguments so that a shim forwarding `%*` passes them on
+ * intact, and throws for a line break it cannot carry. 7.0.x caret-escapes
+ * them with a backslash count that splits or merges arguments around a quote
+ * (CVE-2026-137198), and 7.1.0 and 7.1.1 missed some batch files. Below it,
+ * {@link bundleMcpLauncher} refuses to build a launcher at all.
+ */
+export const LAUNCHER_CROSS_SPAWN_FLOOR = "7.1.2";
+
+/**
  * Spawn, Windows shim quoting, signal forwarding and exit propagation.
  *
- * A batch file's arguments are quoted here rather than by cross-spawn, so that
- * a shim forwarding `%*` passes them on intact whichever cross-spawn the CLI's
- * install resolves. 7.0.x caret-escapes them with a backslash count that
- * splits or merges arguments around a quote (CVE-2026-137198), and a consumer
- * can still pin it. The quoting is 7.1.2's `batchArgument` (the SDK's
- * `runProcess` carries the same, with its reasoning), so on 7.1.2 the command
- * line is the one cross-spawn built. A line break cannot be carried. 7.1.2
- * throws for one while parsing, and 7.0.x passes it on, so the launcher
- * reports it with the same message in both cases.
+ * Starting the server is cross-spawn's public `spawn`, whole: its lookup, its
+ * batch-file detection, its quoting and its cmd.exe switches, from the
+ * cross-spawn the CLI's install resolves, at {@link LAUNCHER_CROSS_SPAWN_FLOOR}
+ * or later. A line break in an argument cannot reach a batch file intact;
+ * cross-spawn throws a TypeError for one, which the launcher reports in its
+ * own words. Any other throw is not a quoting refusal and stays as it is.
+ * cross-spawn also turns a Windows exit code 1 from a command it could not
+ * resolve into a spawn ENOENT error, which the launcher reports with exit 1.
  */
-const LAUNCHER_CORE = `import spawn from "cross-spawn";
-import { spawn as nativeSpawn } from "node:child_process";
-import { normalize } from "node:path";
-function batchQuote(value) {
-  let quoted = '"';
-  let backslashes = 0;
-  for (const char of value) {
-    if (char === "\\\\") {
-      backslashes += 1;
-      continue;
-    }
-    quoted += char === '"' ? "\\\\".repeat(backslashes * 2) + '""' : "\\\\".repeat(backslashes) + char;
-    backslashes = 0;
-  }
-  return quoted + "\\\\".repeat(backslashes * 2) + '"';
-}
+const LAUNCHER_CORE = `import { spawn } from "cross-spawn";
 function refuseLineBreak(command) {
   console.error(
     "hooknostic mcp-launcher: cmd.exe, which runs " + command + ", cannot pass an argument holding a line break; " +
@@ -235,22 +231,20 @@ function refuseLineBreak(command) {
 }
 function run({ cwd, command, args, env }) {
   const options = env === undefined ? { cwd, stdio: "inherit" } : { cwd, stdio: "inherit", env };
-  const lineBreak = args.some((arg) => /[\\r\\n]/.test(arg));
-  let parsed;
+  let child;
   try {
-    parsed = spawn._parse(command, args, options);
+    child = spawn(command, args, options);
   } catch (error) {
-    // cross-spawn 7.1+ throws for a line break it would hand to cmd.exe.
-    if (process.platform === "win32" && lineBreak) return refuseLineBreak(command);
+    if (
+      process.platform === "win32" &&
+      error instanceof TypeError &&
+      /line break/i.test(error.message) &&
+      args.some((arg) => /[\\r\\n]/.test(arg))
+    ) {
+      return refuseLineBreak(command);
+    }
     throw error;
   }
-  // Windows ignores trailing dots and spaces in a file name, as cross-spawn 7.1.2 does here.
-  if (process.platform === "win32" && /\\.(cmd|bat)$/i.test((parsed.file ?? "").replace(/[.\\s]+$/, ""))) {
-    if (lineBreak) return refuseLineBreak(parsed.file);
-    const line = ['"' + normalize(parsed.file) + '"', ...args.map(batchQuote)].join(" ").replace(/%/g, "%%cd:~,%");
-    parsed.args = ["/d", "/e:on", "/v:off", "/s", "/c", '"' + line + '"'];
-  }
-  const child = nativeSpawn(parsed.command, parsed.args, parsed.options);
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => child.kill(signal));
   }
@@ -535,9 +529,41 @@ export async function bundleMcpLauncher(options: McpLauncherOptions, ownFile: st
     // Strip host-specific module-path comments for reproducible output.
     minify: true,
     write: false,
+    // Records which cross-spawn the template's import resolved to.
+    metafile: true,
     legalComments: "eof",
     plugins: [launcherDependencyPlugin(ownFile), licenseNoticesPlugin({ additionalSources: [OWN_FILE] })],
     banner: { js: createRequireBanner },
   });
+  const problem = crossSpawnFloorProblem(dirname(entry), result.metafile);
+  if (problem !== undefined) throw new Error(problem);
   return result.outputFiles[0]!.text;
+}
+
+/**
+ * Why the cross-spawn the launcher bundled is not one it may use, if it is
+ * not: the package the template's own `cross-spawn` import resolved to, as
+ * esbuild recorded it, must be at least {@link LAUNCHER_CROSS_SPAWN_FLOOR}.
+ * It fails closed: an import it cannot trace to a cross-spawn manifest with
+ * a valid version is a problem too.
+ */
+function crossSpawnFloorProblem(workingDir: string, metafile: Metafile | undefined): string | undefined {
+  const remedy = `update the cross-spawn your Hooknostic install resolves to ${LAUNCHER_CROSS_SPAWN_FLOOR} or later, which quotes a batch file's arguments so that they reach the server intact`;
+  const imported = metafile?.inputs["<stdin>"]?.imports.find((entry) => entry.original === "cross-spawn");
+  if (imported === undefined)
+    return `the MCP launcher bundled no cross-spawn, so its version cannot be checked; ${remedy}`;
+  let directory = dirname(nodePath.resolve(workingDir, imported.path));
+  for (; directory !== dirname(directory); directory = dirname(directory)) {
+    let manifest: { name?: unknown; version?: unknown };
+    try {
+      manifest = JSON.parse(readFileSync(nodePath.join(directory, "package.json"), "utf8")) as typeof manifest;
+    } catch {
+      continue;
+    }
+    if (manifest.name !== "cross-spawn") continue;
+    const version = typeof manifest.version === "string" ? semver.valid(manifest.version) : null;
+    if (version !== null && semver.gte(version, LAUNCHER_CROSS_SPAWN_FLOOR)) return undefined;
+    return `the MCP launcher needs cross-spawn ${LAUNCHER_CROSS_SPAWN_FLOOR} or later, and ${directory} is cross-spawn ${String(manifest.version)}; ${remedy}`;
+  }
+  return `the MCP launcher bundled ${imported.path} as cross-spawn, but no cross-spawn manifest is above it; ${remedy}`;
 }

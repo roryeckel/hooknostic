@@ -10,6 +10,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { classifyStdioCwd, expandStdioServer } from "@hooknostic/agent-plugin";
 
 import {
+  batchFileCases,
+  CMD_LINE,
+  describeCase,
+  quotingCaseCount,
+  quotingSeed,
+} from "../../testkit/src/batch-file-cases.js";
+import {
   bundleMcpLauncher,
   directMcpSourceLocation,
   launcherEnvironmentDiagnostics,
@@ -552,6 +559,102 @@ describe("generated MCP launcher", () => {
   });
 });
 
+describe.runIf(process.platform === "win32")("generated MCP launcher with generated batch-file servers", () => {
+  // The launcher starts a server with cross-spawn's public spawn, whole: its
+  // lookup (the generator gives it no quoted, partly quoted or relative PATH
+  // entries; a partly quoted one is a documented difference from runProcess),
+  // its batch-file detection, its quoting and its cmd.exe
+  // switches. Each argument must reach the server exactly as given, or the
+  // launcher must refuse and start nothing.
+  const seed = quotingSeed();
+  const namings = ["absolute", "slashes", "plugin-relative", "path-named", "path-bare"] as const;
+  const cases = batchFileCases(seed, quotingCaseCount(30), namings);
+
+  it(`passes every argument through a real shim exactly, or refuses and starts nothing (seed ${seed}, ${cases.length} cases)`, async () => {
+    const tree = await layout([]);
+    const servers: McpLauncherServer[] = [];
+    const marks: { own: string; decoy: string }[] = [];
+    for (const item of cases) {
+      const dir = join(tree.root, item.directory);
+      const decoy = join(tree.root, `decoy${item.index}`);
+      await mkdir(dir);
+      await mkdir(decoy);
+      const base = `hn${item.index}`;
+      const file = base + item.extension;
+      for (const [where, id] of [
+        [dir, `case-${item.index}`],
+        [decoy, `decoy-${item.index}`],
+      ] as const) {
+        await writeFile(
+          join(where, "echo.mjs"),
+          'import { writeFileSync } from "node:fs";\n' +
+            'writeFileSync(new URL("./ran", import.meta.url), "");\n' +
+            `console.log(JSON.stringify({ id: ${JSON.stringify(id)}, args: process.argv.slice(2) }));\n`,
+        );
+        await writeFile(
+          join(where, file),
+          `@"${process.execPath}" "%~dp0echo.mjs" %*\r\n@setlocal EnableDelayedExpansion\r\n@echo(!CMDCMDLINE!\r\n`,
+        );
+      }
+      let command = {
+        absolute: join(dir, file),
+        slashes: join(dir, file).replaceAll("\\", "/"),
+        "plugin-relative": `./${item.directory}/${file}`,
+        "path-named": file,
+        "path-bare": base,
+      }[item.naming as (typeof namings)[number]];
+      let args = item.args;
+      if (item.kind === "native") {
+        command = process.execPath;
+        args = ["-e", "console.log(JSON.stringify({ id: 'native', args: process.argv.slice(1) }))", "--", ...item.args];
+      }
+      if (item.kind === "quote-in-path") {
+        const span = command.length - item.extension.length - tree.root.length - 1;
+        const at = tree.root.length + 1 + Math.floor((item.quoteAt ?? 0) * span);
+        command = `${command.slice(0, at)}"${command.slice(at)}`;
+      }
+      const onPath = item.naming === "path-named" || item.naming === "path-bare";
+      servers.push({
+        name: `case-${item.index}`,
+        command,
+        args,
+        ...(onPath ? { env: { PATH: [dir, decoy, process.env["PATH"] ?? ""].join(";") } } : {}),
+      });
+      marks.push({ own: join(dir, "ran"), decoy: join(decoy, "ran") });
+    }
+    await writeFile(
+      join(tree.root, "runtime", MCP_SERVERS_FILE),
+      JSON.stringify({ plugin: "portable-tools", servers }),
+    );
+
+    for (const item of cases) {
+      const result = launch(tree, item.index);
+      const mark = marks[item.index]!;
+      const context = `${describeCase(seed, item)}\nstatus ${result.status}\nstdout ${result.stdout}\nstderr ${result.stderr}`;
+      if (item.kind === "native") {
+        expect(result.status, context).toBe(0);
+        expect(JSON.parse(result.stdout), context).toEqual({ id: "native", args: item.args });
+        continue;
+      }
+      if (item.kind === "line-break") {
+        expect(result.status, context).toBe(1);
+        expect(result.stderr, context).toContain("hooknostic mcp-launcher: cmd.exe, which runs");
+        expect(result.stderr, context).toContain("cannot pass an argument holding a line break");
+        expect(existsSync(mark.own) || existsSync(mark.decoy), context).toBe(false);
+        continue;
+      }
+      // A quote in the path is not refused here: cross-spawn removes it from a
+      // command name, as cmd.exe would, where runProcess refuses it. The shim
+      // it names then runs, and every argument must arrive as given.
+      expect(result.status, context).toBe(0);
+      const [reply, commandLine] = result.stdout.split(/\r?\n/);
+      expect(JSON.parse(reply ?? ""), context).toEqual({ id: `case-${item.index}`, args: item.args });
+      expect(commandLine, context).toMatch(CMD_LINE);
+      expect(existsSync(mark.decoy), context).toBe(false);
+    }
+  }, 180_000);
+});
+
 /** Where {@link splitDependencies} put the stand-ins. */
 interface SplitDependencies {
   dir: string;
@@ -565,19 +668,19 @@ interface SplitDependencies {
  * each package in its own archive, and each with the licence the notices
  * plugin requires.
  */
-async function splitDependencies(): Promise<SplitDependencies> {
+async function splitDependencies(crossSpawnVersion = "7.1.2"): Promise<SplitDependencies> {
   const dir = await mkdtemp(join(tmpdir(), "hooknostic-launcher-deps-"));
   dirs.push(dir);
   const crossSpawn = join(dir, "a", "node_modules", "cross-spawn");
   const which = join(dir, "b", "node_modules", "which");
   await mkdir(crossSpawn, { recursive: true });
   await mkdir(which, { recursive: true });
-  const manifest = (name: string) => JSON.stringify({ name, version: "1.0.0", main: "index.js" });
-  await writeFile(join(crossSpawn, "package.json"), manifest("cross-spawn"));
+  const manifest = (name: string, version = "1.0.0") => JSON.stringify({ name, version, main: "index.js" });
+  await writeFile(join(crossSpawn, "package.json"), manifest("cross-spawn", crossSpawnVersion));
   await writeFile(join(crossSpawn, "LICENSE"), "cross-spawn stand-in licence");
   await writeFile(
     join(crossSpawn, "index.js"),
-    'const which = require("which");\nmodule.exports = { _parse: (command) => ({ command: which(command) }) };\n',
+    'const which = require("which");\nmodule.exports = { spawn: (command) => which(command) };\n',
   );
   await writeFile(join(which, "package.json"), manifest("which"));
   await writeFile(join(which, "LICENSE"), "which stand-in licence");
@@ -629,8 +732,12 @@ async function withNodeResolver<T>(
  * bare imports as the CLI's install does rather than by esbuild's own lookup;
  * the opt-in Yarn suite pins the defect itself (#224).
  */
-async function withSplitDependencies<T>(linkWhich: boolean, body: (crossSpawnEntry: string) => Promise<T>): Promise<T> {
-  const split = await splitDependencies();
+async function withSplitDependencies<T>(
+  linkWhich: boolean,
+  body: (crossSpawnEntry: string) => Promise<T>,
+  crossSpawnVersion?: string,
+): Promise<T> {
+  const split = await splitDependencies(crossSpawnVersion);
   const { crossSpawn } = split;
   return withNodeResolver(
     (request, issuer) => {
@@ -799,6 +906,35 @@ describe("bundleMcpLauncher's dependency resolution", () => {
     );
     expect(asked).toEqual([]);
     expect(launcher).toContain("split-which-marker:");
+  });
+
+  it("refuses to build a launcher on a cross-spawn older than 7.1.2, naming the one it resolved", async () => {
+    // 7.0.x quotes a batch file's arguments so that a %* shim splits or merges
+    // them (CVE-2026-137198), and 7.1.0 and 7.1.1 missed batch files: such a
+    // launcher would not pass a server's arguments intact.
+    for (const version of ["7.0.6", "7.1.1", "7.1.2-rc.1", "not-a-version"]) {
+      const outcome = await withPnpRuntime({}, () =>
+        withSplitDependencies(
+          true,
+          (crossSpawn) =>
+            bundleMcpLauncher({ frontEnd: "client-expanded" }).then(
+              () => ({ thrown: undefined, crossSpawn }),
+              (thrown: unknown) => ({ thrown, crossSpawn }),
+            ),
+          version,
+        ),
+      );
+      expect(outcome.thrown, version).toBeInstanceOf(Error);
+      const message = (outcome.thrown as Error).message;
+      expect(message).toContain("the MCP launcher needs cross-spawn 7.1.2 or later");
+      expect(message).toContain(`${dirname(outcome.crossSpawn)} is cross-spawn ${version}`);
+    }
+    for (const version of ["7.1.2", "7.1.3", "8.0.0"]) {
+      const launcher = await withPnpRuntime({}, () =>
+        withSplitDependencies(true, () => bundleMcpLauncher({ frontEnd: "client-expanded" }), version),
+      );
+      expect(launcher, version).toContain("split-which-marker:");
+    }
   });
 
   it("leaves resolution to esbuild outside Yarn's runtime, whatever Node's resolver says", async () => {
