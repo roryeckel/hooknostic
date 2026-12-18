@@ -49,6 +49,13 @@
       "internalChecksFilter": "strict"
     },
     {
+      "description": "Wait 24 hours before proposing a PyPI release too; no install guard backs it, so this is the only wait",
+      "matchDatasources": ["pypi"],
+      "minimumReleaseAge": "1 day",
+      "minimumReleaseAgeBehaviour": "timestamp-required",
+      "internalChecksFilter": "strict"
+    },
+    {
       "description": "One reviewed PR for non-major workspace dependencies",
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],

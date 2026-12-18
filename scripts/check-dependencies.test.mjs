@@ -21,6 +21,30 @@ it("aligns Renovate npm release ages with the explicit pnpm install guard", () =
   expect(ageRule?.internalChecksFilter).toBe("strict");
 });
 
+it("makes Renovate wait a day before proposing a PyPI release, as it does for npm", () => {
+  // No install guard backs the LiteLLM requirement, so this rule is the only
+  // wait (#392 was offered a two-hour-old litellm 1.113.6). Security updates
+  // still bypass it through vulnerabilityAlerts' minimumReleaseAge: null.
+  const config = JSON.parse(readFileSync(new URL("../renovate.json", import.meta.url), "utf8"));
+  const ageFor = (datasource) =>
+    config.packageRules.find((rule) => rule.matchDatasources?.includes(datasource) && rule.minimumReleaseAge);
+  const npm = ageFor("npm");
+  const pypi = ageFor("pypi");
+  for (const key of ["minimumReleaseAge", "minimumReleaseAgeBehaviour", "internalChecksFilter"]) {
+    expect(pypi?.[key], key).toBe(npm[key]);
+  }
+  expect(Object.keys(pypi).filter((key) => key.startsWith("match"))).toEqual(["matchDatasources"]);
+  // No rule that can reach the LiteLLM requirement may set another age.
+  const reachesLitellm = (rule) =>
+    rule.matchDatasources?.includes("pypi") ||
+    rule.matchManagers?.includes("pip_requirements") ||
+    rule.matchPackageNames?.includes("litellm");
+  const ages = config.packageRules.filter((rule) => "minimumReleaseAge" in rule && reachesLitellm(rule));
+  expect(ages.map((rule) => rule.minimumReleaseAge)).toEqual([npm.minimumReleaseAge]);
+  // Security updates bypass the wait through Renovate's default, null.
+  expect(config.vulnerabilityAlerts.minimumReleaseAge ?? null).toBeNull();
+});
+
 it("has Renovate dedupe the pnpm lockfile it writes, as the dependency-policy job requires", () => {
   // A catalog bump otherwise leaves transitive users on the old resolution,
   // and `pnpm dedupe --check` (pinned in actions-readiness.test.mjs) fails the
