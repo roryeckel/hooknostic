@@ -921,6 +921,123 @@ holds the copied matcher carries OpenCode's full MIT notice beside it.
 compile, now runs the package's `--after` step on that compile too, and counts
 `packages/*/scripts/*.mjs` among its sources.
 
+Superseded in part (2026-12-17): before this record merged, the owner chose
+to build in cross-spawn 8.0.0 instead (the next record). What it says of the
+SDK build's checks, the CLI bundle, the generated tests and the translated
+code still holds; the file names, version, hashes and launcher range changed.
+
+### cross-spawn 8 built in: 2026-12-17
+
+cross-spawn 8.0.0 is ES modules only, with named `spawn` and `spawnSync`, an
+`exports` map that closes its internal files, and no `_parse`, `.sync` or
+ENOENT emulation. Its argument quoting is the same as 7.1.2's: the two gave the
+same output for 200,000 generated arguments. What changed is what it refuses
+and how it looks a command up. On Windows it refuses a command, or the file it
+resolves to, holding a double quote, `^`, `%` or a line break, or ending in a
+dot or whitespace, and an argument holding a line break for cmd.exe, each with
+a `TypeError` whose code is `ERR_INVALID_ARG_VALUE`. It adds `/q` to cmd.exe's
+switches, and runs a command it cannot find without cmd.exe,
+so Node reports `ENOENT`. Its lookup reads each candidate with `statSync`. On
+Windows 11 that throws `EACCES` for an App Execution Alias, a reparse point in
+`WindowsApps` such as `python3` or `winget`, which 7.1.2 started
+([cross-spawn pull request #217](https://github.com/moxystudio/node-cross-spawn/pull/217),
+open, without comments or reviews, on 2026-12-17). No advisory affects 7.1.2,
+and the `7x` dist-tag still gets fixes; the owner chose 8 all the same.
+
+**SDK.** The build takes `src/util/escape.js` and `src/util/validate.js` by
+their path in `node_modules`, since 8's `exports` map closes both.
+`REVIEWED` is 8.0.0 with each file's SHA-256 (`escape.js` `e6968e0e…21fc`,
+`validate.js` `5ae0147e…7505`). 8's `escape.js` no longer validates, so
+`batchCommand` and `batchArgument` validate first, as 8's `parse.js` does. The
+build also fails if the bundle has a CommonJS wrapper, and its vectors pin
+each refusal: `^`, `%` and a line break in a path, and a line break in an
+argument. `runProcess` keeps its lookup, its switches (without `/q`, which
+`runProcess` does not need) and its own refusals, and they still come first.
+8 then refuses a batch file whose path holds `^` or `%`, which 7.1.2 ran: a
+batch file that reads its own path, as through `%~dp0`, would have cmd.exe
+expand a `%` and drop a `^` in it. That is a `spawn` failure with nothing
+started, whose message says so and says to move or rename the file. Any other
+refusal of the path or the arguments names cmd.exe and cross-spawn's own
+words. The bundled module, its header included, is 2,495 bytes, the same on
+Windows and Linux.
+
+**Launcher.** `LAUNCHER_CROSS_SPAWN_FLOOR` is 8.0.0 and the ceiling 9.0.0: a
+launcher is built on any 8.x release from 8.0.0, an 8.x prerelease after it
+included, and HN301 names the folder and version otherwise. On Windows, what
+8 refuses and what its lookup cannot read are reported in the launcher's own
+words, without a stack, and it exits 1 having started nothing:
+
+- an argument holding a line break, as before;
+- a command 8 refuses, with 8's reason and the advice to declare the plain
+  path of the program, with no quotes, `^` or `%` in it and no dot or space at
+  its end;
+- `EACCES`, `EPERM` or `UNKNOWN` from the lookup, with the error, the cause
+  (an App Execution Alias, or a `PATH` entry the user may not read; #217) and
+  the remedy: declare the path of the real program.
+
+Any other throw is left as it was. On this Windows 11 machine, with Python
+3.13 from the Microsoft Store, a rebuilt launcher given `python3` printed that
+message and exited 1. Given the `Scripts\python.exe` of a virtual environment
+made from it, or the real executable under `C:\Program Files\WindowsApps\`, it
+started the server, and `"a b"` arrived as one argument. The real executable's
+path names the Python build and changes when the Store updates it, so the
+virtual environment's path, or a python.org install's, is the one to give.
+
+A fallback for #217 was considered and not built: when the lookup throws
+`EACCES` or `UNKNOWN` for a bare name, try Node's own `spawn` with the name as
+given, which `CreateProcess` resolves through the alias. It is small, but the
+launcher would then run a file cross-spawn never examined: if the alias
+resolved to a batch file, cmd.exe would run it with Node's quoting, not
+cross-spawn's. It would also turn an unreadable `PATH` entry, the other cause
+of `EACCES`, into a lookup that skips that entry silently. Either is a
+decision for the owner, and #217 may make it moot.
+
+**Elsewhere.** The compiler's materializer starts a provider's command with
+8's `spawn`; a throw from it is a build problem, "could not start command",
+with 8's error, so an alias names `EACCES` there without the launcher's
+advice. The playback helper and two capture probes start harness CLIs, which
+are npm `.cmd` shims or native executables, not aliases; the helper looks a
+harness up as `runProcess` does, since 8 has no `_parse`. Nothing the suite
+starts through cross-spawn is named through an alias: it passes on a Windows
+machine where `python3` and `winget` are aliases, as CI's runners may have.
+
+**Proof.** On Windows 11 (26300): lint, format check, build and the full suite
+(7,056 passed, 201 skipped); the SDK's and the launcher's generated round
+trips at seed 20261216 and at seeds 1 to 3, 5 to 8, 99 and 4242 with 120
+cases each; 19 mutants of the changed code. Three first survived: two in the
+build step, dropping the caret vector and allowing CommonJS, which new cases
+now catch; and a lookup in the working directory before `PATH` in the playback
+helper, a step `runProcess` does not take, which was removed. The rest each
+failed a test.
+Claude Code 2.1.347 playback passed (132 passed, 26 skipped). On Linux (WSL
+Ubuntu, Node 24.20.0), the suite passed except one test that fails on master
+too. The Yarn Plug'n'Play suite passed (9 tests). Packed tarballs installed by
+npm and by pnpm in scratch projects built hooks and a launcher bundling 8.0.0;
+`runProcess` and the launcher passed arguments through a real shim intact and
+refused a batch file in a folder named `100%dir`, and the launcher explained
+`python3`.
+
+Codex 0.177.4 playback on this machine timed out in 3 to 7 of its tests per
+run, each time after Codex had exited: a `git fetch` of `openai/plugins` that
+Codex starts to sync its curated plugins outlived it and held the drive's
+output open. #418's earlier head, on cross-spawn 7.1.2, did the same in one of
+two runs, and every Codex test passed in at least one run on 8. CI runs that
+lane offline, where the fetch fails at once. This is a likely cause of the
+local hang described in `docs/testing.md`; it is not addressed here.
+
+**Sizes**, from a real `hooknostic build` of a Claude package with packed
+tarballs installed by npm in a scratch project, against 0.15.0 from the
+registry with the same sources:
+
+| Artifact | 0.15.0 | cross-spawn 8 built in |
+| --- | --- | --- |
+| Hook that does not call `runProcess` | 306,744 | 307,118 (+374, the SDK's NOTICE) |
+| Hook that calls `runProcess` | 315,277 | 320,957 (+5,680) |
+| Project MCP launcher | 27,099 | 24,452 (-2,647) |
+
+The example plugin's Claude launcher went from 24,459 bytes on 7.1.2 to
+22,290.
+
 cross-spawn 8.0.0 (ESM, with an `exports` map that closes
 `lib/util/escape.js`, and an `escape.js` without `batchCommand`) is
 available. The SDK build refuses it by design; moving to it needs a decision.
