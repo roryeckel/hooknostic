@@ -97,5 +97,5 @@ into the virtual tree of the arborist inside npm 10, 11 and 12 and requires
 the check to decide each edge as they do, those rules aside
 (`packages/agent-plugin/src/runtime-package.npm.test.ts`). It found four
 places where the port had not: a peer that a dependency of the same name
-replaces, a peer locked inside the package that needs it, a `*` override,
-and `acceptDependencies` (`docs/dependencies.md`, 2026-12-18).
+replaces, a peer locked inside the package that needs it, a `*` or empty
+override, and `acceptDependencies` (`docs/dependencies.md`, 2026-12-18).

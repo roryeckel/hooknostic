@@ -1210,7 +1210,7 @@ holds for that edge once loaded: the requestor's lock entry, with a name
 under `optionalDependencies` no longer under `dependencies`, and the
 requestor's `acceptDependencies` range.
 
-`packages/agent-plugin/src/runtime-package.npm.test.ts` loads 35 cases with
+`packages/agent-plugin/src/runtime-package.npm.test.ts` loads 38 cases with
 the arborist inside the `npm-10`, `npm-11` and `npm-12` devDependencies
 (catalog aliases of `npm@^10.9.11`, `^11.21.3` and `^12.2.3`, which Renovate
 holds to their lines) and requires the check to accept a pair exactly when
@@ -1226,10 +1226,13 @@ does, most of it from before the port was replaced. Each now does:
   too, and refused a lock npm accepts;
 - a required peer locked inside the package that needs it is refused, as npm
   refuses it (`PEER LOCAL`); the check accepted it;
-- a `*` override leaves each edge its own spec, as arborist does; the check
-  replaced the spec with `*` and accepted any version;
+- a `*` override, or an empty one, which arborist reads as `*`, leaves each
+  edge its own spec and so conflicts with no direct dependency, as arborist
+  does; the check replaced the spec with `*` and accepted any version, and
+  refused a `*` override of a direct dependency;
 - a version in an `acceptDependencies` range is accepted, as npm accepts it;
-  the check refused it.
+  the check refused it. A value there that is not a string is refused, as
+  npm refuses to load such a tree.
 
 Two rules are the check's own, stricter than npm and kept: the lockfile's
 root must declare exactly the manifest's dependencies, so the one case
