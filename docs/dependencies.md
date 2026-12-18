@@ -285,7 +285,8 @@ app supplies that token. See [Renovate local dry runs](https://docs.renovatebot.
 
 pnpm installs enforce a 24-hour minimum release age (`minimumReleaseAge: 1440`).
 Renovate's npm datasource uses the same one-day wait, requires release timestamps,
-and filters pending releases before routine branch creation. The install guard
+and filters pending releases before routine branch creation. Its PyPI datasource
+(the LiteLLM requirement) has the same rule, although no install guard backs it. The install guard
 still applies to transitive dependencies and lockfile maintenance; Renovate's
 direct-update check does not replace it. A companion dependency published later
 can therefore still delay a frozen install.
@@ -343,9 +344,15 @@ writer's no-op run. Build, install, and Git errors fail closed.
 only the two `dist` directories. It also commits the bundled runtimes, so an
 update that changes them passes readiness (after the writer's refresh) and then
 fails each **lint + typecheck + test** job at **Committed example artifacts are
-reproducible**, which lists the changed `examples/local-project` files. Run
-`pnpm build:examples` at the repository root on the PR branch, commit what it
-changes there, and push; the new head runs readiness and the matrix again.
+reproducible**, which lists the changed `examples/local-project` files. Do not
+push the regenerated files onto the `renovate/` branch: a commit by the author
+in `gitIgnoredAuthors` is discarded at Renovate's next rebase, and a commit by
+anyone else stops Renovate from updating the branch. Instead, open a PR to
+`master` that makes the same update and commits what `pnpm build:examples`
+changes at the repository root. Once it merges, Renovate finds the update
+already applied and drops it from its PR, or closes the PR if nothing else is
+left. Extending the writer to `examples/local-project` would remove this
+manual step; that is a separate, reviewed change to the writer's allowed paths.
 
 An initial red readiness check is expected when artifacts need refreshing. If
 no successor arrives, inspect **Renovate artifacts** and **Apply Renovate artifacts**
@@ -739,3 +746,37 @@ Installing `a2a-sdk` as well was rejected: it adds a dependency only to work
 around the defect, and `harness-watch.yml` installs the requirements file's one
 line through pipx. Remove the rule once a release that contains the fix is the
 newest stable one.
+
+### PyPI release age: 2026-12-17
+
+After the 1.114.x hold, Renovate offered [#392](https://github.com/roryeckel/hooknostic/pull/392)
+`litellm[proxy]` 1.113.6 about two hours after its upload. The one-day wait
+applied only to npm, and no install guard backs the LiteLLM requirement, which
+the sidecar installs with pip and harness-watch with pipx. `renovate.json` now
+gives the `pypi` datasource the npm rule's three settings: `minimumReleaseAge:
+"1 day"`, `minimumReleaseAgeBehaviour: "timestamp-required"` and
+`internalChecksFilter: "strict"`. A test fails unless they match the npm rule.
+
+Checked in the source of both validated Renovate versions, 44.264.1 and
+44.206.2: the PyPI datasource declares release timestamp support and takes a
+version's timestamp from the earliest `upload_time` of its files, through the
+JSON API at `https://pypi.org/pypi/` that it uses by default. A version with no
+timestamp is marked pending under `timestamp-required`, never proposed, and
+`strict` keeps a pending version from being proposed at all, so Renovate
+offers the newest release that has passed the wait instead.
+
+Security updates keep bypassing the wait, as for npm. Renovate appends a rule per
+vulnerability alert after ours, and that rule forces the `vulnerabilityAlerts`
+settings, whose default `minimumReleaseAge` is `null`; our `vulnerabilityAlerts`
+block does not set it.
+
+The wait does not replace the 1.114.x hold: 1.114.0 passed a day's age on
+2026-12-17, and only the hold's `allowedVersions` keeps it out. That filter
+applies before the age check, and also to security updates, which force only
+the `vulnerabilityAlerts` settings. A security fix that exists only in 1.114.x
+would therefore need the hold lifted first. When the hold is removed, a fixed
+release still waits a day.
+
+Effect on #392: while 1.113.6 is under a day old (until 2026-12-18 04:32 UTC),
+Renovate offers 1.113.5, the newest release past the wait, and moves to 1.113.6
+on its first run after that. Its probe and CI then run on whichever it offers.
