@@ -628,32 +628,36 @@ function sameDependencies(a: Record<string, string>, b: Record<string, string>):
  * - the lockfile is an npm `package-lock.json` with `lockfileVersion` 2 or 3
  *   (pnpm and yarn lockfiles are not npm lockfiles and are rejected by name);
  * - the lockfile's root entry (`packages[""]`) declares exactly the manifest's
- *   dependencies, so the manifest and lockfile were generated together;
+ *   dependencies, so the manifest and lockfile were generated together (this
+ *   package's own rule, stricter than npm's);
  * - every manifest dependency has a `node_modules/<name>` entry with a
- *   `version` that satisfies its spec as arborist's `dep-valid` checks it,
- *   with the spec classified by `npm-package-arg`: a semver range or version
- *   (bare or in an `npm:` alias) under npm's loose, prerelease-excluding
- *   semantics; a dist-tag with a registry tarball `resolved`; a tarball URL
- *   whose `resolved` is exactly that URL; a git URL or hosted shorthand
- *   (`hosted-git-info` forms, `https://github.com/o/r.git` and GitLab
- *   subgroups included) whose `resolved` names the same repository, the same
- *   commit when the spec pins one, and a satisfying version for `#semver:`;
- * - every locked package's own `dependencies` and non-optional
- *   `peerDependencies` are locked where they resolve and satisfy their specs
- *   under the same rules, so the lock is a complete graph and `npm ci` has
- *   nothing to re-resolve; `link:` entries are rejected;
+ *   `version` that satisfies its spec, or the manifest's `acceptDependencies`
+ *   range, as arborist's own `dep-valid` decides, with the spec classified by
+ *   `npm-package-arg`: a semver range or version (bare or in an `npm:` alias)
+ *   under npm's loose, prerelease-excluding semantics; a dist-tag with a
+ *   registry tarball `resolved`; a tarball URL whose `resolved` is exactly
+ *   that URL; a git URL or hosted shorthand (`hosted-git-info` forms,
+ *   `https://github.com/o/r.git` and GitLab subgroups included) whose
+ *   `resolved` is a git URL of the same repository, at the same commit when
+ *   the spec pins one (for a repository that is not hosted, this package's
+ *   own rule), with a satisfying version for `#semver:`;
+ * - every locked package's own edges (a peer replaced by a dependency of the
+ *   same name, and an optional peer, aside) are locked where they resolve,
+ *   a peer outside the package that needs it, and satisfy their specs under
+ *   the same rules, so the lock is a complete graph and `npm ci` has nothing
+ *   to re-resolve; `link:` entries are rejected;
  * - local paths, `file:`, `git+file:`, and package-manager protocols
  *   (`workspace:`, `link:`, …) are rejected outright, on any edge;
  * - no locked package declares `hasInstallScript`, unless its name is listed
- *   in `options.allowInstallScripts`. This rule alone is not npm's: the
- *   harness install skips lifecycle scripts rather than refusing them, so
- *   without it a package that needs setup passes `check` and fails at import
- *   time in the installed plugin.
+ *   in `options.allowInstallScripts`. This rule is not npm's: the harness
+ *   install skips lifecycle scripts rather than refusing them, so without it
+ *   a package that needs setup passes `check` and fails at import time in
+ *   the installed plugin.
  *
  * Flat `overrides` (`{ name: range }`) are applied to every edge the way
- * arborist applies them; nested, selector, and `$ref` overrides are rejected
- * as unmodelled, and an override of a direct dependency must equal its spec
- * (npm's rule).
+ * arborist applies them, a `*` override leaving each edge its own spec;
+ * nested, selector, and `$ref` overrides are rejected as unmodelled, and an
+ * override of a direct dependency must equal its spec (npm's rule).
  */
 export function validateNpmRuntimePackage(
   manifestInput: string | Uint8Array,

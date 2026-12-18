@@ -1180,9 +1180,9 @@ whether a lock entry satisfies its spec from a port of arborist's
 has it (from arborist 9.8.0), and is byte-identical to 10.0.5's. The npm
 that Node 22 ships, 10.9.x, bundles arborist 8.0.6, without it; npm 11.21.3
 (Node 24) bundles 9.9.4, and npm 12.2.3 bundles 10.0.5, whose `dep-valid.js`
-is the same file as 9.9.4's. Loaded as `npm ci` loads a lock (`loadVirtual`,
-offline), npm 11 and 12 refuse a git edge whose ref the lockfile recorded
-differently, where npm 10 accepts it.
+is the same file as 9.9.4's. Loaded into the virtual tree `npm ci` starts
+from (`loadVirtual`, offline), npm 11 and 12 find a git edge whose ref the
+lockfile recorded differently invalid, where npm 10 accepts it.
 
 agent-plugin now builds in arborist 10.0.5's `lib/dep-valid.js` and
 `lib/from-path.js` (`packages/agent-plugin/scripts/inline-vendored.mjs`,
@@ -1191,8 +1191,9 @@ in cross-spawn:
 
 - the build refuses any arborist but the reviewed one (10.0.5, and the
   SHA-256 of each file), fails if a file moved or requires a module other
-  than `semver`, `npm-package-arg` and `node:path`, and checks seventeen
-  fixed vectors, the recorded-ref refusal among them;
+  than `semver`, `npm-package-arg` and `node:path` (or one named only at run
+  time), and checks nineteen fixed vectors, the recorded-ref refusal and an
+  `acceptDependencies` range among them;
 - arborist is CommonJS and agent-plugin ES modules: a bridge module answers
   the files' `require` of those three with agent-plugin's own imports, so
   `dist/vendor/arborist/dep-valid.js` imports only them, and the build fails
@@ -1204,27 +1205,48 @@ in cross-spawn:
 
 The published agent-plugin and the CLI install nothing new. The check keeps
 its own spec policy, graph walk, overrides, install-script rule and wording;
-arborist only decides. It hands `dep-valid` the requestor's lock entry as
-`npm ci` holds it once loaded, with a name under `optionalDependencies` no
-longer under `dependencies`: before that, the new npm test showed npm 11
-accepting a lock the check refused.
+arborist decides each edge. The check hands `dep-valid` what npm's own tree
+holds for that edge once loaded: the requestor's lock entry, with a name
+under `optionalDependencies` no longer under `dependencies`, and the
+requestor's `acceptDependencies` range.
 
-What users see: nothing, as far as the tests reach. The one case where the
-arborist versions disagree needs the lockfile's root to record another git
-ref than the manifest asks for, and the check already refused any root that
-differs from the manifest (as `npm ci` does). Below the root, a lock entry's
-recorded spec is its edge's own, and the check accepts only semver-range
-overrides, so the stricter check changes no verdict there either.
-
-`packages/agent-plugin/src/runtime-package.npm.test.ts` loads 27 cases with
+`packages/agent-plugin/src/runtime-package.npm.test.ts` loads 35 cases with
 the arborist inside the `npm-10`, `npm-11` and `npm-12` devDependencies
 (catalog aliases of `npm@^10.9.11`, `^11.21.3` and `^12.2.3`, which Renovate
-holds to their lines) and requires the check to agree with each, npm 10 on
-the root case excepted, as above. `@npmcli/arborist` 10.0.5 asks for
-`minimatch` `^10.0.3`, which resolved to 10.2.6, inside GHSA-g3hv-75wg-m249's
-range; a scoped `catalog:` override gives it the catalog's 11.0.13, as the
-2026-11-13 record did for the lint tooling. Only `release-age-exclude.js` and
-`query-selector-all.js` use it, and the build loads neither.
+holds to their lines) and requires the check to accept a pair exactly when
+every edge of that npm's tree is free of errors, a missing optional one
+aside. That is the tree's verdict, edge by edge; `npm ci` goes on to build
+the ideal tree and compare the two, which the test does not. A review of
+this change, and the test, found where the check had not decided as npm
+does, most of it from before the port was replaced. Each now does:
+
+- a name a locked package lists under both `dependencies` and
+  `peerDependencies` is one edge, the dependency (arborist builds peers
+  first and a later section replaces them); the check judged the peer's spec
+  too, and refused a lock npm accepts;
+- a required peer locked inside the package that needs it is refused, as npm
+  refuses it (`PEER LOCAL`); the check accepted it;
+- a `*` override leaves each edge its own spec, as arborist does; the check
+  replaced the spec with `*` and accepted any version;
+- a version in an `acceptDependencies` range is accepted, as npm accepts it;
+  the check refused it.
+
+Two rules are the check's own, stricter than npm and kept: the lockfile's
+root must declare exactly the manifest's dependencies, so the one case
+where npm 10's arborist and the later ones disagree (a git ref the root
+recorded differently) never reaches arborist; and a git spec must resolve
+to a git URL, with the commit it pins when its repository is not a hosted
+one, which arborist compares by URL alone. The port had the first half of
+the second rule; the built-in arborist alone would have dropped it.
+
+`@npmcli/arborist` 10.0.5 asks for `minimatch` `^10.0.3`, which resolved to
+10.2.6, inside GHSA-g3hv-75wg-m249's range; a scoped `catalog:` override
+gives it the catalog's 11.0.13, as the 2026-11-13 record did for the lint
+tooling. Only `release-age-exclude.js` and `query-selector-all.js` use it,
+and the build loads neither. The three npm packages carry their own
+minimatch inside them (9.0.9 in npm 10.9.11, 10.2.5 in the others), also in
+that range; they are bundled dependencies, not lockfile entries, and run
+only in this test, on lockfiles it writes.
 
 **Codex and OpenCode.** `parsePatchPaths`, `linkedWorktree` and the copied
 `Wildcard.match` stay translated. `scripts/translated-origins.json` records
@@ -1253,7 +1275,8 @@ The `dependency-policy` job runs `check-translated-origins.mjs --fetch`. On
 the record as landed it passes. On that record with the hashes reviewed at
 0.156.1 it fails, naming `codex-rs/apply-patch/src/parser.rs` and
 `codex-rs/git-utils/src/trust.rs` with links to each at `def35dcf`; with
-0.156.1's commit beside the 0.179.0 tag it fails before reading anything.
+0.156.1's commit beside the 0.179.0 tag it fails before reading any Codex
+file.
 Its unit tests run offline against fixtures, a stubbed `fetch` and a
 stubbed `git ls-remote`; only the job reaches GitHub.
 

@@ -162,8 +162,10 @@ installed package.
   must satisfy arborist's ranges), and arborist's `LICENSE.md` beside the
   bytes. The published agent-plugin and the CLI install no arborist. The
   check's spec policy, graph walk, overrides and install-script rule stay its
-  own. A test loads each case with the arborist inside npm 10, 11 and 12
-  (devDependencies, one major line each) and requires the check to agree.
+  own. A test loads each case into the virtual tree of the arborist inside
+  npm 10, 11 and 12 (devDependencies, one major line each) and requires the
+  check to decide each edge as they do, apart from two rules of its own that
+  are stricter on purpose.
 - **Codex and OpenCode.** Still translated (point 3), now tracked: Renovate
   offers Codex's plain `rust-vX.Y.Z` tags, with the commit each names, and
   OpenCode 1.x releases of `opencode-ai`, in one weekly pull request; the
@@ -182,8 +184,9 @@ installed package.
   `master`.
 - A hook that calls `runProcess` carries cross-spawn's two files and its MIT
   notice; one that does not grows by nothing from this. The SDK's NOTICE for
-  the translated Codex code adds 374 bytes to every artifact. Measured on a
-  real `hooknostic build` in `docs/dependencies.md`.
+  the translated Codex code adds 374 bytes to every artifact, measured on a
+  real `hooknostic build` in `docs/dependencies.md`; 15 fewer since it names
+  no Codex release (2026-12-18).
 - `src/util/escape.js` and `src/util/validate.js` are internal files: semver
   does not protect them, and 8's `exports` map says so. The SDK's source
   imports them by their path in `node_modules`, which works wherever the
