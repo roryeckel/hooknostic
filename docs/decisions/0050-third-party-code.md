@@ -6,6 +6,8 @@ Accepted, 2026-12-16. The owner chose to stop hand-copying cross-spawn and to
 build its own quoting file into Hooknostic's packages instead, and set the rule
 below for all third-party code. This record states that rule, applies it to
 every copy the repository had, and records the option the owner did not take.
+Amended before it merged, 2026-12-17: the owner chose to build in cross-spawn
+8.0.0 rather than 7.1.2 (Applied, below).
 
 Builds on ADR-0006 (a generated artifact is dependency-free), ADR-0040 (the
 SDK's root needs nothing installed beside it) and ADR-0041 (Yarn
@@ -22,8 +24,8 @@ settings `%` expansion could bypass its caret escaping, so that one argument
 holding text someone else controlled could make cmd.exe run a command
 (closed by the `%` protection in cross-spawn's fix for CVE-2026-137199; see
 the 2026-12-17 correction in `docs/dependencies.md`). The fixes to
-cross-spawn reached the package, but not the copy: nothing tied the copy to its origin, so neither Renovate nor an
-advisory pointed at it. The fix then copied 7.1.2's quoting, by hand, into
+cross-spawn reached the package, but not the copy: nothing tied the copy to
+its origin, so neither Renovate nor an advisory pointed at it. The fix then copied 7.1.2's quoting, by hand, into
 `runProcess` and a second time into the generated MCP launcher
 (`packages/core/src/mcp-launcher.ts`). The 2026-12-15 record in
 `docs/dependencies.md` describes both.
@@ -96,24 +98,42 @@ Three constraints shape any answer:
 
 ### Applied
 
+The owner chose, before this record merged, to build in cross-spawn 8.0.0
+rather than 7.1.2 (2026-12-17). It is ES modules, with an `exports` map that
+exports neither of the files below; they are taken by their path in the
+installed package.
+
 - **SDK.** `runProcess` loads `batchCommand` and `batchArgument` from
-  `cross-spawn/lib/util/escape.js`, which the SDK's build
-  (`packages/sdk/scripts/inline-vendored.mjs`) bundles into
-  `dist/vendor/cross-spawn/` with cross-spawn's LICENSE and a manifest naming
-  it. The build refuses any cross-spawn but the reviewed one (7.1.2 and its
-  file's SHA-256), checks fixed vectors, and fails if the file moved or imports
-  anything. `runProcess`'s lookup, its cmd.exe switches and its refusals stay
-  its own, as documented: cross-spawn's `parse.js` would undo three recorded
-  fixes. `runProcess` loads the module only on the batch-file path, so a hook
-  that never calls it carries none of it, notice included, and turns any
-  failure of the module into a refusal: it still never throws.
-- **MCP launcher.** It drops its copy and starts every server with
-  cross-spawn's public `spawn`, whole, from the cross-spawn the CLI's install
-  resolves. A launcher is not built on a cross-spawn older than 7.1.2, nor on
-  8.0.0 or later (a prerelease of 7.1.2 or of 8.0.0 included), which nobody has reviewed
-  it against: the build fails with
-  HN301 naming the folder and version found. A consumer takes a 7.x fix by
-  updating cross-spawn and rebuilding, without a Hooknostic release.
+  `dist/vendor/cross-spawn/`, which the SDK's build
+  (`packages/sdk/scripts/inline-vendored.mjs`) bundles from cross-spawn's
+  `src/util/escape.js` and `src/util/validate.js`, with cross-spawn's LICENSE
+  and a manifest naming it. 8's quoting relies on its validation having run,
+  so each function validates, then quotes. The build refuses any cross-spawn
+  but the reviewed one (8.0.0 and the SHA-256 of each file it takes), checks
+  fixed vectors, refusals included, and fails if a file moved or anything
+  imports a file it does not list. `runProcess`'s lookup, its cmd.exe switches
+  and its own refusals stay its own and come first, as documented:
+  cross-spawn's `parse.js` would undo three recorded fixes. Then 8's rules
+  refuse a batch file whose path holds `^` or `%`, which a batch file reading
+  its own path (as through `%~dp0`) would have cmd.exe expand or drop; that is
+  a `spawn` failure that says so, with nothing started. `runProcess` loads the
+  module only on the batch-file path, so a hook that never calls it carries
+  none of it, notice included, and turns any failure of the module into a
+  refusal: it still never throws.
+- **MCP launcher.** It starts every server with cross-spawn's public `spawn`,
+  whole, from the cross-spawn the CLI's install resolves: 8's lookup, its
+  refusals, its quoting and its switches, `/q` among them. What 8 refuses, and
+  a command its lookup cannot read (on Windows, an App Execution Alias such as
+  `python3`; cross-spawn pull request #217), are reported in the launcher's
+  own words, with what to do, and nothing starts. A launcher is not built on a
+  cross-spawn older than 8.0.0, nor on 9.0.0 or later (a prerelease of 8.0.0
+  or of 9.0.0 included): the build fails with HN301 naming the folder and
+  version found. A consumer takes an 8.x fix by updating cross-spawn and
+  rebuilding, without a Hooknostic release.
+- **Elsewhere.** The compiler's materializer, the playback test helper and two
+  capture probes use 8's public `spawn` and `spawnSync`. The playback helper
+  looks a harness up by its own reading of PATH, since 8 has no lookup to
+  offer.
 - **Translations.** The arborist, Codex and OpenCode code stays translated,
   for the reasons in point 3, and now records its origin, version and licence
   where it is, with notices in `NOTICE` files that the packages ship.
@@ -121,22 +141,26 @@ Three constraints shape any answer:
 ## Consequences
 
 - A cross-spawn fix reaches `runProcess` only with a Hooknostic release; one
-  that changes `escape.js` also needs the review in point 4 before the SDK
-  builds. A cross-spawn release, even a patch, fails the SDK build until then,
-  so Renovate keeps it out of the grouped pull request, and the bump lands
-  together with the reviewed version in one pull request to `master`.
-- A hook that calls `runProcess` grows by 5,701 bytes (cross-spawn's file,
-  esbuild's CommonJS interop, its MIT notice and `runProcess`'s new failure
-  boundary, less the copy); one that does not grows by nothing from this.
-  The SDK's NOTICE for the translated Codex code adds 374 bytes to every
-  artifact. Measured on a real `hooknostic build` in `docs/dependencies.md`.
-- `lib/util/escape.js` is an internal file: semver does not protect it.
-  cross-spawn 8.0.0 is ESM with an `exports` map that closes the path, and its
-  `escape.js` no longer has `batchCommand`. The SDK build refuses 8.x; moving
-  to it is a decision for that day.
+  that changes a file the SDK takes also needs the review in point 4 before
+  the SDK builds. A cross-spawn release, even a patch, fails the SDK build
+  until then, so Renovate keeps it out of the grouped pull request, and the
+  bump lands together with the reviewed version in one pull request to
+  `master`.
+- A hook that calls `runProcess` carries cross-spawn's two files and its MIT
+  notice; one that does not grows by nothing from this. The SDK's NOTICE for
+  the translated Codex code adds 374 bytes to every artifact. Measured on a
+  real `hooknostic build` in `docs/dependencies.md`.
+- `src/util/escape.js` and `src/util/validate.js` are internal files: semver
+  does not protect them, and 8's `exports` map says so. The SDK's source
+  imports them by their path in `node_modules`, which works wherever the
+  repository's install puts cross-spawn beside the SDK; a published SDK
+  carries them bundled and resolves nothing.
+- On Windows, until cross-spawn fixes its lookup (pull request #217), an MCP
+  server named through an App Execution Alias (`python3`, `winget`) does not
+  start through the launcher; naming the real program, such as a virtual
+  environment's `Scripts\python.exe`, does.
 - The CLI's code-splitting bundle drops chunks nothing imports, because
   esbuild makes one of every `import()` target, `runProcess`'s included.
-
 ## Strongest argument against
 
 Building in from a file the package does not export couples the SDK to
@@ -152,6 +176,11 @@ Hooknostic's build, never silent at a user's; the 7.x line still carries the
 fix; a private file can still be bundled by its path, the bytes and the
 contract check unchanged; and the alternative below hits the same `exports`
 map, at the consumer's build or at runtime instead of at Hooknostic's.
+
+That day came before this record merged: on adopting 8.0.0 the build reaches
+around the `exports` map by path, and the reviewed hashes cover both files it
+takes.
+
 
 ## Option not chosen: a runtime dependency
 

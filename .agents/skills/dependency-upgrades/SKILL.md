@@ -95,7 +95,9 @@ A grouped PR is one row per member package.
   (ADR-0050). Renovate gives it a PR of its own for that reason. That PR
   fails CI until `REVIEWED` changes and its branch cannot take a commit, so
   the reviewed bump lands as one PR to `master` carrying the catalog entry,
-  the lockfile and `REVIEWED` together; Renovate then closes its own PR. This
+  the lockfile and `REVIEWED` together, with any change the review calls for
+  to the launcher's accepted range (`LAUNCHER_CROSS_SPAWN_FLOOR` and
+  `CEILING` in `packages/core/src/mcp-launcher.ts`); Renovate then closes its own PR. This
   is the one exception to "bot PRs first".
 
 **Medium** — every intervening release note: other dev tooling whose output

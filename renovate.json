@@ -67,7 +67,7 @@
       "matchPackageNames": ["cross-spawn"],
       "groupName": null,
       "prBodyNotes": [
-        "Review all of runProcess and the MCP launcher against this release, not only the quoting, then land this bump and the new REVIEWED in packages/sdk/scripts/inline-vendored.mjs together, in one PR to master: docs/dependencies.md, \"Reviewing a cross-spawn release\" (ADR-0050)."
+        "Review all of runProcess and the MCP launcher against this release, not only the quoting, then land this bump and the new REVIEWED in packages/sdk/scripts/inline-vendored.mjs together, with any change to the launcher's accepted range (LAUNCHER_CROSS_SPAWN_FLOOR and CEILING in packages/core/src/mcp-launcher.ts), in one PR to master: docs/dependencies.md, \"Reviewing a cross-spawn release\" (ADR-0050)."
       ]
     },
     {

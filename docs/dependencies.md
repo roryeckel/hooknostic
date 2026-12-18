@@ -286,7 +286,8 @@ app supplies that token. See [Renovate local dry runs](https://docs.renovatebot.
 ### Reviewing a cross-spawn release
 
 cross-spawn is built into the SDK, where `runProcess` quotes a batch file's
-arguments with its `escape.js`, and it starts every server a generated MCP
+path and arguments with its `src/util/escape.js` and refuses what its
+`src/util/validate.js` refuses, and it starts every server a generated MCP
 launcher runs ([ADR-0050](decisions/0050-third-party-code.md)). When
 cross-spawn publishes a security advisory or a new version, someone reviews
 **all of `runProcess` and the launcher** against it, not only the quoting.
@@ -294,24 +295,27 @@ An earlier fix reached the quoting and left a copy behind, and a flaw in any
 step alters what reaches the program as surely as one in the quoting:
 
 1. Read the advisory and every release note since the reviewed version, and
-   diff the package: `lib/parse.js`, `lib/util/escape.js`,
-   `lib/util/resolveCommand.js`, `lib/enoent.js` and `index.js`. These
-   download tarballs; never run them.
+   diff the package: `src/index.js`, `src/parse.js`, `src/util/escape.js`,
+   `src/util/validate.js`, `src/util/command.js` (the lookup) and
+   `src/util/shebang.js`. These download tarballs; never run them.
 2. For each change, decide whether `runProcess` has the same exposure in its
    own code: program lookup (`resolveWindowsCommand`), batch-file
    recognition, how cmd.exe is started (`commandInterpreter`, the switches,
    the outer quotes, `windowsVerbatimArguments`), the refusals, and the
-   quoting. Its lookup and refusals differ from cross-spawn's on purpose
-   ("Windows batch-file quoting", below); a change there may still need the
-   same fix in a different form.
+   quoting. Its lookup, switches and own refusals differ from cross-spawn's on
+   purpose ("Windows batch-file quoting", below); a change there may still
+   need the same fix in a different form.
 3. For the launcher, which uses cross-spawn whole, decide whether
-   `LAUNCHER_CROSS_SPAWN_FLOOR` must rise so that no launcher is built on the
-   flawed release. `LAUNCHER_CROSS_SPAWN_CEILING` (8.0.0) rises only with such a
-   review of the launcher against the new major.
+   `LAUNCHER_CROSS_SPAWN_FLOOR` (8.0.0) must rise so that no launcher is built
+   on the flawed release, and whether the launcher's own words for what
+   cross-spawn refuses or cannot look up still match what it throws.
+   `LAUNCHER_CROSS_SPAWN_CEILING` (9.0.0) rises only with such a review of the
+   launcher against the new major.
 4. Update `REVIEWED` in `packages/sdk/scripts/inline-vendored.mjs` to the new
-   version and its `escape.js` SHA-256; the SDK build refuses the release
-   until then. If the build's vectors then fail, cross-spawn changed what
-   `runProcess` relies on: work out why before changing a vector.
+   version and the SHA-256 of each file it lists; the SDK build refuses the
+   release until then. If the build's vectors then fail, cross-spawn changed
+   what `runProcess` relies on: work out why before changing a vector. If
+   cross-spawn moved what the SDK takes to another file, list that file.
 5. Run the Windows batch-file tests with a few seeds and more cases
    (`HOOKNOSTIC_QUOTING_SEED`, `HOOKNOSTIC_QUOTING_CASES`; see
    `packages/testkit/src/batch-file-cases.ts`), and record the review in a
@@ -326,9 +330,9 @@ skill). So the review lands as one pull request to `master` that carries both
 the bump (the catalog entry and `pnpm-lock.yaml`, deduplicated with
 `pnpm dedupe --lockfile-only` as a human branch must be) and the new `REVIEWED`,
 with any fix the review calls for. Renovate then finds the update already on
-`master` and closes its own pull request. A major (8.0.0 is ESM, with an
-`exports` map that closes `lib/util/escape.js`) also needs Dependency
-Dashboard approval and a decision on how to build it in.
+`master` and closes its own pull request. A major also needs Dependency
+Dashboard approval and a decision on how to build it in, as 8.0.0 did (the
+dated record "cross-spawn 8 built in", below).
 
 ## Artifact refresh
 
