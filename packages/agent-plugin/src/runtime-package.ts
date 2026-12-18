@@ -274,7 +274,7 @@ interface EdgeSource {
   packages: Record<string, unknown>;
   location: string;
   /** The requestor's `acceptDependencies`: a second range npm accepts for an edge. */
-  accept?: Record<string, unknown>;
+  accept: Record<string, unknown> | undefined;
 }
 
 /** A manifest's or lock entry's `acceptDependencies` ranges, when it has any. */
@@ -372,6 +372,7 @@ function arboristAccepts(
   locked: string,
   source: EdgeSource,
 ): boolean {
+  // A non-string range was refused before this (`edgeProblem`).
   const range = source.accept?.[name];
   const accept = typeof range === "string" ? range : undefined;
   const child: DepValidChild = {
@@ -443,6 +444,11 @@ function edgeProblem(
   if (!result.ok) {
     return `uses spec ${JSON.stringify(spec)}, which npm cannot install (${result.reason}); use a registry version range`;
   }
+  // arborist throws for such an edge before it reads the lockfile further.
+  const accepted = source.accept?.[name];
+  if (accepted !== undefined && typeof accepted !== "string") {
+    return `has the acceptDependencies value ${JSON.stringify(accepted)}, which npm refuses (it must be a string)`;
+  }
   const { parsed } = result;
   if (parsed.type === "alias") {
     const target = (parsed as npa.AliasResult).subSpec.name;
@@ -483,15 +489,18 @@ function parseOverrides(
     if (value.startsWith("$")) return unsupported("$reference values are not modelled");
     if (semver.validRange(value, { loose: true }) === null)
       return unsupported("only semver range overrides are modelled");
+    // arborist reads an empty override as `*`, and a `*` override changes no
+    // edge's spec, so it conflicts with nothing.
+    const range = value === "" ? "*" : value;
     // npm's own rule: a direct dependency may only be overridden to its own spec.
     const direct = dependencies[key];
-    if (direct !== undefined && direct !== value) {
+    if (direct !== undefined && range !== "*" && direct !== range) {
       return {
         ok: false,
         error: `runtime package manifest override ${JSON.stringify(key)} (${JSON.stringify(value)}) conflicts with the direct dependency spec ${JSON.stringify(direct)}; npm requires them to match`,
       };
     }
-    overrides[key] = value;
+    overrides[key] = range;
   }
   return { ok: true, overrides };
 }

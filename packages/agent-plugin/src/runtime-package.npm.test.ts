@@ -56,13 +56,22 @@ afterAll(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** What a real npm's arborist finds wrong with the pair, or [] when it would install it. */
+/**
+ * What a real npm's arborist finds wrong with the pair: each edge error of
+ * its virtual tree, or why it could not load the tree at all; [] when its
+ * virtual tree has no edge errors.
+ */
 async function npmFindings(Arborist: ArboristClass, manifest: object, lockfile: object): Promise<string[]> {
   const dir = mkdtempSync(join(tmpdir(), "hooknostic-npm-"));
   dirs.push(dir);
   writeFileSync(join(dir, "package.json"), JSON.stringify(manifest));
   writeFileSync(join(dir, "package-lock.json"), JSON.stringify(lockfile));
-  const tree = await new Arborist({ path: dir }).loadVirtual();
+  let tree: ArboristTree;
+  try {
+    tree = await new Arborist({ path: dir }).loadVirtual();
+  } catch (error) {
+    return [`load: ${error instanceof Error ? error.message : String(error)}`];
+  }
   const findings: string[] = [];
   for (const node of tree.inventory.values()) {
     for (const edge of node.edgesOut.values()) {
@@ -104,7 +113,6 @@ function pair(
   ];
 }
 
-/** Every case npm and the check must decide alike; `npm10` marks where npm 10's arborist decides otherwise. */
 /**
  * Every case npm and the check must decide alike. `npm10` marks where npm
  * 10's arborist decides otherwise; `stricter` marks a pair every npm accepts
@@ -259,6 +267,34 @@ const CASES: { name: string; pair: [object, object]; npm10?: "accepts"; stricter
         "node_modules/x": registry("x", "2.0.0"),
       },
       { overrides: { x: "*" } },
+    ),
+  },
+  {
+    // An empty override is `*` to arborist.
+    name: "an empty override over a dependency the lock misses",
+    pair: pair(
+      { y: "^1.0.0" },
+      {
+        "node_modules/y": registry("y", "1.0.0", { dependencies: { x: "^1.0.0" } }),
+        "node_modules/x": registry("x", "2.0.0"),
+      },
+      { overrides: { x: "" } },
+    ),
+  },
+  {
+    // A `*` override leaves a direct dependency its own spec: no conflict.
+    name: "a `*` override of a direct dependency",
+    pair: pair({ x: "^2.0.0" }, { "node_modules/x": registry("x", "2.0.0") }, { overrides: { x: "*" } }),
+  },
+  {
+    // arborist throws while building the edge.
+    name: "an acceptDependencies value that is not a string",
+    pair: pair(
+      { y: "^1.0.0" },
+      {
+        "node_modules/y": registry("y", "1.0.0", { dependencies: { x: "^2.0.0" }, acceptDependencies: { x: 42 } }),
+        "node_modules/x": registry("x", "2.0.0"),
+      },
     ),
   },
   {
