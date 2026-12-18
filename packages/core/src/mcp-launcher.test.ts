@@ -926,14 +926,40 @@ describe("bundleMcpLauncher's dependency resolution", () => {
       );
       expect(outcome.thrown, version).toBeInstanceOf(Error);
       const message = (outcome.thrown as Error).message;
-      expect(message).toContain("the MCP launcher needs cross-spawn 7.1.2 or later");
+      expect(message).toContain("the MCP launcher needs cross-spawn 7.1.2 or a later release below 8.0.0");
       expect(message).toContain(`${dirname(outcome.crossSpawn)} is cross-spawn ${version}`);
     }
-    for (const version of ["7.1.2", "7.1.3", "8.0.0"]) {
+    for (const version of ["7.1.2", "7.1.3", "7.99.0", "7.1.3-beta.1"]) {
       const launcher = await withPnpRuntime({}, () =>
         withSplitDependencies(true, () => bundleMcpLauncher({ frontEnd: "client-expanded" }), version),
       );
       expect(launcher, version).toContain("split-which-marker:");
+    }
+  });
+
+  it("refuses to build a launcher on cross-spawn 8 or later, naming the one it resolved", async () => {
+    // Nobody has reviewed the launcher against 8: its lookup throws EACCES on
+    // Windows for an App Execution Alias such as python3, so a launcher built on
+    // it crashed where one on 7.1.2 started the server.
+    for (const version of ["8.0.0-0", "8.0.0-rc.1", "8.0.0", "8.1.0", "9.0.0"]) {
+      const outcome = await withPnpRuntime({}, () =>
+        withSplitDependencies(
+          true,
+          (crossSpawn) =>
+            bundleMcpLauncher({ frontEnd: "client-expanded" }).then(
+              () => ({ thrown: undefined, crossSpawn }),
+              (thrown: unknown) => ({ thrown, crossSpawn }),
+            ),
+          version,
+        ),
+      );
+      expect(outcome.thrown, version).toBeInstanceOf(Error);
+      const message = (outcome.thrown as Error).message;
+      expect(message).toContain("the MCP launcher has been reviewed against no cross-spawn from 8.0.0 on");
+      expect(message).toContain(`${dirname(outcome.crossSpawn)} is cross-spawn ${version}`);
+      expect(message).toContain(
+        "make your Hooknostic install resolve cross-spawn 7.1.2 or a later release below 8.0.0",
+      );
     }
   });
 

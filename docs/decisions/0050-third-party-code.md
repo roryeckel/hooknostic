@@ -109,9 +109,11 @@ Three constraints shape any answer:
   failure of the module into a refusal: it still never throws.
 - **MCP launcher.** It drops its copy and starts every server with
   cross-spawn's public `spawn`, whole, from the cross-spawn the CLI's install
-  resolves. A launcher is not built on a cross-spawn older than 7.1.2: the
-  build fails with HN301 naming the version found. A consumer takes a
-  cross-spawn fix by updating it and rebuilding, without a Hooknostic release.
+  resolves. A launcher is not built on a cross-spawn older than 7.1.2, nor on
+  8.0.0 or later (a prerelease of 7.1.2 or of 8.0.0 included), which nobody has reviewed
+  it against: the build fails with
+  HN301 naming the folder and version found. A consumer takes a 7.x fix by
+  updating cross-spawn and rebuilding, without a Hooknostic release.
 - **Translations.** The arborist, Codex and OpenCode code stays translated,
   for the reasons in point 3, and now records its origin, version and licence
   where it is, with notices in `NOTICE` files that the packages ship.

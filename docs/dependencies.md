@@ -306,7 +306,8 @@ step alters what reaches the program as surely as one in the quoting:
    same fix in a different form.
 3. For the launcher, which uses cross-spawn whole, decide whether
    `LAUNCHER_CROSS_SPAWN_FLOOR` must rise so that no launcher is built on the
-   flawed release.
+   flawed release. `LAUNCHER_CROSS_SPAWN_CEILING` (8.0.0) rises only with such a
+   review of the launcher against the new major.
 4. Update `REVIEWED` in `packages/sdk/scripts/inline-vendored.mjs` to the new
    version and its `escape.js` SHA-256; the SDK build refuses the release
    until then. If the build's vectors then fail, cross-spawn changed what
@@ -850,8 +851,9 @@ turns a Windows exit code 1 from a command it could not resolve into a spawn
 now names the command as declared rather than as resolved in its line-break
 message. `bundleMcpLauncher` reads the version of the cross-spawn the
 template's import actually resolved to (esbuild's metafile, then the nearest
-`cross-spawn` manifest) and fails below 7.1.2 with a message naming that
-directory and version, which a build reports as HN301. Launchers shrank by
+`cross-spawn` manifest) and fails below 7.1.2 (a 7.1.2 prerelease included), or
+at 8.0.0 or later (an 8.0.0 prerelease included), with a
+message naming that directory and version, which a build reports as HN301. Launchers shrank by
 754 bytes (25,213 to 24,459 for the Claude example's).
 
 **Tests.** `packages/testkit/src/batch-file-cases.ts` generates argument
@@ -918,6 +920,16 @@ compile, now runs the package's `--after` step on that compile too, and counts
 cross-spawn 8.0.0 (ESM, with an `exports` map that closes
 `lib/util/escape.js`, and an `escape.js` without `batchCommand`) is
 available. The SDK build refuses it by design; moving to it needs a decision.
+A consumer can force 8.0.0 onto the CLI with an npm `overrides` entry, and until
+the launcher had an upper bound it then bundled 8.0.0. On Windows 11, 8.0.0's
+lookup threw `EACCES` for an App Execution Alias (`python3` and `winget` in
+`WindowsApps`), where 7.1.2 started both (upstream pull request #217 reports
+the same), so such a launcher crashed on a `python3` server.
+`bundleMcpLauncher` therefore also refuses 8.0.0 and later, an 8.0.0 prerelease
+included, with HN301, until the launcher is reviewed against 8. A project that
+has cross-spawn 8 only as its own dependency is not affected, since the CLI
+resolves its own 7.x.
+
 
 ### PyPI release age: 2026-12-17
 

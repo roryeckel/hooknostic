@@ -210,12 +210,30 @@ export interface McpLauncherOptions {
 export const LAUNCHER_CROSS_SPAWN_FLOOR = "7.1.2";
 
 /**
+ * The first cross-spawn the launcher has not been reviewed against, refused
+ * like one below the floor. 8.0.0 changed how a command is looked up and
+ * refused: on Windows its lookup throws EACCES for an App Execution Alias such
+ * as `python3` or `winget` (upstream pull request #217), where 7.1.2 starts it,
+ * so a launcher built on it crashed on such a server. Raise it only with a
+ * review of the launcher against that release (docs/dependencies.md,
+ * "Reviewing a cross-spawn release").
+ */
+export const LAUNCHER_CROSS_SPAWN_CEILING = "8.0.0";
+
+/**
+ * The cross-spawn releases the launcher accepts: 7.1.2 and every later 7.x,
+ * a 7.x prerelease after 7.1.2 included, but no 7.1.2 prerelease and nothing
+ * from 8.0.0 on, an 8.0.0 prerelease included.
+ */
+const LAUNCHER_CROSS_SPAWN_RANGE = `>=${LAUNCHER_CROSS_SPAWN_FLOOR} <${LAUNCHER_CROSS_SPAWN_CEILING}-0`;
+
+/**
  * Spawn, Windows shim quoting, signal forwarding and exit propagation.
  *
  * Starting the server is cross-spawn's public `spawn`, whole: its lookup, its
  * batch-file detection, its quoting and its cmd.exe switches, from the
  * cross-spawn the CLI's install resolves, at {@link LAUNCHER_CROSS_SPAWN_FLOOR}
- * or later. A line break in an argument cannot reach a batch file intact;
+ * or later and below {@link LAUNCHER_CROSS_SPAWN_CEILING}. A line break in an argument cannot reach a batch file intact;
  * cross-spawn throws a TypeError for one, which the launcher reports in its
  * own words. Any other throw is not a quoting refusal and stays as it is.
  * cross-spawn also turns a Windows exit code 1 from a command it could not
@@ -543,12 +561,14 @@ export async function bundleMcpLauncher(options: McpLauncherOptions, ownFile: st
 /**
  * Why the cross-spawn the launcher bundled is not one it may use, if it is
  * not: the package the template's own `cross-spawn` import resolved to, as
- * esbuild recorded it, must be at least {@link LAUNCHER_CROSS_SPAWN_FLOOR}.
- * It fails closed: an import it cannot trace to a cross-spawn manifest with
- * a valid version is a problem too.
+ * esbuild recorded it, must be at least {@link LAUNCHER_CROSS_SPAWN_FLOOR}
+ * and below {@link LAUNCHER_CROSS_SPAWN_CEILING}. It fails closed: an import
+ * it cannot trace to a cross-spawn manifest with a valid version is a problem
+ * too.
  */
 function crossSpawnFloorProblem(workingDir: string, metafile: Metafile | undefined): string | undefined {
-  const remedy = `update the cross-spawn your Hooknostic install resolves to ${LAUNCHER_CROSS_SPAWN_FLOOR} or later, which quotes a batch file's arguments so that they reach the server intact`;
+  const accepted = `cross-spawn ${LAUNCHER_CROSS_SPAWN_FLOOR} or a later release below ${LAUNCHER_CROSS_SPAWN_CEILING}`;
+  const remedy = `make your Hooknostic install resolve ${accepted}, which quotes a batch file's arguments so that they reach the server intact; check for a dependency override or resolution that forces another release`;
   const imported = metafile?.inputs["<stdin>"]?.imports.find((entry) => entry.original === "cross-spawn");
   if (imported === undefined)
     return `the MCP launcher bundled no cross-spawn, so its version cannot be checked; ${remedy}`;
@@ -562,8 +582,14 @@ function crossSpawnFloorProblem(workingDir: string, metafile: Metafile | undefin
     }
     if (manifest.name !== "cross-spawn") continue;
     const version = typeof manifest.version === "string" ? semver.valid(manifest.version) : null;
-    if (version !== null && semver.gte(version, LAUNCHER_CROSS_SPAWN_FLOOR)) return undefined;
-    return `the MCP launcher needs cross-spawn ${LAUNCHER_CROSS_SPAWN_FLOOR} or later, and ${directory} is cross-spawn ${String(manifest.version)}; ${remedy}`;
+    if (version !== null && semver.satisfies(version, LAUNCHER_CROSS_SPAWN_RANGE, { includePrerelease: true })) {
+      return undefined;
+    }
+    const found = `${directory} is cross-spawn ${String(manifest.version)}`;
+    if (version !== null && semver.gte(version, `${LAUNCHER_CROSS_SPAWN_CEILING}-0`)) {
+      return `the MCP launcher has been reviewed against no cross-spawn from ${LAUNCHER_CROSS_SPAWN_CEILING} on, and ${found}: 8.0.0 changed how a command is looked up and refused, and on Windows 11 it failed to start a server named through an App Execution Alias such as python3; ${remedy}`;
+    }
+    return `the MCP launcher needs ${accepted}, and ${found}; ${remedy}`;
   }
   return `the MCP launcher bundled ${imported.path} as cross-spawn, but no cross-spawn manifest is above it; ${remedy}`;
 }
