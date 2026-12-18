@@ -2,6 +2,11 @@
   "name": "@hooknostic/core",
   "version": "0.15.0",
   "private": true,
+  "hooknostic": {
+    "notice": [
+      "src/git-worktree.ts"
+    ]
+  },
   "description": "Hooknostic compiler: config loading, Plugin IR, capability analysis, diagnostics, build orchestration",
   "type": "module",
   "engines": {

@@ -51,6 +51,12 @@ async function canonical(path: string): Promise<string | undefined> {
  * path shaped like a drive (`/C:/repo`) becomes an opaque URI it cannot walk
  * up from, so Codex never redirects there. This follows plain paths and would
  * warn. Source-derived and not worth mirroring for such a layout.
+ *
+ * Origin: openai/codex `codex-rs/git-utils/src/trust.rs`,
+ * `resolve_root_git_project_for_trust`, at rust-v0.156.1 (commit b412ff32),
+ * translated from Rust. Apache-2.0, Copyright 2025 OpenAI; Codex's NOTICE is
+ * reproduced in this package's NOTICE, which the CLI's bundled notices carry.
+ * Translated because Codex publishes no package this could use (ADR-0050).
  */
 export async function linkedWorktree(dir: string): Promise<LinkedWorktree | undefined> {
   // The nearest `.git`, skipping a `.git` directory without HEAD (not a

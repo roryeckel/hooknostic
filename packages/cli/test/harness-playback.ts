@@ -15,9 +15,10 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
 import { tmpdir, userInfo } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { spawn as crossSpawn } from "cross-spawn";
 import { expect } from "vitest";
 
 import { dialectOfStatedShell } from "@hooknostic/adapter-opencode";
@@ -677,22 +678,47 @@ function runNode(
   });
 }
 
-const crossSpawn = require("cross-spawn") as {
-  _parse(
-    command: string,
-    args: string[],
-    options: SpawnOptions,
-  ): { command: string; args: string[]; options: SpawnOptions; file?: string };
-};
-const cmdEscape = require("cross-spawn/lib/util/escape.js") as { batchArgument?(value: string): string };
+/**
+ * The file a Windows command name resolves to, as runProcess's own lookup
+ * finds it: each PATH entry with its quotes removed and a relative one taken
+ * from `cwd`, trying PATHEXT's extensions in order (a name with one is tried
+ * as is). A name with a path separator is taken as a path. Undefined when
+ * nothing matches. cross-spawn 8 offers no lookup of its own.
+ */
+function windowsCommandFile(command: string, env: NodeJS.ProcessEnv, cwd: string): string | undefined {
+  // The spelling written last wins, as runProcess's windowsEnvironment keeps it.
+  const value = (name: string) =>
+    Object.entries(env)
+      .filter(([key]) => key.toUpperCase() === name)
+      .at(-1)?.[1];
+  const isFile = (path: string) => {
+    try {
+      return statSync(path).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (/[\\/]/.test(command)) return isFile(resolve(cwd, command)) ? resolve(cwd, command) : undefined;
+  const extensions = (value("PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  const names = extname(command) === "" ? extensions.map((extension) => command + extension) : [command];
+  for (const entry of (value("PATH") ?? "").split(";")) {
+    const directory = entry.replace(/"/g, "");
+    if (directory === "") continue;
+    for (const name of names) {
+      const path = resolve(cwd, directory, name);
+      if (isFile(path)) return path;
+    }
+  }
+  return undefined;
+}
 
 /**
  * The native executable behind the file `runProcess(command)` launches on
- * Windows, found by cross-spawn's PATH x PATHEXT lookup from `cwd`. An `.exe`
- * is returned as is; a `.cmd` shim must name exactly one native `.exe` other
- * than node.exe (npm `%dp0%` and pnpm `%~dp0` forms). Anything else throws
- * rather than letting a caller substitute another binary. Undefined when
- * nothing matches; always undefined off Windows, where no shim layer exists.
+ * Windows ({@link windowsCommandFile}). An `.exe` is returned as is; a `.cmd`
+ * shim must name exactly one native `.exe` other than node.exe (npm `%dp0%`
+ * and pnpm `%~dp0` forms). Anything else throws rather than letting a caller
+ * substitute another binary. Undefined when nothing matches; always undefined
+ * off Windows, where no shim layer exists.
  */
 export async function resolveNativeExecutable(
   command: string,
@@ -700,7 +726,7 @@ export async function resolveNativeExecutable(
   cwd: string,
 ): Promise<string | undefined> {
   if (process.platform !== "win32") return undefined;
-  const found = crossSpawn._parse(command, [], { env, cwd }).file;
+  const found = windowsCommandFile(command, env, cwd);
   if (found === undefined || /\.exe$/i.test(found)) return found;
   const named = /\.cmd$/i.test(found)
     ? [...new Set([...(await readFile(found, "utf8")).matchAll(/"%~?dp0%?\\([^"]+\.exe)"/gi)].map((m) => m[1]!))]
@@ -711,31 +737,18 @@ export async function resolveNativeExecutable(
 }
 
 /**
- * Spawn without a shell splitting arguments. On Windows a harness CLI is usually
- * an npm `.cmd` shim, which cross-spawn runs through cmd.exe, quoting each
- * argument so the shim's `%*` passes it on intact: 7.1.2 and later do, through
- * `batchArgument`. The 7.0.x quoting split or merged arguments around a
- * backslash before a quote (CVE-2026-137198), so rather than carry a copy for a
- * version the lockfile never resolves, a batch file is refused without it.
+ * Spawn without a shell splitting arguments: cross-spawn's own `spawn`. On
+ * Windows a harness CLI is usually an npm `.cmd` shim, which cross-spawn runs
+ * through cmd.exe, quoting each argument so that the shim's `%*` passes it on
+ * intact.
  */
 export function spawnIntact(
   command: string,
   args: string[],
   options: SpawnOptions & { stdio: ["pipe", "pipe", "pipe"] },
 ): ChildProcessWithoutNullStreams {
-  const parsed = crossSpawn._parse(command, args, options);
-  if (
-    process.platform === "win32" &&
-    typeof cmdEscape.batchArgument !== "function" &&
-    /\.(cmd|bat)$/i.test(parsed.file ?? "")
-  ) {
-    throw new Error(
-      `${parsed.file} is a batch file, and the cross-spawn this repository resolves has no batchArgument: it needs 7.1.2 or later to pass arguments through cmd.exe intact`,
-    );
-  }
-  return spawn(parsed.command, parsed.args, parsed.options) as ChildProcessWithoutNullStreams;
+  return crossSpawn(command, args, options) as ChildProcessWithoutNullStreams;
 }
-
 /**
  * Inherited names a harness-setting rule below matches but a drive needs: the
  * suite's own variables (HOOKNOSTIC_PLAYBACK_VERSION, HKN_RIPGREP_DIR, the

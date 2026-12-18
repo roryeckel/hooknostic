@@ -73,7 +73,7 @@ describe("public package outputs", () => {
   it("ships the Agent Plugins loader, declarations, and bundled schemas", async () => {
     const root = resolve(REPO, "packages/agent-plugin");
     const manifest = await manifestOf(root);
-    expect(manifest.files).toEqual(["dist", "schemas", "LICENSE"]);
+    expect(manifest.files).toEqual(["dist", "schemas", "LICENSE", "NOTICE"]);
     expect(await readFile(resolve(root, "schemas/1.0.0/plugin.schema.json"), "utf8")).toContain(
       "agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     );
@@ -83,7 +83,7 @@ describe("public package outputs", () => {
   it("ships the SDK as runnable ESM with declarations", async () => {
     const packageRoot = resolve(REPO, "packages/sdk");
     const manifest = await manifestOf(packageRoot);
-    expect(manifest.files).toEqual(["dist", "LICENSE"]);
+    expect(manifest.files).toEqual(["dist", "LICENSE", "NOTICE"]);
     expect(manifest.exports["."]).toEqual({
       types: "./dist/index.d.ts",
       default: "./dist/index.js",
@@ -104,6 +104,8 @@ describe("public package outputs", () => {
     // project replaces its Zod (#240).
     expect(manifest.peerDependencies).toEqual({ zod: expect.any(String) });
     expect(manifest.peerDependenciesMeta).toBeUndefined();
+    // cross-spawn's quoting is built in, not installed (ADR-0050).
+    expect(manifest.dependencies).toBeUndefined();
     expect(await readFile(resolve(packageRoot, "dist/index.d.ts"), "utf8")).toContain("export");
     const sdk = await import(pathToFileURL(resolve(packageRoot, "dist/index.js")).href);
     expect(sdk.definePlugin).toBeTypeOf("function");
@@ -219,6 +221,16 @@ describe("public package outputs", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe(`${version}\n`);
     expect(result.stderr).toBe("");
+  });
+
+  it("ships no chunk of the SDK's inlined quoting, which the CLI never calls", async () => {
+    // Code splitting makes a chunk of every import() target, even in code it
+    // drops; the bundle script removes those no output imports.
+    const dist = resolve(REPO, "packages/cli/dist");
+    const scripts = (await readdir(dist)).filter((name) => name.endsWith(".js"));
+    for (const name of scripts) {
+      expect(await readFile(join(dist, name), "utf8"), name).not.toContain("sdk/dist/vendor/cross-spawn");
+    }
   });
 
   it("ships prebundled adapter shims whose only external import is the SDK", async () => {

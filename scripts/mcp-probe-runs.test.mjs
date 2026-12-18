@@ -40,7 +40,7 @@ if (args[0] === "--version") {
 
 // cross-spawn (the repository's), so a .cmd server and its arguments are
 // quoted whatever the paths hold; CROSS_SPAWN_FROM is set by the test above this.
-const crossSpawn = createRequire(CROSS_SPAWN_FROM)("cross-spawn");
+const { spawn: crossSpawn } = createRequire(CROSS_SPAWN_FROM)("cross-spawn");
 
 /** A stdio MCP server, started and disconnected at once, as a client listing servers does. */
 function start(command, commandArgs, { cwd, env }) {

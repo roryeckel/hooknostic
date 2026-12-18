@@ -273,6 +273,16 @@ function satisfies(version: string, range: string): boolean {
 /**
  * Why a lock entry does not satisfy the spec `requested` — a port of
  * arborist's `dep-valid`, case by case — or `undefined` when it does.
+ *
+ * Origin: npm/cli `workspaces/arborist/lib/dep-valid.js`, `depValid`, as at
+ * @npmcli/arborist 10.0.2 (npm v12.0.2, commit b888cc9a; the file is the
+ * same at v11.19.1), the newest release when this was ported. ISC, Copyright
+ * npm, Inc.; its notice is in this package's NOTICE. Ported rather than
+ * imported because the check must agree with the arborist inside whichever
+ * npm runs the consumer's `npm ci`, not with one this package would pin
+ * (ADR-0012, ADR-0050). Left out on purpose: the `directory` and `file`
+ * cases, which the policy refuses before this, and the `lockedGitCommittish`
+ * check arborist added after that release.
  */
 function resolutionProblem(requested: npa.Result, entry: Record<string, unknown>, locked: string): string | undefined {
   const resolved = typeof entry["resolved"] === "string" ? entry["resolved"] : undefined;

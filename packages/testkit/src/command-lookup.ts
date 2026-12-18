@@ -11,8 +11,8 @@ const WINDOWS_PATHEXT = ".COM;.EXE;.BAT;.CMD";
  * `dir` lacks is not found rather than found on the host. On Windows, PATHEXT
  * lists `.CMD` and `.BAT`, so a script stand-in is found whatever the host's
  * says, and `NoDefaultCurrentDirectoryInExePath` keeps cmd.exe from trying
- * the current directory first. `which`, and so cross-spawn, still tries the
- * current directory first on Windows: a caller that resolves through it also
+ * the current directory first. cross-spawn's own lookup still tries the
+ * working directory first on Windows: a caller that resolves through it also
  * needs a working directory without the name.
  *
  * @throws if `dir` holds the PATH delimiter: as PATH it would be two or more

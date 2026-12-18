@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { withoutNames, withoutSecrets } from "../../scripts/environment-names.mjs";
 import { startPtyHost } from "../../scripts/pty-process.mjs";
@@ -260,6 +261,9 @@ export const EVIDENCE_SOURCES = Object.freeze([
   "pnpm-lock.yaml",
   ":(glob)tsconfig*.json",
   ":(glob)scripts/*.mjs",
+  // A package's build steps after tsc (build-package-dist.mjs --after), such
+  // as the SDK's inlining of cross-spawn's quoting, which verifyDist runs.
+  ":(glob)packages/*/scripts/*.mjs",
   ":(glob).capture/pi/*.mjs",
   ":(glob).capture/pi/*.ts",
   ".capture/shell-dialects/redaction.mjs",
@@ -290,6 +294,7 @@ export function isEvidenceSource(path) {
     path === "pnpm-lock.yaml" ||
     /^tsconfig[^/]*\.json$/.test(path) ||
     /^scripts\/[^/]+\.mjs$/.test(path) ||
+    /^packages\/[^/]+\/scripts\/[^/]+\.mjs$/.test(path) ||
     /^\.capture\/pi\/[^/]+\.(?:mjs|ts)$/.test(path) ||
     path === ".capture/shell-dialects/redaction.mjs" ||
     (/^(?:packages\/[^/]+\/)?[^/]+$/.test(path) && LICENSE_FILE.test(path.split("/").at(-1))) ||
@@ -433,8 +438,10 @@ function filesUnder(dir) {
  * The files that differ between a fresh compile in `built` and `dist`: a file
  * on one side only, whatever its kind (a package.json in dist, which
  * licenseNoticesPlugin would read for a notice, is not one tsc writes), or a
- * `.js` file whose bytes differ. Source maps and declarations are compared for
- * presence only: their paths are relative to the folder they were built into.
+ * file whose bytes differ: a script, or the manifest and LICENSE a package's
+ * build step writes beside inlined code, whose text the notices carry. Source
+ * maps and declarations are compared for presence only: their paths are
+ * relative to the folder they were built into.
  */
 export function compareDist(built, dist) {
   const fresh = new Set(filesUnder(built));
@@ -442,7 +449,7 @@ export function compareDist(built, dist) {
   const differing = [];
   for (const file of new Set([...fresh, ...current])) {
     if (!fresh.has(file) || !current.has(file)) differing.push(file);
-    else if (/\.[cm]?js$/.test(file) && !readFileSync(resolve(built, file)).equals(readFileSync(resolve(dist, file)))) {
+    else if (!/\.(?:map|d\.[cm]?ts)$/.test(file) && !readFileSync(resolve(built, file)).equals(readFileSync(resolve(dist, file)))) {
       differing.push(file);
     }
   }
@@ -470,7 +477,26 @@ export function verifyDist(repo, name, { root, baseEnv, exec = execFileSync, pla
     env,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  return compareDist(built, resolve(repo, "packages", name, "dist"));
+  // The package's step after tsc, as its bundle script names it: the SDK
+  // inlines cross-spawn's quoting there (ADR-0050).
+  const packageDir = resolve(repo, "packages", name);
+  const after = afterStep(JSON.parse(readFileSync(resolve(packageDir, "package.json"), "utf8")));
+  if (after !== undefined) {
+    const step = pathToFileURL(resolve(packageDir, after)).href;
+    const script = `const step = await import(${JSON.stringify(step)}); await step.default(${JSON.stringify(built)}, ${JSON.stringify(packageDir)});`;
+    exec(process.execPath, ["--input-type=module", "-e", script], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+  }
+  return compareDist(built, resolve(packageDir, "dist"));
+}
+
+/**
+ * The step a package's `bundle` script runs after tsc
+ * (`build-package-dist.mjs --after <module>`), relative to the package, or
+ * undefined for none.
+ */
+export function afterStep(manifest) {
+  const script = manifest?.scripts?.bundle;
+  return typeof script === "string" ? /\s--after\s+(\S+)/.exec(script)?.[1] : undefined;
 }
 
 /** The checkout's git directory and common directory, read from its `.git` without git. */

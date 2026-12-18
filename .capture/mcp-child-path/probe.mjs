@@ -30,7 +30,9 @@ const variants = ["undeclared", "declared"];
 // so a plugin folder under a temporary folder with a space in its path (a
 // profile named "Jane Doe") reaches the harness whole. Node's shell option
 // joins the arguments unquoted.
-const crossSpawn = createRequire(join(repoRoot, "packages/core/package.json"))("cross-spawn");
+const { spawn: crossSpawn, spawnSync: crossSpawnSync } = createRequire(join(repoRoot, "packages/core/package.json"))(
+  "cross-spawn",
+);
 
 // The capture's assertion only needs platform process state and the synthetic
 // marker below.  Start from a small allowlist rather than trying to recognize
@@ -93,7 +95,7 @@ function localDate(date = new Date()) {
  */
 function checked(command, args, options) {
   if (!options?.cwd || !options.env) throw new Error(`: a child needs its working folder and environment named`);
-  const result = crossSpawn.sync(command, args, {
+  const result = crossSpawnSync(command, args, {
     cwd: options.cwd,
     env: options.env,
     encoding: "utf8",

@@ -32,7 +32,8 @@
   },
   "files": [
     "dist",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "exports": {
     ".": {
@@ -45,12 +46,14 @@
     }
   },
   "scripts": {
-    "bundle": "node ../../scripts/build-package-dist.mjs"
+    "bundle": "node ../../scripts/build-package-dist.mjs --after scripts/inline-vendored.mjs"
   },
   "peerDependencies": {
     "zod": "catalog:zod-peer"
   },
   "devDependencies": {
+    "cross-spawn": "catalog:",
+    "esbuild": "catalog:",
     "zod": "catalog:zod4"
   }
 }

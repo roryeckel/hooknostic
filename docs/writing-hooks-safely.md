@@ -221,7 +221,9 @@ hook("session.start", {
   Windows are affected; an `.exe`, and any program on macOS or Linux, receives
   line breaks intact. Pass multi-line text through the `input` option when the
   program reads it from stdin, or write it to a temporary file and pass that
-  file's path. A shim that parses its arguments
+  file's path. A `.cmd` or `.bat` file whose own path holds `^` or `%` is refused
+  the same way, since one that reads its path, as through `%~dp0`, would have
+  `cmd.exe` change it; move or rename it. A shim that parses its arguments
   again can still change them, for example one that reads `%1` or `%~1`,
   forwards through `call`, or turns on delayed expansion. `cmd.exe` also refuses
   a command line over 8,191 characters, counting the shim's path and every

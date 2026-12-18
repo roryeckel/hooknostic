@@ -32,6 +32,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  afterStep,
   assertInside,
   bundledModules,
   checkoutState,
@@ -54,6 +55,7 @@ import {
   stopPty,
   strayManifests,
   uncoveredLoads,
+  verifyDist,
   withProcessEnvironment,
   writeNewRecord,
 } from "../.capture/pi/probe-sessions-runner.mjs";
@@ -1169,6 +1171,39 @@ describe("evidence sources", () => {
     expect(compareDist(built, dist)).toEqual(["added.js", "stale.js", "sub/changed.js"]);
   });
 
+  it("find a vendored manifest or licence whose bytes differ, whose text the notices carry", () => {
+    const built = tempDir("hkn-pi-dist-built-");
+    const dist = tempDir("hkn-pi-dist-current-");
+    for (const dir of [built, dist]) mkdirSync(join(dir, "vendor"));
+    writeFileSync(join(built, "vendor", "LICENSE"), "fresh licence");
+    writeFileSync(join(dist, "vendor", "LICENSE"), "stale licence");
+    writeFileSync(join(built, "vendor", "package.json"), '{"version":"7.1.2"}');
+    writeFileSync(join(dist, "vendor", "package.json"), '{"version":"7.1.1"}');
+    writeFileSync(join(built, "index.d.ts"), "// built here");
+    writeFileSync(join(dist, "index.d.ts"), "// built elsewhere");
+    expect(compareDist(built, dist)).toEqual(["vendor/LICENSE", "vendor/package.json"]);
+  });
+
+  it("name the step a package's bundle script runs after tsc", () => {
+    expect(
+      afterStep({
+        scripts: { bundle: "node ../../scripts/build-package-dist.mjs --after scripts/inline-vendored.mjs" },
+      }),
+    ).toBe("scripts/inline-vendored.mjs");
+    expect(afterStep({ scripts: { bundle: "node ../../scripts/build-package-dist.mjs" } })).toBeUndefined();
+    expect(afterStep({})).toBeUndefined();
+  });
+
+  it.runIf(existsSync(resolve(import.meta.dirname, "../packages/sdk/dist/vendor/cross-spawn/escape.js")))(
+    "find the SDK's dist to be what its sources build to, its inlined cross-spawn included (ADR-0050)",
+    () => {
+      // A plain tsc compile lacks the inlining step, so every vendored file
+      // would differ, and a correctly built SDK would fail the evidence check.
+      const repo = resolve(import.meta.dirname, "..");
+      expect(verifyDist(repo, "sdk", { root: tempDir("hkn-pi-verify-sdk-"), baseEnv: process.env })).toEqual([]);
+    },
+    120_000,
+  );
   it("find a file in dist that tsc does not write, such as a package.json the license plugin would read", () => {
     const built = tempDir("hkn-pi-dist-built-");
     const dist = tempDir("hkn-pi-dist-current-");
