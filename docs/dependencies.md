@@ -1210,7 +1210,7 @@ holds for that edge once loaded: the requestor's lock entry, with a name
 under `optionalDependencies` no longer under `dependencies`, and the
 requestor's `acceptDependencies` range.
 
-`packages/agent-plugin/src/runtime-package.npm.test.ts` loads 38 cases with
+`packages/agent-plugin/src/runtime-package.npm.test.ts` loads 39 cases with
 the arborist inside the `npm-10`, `npm-11` and `npm-12` devDependencies
 (catalog aliases of `npm@^10.9.11`, `^11.21.3` and `^12.2.3`, which Renovate
 holds to their lines) and requires the check to accept a pair exactly when
