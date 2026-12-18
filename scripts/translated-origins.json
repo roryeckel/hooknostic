@@ -1,0 +1,30 @@
+{
+  "$comment": "Code translated or copied from another project (ADR-0050 point 3): the release each origin was last reviewed at, and the SHA-256 of each upstream file the translation mirrors as it was then. Renovate updates each tag (and commit) here and in the translations' provenance comments; a human updates the hashes, after reviewing the translation against the new files. scripts/check-translated-origins.mjs checks both. docs/dependencies.md, \"Reviewing a translated origin\".",
+  "origins": [
+    {
+      "name": "openai/codex",
+      "repository": "https://github.com/openai/codex",
+      "tag": "rust-v0.179.0",
+      "commit": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+      "marker": "rust-v(\\d+\\.\\d+\\.\\d+) \\(commit ([0-9a-f]{40})\\)",
+      "translations": ["packages/sdk/src/tools.ts", "packages/core/src/git-worktree.ts"],
+      "reviewed": {
+        "codex-rs/apply-patch/src/parser.rs": "6fc26b02dee96b4a2c910a9fa01241229193a26f94b1e3495ca7e0ca88ec1ffb",
+        "codex-rs/apply-patch/src/streaming_parser.rs": "5f4b8e60fd24ada7c1b6a696155de3da2b946f7b5436da90e377c9de04b1e578",
+        "codex-rs/git-utils/src/trust.rs": "62a1a258814e3f215e5632eaea1f8b83b8f0bc2529a921aea05760bb194d9d31",
+        "codex-rs/file-system/src/find_up.rs": "5e24e7a4d593b47fafbada89a84fc7917c8e3b26a9acd30b93341b2e70a7ff19"
+      }
+    },
+    {
+      "name": "anomalyco/opencode",
+      "repository": "https://github.com/anomalyco/opencode",
+      "tag": "v1.19.6",
+      "marker": "wildcard\\.ts` at v(\\d+\\.\\d+\\.\\d+)",
+      "translations": ["packages/adapter-opencode/src/skill-policy.ts"],
+      "reviewed": {
+        "packages/core/src/util/wildcard.ts": "58803dad815e7086ad3e71746bb39fd63d48ab3041644cbd5f9a546c5617157c",
+        "packages/opencode/src/permission/index.ts": "5b9e4aa65290a39363722b9fae4c68080188d8ed76896afa0d96cd9dbfd2821d"
+      }
+    }
+  ]
+}

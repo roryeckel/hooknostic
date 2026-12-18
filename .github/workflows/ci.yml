@@ -94,6 +94,11 @@ jobs:
         run: renovate --platform=local --dry-run=extract --require-config=required --onboarding=false
       - name: Compare discovery with the authoritative inventory
         run: node scripts/check-dependencies.mjs "$RUNNER_TEMP/renovate-extraction.ndjson"
+      # Renovate moves the release each translation was reviewed at; this fails
+      # until every upstream file it mirrors that changed has been reviewed
+      # (ADR-0050, docs/dependencies.md "Reviewing a translated origin").
+      - name: Compare translated code with its reviewed origins
+        run: node scripts/check-translated-origins.mjs --fetch
 
   renovate-compatibility:
     needs: renovate-ready

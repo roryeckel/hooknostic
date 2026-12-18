@@ -23,7 +23,9 @@ belong in subsequent reviewed PRs. Contribution scope remains in
 | Locked resolutions | Root `pnpm-lock.yaml` and the standalone runtime's npm lockfile | Package managers after requirement changes; monthly Renovate maintenance | `pnpm dedupe --check` (root pnpm lockfile only); frozen install; lint, build, test; pack and example drift checks |
 | Generated dependency manifests and bundled versions | Build outputs, including both committed example `dist` directories | Compiler regeneration, never direct bot edits | `pnpm build:examples`; existing CI artifact drift gate |
 | Third-party code built into the SDK (cross-spawn's batch quoting) | The default catalog's `cross-spawn`, as the SDK's devDependency, and `REVIEWED` in `packages/sdk/scripts/inline-vendored.mjs` | Renovate npm manager, in a pull request of its own; then the [review below](#reviewing-a-cross-spawn-release), which updates `REVIEWED` | The SDK build refuses an unreviewed release; Windows batch-file tests ([ADR-0050](decisions/0050-third-party-code.md)) |
-| Code translated from other projects | A provenance comment where the code is, and the package's `NOTICE` | Manual, when its origin is reviewed | [ADR-0050](decisions/0050-third-party-code.md) point 3 |
+| Third-party code built into agent-plugin (arborist's `dep-valid`) | The default catalog's `@npmcli/arborist`, as agent-plugin's devDependency, and `REVIEWED` in `packages/agent-plugin/scripts/inline-vendored.mjs` | Renovate npm manager, in a pull request of its own; then the [review below](#reviewing-an-arborist-release), which updates `REVIEWED` | agent-plugin's build refuses an unreviewed release; the runtime package check against the arborist in npm 10, 11 and 12 ([ADR-0050](decisions/0050-third-party-code.md)) |
+| npm releases the runtime package check is tested against | The default catalog's aliases `npm-10`, `npm-11`, `npm-12` (agent-plugin devDependencies) | Renovate npm manager, each held to its major line | `packages/agent-plugin/src/runtime-package.npm.test.ts` |
+| Code translated from other projects (Codex's patch paths and worktree trust, OpenCode's `Wildcard.match`) | `scripts/translated-origins.json` (each origin's reviewed release, Codex's commit, and the SHA-256 of each upstream file mirrored), and one marker in each translation's provenance comment | Renovate custom regex managers, one grouped weekly pull request; then the [review below](#reviewing-a-translated-origin), which updates the hashes | `check-translated-origins.mjs`: markers offline in `pnpm test`, upstream files (`--fetch`) in the `dependency-policy` job; extraction comparison |
 | Captures, fixtures, historical observations | `.capture/`, `fixtures/`, dated docs and provenance records | Historical evidence; new captures record new observations | Existing fixture replay and provenance checks; never dependency-bot upgrades |
 
 ## Catalogs and lockfiles
@@ -251,9 +253,12 @@ Humans review and merge every update, after all required checks pass.
 The CI `dependency-policy` job validates the configuration and performs a real
 Renovate extraction dry run. `scripts/check-dependencies.mjs` compares that
 extraction with every catalog, standalone runtime requirement, pnpm pin, Node
-file, Action/container reference, and LiteLLM requirement. Missing or unexpectedly extracted dependencies fail
+file, Action/container reference, LiteLLM requirement, and translated-code
+origin marker. Missing or unexpectedly extracted dependencies fail
 the check. Embedded Node, pnpm, or LiteLLM pins and disconnected tooling files
-also fail the ownership check.
+also fail the ownership check. The job then compares the upstream files the
+translated code mirrors with their reviewed hashes
+([reviewing a translated origin](#reviewing-a-translated-origin)).
 
 The hosted app upgrades independently of the CI image. Enable the dashboard with
 the built-in [`:dependencyDashboard` preset](https://docs.renovatebot.com/presets-default/#dependencydashboard), which each runtime resolves using its
@@ -333,6 +338,73 @@ with any fix the review calls for. Renovate then finds the update already on
 `master` and closes its own pull request. A major also needs Dependency
 Dashboard approval and a decision on how to build it in, as 8.0.0 did (the
 dated record "cross-spawn 8 built in", below).
+
+### Reviewing an arborist release
+
+agent-plugin builds in arborist's `lib/dep-valid.js` and the `lib/from-path.js`
+it requires, and the runtime package check (`validateNpmRuntimePackage`,
+ADR-0012) takes every verdict on whether a lock entry satisfies its spec from
+them. The bundle hands them agent-plugin's own `semver` and `npm-package-arg`,
+so a consumer installs no arborist. When `@npmcli/arborist` publishes a
+release:
+
+1. Diff the two files, and arborist's declared `semver` and
+   `npm-package-arg` ranges, against the reviewed version (`npm diff
+   --diff=@npmcli/arborist@<reviewed> --diff=@npmcli/arborist@<new>`; never
+   run the tarballs).
+2. For each change, decide whether the check's own code around it still
+   holds: the requestor and lock entry it builds (`arboristAccepts`, including
+   how `npm ci` normalizes an entry with `optionalDependencies`), the wording
+   of each refusal (`rejectionReason`), the spec policy and the graph walk.
+3. Update `REVIEWED` in `packages/agent-plugin/scripts/inline-vendored.mjs`
+   to the new version and each file's SHA-256; the build refuses the release
+   until then. If the build's vectors fail, arborist changed a verdict the
+   check relies on: work out why before changing a vector.
+4. Run `packages/agent-plugin/src/runtime-package.npm.test.ts`, which loads
+   each case with the arborist inside npm 10, 11 and 12, and record the review
+   in a dated section below.
+
+As with cross-spawn, Renovate opens arborist's pull request on its own, CI
+fails it until `REVIEWED` changes, and the review lands as one pull request to
+`master` with the bump. The npm releases the check is tested against
+(`npm-10`, `npm-11`, `npm-12`) ride the grouped non-major pull request: if a
+new npm's arborist decides a case differently, that test fails there, and the
+check needs the same review before the bump lands.
+
+### Reviewing a translated origin
+
+Codex's patch-path parser (`parsePatchPaths`) and worktree trust
+(`linkedWorktree`) are translated from Rust, and OpenCode's `Wildcard.match`
+is copied into generated plugins, because neither project publishes a package
+they could come from (ADR-0050 point 3). `scripts/translated-origins.json`
+records, for each origin, the release it was last reviewed at (and for Codex
+the commit its tag names), and the SHA-256 of every upstream file the
+translation mirrors at that release. Each translation's provenance comment
+carries the same release once, as its marker. This is a fact about the
+source, not about which harness builds work: those stay in the adapters'
+`validatedOn` records (ADR-0008).
+
+Renovate's custom regex managers update the record and the markers together,
+in one weekly pull request: Codex through its plain `rust-vX.Y.Z` tags with
+the full commit (prereleases and other tag families are not offered), and
+OpenCode through the `opencode-ai` npm package, held below 2 because the copy
+serves the 1.x adapter family. The `dependency-policy` job then runs
+`node scripts/check-translated-origins.mjs --fetch`, which reads each listed
+file at the new release:
+
+- if none changed, it passes, and merging the pull request records that the
+  translations still mirror their origins at that release;
+- if any changed, it fails, naming each file and where to read it. Review the
+  translation against the new file: change it if the behaviour it mirrors
+  changed, or record why it still matches; then record the file's new SHA-256
+  in `scripts/translated-origins.json`, and land that with the bump, as one
+  pull request to `master` (a `renovate/` branch cannot take the commit), with
+  a dated section below. If the translation now depends on another upstream
+  file, add it to the record.
+
+The offline half of the check, in `pnpm test`, fails when a translation's
+marker disagrees with the record or when a translation names a second release
+of its origin, which Renovate's bump would miss.
 
 ## Artifact refresh
 
@@ -1093,3 +1165,123 @@ landed, the hosted app's lookup of `litellm` failed once with `no-result`
 `7adc2d4d`; a local lookup at the same versions succeeded. The PR carries
 whichever version the next successful lookup offers, and its sidecar probe
 validates that version.
+
+### Translated code tracked, arborist built in: 2026-12-18
+
+[ADR-0050](decisions/0050-third-party-code.md) (amended 2026-12-18) replaces
+the last port with the package it came from and puts the two remaining
+translations under Renovate.
+
+**arborist.** `validateNpmRuntimePackage` (ADR-0012) took its verdict on
+whether a lock entry satisfies its spec from a port of arborist's
+`dep-valid`. The port's provenance comment said it followed
+`@npmcli/arborist` 10.0.2 and left out the `lockedGitCommittish` check
+"arborist added after that release". That was wrong: 10.0.2's `dep-valid.js`
+has it (from arborist 9.8.0), and is byte-identical to 10.0.5's. The npm
+that Node 22 ships, 10.9.x, bundles arborist 8.0.6, without it; npm 11.21.3
+(Node 24) bundles 9.9.4, and npm 12.2.3 bundles 10.0.5, whose `dep-valid.js`
+is the same file as 9.9.4's. Loaded as `npm ci` loads a lock (`loadVirtual`,
+offline), npm 11 and 12 refuse a git edge whose ref the lockfile recorded
+differently, where npm 10 accepts it.
+
+agent-plugin now builds in arborist 10.0.5's `lib/dep-valid.js` and
+`lib/from-path.js` (`packages/agent-plugin/scripts/inline-vendored.mjs`,
+`src/vendor/arborist/dep-valid.ts`), from a devDependency, as the SDK builds
+in cross-spawn:
+
+- the build refuses any arborist but the reviewed one (10.0.5, and the
+  SHA-256 of each file), fails if a file moved or requires a module other
+  than `semver`, `npm-package-arg` and `node:path`, and checks seventeen
+  fixed vectors, the recorded-ref refusal among them;
+- arborist is CommonJS and agent-plugin ES modules: a bridge module answers
+  the files' `require` of those three with agent-plugin's own imports, so
+  `dist/vendor/arborist/dep-valid.js` imports only them, and the build fails
+  unless agent-plugin's `semver` and `npm-package-arg` satisfy the ranges
+  arborist declares (`^7.3.7`, `^14.0.0`);
+- arborist's `LICENSE.md` and a manifest naming `@npmcli/arborist@10.0.5`
+  sit beside the bytes, so the CLI's `THIRD_PARTY_NOTICES.txt` attributes
+  them (agent-plugin's `NOTICE`, which held only the port's notice, is gone).
+
+The published agent-plugin and the CLI install nothing new. The check keeps
+its own spec policy, graph walk, overrides, install-script rule and wording;
+arborist only decides. It hands `dep-valid` the requestor's lock entry as
+`npm ci` holds it once loaded, with a name under `optionalDependencies` no
+longer under `dependencies`: before that, the new npm test showed npm 11
+accepting a lock the check refused.
+
+What users see: nothing, as far as the tests reach. The one case where the
+arborist versions disagree needs the lockfile's root to record another git
+ref than the manifest asks for, and the check already refused any root that
+differs from the manifest (as `npm ci` does). Below the root, a lock entry's
+recorded spec is its edge's own, and the check accepts only semver-range
+overrides, so the stricter check changes no verdict there either.
+
+`packages/agent-plugin/src/runtime-package.npm.test.ts` loads 27 cases with
+the arborist inside the `npm-10`, `npm-11` and `npm-12` devDependencies
+(catalog aliases of `npm@^10.9.11`, `^11.21.3` and `^12.2.3`, which Renovate
+holds to their lines) and requires the check to agree with each, npm 10 on
+the root case excepted, as above. `@npmcli/arborist` 10.0.5 asks for
+`minimatch` `^10.0.3`, which resolved to 10.2.6, inside GHSA-g3hv-75wg-m249's
+range; a scoped `catalog:` override gives it the catalog's 11.0.13, as the
+2026-11-13 record did for the lint tooling. Only `release-age-exclude.js` and
+`query-selector-all.js` use it, and the build loads neither.
+
+**Codex and OpenCode.** `parsePatchPaths`, `linkedWorktree` and the copied
+`Wildcard.match` stay translated. `scripts/translated-origins.json` records
+the release each was reviewed at and the SHA-256 of each upstream file
+mirrored; each provenance comment carries the same release once. Two custom
+regex managers in `renovate.json` update both: Codex through `git-tags`
+(`extractVersion` `^rust-v(\d+\.\d+\.\d+)$`, which drops its prereleases and
+its other tag families) with the full commit as the digest, and OpenCode
+through the `opencode-ai` npm package, held below 2: GitHub's latest tag was
+already v2.6.3, a separate adapter family, while npm's `latest` was 1.19.6.
+Both go in one weekly pull request, "translated code origins". The NOTICE
+files and the notice emitted with the matcher no longer name a release, so a
+bump touches no generated artifact; removing it from the SDK's NOTICE
+changed the committed examples by that line alone.
+
+Validated with both Renovate versions CI uses, 44.264.1 and 44.206.2:
+`renovate-config-validator --strict` passes; a local extraction of this
+branch finds exactly five markers (Codex in the record, `tools.ts` and
+`git-worktree.ts`; OpenCode in the record and `skill-policy.ts`), which
+`check-dependencies.mjs` now expects; and a lookup of a copy with the markers
+set back to rust-v0.156.1 and v1.18.18 proposes one branch,
+`renovate/translated-code-origins`: Codex 0.179.0 with commit `def35dcf`,
+the commit `rust-v0.179.0^{}` names, and OpenCode 1.19.6, with no 2.x.
+
+The `dependency-policy` job runs `check-translated-origins.mjs --fetch`. On
+the record as landed it passes. On that record with the hashes reviewed at
+0.156.1 it fails, naming `codex-rs/apply-patch/src/parser.rs` and
+`codex-rs/git-utils/src/trust.rs` with links to each at `def35dcf`; with
+0.156.1's commit beside the 0.179.0 tag it fails before reading anything.
+Its unit tests run offline against fixtures, a stubbed `fetch` and a
+stubbed `git ls-remote`; only the job reaches GitHub.
+
+**The review, rust-v0.156.1 to 0.179.0.**
+
+- `codex-rs/apply-patch/src/parser.rs` changed (+14, -24): a crate-private
+  `Hunk::paths()` now backs `resolve_path()` and `path()`, with the same
+  results (a move still reports its destination), and `ApplyPatchArgs` lost
+  its `workdir` field. No line of the header handling `parsePatchPaths`
+  mirrors changed. `streaming_parser.rs` is byte-identical.
+- `codex-rs/git-utils/src/trust.rs` changed (+109, -45). The public
+  `resolve_root_git_project_for_trust` now calls a private `resolve_root`
+  with `TrustPath::Native(cwd)` and returns only a native result, and a new
+  `resolve_root_git_project_uri_for_trust` calls it with a URI. For the
+  native path every step is the old call with the same argument: each
+  `PathUri::from_abs_path(x)` became `Native(x).uri()`, each native `join`
+  still always succeeds, and ancestry still goes through
+  `find_nearest_native_ancestor_with_markers`, whose
+  `codex-rs/file-system/src/find_up.rs` is byte-identical. Codex's config
+  loader and app server call the native function; at 0.179.0 only tests call
+  the URI variant. `linkedWorktree` is unchanged, and so is its recorded
+  divergence for a drive-shaped POSIX path; the new test of that spelling in
+  Codex covers a main checkout, where neither redirects.
+- OpenCode 1.18.18 to 1.19.6: `packages/core/src/util/wildcard.ts` and
+  `packages/opencode/src/permission/index.ts`, which applies it with
+  `findLast`, are byte-identical. In 2.x, `match` takes an `ignoreCase`
+  parameter whose default is the 1.x behaviour; the 2.x family does not use
+  the copy.
+
+Superseded in part: the 2026-12-16 record's "Translated code" paragraph,
+for arborist and for agent-plugin's `NOTICE`.

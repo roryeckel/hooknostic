@@ -8920,7 +8920,7 @@ NOTICE
 @hooknostic/sdk is licensed under the Apache License 2.0 (LICENSE).
 
 src/tools.ts (parsePatchPaths) is translated from OpenAI Codex
-(https://github.com/openai/codex, codex-rs/apply-patch, rust-v0.156.1),
+(https://github.com/openai/codex, codex-rs/apply-patch),
 licensed under the Apache License 2.0. Codex's NOTICE reads, in the part that
 concerns that code:
 

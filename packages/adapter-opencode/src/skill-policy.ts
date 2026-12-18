@@ -54,7 +54,7 @@ export const OPENCODE_SKILL_POLICY_RATIONALE =
  */
 export const OPENCODE_WILDCARD_NOTICE = `    /*
      * The pattern match below is OpenCode's Wildcard.match (https://github.com/anomalyco/opencode,
-     * packages/core/src/util/wildcard.ts, v1.18.18), copied under this licence:
+     * packages/core/src/util/wildcard.ts), copied under this licence:
      *
      * MIT License
      *
@@ -83,8 +83,9 @@ export const OPENCODE_WILDCARD_NOTICE = `    /*
  * Merge named rules without losing native shorthand or unrelated permissions.
  *
  * The tool-pattern match in the emitted code is OpenCode's own `Wildcard.match`
- * (anomalyco/opencode `packages/core/src/util/wildcard.ts` at v1.18.18, the
- * same at v1.18.34), copied with light changes: inlined into the emitted
+ * (anomalyco/opencode `packages/core/src/util/wildcard.ts` at v1.19.6, as
+ * `packages/opencode/src/permission/index.ts` applies it there), copied
+ * with light changes: inlined into the emitted
  * source, matched against the one tool name `skill`, and `{}` moved within
  * the escaped set so the template holds no `${`. MIT, Copyright (c) 2025
  * opencode; the emitted code carries its full notice
@@ -92,7 +93,9 @@ export const OPENCODE_WILDCARD_NOTICE = `    /*
  * CLI's bundled notices carry, holds the same. Copied because OpenCode
  * publishes its matcher in no package a generated plugin could import, and
  * the rule order must match OpenCode's exactly (ADR-0050,
- * .capture/skill-invocation).
+ * .capture/skill-invocation). Renovate moves the release above along
+ * OpenCode's 1.x line; the dependency-policy job fails until the files it
+ * names are reviewed again (scripts/translated-origins.json).
  */
 export function skillPermissionSource(policies: Readonly<Record<string, boolean>>): string {
   if (Object.keys(policies).length === 0) return "";

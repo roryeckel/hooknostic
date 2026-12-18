@@ -1,6 +1,6 @@
 src/skill-policy.ts (skillPermissionSource) emits a copy of OpenCode's
 Wildcard.match (https://github.com/anomalyco/opencode,
-packages/core/src/util/wildcard.ts, v1.18.18), under this licence:
+packages/core/src/util/wildcard.ts), under this licence:
 
 MIT License
 

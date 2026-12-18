@@ -83,3 +83,12 @@ copy.
   lock's `os`/`cpu` fields are the complementary signal for platform-specific
   packages and remain unchecked; a plugin cache is per-machine, so that is a
   differently shaped problem than this one.
+
+## Amendment — 2026-12-18
+
+`dep-valid` is no longer ported: the check takes each verdict on whether a
+lock entry satisfies its spec from arborist's own `lib/dep-valid.js`, which
+`@hooknostic/agent-plugin` builds in from a reviewed `@npmcli/arborist`
+(ADR-0050). The rest of the rules above stay the check's own. A test loads
+each case with the arborist inside npm 10, 11 and 12 and requires the check to
+agree with them (`packages/agent-plugin/src/runtime-package.npm.test.ts`).

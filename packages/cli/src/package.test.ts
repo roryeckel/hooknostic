@@ -73,12 +73,19 @@ describe("public package outputs", () => {
   it("ships the Agent Plugins loader, declarations, and bundled schemas", async () => {
     const root = resolve(REPO, "packages/agent-plugin");
     const manifest = await manifestOf(root);
-    expect(manifest.files).toEqual(["dist", "schemas", "LICENSE", "NOTICE"]);
+    expect(manifest.files).toEqual(["dist", "schemas", "LICENSE"]);
     expect(await readFile(resolve(root, "schemas/1.0.0/plugin.schema.json"), "utf8")).toContain(
       "agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     );
     const api = await import(pathToFileURL(resolve(root, "dist/index.js")).href);
     expect(api.loadAgentPlugin).toBeTypeOf("function");
+    // arborist's dep-valid is built in with its licence, not installed (ADR-0050).
+    expect(Object.keys(manifest.dependencies ?? {})).not.toContain("@npmcli/arborist");
+    const vendored = resolve(root, "dist/vendor/arborist");
+    expect(await readFile(resolve(vendored, "LICENSE.md"), "utf8")).toContain("ISC");
+    expect(JSON.parse(await readFile(resolve(vendored, "package.json"), "utf8"))).toMatchObject({
+      hooknostic: { vendored: expect.stringMatching(/^@npmcli\/arborist@10\./) },
+    });
   });
   it("ships the SDK as runnable ESM with declarations", async () => {
     const packageRoot = resolve(REPO, "packages/sdk");

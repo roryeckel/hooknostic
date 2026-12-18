@@ -8,11 +8,49 @@
   "gitIgnoredAuthors": ["16675082+roryeckel@users.noreply.github.com"],
   "rangeStrategy": "bump",
   "postUpdateOptions": ["pnpmDedupe"],
-  "enabledManagers": ["npm", "nodenv", "github-actions", "pip_requirements"],
+  "enabledManagers": ["npm", "nodenv", "github-actions", "pip_requirements", "custom.regex"],
   "ignorePaths": ["**/node_modules/**", "**/dist/**", ".capture/**", "fixtures/**", "docs/**", "examples/*/com.*/**"],
   "pip_requirements": {
     "managerFilePatterns": ["/^\\.github/requirements/[^/]+\\.txt$/"]
   },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The Codex release Hooknostic's translations of Codex code were reviewed at: the record and each translation's provenance marker (ADR-0050, scripts/translated-origins.json)",
+      "managerFilePatterns": [
+        "/^scripts/translated-origins\\.json$/",
+        "/^packages/sdk/src/tools\\.ts$/",
+        "/^packages/core/src/git-worktree\\.ts$/"
+      ],
+      "matchStrings": [
+        "rust-v(?<currentValue>\\d+\\.\\d+\\.\\d+) \\(commit (?<currentDigest>[0-9a-f]{40})\\)",
+        "\"tag\": \"rust-v(?<currentValue>\\d+\\.\\d+\\.\\d+)\",\\s*\"commit\": \"(?<currentDigest>[0-9a-f]{40})\""
+      ],
+      "datasourceTemplate": "git-tags",
+      "depNameTemplate": "openai/codex",
+      "packageNameTemplate": "https://github.com/openai/codex",
+      "extractVersionTemplate": "^rust-v(?<version>\\d+\\.\\d+\\.\\d+)$",
+      "versioningTemplate": "semver",
+      "depTypeTemplate": "translated-origin"
+    },
+    {
+      "customType": "regex",
+      "description": "The OpenCode 1.x release the copied Wildcard.match was reviewed at: the record and the provenance marker (ADR-0050, scripts/translated-origins.json)",
+      "managerFilePatterns": [
+        "/^scripts/translated-origins\\.json$/",
+        "/^packages/adapter-opencode/src/skill-policy\\.ts$/"
+      ],
+      "matchStrings": [
+        "wildcard\\.ts` at v(?<currentValue>\\d+\\.\\d+\\.\\d+)",
+        "\"tag\": \"v(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "anomalyco/opencode",
+      "packageNameTemplate": "opencode-ai",
+      "versioningTemplate": "npm",
+      "depTypeTemplate": "translated-origin"
+    }
+  ],
   "packageRules": [
     {
       "description": "Keep the older dashboard-schema compatibility validator as a fixed baseline",
@@ -69,6 +107,46 @@
       "prBodyNotes": [
         "Review all of runProcess and the MCP launcher against this release, not only the quoting, then land this bump and the new REVIEWED in packages/sdk/scripts/inline-vendored.mjs together, with any change to the launcher's accepted range (LAUNCHER_CROSS_SPAWN_FLOOR and CEILING in packages/core/src/mcp-launcher.ts), in one PR to master: docs/dependencies.md, \"Reviewing a cross-spawn release\" (ADR-0050)."
       ]
+    },
+    {
+      "description": "arborist's dep-valid is built into agent-plugin and decides the runtime package check: it gets PRs of its own, because agent-plugin's build refuses it until the check is reviewed against it",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["@npmcli/arborist"],
+      "groupName": null,
+      "prBodyNotes": [
+        "Review the runtime package check against this release's lib/dep-valid.js and lib/from-path.js, then land this bump and the new REVIEWED in packages/agent-plugin/scripts/inline-vendored.mjs together in one PR to master: docs/dependencies.md, \"Reviewing an arborist release\" (ADR-0050)."
+      ]
+    },
+    {
+      "description": "The runtime package check is tested against the npm of each supported Node: npm-10, npm-11 and npm-12 each stay on their major line",
+      "matchManagers": ["npm"],
+      "matchDepNames": ["npm-10"],
+      "allowedVersions": "<11"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchDepNames": ["npm-11"],
+      "allowedVersions": "<12"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchDepNames": ["npm-12"],
+      "allowedVersions": "<13"
+    },
+    {
+      "description": "Releases that translated code was reviewed at share a weekly PR; the dependency-policy job fails it until each upstream file that changed is reviewed",
+      "matchManagers": ["custom.regex"],
+      "matchDepTypes": ["translated-origin"],
+      "groupName": "translated code origins",
+      "prBodyNotes": [
+        "If the dependency-policy job names an upstream file that changed, review the translation against it and record the file's new SHA-256 in scripts/translated-origins.json, in one PR to master with this bump: docs/dependencies.md, \"Reviewing a translated origin\" (ADR-0050). If it passes, the files the translations mirror are unchanged at this release."
+      ]
+    },
+    {
+      "description": "The copied Wildcard.match serves the OpenCode 1.x adapter family; OpenCode 2.x is a separate family",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["anomalyco/opencode"],
+      "allowedVersions": "<2"
     },
     {
       "description": "CI runtimes, actions, and sidecar tooling share a weekly PR",
