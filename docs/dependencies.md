@@ -955,8 +955,11 @@ argument. `runProcess` keeps its lookup, its switches (without `/q`, which
 `runProcess` does not need) and its own refusals, and they still come first.
 8 then refuses a batch file whose path holds `^` or `%`, which 7.1.2 ran: a
 batch file that reads its own path, as through `%~dp0`, would have cmd.exe
-expand a `%` and drop a `^` in it. That is a `spawn` failure with nothing
-started, whose message says so and says to move or rename the file. Any other
+expand a `%` and drop a `^` in it. The path checked is the one cmd.exe runs
+the file from: a relative path, or a bare name found only in the working
+directory, is taken from that directory, which the batch file reads as its
+own. That is a `spawn` failure with nothing started, whose message says so
+and says to move or rename the file. Any other
 refusal of the path or the arguments names cmd.exe and cross-spawn's own
 words. The bundled module, its header included, is 2,495 bytes, the same on
 Windows and Linux.
@@ -971,11 +974,15 @@ words, without a stack, and it exits 1 having started nothing:
 - a command 8 refuses, with 8's reason and the advice to declare the plain
   path of the program, with no quotes, `^` or `%` in it and no dot or space at
   its end;
-- `EACCES`, `EPERM` or `UNKNOWN` from the lookup, with the error, the cause
-  (an App Execution Alias, or a `PATH` entry the user may not read; #217) and
-  the remedy: declare the path of the real program.
+- `EACCES`, `EPERM` or `UNKNOWN` from the lookup's `stat`, with the error, the
+  likely cause (an App Execution Alias, #217, or a file or `PATH` entry the
+  user may not read) and the remedy: declare the path of the real program, or
+  check that the user may read the file named.
 
-Any other throw is left as it was. On this Windows 11 machine, with Python
+Each is recognised by cross-spawn's reviewed wording or by the `stat`
+syscall, not by the code alone: Node throws `ERR_INVALID_ARG_VALUE` itself for
+a value it refuses, such as one holding a NUL, and `EACCES` can come from
+starting the program. Any other throw is left as it was. On this Windows 11 machine, with Python
 3.13 from the Microsoft Store, a rebuilt launcher given `python3` printed that
 message and exited 1. Given the `Scripts\python.exe` of a virtual environment
 made from it, or the real executable under `C:\Program Files\WindowsApps\`, it
@@ -1008,7 +1015,11 @@ cases each; 19 mutants of the changed code. Three first survived: two in the
 build step, dropping the caret vector and allowing CommonJS, which new cases
 now catch; and a lookup in the working directory before `PATH` in the playback
 helper, a step `runProcess` does not take, which was removed. The rest each
-failed a test.
+failed a test. A review of the change then found a relative batch path in a
+working directory holding `%` passing the new refusal, explanations matched by
+error code alone, relative imports the staged-output check ignored, and a
+playback lookup reading the first spelling of `PATH` where `runProcess` reads
+the last. Each is fixed with a test that fails against the code before it.
 Claude Code 2.1.347 playback passed (132 passed, 26 skipped). On Linux (WSL
 Ubuntu, Node 24.20.0), the suite passed except one test that fails on master
 too. The Yarn Plug'n'Play suite passed (9 tests). Packed tarballs installed by
@@ -1032,25 +1043,11 @@ registry with the same sources:
 | Artifact | 0.15.0 | cross-spawn 8 built in |
 | --- | --- | --- |
 | Hook that does not call `runProcess` | 306,744 | 307,118 (+374, the SDK's NOTICE) |
-| Hook that calls `runProcess` | 315,277 | 320,957 (+5,680) |
-| Project MCP launcher | 27,099 | 24,452 (-2,647) |
+| Hook that calls `runProcess` | 315,277 | 321,042 (+5,765) |
+| Project MCP launcher | 27,099 | 24,594 (-2,505) |
 
 The example plugin's Claude launcher went from 24,459 bytes on 7.1.2 to
-22,290.
-
-cross-spawn 8.0.0 (ESM, with an `exports` map that closes
-`lib/util/escape.js`, and an `escape.js` without `batchCommand`) is
-available. The SDK build refuses it by design; moving to it needs a decision.
-A consumer can force 8.0.0 onto the CLI with an npm `overrides` entry, and until
-the launcher had an upper bound it then bundled 8.0.0. On Windows 11, 8.0.0's
-lookup threw `EACCES` for an App Execution Alias (`python3` and `winget` in
-`WindowsApps`), where 7.1.2 started both (upstream pull request #217 reports
-the same), so such a launcher crashed on a `python3` server.
-`bundleMcpLauncher` therefore also refuses 8.0.0 and later, an 8.0.0 prerelease
-included, with HN301, until the launcher is reviewed against 8. A project that
-has cross-spawn 8 only as its own dependency is not affected, since the CLI
-resolves its own 7.x.
-
+22,434.
 
 ### PyPI release age: 2026-12-17
 

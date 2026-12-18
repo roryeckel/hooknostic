@@ -21,6 +21,8 @@ import inlineVendored, { REVIEWED } from "../../scripts/inline-vendored.mjs";
 const sdk = fileURLToPath(new URL("../..", import.meta.url));
 const installed = dirname(createRequire(join(sdk, "package.json")).resolve("cross-spawn/package.json"));
 const FILES = Object.keys(REVIEWED.files as Record<string, string>);
+// A release other than the reviewed one, whichever that is.
+const UNREVIEWED = `${REVIEWED.version}-unreviewed.0`;
 // What tsc leaves in dist/ for src/vendor/cross-spawn/escape.ts, in short.
 const TSC_OUTPUT =
   'import { batchArgument as quoteArgument, command as quoteCommand } from "../../../node_modules/cross-spawn/src/util/escape.js";\n' +
@@ -109,10 +111,10 @@ describe("inlining cross-spawn's quoting into the SDK", () => {
   it("refuses a cross-spawn release nobody has reviewed runProcess against, even with the same bytes", async () => {
     const f = fixture();
     edit(join(f.crossSpawn, "package.json"), (text) =>
-      text.replace(`"version": "${REVIEWED.version}"`, '"version": "8.0.1"'),
+      text.replace(`"version": "${REVIEWED.version}"`, `"version": "${UNREVIEWED}"`),
     );
     await expect(inlineVendored(f.staging, f.packageDir)).rejects.toThrow(
-      `the SDK resolves cross-spawn@8.0.1, but runProcess was reviewed against cross-spawn@${REVIEWED.version}`,
+      `the SDK resolves cross-spawn@${UNREVIEWED}, but runProcess was reviewed against cross-spawn@${REVIEWED.version}`,
     );
   });
 

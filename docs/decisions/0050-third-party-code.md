@@ -189,11 +189,12 @@ A consumer could then take a fix with `npm update` and a rebuild, without a
 Hooknostic release, and `npm audit` would show cross-spawn's advisories to
 consumers directly. Not chosen, because:
 
-- every author would install six packages (54 KB) for authoring, including
+- every author would install cross-spawn's tree for authoring: six packages
+  (54 KB) for 7.1.2, four (38 KB unpacked) for 8.0.0, including
   the many who never call `runProcess`, against ADR-0040's position;
 - the import would still reach an unexported file, so a consumer resolving
-  8.x would break `runProcess` at their build or at runtime, not at
-  Hooknostic's;
+  a release that moved it would break `runProcess` at their build or at
+  runtime, not at Hooknostic's;
 - Yarn Plug'n'Play would read one more package through Yarn's install at
   every consumer build;
 - an artifact already built needs rebuilding to take any fix either way.

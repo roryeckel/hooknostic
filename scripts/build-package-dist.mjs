@@ -14,14 +14,16 @@
  * Every staged script and declaration may import only Node's builtins, the
  * package itself, and what its manifest declares as dependencies or peers: a
  * devDependency import left in dist/ would fail in every consumer's install
- * (stagedImportProblems). It scans the text for the forms tsc and esbuild
+ * (stagedImportProblems). A relative import must stay inside the staged output
+ * and outside any `node_modules`: the SDK's source reaches cross-spawn's files
+ * by such a path, which only the inlining step may leave behind. It scans the text for the forms tsc and esbuild
  * write (`from "x"`, `import "x"`, `import("x")`, `require("x")`); it is no
  * parser, and an import built at runtime passes it.
  */
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { buildDist } from "./dist-output.mjs";
@@ -63,6 +65,15 @@ export function stagedImportProblems(staging, manifest) {
   const specifiers = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"']+)["']/g;
   for (const file of files(staging).filter((path) => /\.(?:[cm]?js|d\.[cm]?ts)$/.test(path))) {
     for (const [, specifier] of readFileSync(file, "utf8").matchAll(specifiers)) {
+      if (specifier.startsWith(".")) {
+        const target = relative(staging, resolve(dirname(file), specifier));
+        if (/^\.\.(?:[\\/]|$)/.test(target) || isAbsolute(target) || target.split(/[\\/]/).includes("node_modules")) {
+          problems.push(
+            `${relative(staging, file).split("\\").join("/")} imports ${JSON.stringify(specifier)}, which is not in the build's own output and would not resolve once published`,
+          );
+        }
+        continue;
+      }
       const name = packageOf(specifier);
       if (name !== undefined && !allowed.has(name)) {
         problems.push(

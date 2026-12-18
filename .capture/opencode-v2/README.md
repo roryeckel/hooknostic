@@ -4,8 +4,8 @@ Question: which portable hook channels survive the v2 plugin API change?
 
 Run `node --experimental-strip-types .capture/opencode-v2/drive.mjs <effect>`
 from the repository root. On Windows the driver runs the native executable
-behind the file `runProcess("opencode")` launches, found by cross-spawn's PATH
-lookup (`resolveNativeExecutable` in `packages/cli/test/harness-playback.ts`): a
+behind the file `runProcess("opencode")` launches, found by the same PATH
+lookup as `runProcess`'s (`resolveNativeExecutable` in `packages/cli/test/harness-playback.ts`): a
 native `.exe` runs directly, and an npm (`%dp0%`) or pnpm (`%~dp0`) `.cmd` shim
 runs the one `.exe` it names. Any other first match, such as a `.bat` or a
 Node-script shim, fails rather than being skipped. When PATH has no

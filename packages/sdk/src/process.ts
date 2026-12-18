@@ -96,7 +96,9 @@ function refusedByCrossSpawn(error: unknown): boolean {
 
 /**
  * The cmd.exe arguments that run batch file `file` with `args`, or why they
- * cannot be built without altering what the program would receive.
+ * cannot be built without altering what the program would receive. `where`
+ * is the absolute path cmd.exe will run it from, `file` taken from the
+ * working directory, which is what the batch file reads as its own path.
  *
  * The quoting is cross-spawn's own `batchCommand` and `batchArgument`, which
  * the SDK's build inlines from the package (ADR-0050): the path is quoted, and
@@ -116,6 +118,7 @@ function refusedByCrossSpawn(error: unknown): boolean {
  */
 async function batchFileArguments(
   file: string,
+  where: string,
   args: readonly string[],
 ): Promise<{ argv: string[] } | { refused: string }> {
   // A quote would end the quoted path early; no Windows file name holds one.
@@ -135,8 +138,11 @@ async function batchFileArguments(
   try {
     quoting = await import("./vendor/cross-spawn/escape.js");
     command = quoting.batchCommand(file);
+    // What the batch file reads through %~dp0: a relative path, or a bare
+    // name cmd.exe finds in the working directory, sits in `cwd`.
+    quoting.batchCommand(where);
   } catch (error) {
-    if (refusedByCrossSpawn(error) && /[\^%]/.test(file)) {
+    if (refusedByCrossSpawn(error) && /[\^%]/.test(file + where)) {
       return {
         refused:
           "its path holds ^ or %, which cross-spawn refuses for a batch file: one that reads its own path, " +
@@ -354,7 +360,7 @@ async function run(command: string, args: string[], options: RunProcessOptions):
   if (process.platform === "win32") {
     file = resolveWindowsCommand(command, env, cwd ?? process.cwd());
     if (/\.(cmd|bat)$/i.test(file)) {
-      const batch = await batchFileArguments(file, args);
+      const batch = await batchFileArguments(file, resolve(cwd ?? process.cwd(), file), args);
       if ("refused" in batch) refused = batch.refused;
       else {
         argv = batch.argv;

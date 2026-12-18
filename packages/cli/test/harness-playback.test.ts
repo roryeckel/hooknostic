@@ -821,6 +821,16 @@ describe.skipIf(process.platform !== "win32")("resolveNativeExecutable", () => {
     const root = await layout({ [`exe/${name}.exe`]: "", [`prefix/${name}.cmd`]: npmShim });
     expect(await lookup(root, [join(root, "exe"), join(root, "prefix")])).toBe(at(root, `exe/${name}.exe`));
   });
+  it("reads the spelling of PATH and PATHEXT written last, as runProcess does", async () => {
+    const root = await layout({ [`old/${name}.exe`]: "", [`new/${name}.exe`]: "" });
+    const [old, fresh] = [join(root, "old"), join(root, "new")];
+    const find = async (env: NodeJS.ProcessEnv) =>
+      (await resolveNativeExecutable(name, { SystemRoot: process.env["SystemRoot"], ...env }, root))?.toLowerCase();
+    expect(await find({ Path: old, PATH: fresh, PATHEXT: ".EXE" })).toBe(at(root, `new/${name}.exe`));
+    expect(await find({ PATH: old, Path: fresh, PATHEXT: ".EXE" })).toBe(at(root, `new/${name}.exe`));
+    expect(await find({ PATH: fresh, PathExt: ".EXE", PATHEXT: ".COM" })).toBeUndefined();
+    expect(await find({ PATH: fresh, PATHEXT: ".COM", PathExt: ".EXE" })).toBe(at(root, `new/${name}.exe`));
+  });
   it("accepts quoted and cwd-relative PATH entries", async () => {
     const root = await layout({ [`spaced dir/${name}.exe`]: "", [`rel/${name}.exe`]: "" });
     expect(await lookup(root, [`"${join(root, "spaced dir")}"`])).toBe(at(root, `spaced dir/${name}.exe`));

@@ -468,12 +468,30 @@ describe("runProcess", () => {
         const dir = join(scratch(), name);
         mkdirSync(dir);
         writeFileSync(join(dir, "mark.cmd"), `@echo ran>"%~dp0ran"\r\n`);
-        const result = await runProcess(join(dir, "mark.cmd"), ["ok"]);
-        expect(result.failure?.kind, name).toBe("spawn");
-        expect(result.exitCode).toBeNull();
-        expect(result.failure?.message).toContain("its path holds ^ or %, which cross-spawn refuses for a batch file");
-        expect(result.failure?.message).toContain("Move or rename it to a path without them");
-        expect(existsSync(join(dir, "ran"))).toBe(false);
+        const plain = join(dir, "..", "plain");
+        mkdirSync(plain, { recursive: true });
+        writeFileSync(join(plain, "mark.cmd"), `@echo ran>"%~dp0ran"\r\n`);
+        // Named by its full path, by a path relative to the working directory,
+        // and bare, found by cmd.exe in the working directory alone: each time
+        // the batch file reads the folder as its own.
+        for (const [command, cwd] of [
+          [join(dir, "mark.cmd"), undefined],
+          [".\\mark.cmd", dir],
+          ["mark.cmd", dir],
+          // A path that names such a folder only to leave it for one without:
+          // cross-spawn checks the path as given, which still holds it.
+          [`${dir}\\..\\plain\\mark.cmd`, undefined],
+        ] as const) {
+          const context = `${name}: ${command} in ${cwd ?? "the process's own directory"}`;
+          const result = await runProcess(command, ["ok"], cwd === undefined ? {} : { cwd });
+          expect(result.failure?.kind, context).toBe("spawn");
+          expect(result.exitCode, context).toBeNull();
+          expect(result.failure?.message, context).toContain(
+            "its path holds ^ or %, which cross-spawn refuses for a batch file",
+          );
+          expect(result.failure?.message, context).toContain("Move or rename it to a path without them");
+          expect(existsSync(join(dir, "ran")) || existsSync(join(plain, "ran")), context).toBe(false);
+        }
       }
     },
   );

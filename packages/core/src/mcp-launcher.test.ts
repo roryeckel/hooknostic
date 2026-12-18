@@ -965,31 +965,90 @@ describe("bundleMcpLauncher's dependency resolution", () => {
     }
   });
 
+  /** Run a launcher whose stand-in cross-spawn throws `thrown` from spawn, as the real one throws. */
+  const launchThrowing = async (thrown: { type: "Error" | "TypeError"; message: string; props: object }) => {
+    const source =
+      `const thrown = ${JSON.stringify(thrown)};\n` +
+      "module.exports = { spawn: () => { throw Object.assign(new (thrown.type === 'TypeError' ? TypeError : Error)(thrown.message), thrown.props); } };\n";
+    const launcher = await withPnpRuntime({}, () =>
+      withSplitDependencies(true, () => bundleMcpLauncher({ frontEnd: "client-expanded" }), "8.0.0", source),
+    );
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-launcher-throws-"));
+    dirs.push(dir);
+    await writeFile(join(dir, "mcp-launcher.mjs"), launcher);
+    return spawnSync(process.execPath, [join(dir, "mcp-launcher.mjs"), dir, "python3", "server.py"], {
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+  };
+
   it.runIf(process.platform === "win32")(
-    "says, without a stack, what to do when cross-spawn's lookup cannot read a command, as for an App Execution Alias",
+    "says, without a stack, what to do when cross-spawn refuses a command or its lookup cannot read one",
     async () => {
-      // cross-spawn 8.0.0's lookup throws EACCES from stat for a Windows App
-      // Execution Alias such as python3 (cross-spawn pull request #217). A
-      // stand-in throws that error, as the real one does, from spawn itself.
-      const source =
-        'module.exports = { spawn: (command) => { throw Object.assign(new Error("EACCES: permission denied, stat \'C:\\\\Users\\\\u\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\" + command + ".EXE\'"), { code: "EACCES", syscall: "stat" }); } };\n';
-      const launcher = await withPnpRuntime({}, () =>
-        withSplitDependencies(true, () => bundleMcpLauncher({ frontEnd: "client-expanded" }), "8.0.0", source),
-      );
-      const dir = await mkdtemp(join(tmpdir(), "hooknostic-launcher-alias-"));
-      dirs.push(dir);
-      await writeFile(join(dir, "mcp-launcher.mjs"), launcher);
-      const run = spawnSync(process.execPath, [join(dir, "mcp-launcher.mjs"), dir, "python3", "server.py"], {
-        encoding: "utf8",
-        timeout: 30_000,
-      });
-      expect(run.status, run.stderr).toBe(1);
-      expect(run.stderr).toContain(
-        'hooknostic mcp-launcher: could not look up the server\'s command "python3": EACCES',
-      );
-      expect(run.stderr).toContain("cross-spawn cannot read a Windows App Execution Alias");
-      expect(run.stderr).toContain("Declare the command as the path of the real program instead");
-      expect(run.stderr).not.toMatch(/^\s+at /m);
+      // cross-spawn 8.0.0's own refusals, by its reviewed wording, and its
+      // lookup's EACCES from stat for a Windows App Execution Alias such as
+      // python3 (cross-spawn pull request #217).
+      for (const [thrown, said] of [
+        [
+          {
+            type: "Error",
+            message:
+              "EACCES: permission denied, stat 'C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\python3.EXE'",
+            props: { code: "EACCES", syscall: "stat" },
+          },
+          [
+            'hooknostic mcp-launcher: could not look up the server\'s command "python3": EACCES',
+            "cross-spawn cannot read a Windows App Execution Alias",
+            "Declare the command as the path of the real program instead",
+          ],
+        ],
+        [
+          {
+            type: "TypeError",
+            message: "The command and the file it resolves to cannot contain ^ or % on Windows",
+            props: { code: "ERR_INVALID_ARG_VALUE" },
+          },
+          [
+            'hooknostic mcp-launcher: cross-spawn will not run the server\'s command "python3" on Windows: The command',
+            "declare the command as the plain path of the program",
+          ],
+        ],
+        [
+          {
+            type: "TypeError",
+            message: "Arguments cannot contain line breaks when executed through cmd.exe",
+            props: { code: "ERR_INVALID_ARG_VALUE" },
+          },
+          ["hooknostic mcp-launcher: cmd.exe, which runs python3, cannot pass an argument holding a line break"],
+        ],
+      ] as const) {
+        const run = await launchThrowing(thrown);
+        expect(run.status, run.stderr).toBe(1);
+        for (const text of said) expect(run.stderr, thrown.message).toContain(text);
+        expect(run.stderr, thrown.message).not.toMatch(/^\s+at /m);
+      }
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "leaves an error with the same code but another cause as it is, rather than misdescribe it",
+    async () => {
+      // EACCES from starting the program, not from the lookup's stat, and
+      // Node's own refusal of a value, which shares cross-spawn's code.
+      for (const thrown of [
+        { type: "Error", message: "spawn EACCES", props: { code: "EACCES", syscall: "spawn python3" } },
+        {
+          type: "TypeError",
+          message: "The argument 'args[0]' must be a string without null bytes. Received 'a\\x00b'",
+          props: { code: "ERR_INVALID_ARG_VALUE" },
+        },
+      ] as const) {
+        const run = await launchThrowing(thrown);
+        expect(run.status, run.stderr).not.toBe(0);
+        expect(run.stderr, thrown.message).toContain(thrown.message);
+        // Node prints the throwing source line, which holds the launcher's strings.
+        expect(run.stderr, thrown.message).not.toMatch(/^hooknostic mcp-launcher:/m);
+      }
     },
   );
   it("leaves resolution to esbuild outside Yarn's runtime, whatever Node's resolver says", async () => {

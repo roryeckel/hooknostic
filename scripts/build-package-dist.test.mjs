@@ -66,16 +66,25 @@ describe("stagedImportProblems", () => {
     // A devDependency left imported in dist/ fails in every consumer's install:
     // the SDK inlines cross-spawn's quoting rather than importing it.
     const dir = staged({
-      "vendor/cross-spawn/escape.js": 'import escape from "cross-spawn/lib/util/escape.js";\n',
+      // What tsc writes for the SDK's src/vendor/cross-spawn/escape.ts, before
+      // the inlining step replaces it.
+      "vendor/cross-spawn/escape.js":
+        'import { command } from "../../../node_modules/cross-spawn/src/util/escape.js";\n' +
+        'import { assertValidCommand } from "../../../node_modules/cross-spawn/src/util/validate.js";\n',
+      "inside.js": 'import "./node_modules/left-pad/index.js";\nimport "./process.js";\nimport "./..helpers.js";\n',
+      "up.js": 'import "../sibling.js";\n',
       "process.js": 'const quoting = await import("cross-spawn");\n',
       "other.d.ts": 'export { x } from "left-pad";\n',
       "plain.cjs": 'const y = require("undeclared");\n',
     });
     expect(stagedImportProblems(dir, manifest).sort()).toEqual([
+      'inside.js imports "./node_modules/left-pad/index.js", which is not in the build\'s own output and would not resolve once published',
       'other.d.ts imports "left-pad", which @hooknostic/sdk does not declare as a dependency or peer',
       'plain.cjs imports "undeclared", which @hooknostic/sdk does not declare as a dependency or peer',
       'process.js imports "cross-spawn", which @hooknostic/sdk does not declare as a dependency or peer',
-      'vendor/cross-spawn/escape.js imports "cross-spawn/lib/util/escape.js", which @hooknostic/sdk does not declare as a dependency or peer',
+      'up.js imports "../sibling.js", which is not in the build\'s own output and would not resolve once published',
+      'vendor/cross-spawn/escape.js imports "../../../node_modules/cross-spawn/src/util/escape.js", which is not in the build\'s own output and would not resolve once published',
+      'vendor/cross-spawn/escape.js imports "../../../node_modules/cross-spawn/src/util/validate.js", which is not in the build\'s own output and would not resolve once published',
     ]);
   });
 });

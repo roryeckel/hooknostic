@@ -241,14 +241,17 @@ const LAUNCHER_CROSS_SPAWN_RANGE = `>=${LAUNCHER_CROSS_SPAWN_FLOOR} <${LAUNCHER_
  * - a command that cross-spawn refuses: one holding a double quote, `^` or `%`
  *   (or resolving to a file that does), a line break, or ending in a dot or
  *   whitespace. Its TypeError carries the code `ERR_INVALID_ARG_VALUE`;
- * - a command its lookup throws for while reading a candidate file: on
- *   Windows 11, 8.0.0 throws `EACCES` for an App Execution Alias such as
- *   `python3` or `winget` (a reparse point in `WindowsApps` it cannot stat),
- *   and the same for a PATH entry it may not read (cross-spawn pull request
- *   #217). A real program's path, such as a virtual environment's
+ * - a command its lookup throws for while it stats a candidate file (the
+ *   error's `syscall` is `stat`): on Windows 11, 8.0.0 throws `EACCES` for an
+ *   App Execution Alias such as `python3` or `winget`, a reparse point in
+ *   `WindowsApps` (cross-spawn pull request #217), and may for a file or PATH
+ *   entry this user cannot read. A real program's path, such as a virtual environment's
  *   `Scripts\python.exe`, starts.
  *
- * Any other throw is not one of these and stays as it is. A command
+ * Each is recognised by cross-spawn's reviewed wording or the lookup's
+ * syscall, not by its code alone: Node throws `ERR_INVALID_ARG_VALUE` itself
+ * for a value it refuses, such as one holding a NUL, and `EACCES` can come from
+ * starting the program. Any other throw is not one of these and stays as it is. A command
  * cross-spawn cannot find is started without cmd.exe, so Node reports it as
  * ENOENT, which the launcher reports with exit 1.
  */
@@ -263,20 +266,25 @@ function said(error) {
 }
 function explain(error, command, args) {
   const code = error && error.code;
-  if (code === "ERR_INVALID_ARG_VALUE") {
-    if (args.some((arg) => /[\\r\\n]/.test(String(arg))) && /argument/i.test(said(error))) {
-      return "cmd.exe, which runs " + command + ", cannot pass an argument holding a line break; " +
-        "give the server multi-line text another way, such as a file it reads";
-    }
-    return "cross-spawn will not run the server's command " + JSON.stringify(command) + " on Windows: " + said(error) +
+  const message = said(error);
+  // cross-spawn's own refusals, by their reviewed wording: Node throws the
+  // same code for a value it refuses itself, such as one holding a NUL.
+  if (code === "ERR_INVALID_ARG_VALUE" && /^Arguments cannot contain line breaks/.test(message)) {
+    return "cmd.exe, which runs " + command + ", cannot pass an argument holding a line break; " +
+      "give the server multi-line text another way, such as a file it reads";
+  }
+  if (code === "ERR_INVALID_ARG_VALUE" && /^The command\\b/.test(message)) {
+    return "cross-spawn will not run the server's command " + JSON.stringify(command) + " on Windows: " + message +
       ". cmd.exe could not run it as written: declare the command as the plain path of the program, " +
       "with no quotes, ^ or % in it and no dot or space at its end";
   }
-  if (code === "EACCES" || code === "EPERM" || code === "UNKNOWN") {
-    return "could not look up the server's command " + JSON.stringify(command) + ": " + said(error) +
-      ". cross-spawn cannot read a Windows App Execution Alias, such as python3 or winget in WindowsApps, " +
-      "or a PATH entry this user may not read (cross-spawn pull request #217). Declare the command as the path " +
-      "of the real program instead, such as a virtual environment's Scripts\\\\python.exe";
+  // cross-spawn's lookup reads each candidate file with stat.
+  if ((code === "EACCES" || code === "EPERM" || code === "UNKNOWN") && error.syscall === "stat") {
+    return "could not look up the server's command " + JSON.stringify(command) + ": " + message +
+      ". cross-spawn cannot read a Windows App Execution Alias, such as python3 or winget in WindowsApps " +
+      "(cross-spawn pull request #217), nor a file or PATH entry this user may not read. Declare the command " +
+      "as the path of the real program instead, such as a virtual environment's Scripts\\\\python.exe, " +
+      "or check that this user may read the file the error names";
   }
   return undefined;
 }
@@ -512,8 +520,9 @@ const OWN_FILE = fileURLToPath(import.meta.url);
  * change the launcher's bytes.
  *
  * Yarn's API and Node both resolve with the `require` condition, where
- * esbuild's ESM import would use `import`; cross-spawn's tree is CommonJS
- * with no `exports` map, so all of them select the same files.
+ * esbuild's ESM import would use `import`. cross-spawn 8's `exports` map gives
+ * its entry under `default` alone, and its dependencies are CommonJS or offer
+ * one file to every condition, so all of them select the same files.
  */
 function launcherDependencyPlugin(ownFile: string): Plugin {
   return {

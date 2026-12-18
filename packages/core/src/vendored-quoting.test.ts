@@ -14,6 +14,8 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+// @ts-expect-error The SDK's build step is plain JavaScript.
+import { REVIEWED } from "../../sdk/scripts/inline-vendored.mjs";
 import { bundleRuntime } from "./bundle.js";
 
 const sdkDist = fileURLToPath(new URL("../../sdk/dist/index.js", import.meta.url));
@@ -46,7 +48,7 @@ describe.runIf(existsSync(sdkDist))("cross-spawn's quoting in a hook built from 
       "console.log(JSON.stringify(result));\n";
     const { dir, code } = await hook(source);
     expect(code).toContain("escapeBatchArgument");
-    expect(code).toContain("cross-spawn@8.0.0");
+    expect(code).toContain(`cross-spawn@${(REVIEWED as { version: string }).version}`);
     expect(code).toContain("Made With MOXY Lda");
     expect(code).not.toContain("@hooknostic/sdk-vendored-cross-spawn");
 

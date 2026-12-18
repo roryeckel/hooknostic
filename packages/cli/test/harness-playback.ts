@@ -686,7 +686,11 @@ function runNode(
  * nothing matches. cross-spawn 8 offers no lookup of its own.
  */
 function windowsCommandFile(command: string, env: NodeJS.ProcessEnv, cwd: string): string | undefined {
-  const value = (name: string) => Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
+  // The spelling written last wins, as runProcess's windowsEnvironment keeps it.
+  const value = (name: string) =>
+    Object.entries(env)
+      .filter(([key]) => key.toUpperCase() === name)
+      .at(-1)?.[1];
   const isFile = (path: string) => {
     try {
       return statSync(path).isFile();
