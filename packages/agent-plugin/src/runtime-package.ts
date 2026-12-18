@@ -563,6 +563,11 @@ function lockedGraphProblem(packages: Record<string, unknown>, overrides: Record
         const optional =
           section === "optionalDependencies" ||
           (section === "peerDependencies" && object(peerMeta) && peerMeta["optional"] === true);
+        // arborist refuses this while building the edge, locked or not.
+        const accepted = acceptDependencies(entry)?.[name];
+        if (accepted !== undefined && typeof accepted !== "string") {
+          return `lockfile entry ${JSON.stringify(location)} dependency ${JSON.stringify(name)} has the acceptDependencies value ${JSON.stringify(accepted)}, which npm refuses (it must be a string)`;
+        }
         const dependency = locate(packages, location, name);
         if (dependency === undefined) {
           if (optional) continue;

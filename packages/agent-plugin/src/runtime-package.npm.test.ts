@@ -298,6 +298,18 @@ const CASES: { name: string; pair: [object, object]; npm10?: "accepts"; stricter
     ),
   },
   {
+    name: "an acceptDependencies value that is not a string, for an optional dependency not locked",
+    pair: pair(
+      { y: "^1.0.0" },
+      {
+        "node_modules/y": registry("y", "1.0.0", {
+          optionalDependencies: { x: "^2.0.0" },
+          acceptDependencies: { x: 42 },
+        }),
+      },
+    ),
+  },
+  {
     name: "a locked package's acceptDependencies range",
     pair: pair(
       { y: "^1.0.0" },
