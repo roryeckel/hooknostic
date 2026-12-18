@@ -28,7 +28,7 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
 
 /** A raw start: a child_process call, a pty start, or one of the repository's process helpers. */
 const RAW =
-  /(?:(?<![\w.$])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess|runCaptureProcess|runNode)|\b(?:crossSpawn(?:\.sync)?|pty\.spawn|ptyModule!?\.spawn))\s*\(/;
+  /(?:(?<![\w.$])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess|runCaptureProcess|runNode)|\b(?:crossSpawn(?:\.sync|Sync)?|pty\.spawn|ptyModule!?\.spawn))\s*\(/;
 /** A helper's own definition, not a start. */
 const DEFINITION = /\bfunction\s+(?:runProcess|runCaptureProcess|runNode|spawn\w*|exec\w*)\s*\(/;
 /** This process's environment handed on whole. */
@@ -148,7 +148,7 @@ const INVENTORY = {
       "checked: runNode, whose one caller passes a checked launch's env",
     ],
     [
-      "return spawn(parsed.command, parsed.args, parsed.options)",
+      "return crossSpawn(command, args, options)",
       1,
       "excepted: runProcess's own spawn, which every checked launch calls",
     ],
@@ -253,7 +253,7 @@ const INVENTORY = {
   ],
   ".capture/agent-plugin-mcp-placeholders/probe.mjs": [
     [
-      "const result = crossSpawn.sync(command, args, {",
+      "const result = crossSpawnSync(command, args, {",
       1,
       "checked: checked() requires a named cwd and env; every harness call passes launchIn's",
     ],
@@ -266,7 +266,7 @@ const INVENTORY = {
   ],
   ".capture/mcp-child-path/probe.mjs": [
     [
-      "const result = crossSpawn.sync(command, args, {",
+      "const result = crossSpawnSync(command, args, {",
       1,
       "checked: checked() requires a named cwd and env; every harness call passes launchIn's",
     ],

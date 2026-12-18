@@ -449,15 +449,34 @@ describe("runProcess", () => {
     },
   );
 
-  it.runIf(process.platform === "win32")("runs a batch file whose path cmd.exe would split or expand", async () => {
-    // cmd.exe ends a command name at `=` even when caret-escaped, and expands
-    // `%NAME%` in it.
-    const dir = join(scratch(), "a,b;c=d %PATH% (x) & y^ !z! é");
+  it.runIf(process.platform === "win32")("runs a batch file whose path cmd.exe would split", async () => {
+    // cmd.exe ends an unquoted command name at `=`, and treats `&`, `(` and
+    // `!` specially; the quoted path carries them all.
+    const dir = join(scratch(), "a,b;c=d (x) & y !z! é");
     mkdirSync(dir);
     const result = await runProcess(echoShim(dir), ["ok"]);
     expect(result.stderr).toBe("");
     expect(JSON.parse(result.stdout)).toEqual(["ok"]);
   });
+
+  it.runIf(process.platform === "win32")(
+    "refuses a batch file whose path holds ^ or %, saying why and starting nothing",
+    async () => {
+      // cross-spawn 8 refuses them: a batch file that reads its own path, as
+      // through %~dp0, would have cmd.exe expand a % and drop a ^ in it.
+      for (const name of ["100%", "%PATH%", "a^b"]) {
+        const dir = join(scratch(), name);
+        mkdirSync(dir);
+        writeFileSync(join(dir, "mark.cmd"), `@echo ran>"%~dp0ran"\r\n`);
+        const result = await runProcess(join(dir, "mark.cmd"), ["ok"]);
+        expect(result.failure?.kind, name).toBe("spawn");
+        expect(result.exitCode).toBeNull();
+        expect(result.failure?.message).toContain("its path holds ^ or %, which cross-spawn refuses for a batch file");
+        expect(result.failure?.message).toContain("Move or rename it to a path without them");
+        expect(existsSync(join(dir, "ran"))).toBe(false);
+      }
+    },
+  );
 
   it.runIf(process.platform === "win32")(
     "refuses a batch-file path holding a double quote, which would end its quoting",

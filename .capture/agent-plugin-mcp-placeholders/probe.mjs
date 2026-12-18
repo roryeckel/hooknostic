@@ -24,7 +24,9 @@ const outIndex = process.argv.indexOf("--out");
 if (outIndex !== -1 && !process.argv[outIndex + 1]) throw new Error("--out needs a folder");
 const outDir = outIndex === -1 ? captureRoot : resolve(process.argv[outIndex + 1]);
 const repoRoot = resolve(captureRoot, "../..");
-const crossSpawn = createRequire(join(repoRoot, "packages/core/package.json"))("cross-spawn");
+const { spawn: crossSpawn, spawnSync: crossSpawnSync } = createRequire(join(repoRoot, "packages/core/package.json"))(
+  "cross-spawn",
+);
 // The run's own folder, and in it the file the stdio recorder writes: declared
 // in the server's own env block (PLACEHOLDER_RECORDER_OUT, record-server.mjs),
 // so the recorder and this probe name the same file whatever temporary folder
@@ -104,7 +106,7 @@ function localDate(date = new Date()) {
  */
 function checked(command, args, options) {
   if (!options?.cwd || !options.env) throw new Error(`: a child needs its working folder and environment named`);
-  const result = crossSpawn.sync(command, args, {
+  const result = crossSpawnSync(command, args, {
     cwd: options.cwd,
     env: options.env,
     encoding: "utf8",

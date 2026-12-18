@@ -70,7 +70,7 @@ describe.runIf(process.platform === "win32")("runProcess when the built-in quoti
       expect(result.ok).toBe(false);
       expect(result.exitCode).toBeNull();
       expect(result.failure?.kind).toBe("spawn");
-      expect(result.failure?.message).toContain("its arguments could not be quoted for cmd.exe");
+      expect(result.failure?.message).toMatch(/its (path|arguments) could not be quoted for cmd\.exe/);
       expect(result.failure?.message).toContain(said);
       expect(ran).toBe(false);
     });

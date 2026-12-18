@@ -46,8 +46,8 @@ describe.runIf(existsSync(sdkDist))("cross-spawn's quoting in a hook built from 
       "console.log(JSON.stringify(result));\n";
     const { dir, code } = await hook(source);
     expect(code).toContain("escapeBatchArgument");
-    expect(code).toContain("cross-spawn@7.1.2");
-    expect(code).toContain("Copyright (c) 2018 Made With MOXY Lda");
+    expect(code).toContain("cross-spawn@8.0.0");
+    expect(code).toContain("Made With MOXY Lda");
     expect(code).not.toContain("@hooknostic/sdk-vendored-cross-spawn");
 
     const artifact = join(dir, "hook.mjs");

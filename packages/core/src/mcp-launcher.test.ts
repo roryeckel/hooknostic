@@ -11,7 +11,7 @@ import { classifyStdioCwd, expandStdioServer } from "@hooknostic/agent-plugin";
 
 import {
   batchFileCases,
-  CMD_LINE,
+  CROSS_SPAWN_CMD_LINE,
   describeCase,
   quotingCaseCount,
   quotingSeed,
@@ -204,7 +204,7 @@ describe("generated MCP launcher", () => {
   });
 
   it.runIf(process.platform === "win32")(
-    "starts a batch file's cmd.exe with /d /e:on /v:off /s /c, whatever the registry sets as its defaults",
+    "starts a batch file's cmd.exe with /d /q /e:on /v:off /s /c, whatever the registry sets as its defaults",
     async () => {
       // %CMDCMDLINE% is the command line cmd.exe was started with, read with
       // delayed expansion so that nothing in it is parsed again.
@@ -216,7 +216,7 @@ describe("generated MCP launcher", () => {
       );
       const result = launch(tree, 0);
       expect(result.status, result.stderr).toBe(0);
-      expect(result.stdout).toMatch(/cmd\.exe"? \/d \/e:on \/v:off \/s \/c ""/i);
+      expect(result.stdout).toMatch(/cmd\.exe"? \/d \/q \/e:on \/v:off \/s \/c ""/i);
     },
   );
 
@@ -636,6 +636,18 @@ describe.runIf(process.platform === "win32")("generated MCP launcher with genera
         expect(JSON.parse(result.stdout), context).toEqual({ id: "native", args: item.args });
         continue;
       }
+      // cross-spawn 8 refuses a command path holding a double quote, ^ or %
+      // before it looks at the arguments; the launcher says so in its own words.
+      if (item.kind === "quote-in-path" || /[\^%]/.test(item.directory)) {
+        expect(result.status, context).toBe(1);
+        expect(result.stderr, context).toContain(
+          "hooknostic mcp-launcher: cross-spawn will not run the server's command",
+        );
+        expect(result.stderr, context).toContain("declare the command as the plain path of the program");
+        expect(result.stderr, context).not.toMatch(/^\s+at /m);
+        expect(existsSync(mark.own) || existsSync(mark.decoy), context).toBe(false);
+        continue;
+      }
       if (item.kind === "line-break") {
         expect(result.status, context).toBe(1);
         expect(result.stderr, context).toContain("hooknostic mcp-launcher: cmd.exe, which runs");
@@ -643,13 +655,10 @@ describe.runIf(process.platform === "win32")("generated MCP launcher with genera
         expect(existsSync(mark.own) || existsSync(mark.decoy), context).toBe(false);
         continue;
       }
-      // A quote in the path is not refused here: cross-spawn removes it from a
-      // command name, as cmd.exe would, where runProcess refuses it. The shim
-      // it names then runs, and every argument must arrive as given.
       expect(result.status, context).toBe(0);
       const [reply, commandLine] = result.stdout.split(/\r?\n/);
       expect(JSON.parse(reply ?? ""), context).toEqual({ id: `case-${item.index}`, args: item.args });
-      expect(commandLine, context).toMatch(CMD_LINE);
+      expect(commandLine, context).toMatch(CROSS_SPAWN_CMD_LINE);
       expect(existsSync(mark.decoy), context).toBe(false);
     }
   }, 180_000);
@@ -668,7 +677,10 @@ interface SplitDependencies {
  * each package in its own archive, and each with the licence the notices
  * plugin requires.
  */
-async function splitDependencies(crossSpawnVersion = "7.1.2"): Promise<SplitDependencies> {
+async function splitDependencies(
+  crossSpawnVersion = "8.0.0",
+  crossSpawnSource = 'const which = require("which");\nmodule.exports = { spawn: (command) => which(command) };\n',
+): Promise<SplitDependencies> {
   const dir = await mkdtemp(join(tmpdir(), "hooknostic-launcher-deps-"));
   dirs.push(dir);
   const crossSpawn = join(dir, "a", "node_modules", "cross-spawn");
@@ -678,10 +690,7 @@ async function splitDependencies(crossSpawnVersion = "7.1.2"): Promise<SplitDepe
   const manifest = (name: string, version = "1.0.0") => JSON.stringify({ name, version, main: "index.js" });
   await writeFile(join(crossSpawn, "package.json"), manifest("cross-spawn", crossSpawnVersion));
   await writeFile(join(crossSpawn, "LICENSE"), "cross-spawn stand-in licence");
-  await writeFile(
-    join(crossSpawn, "index.js"),
-    'const which = require("which");\nmodule.exports = { spawn: (command) => which(command) };\n',
-  );
+  await writeFile(join(crossSpawn, "index.js"), crossSpawnSource);
   await writeFile(join(which, "package.json"), manifest("which"));
   await writeFile(join(which, "LICENSE"), "which stand-in licence");
   await writeFile(join(which, "index.js"), 'module.exports = (command) => "split-which-marker:" + command;\n');
@@ -736,8 +745,9 @@ async function withSplitDependencies<T>(
   linkWhich: boolean,
   body: (crossSpawnEntry: string) => Promise<T>,
   crossSpawnVersion?: string,
+  crossSpawnSource?: string,
 ): Promise<T> {
-  const split = await splitDependencies(crossSpawnVersion);
+  const split = await splitDependencies(crossSpawnVersion, crossSpawnSource);
   const { crossSpawn } = split;
   return withNodeResolver(
     (request, issuer) => {
@@ -908,28 +918,32 @@ describe("bundleMcpLauncher's dependency resolution", () => {
     expect(launcher).toContain("split-which-marker:");
   });
 
-  it("refuses to build a launcher on a cross-spawn older than 7.1.2, naming the one it resolved", async () => {
-    // 7.0.x quotes a batch file's arguments so that a %* shim splits or merges
-    // them (CVE-2026-137198), and 7.1.0 and 7.1.1 missed batch files: such a
-    // launcher would not pass a server's arguments intact.
-    for (const version of ["7.0.6", "7.1.1", "7.1.2-rc.1", "not-a-version"]) {
-      const outcome = await withPnpRuntime({}, () =>
-        withSplitDependencies(
-          true,
-          (crossSpawn) =>
-            bundleMcpLauncher({ frontEnd: "client-expanded" }).then(
-              () => ({ thrown: undefined, crossSpawn }),
-              (thrown: unknown) => ({ thrown, crossSpawn }),
-            ),
-          version,
-        ),
-      );
+  /** Bundle a launcher on a stand-in cross-spawn of `version`, and what it threw, if it did. */
+  const bundleOn = (version: string) =>
+    withPnpRuntime({}, () =>
+      withSplitDependencies(
+        true,
+        (crossSpawn) =>
+          bundleMcpLauncher({ frontEnd: "client-expanded" }).then(
+            () => ({ thrown: undefined as unknown, crossSpawn }),
+            (thrown: unknown) => ({ thrown, crossSpawn }),
+          ),
+        version,
+      ),
+    );
+
+  it("refuses to build a launcher on a cross-spawn older than 8.0.0, naming the one it resolved", async () => {
+    // The launcher was reviewed against 8: 7.x runs a batch path holding ^ or %
+    // and a missing command through cmd.exe, and 7.0.x splits or merges
+    // arguments around a quote (CVE-2026-137198).
+    for (const version of ["7.0.6", "7.1.2", "7.99.0", "8.0.0-rc.1", "not-a-version"]) {
+      const outcome = await bundleOn(version);
       expect(outcome.thrown, version).toBeInstanceOf(Error);
       const message = (outcome.thrown as Error).message;
-      expect(message).toContain("the MCP launcher needs cross-spawn 7.1.2 or a later release below 8.0.0");
+      expect(message).toContain("the MCP launcher needs cross-spawn 8.0.0 or a later release below 9.0.0");
       expect(message).toContain(`${dirname(outcome.crossSpawn)} is cross-spawn ${version}`);
     }
-    for (const version of ["7.1.2", "7.1.3", "7.99.0", "7.1.3-beta.1"]) {
+    for (const version of ["8.0.0", "8.0.1", "8.99.0", "8.1.0-beta.1"]) {
       const launcher = await withPnpRuntime({}, () =>
         withSplitDependencies(true, () => bundleMcpLauncher({ frontEnd: "client-expanded" }), version),
       );
@@ -937,32 +951,47 @@ describe("bundleMcpLauncher's dependency resolution", () => {
     }
   });
 
-  it("refuses to build a launcher on cross-spawn 8 or later, naming the one it resolved", async () => {
-    // Nobody has reviewed the launcher against 8: its lookup throws EACCES on
-    // Windows for an App Execution Alias such as python3, so a launcher built on
-    // it crashed where one on 7.1.2 started the server.
-    for (const version of ["8.0.0-0", "8.0.0-rc.1", "8.0.0", "8.1.0", "9.0.0"]) {
-      const outcome = await withPnpRuntime({}, () =>
-        withSplitDependencies(
-          true,
-          (crossSpawn) =>
-            bundleMcpLauncher({ frontEnd: "client-expanded" }).then(
-              () => ({ thrown: undefined, crossSpawn }),
-              (thrown: unknown) => ({ thrown, crossSpawn }),
-            ),
-          version,
-        ),
-      );
+  it("refuses to build a launcher on cross-spawn 9 or later, naming the one it resolved", async () => {
+    // Nobody has reviewed the launcher against a later major.
+    for (const version of ["9.0.0-0", "9.0.0-rc.1", "9.0.0", "9.1.0", "10.0.0"]) {
+      const outcome = await bundleOn(version);
       expect(outcome.thrown, version).toBeInstanceOf(Error);
       const message = (outcome.thrown as Error).message;
-      expect(message).toContain("the MCP launcher has been reviewed against no cross-spawn from 8.0.0 on");
+      expect(message).toContain("the MCP launcher has been reviewed against no cross-spawn from 9.0.0 on");
       expect(message).toContain(`${dirname(outcome.crossSpawn)} is cross-spawn ${version}`);
       expect(message).toContain(
-        "make your Hooknostic install resolve cross-spawn 7.1.2 or a later release below 8.0.0",
+        "make your Hooknostic install resolve cross-spawn 8.0.0 or a later release below 9.0.0",
       );
     }
   });
 
+  it.runIf(process.platform === "win32")(
+    "says, without a stack, what to do when cross-spawn's lookup cannot read a command, as for an App Execution Alias",
+    async () => {
+      // cross-spawn 8.0.0's lookup throws EACCES from stat for a Windows App
+      // Execution Alias such as python3 (cross-spawn pull request #217). A
+      // stand-in throws that error, as the real one does, from spawn itself.
+      const source =
+        'module.exports = { spawn: (command) => { throw Object.assign(new Error("EACCES: permission denied, stat \'C:\\\\Users\\\\u\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\" + command + ".EXE\'"), { code: "EACCES", syscall: "stat" }); } };\n';
+      const launcher = await withPnpRuntime({}, () =>
+        withSplitDependencies(true, () => bundleMcpLauncher({ frontEnd: "client-expanded" }), "8.0.0", source),
+      );
+      const dir = await mkdtemp(join(tmpdir(), "hooknostic-launcher-alias-"));
+      dirs.push(dir);
+      await writeFile(join(dir, "mcp-launcher.mjs"), launcher);
+      const run = spawnSync(process.execPath, [join(dir, "mcp-launcher.mjs"), dir, "python3", "server.py"], {
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+      expect(run.status, run.stderr).toBe(1);
+      expect(run.stderr).toContain(
+        'hooknostic mcp-launcher: could not look up the server\'s command "python3": EACCES',
+      );
+      expect(run.stderr).toContain("cross-spawn cannot read a Windows App Execution Alias");
+      expect(run.stderr).toContain("Declare the command as the path of the real program instead");
+      expect(run.stderr).not.toMatch(/^\s+at /m);
+    },
+  );
   it("leaves resolution to esbuild outside Yarn's runtime, whatever Node's resolver says", async () => {
     // NODE_PATH, NODE_PRESERVE_SYMLINKS and --conditions change what Node
     // resolves, never what esbuild does, so they must not change the bytes.

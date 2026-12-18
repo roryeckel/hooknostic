@@ -200,30 +200,28 @@ export interface McpLauncherOptions {
 }
 
 /**
- * The oldest cross-spawn whose own quoting the launcher accepts: 7.1.2 quotes
- * a batch file's arguments so that a shim forwarding `%*` passes them on
- * intact, and throws for a line break it cannot carry. 7.0.x caret-escapes
- * them with a backslash count that splits or merges arguments around a quote
- * (CVE-2026-137198), and 7.1.0 and 7.1.1 missed some batch files. Below it,
+ * The oldest cross-spawn the launcher accepts, the one it was reviewed against
+ * (docs/dependencies.md, "Reviewing a cross-spawn release"). 8.0.0 quotes a
+ * batch file's arguments so that a shim forwarding `%*` passes them on intact,
+ * refuses what cmd.exe cannot carry, and looks a command up without `which`.
+ * A 7.x launcher behaves otherwise (it runs a batch path holding `^` or `%`,
+ * and a missing command through cmd.exe), and 7.0.x splits or merges
+ * arguments around a quote (CVE-2026-137198). Below it,
  * {@link bundleMcpLauncher} refuses to build a launcher at all.
  */
-export const LAUNCHER_CROSS_SPAWN_FLOOR = "7.1.2";
+export const LAUNCHER_CROSS_SPAWN_FLOOR = "8.0.0";
 
 /**
  * The first cross-spawn the launcher has not been reviewed against, refused
- * like one below the floor. 8.0.0 changed how a command is looked up and
- * refused: on Windows its lookup throws EACCES for an App Execution Alias such
- * as `python3` or `winget` (upstream pull request #217), where 7.1.2 starts it,
- * so a launcher built on it crashed on such a server. Raise it only with a
- * review of the launcher against that release (docs/dependencies.md,
- * "Reviewing a cross-spawn release").
+ * like one below the floor. Raise it only with a review of the launcher
+ * against that release.
  */
-export const LAUNCHER_CROSS_SPAWN_CEILING = "8.0.0";
+export const LAUNCHER_CROSS_SPAWN_CEILING = "9.0.0";
 
 /**
- * The cross-spawn releases the launcher accepts: 7.1.2 and every later 7.x,
- * a 7.x prerelease after 7.1.2 included, but no 7.1.2 prerelease and nothing
- * from 8.0.0 on, an 8.0.0 prerelease included.
+ * The cross-spawn releases the launcher accepts: 8.0.0 and every later 8.x,
+ * an 8.x prerelease after 8.0.0 included, but no 8.0.0 prerelease and nothing
+ * from 9.0.0 on, a 9.0.0 prerelease included.
  */
 const LAUNCHER_CROSS_SPAWN_RANGE = `>=${LAUNCHER_CROSS_SPAWN_FLOOR} <${LAUNCHER_CROSS_SPAWN_CEILING}-0`;
 
@@ -231,21 +229,56 @@ const LAUNCHER_CROSS_SPAWN_RANGE = `>=${LAUNCHER_CROSS_SPAWN_FLOOR} <${LAUNCHER_
  * Spawn, Windows shim quoting, signal forwarding and exit propagation.
  *
  * Starting the server is cross-spawn's public `spawn`, whole: its lookup, its
- * batch-file detection, its quoting and its cmd.exe switches, from the
- * cross-spawn the CLI's install resolves, at {@link LAUNCHER_CROSS_SPAWN_FLOOR}
- * or later and below {@link LAUNCHER_CROSS_SPAWN_CEILING}. A line break in an argument cannot reach a batch file intact;
- * cross-spawn throws a TypeError for one, which the launcher reports in its
- * own words. Any other throw is not a quoting refusal and stays as it is.
- * cross-spawn also turns a Windows exit code 1 from a command it could not
- * resolve into a spawn ENOENT error, which the launcher reports with exit 1.
+ * batch-file detection, its quoting and its cmd.exe switches (`/d /q /e:on
+ * /v:off /s /c`), from the cross-spawn the CLI's install resolves, at
+ * {@link LAUNCHER_CROSS_SPAWN_FLOOR} or later and below
+ * {@link LAUNCHER_CROSS_SPAWN_CEILING}. On Windows, what cross-spawn refuses
+ * and what its lookup cannot read are reported in the launcher's own words,
+ * with what to do, and the launcher exits 1 having started nothing:
+ *
+ * - an argument holding a line break, which cmd.exe cannot pass to a batch
+ *   file intact;
+ * - a command that cross-spawn refuses: one holding a double quote, `^` or `%`
+ *   (or resolving to a file that does), a line break, or ending in a dot or
+ *   whitespace. Its TypeError carries the code `ERR_INVALID_ARG_VALUE`;
+ * - a command its lookup throws for while reading a candidate file: on
+ *   Windows 11, 8.0.0 throws `EACCES` for an App Execution Alias such as
+ *   `python3` or `winget` (a reparse point in `WindowsApps` it cannot stat),
+ *   and the same for a PATH entry it may not read (cross-spawn pull request
+ *   #217). A real program's path, such as a virtual environment's
+ *   `Scripts\python.exe`, starts.
+ *
+ * Any other throw is not one of these and stays as it is. A command
+ * cross-spawn cannot find is started without cmd.exe, so Node reports it as
+ * ENOENT, which the launcher reports with exit 1.
  */
 const LAUNCHER_CORE = `import { spawn } from "cross-spawn";
-function refuseLineBreak(command) {
-  console.error(
-    "hooknostic mcp-launcher: cmd.exe, which runs " + command + ", cannot pass an argument holding a line break; " +
-      "give the server multi-line text another way, such as a file it reads",
-  );
+function refuse(message) {
+  console.error("hooknostic mcp-launcher: " + message);
   process.exitCode = 1;
+}
+// What went wrong in cross-spawn's own words, without the stack.
+function said(error) {
+  return String(error && error.message !== undefined ? error.message : error).split("\\n")[0];
+}
+function explain(error, command, args) {
+  const code = error && error.code;
+  if (code === "ERR_INVALID_ARG_VALUE") {
+    if (args.some((arg) => /[\\r\\n]/.test(String(arg))) && /argument/i.test(said(error))) {
+      return "cmd.exe, which runs " + command + ", cannot pass an argument holding a line break; " +
+        "give the server multi-line text another way, such as a file it reads";
+    }
+    return "cross-spawn will not run the server's command " + JSON.stringify(command) + " on Windows: " + said(error) +
+      ". cmd.exe could not run it as written: declare the command as the plain path of the program, " +
+      "with no quotes, ^ or % in it and no dot or space at its end";
+  }
+  if (code === "EACCES" || code === "EPERM" || code === "UNKNOWN") {
+    return "could not look up the server's command " + JSON.stringify(command) + ": " + said(error) +
+      ". cross-spawn cannot read a Windows App Execution Alias, such as python3 or winget in WindowsApps, " +
+      "or a PATH entry this user may not read (cross-spawn pull request #217). Declare the command as the path " +
+      "of the real program instead, such as a virtual environment's Scripts\\\\python.exe";
+  }
+  return undefined;
 }
 function run({ cwd, command, args, env }) {
   const options = env === undefined ? { cwd, stdio: "inherit" } : { cwd, stdio: "inherit", env };
@@ -253,14 +286,8 @@ function run({ cwd, command, args, env }) {
   try {
     child = spawn(command, args, options);
   } catch (error) {
-    if (
-      process.platform === "win32" &&
-      error instanceof TypeError &&
-      /line break/i.test(error.message) &&
-      args.some((arg) => /[\\r\\n]/.test(arg))
-    ) {
-      return refuseLineBreak(command);
-    }
+    const explained = process.platform === "win32" ? explain(error, command, args) : undefined;
+    if (explained !== undefined) return refuse(explained);
     throw error;
   }
   for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -587,7 +614,7 @@ function crossSpawnFloorProblem(workingDir: string, metafile: Metafile | undefin
     }
     const found = `${directory} is cross-spawn ${String(manifest.version)}`;
     if (version !== null && semver.gte(version, `${LAUNCHER_CROSS_SPAWN_CEILING}-0`)) {
-      return `the MCP launcher has been reviewed against no cross-spawn from ${LAUNCHER_CROSS_SPAWN_CEILING} on, and ${found}: 8.0.0 changed how a command is looked up and refused, and on Windows 11 it failed to start a server named through an App Execution Alias such as python3; ${remedy}`;
+      return `the MCP launcher has been reviewed against no cross-spawn from ${LAUNCHER_CROSS_SPAWN_CEILING} on, and ${found}: a new major release can change how a command is looked up, refused or quoted; ${remedy}`;
     }
     return `the MCP launcher needs ${accepted}, and ${found}; ${remedy}`;
   }

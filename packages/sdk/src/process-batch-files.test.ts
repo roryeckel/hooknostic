@@ -127,6 +127,15 @@ describe.runIf(process.platform === "win32")("runProcess with generated batch-fi
       const call = prepare(item);
       const result = await runProcess(call.command, call.args, call.options);
       const context = `${describeCase(seed, item)}\nresult ${JSON.stringify(result)}`;
+      // cross-spawn refuses a batch file's path holding ^ or %, after this
+      // package's own refusals (a line break, a quote in the path).
+      if (item.kind === "arrives" && /[\^%]/.test(item.directory)) {
+        expect(result.failure?.kind, context).toBe("spawn");
+        expect(result.exitCode, context).toBeNull();
+        expect(result.failure?.message, context).toContain("its path holds ^ or %, which cross-spawn refuses");
+        expect(existsSync(call.marks.own) || existsSync(call.marks.decoy), context).toBe(false);
+        continue;
+      }
       if (item.kind === "native") {
         expect(result.failure, context).toBeUndefined();
         expect(JSON.parse(result.stdout), context).toEqual({ id: "native", args: item.args });

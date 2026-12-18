@@ -289,9 +289,15 @@ export function describeCase(seed: number, item: BatchFileCase): string {
 }
 
 /**
- * The start of `%CMDCMDLINE%` as a batch file reads it when cmd.exe was
- * started with `/d /e:on /v:off /s /c` and the whole line in one more pair of
- * quotes: the program's own quoted path opens it, and an argument's closing
- * quote (or the path's, with none) closes it.
+ * `%CMDCMDLINE%` as a batch file reads it when runProcess started cmd.exe:
+ * with `/d /e:on /v:off /s /c` and the whole line in one more pair of quotes.
+ * The program's own quoted path opens it, and an argument's closing quote (or
+ * the path's, with none) closes it.
  */
 export const CMD_LINE = /cmd\.exe"? \/d \/e:on \/v:off \/s \/c "".*""\s*$/i;
+
+/**
+ * The same, as cross-spawn 8 starts cmd.exe for the MCP launcher: it adds
+ * `/q`, which turns echo off.
+ */
+export const CROSS_SPAWN_CMD_LINE = /cmd\.exe"? \/d \/q \/e:on \/v:off \/s \/c "".*""\s*$/i;

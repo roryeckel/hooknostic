@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { delimiter, extname, isAbsolute, join, resolve } from "node:path";
 
+import type * as Quoting from "./vendor/cross-spawn/escape.js";
+
 /**
  * Run a subprocess from a hook, the way a hook should.
  *
@@ -48,7 +50,8 @@ export interface RunProcessOptions {
 
 /**
  * `spawn`: the program could not be started, or was not, because its
- * arguments could not reach it intact (a line break for a Windows batch file).
+ * arguments could not reach it intact: on Windows, a line break in an argument
+ * to a batch file, or a batch file whose path holds `^` or `%`.
  */
 export type ProcessFailureKind = "spawn" | "aborted" | "timeout" | "output-limit";
 
@@ -82,6 +85,15 @@ function textOf(error: unknown): string {
   }
 }
 
+/** Whether `error` is cross-spawn's refusal of a value it cannot pass through cmd.exe. */
+function refusedByCrossSpawn(error: unknown): boolean {
+  try {
+    return error instanceof TypeError && (error as { code?: unknown }).code === "ERR_INVALID_ARG_VALUE";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The cmd.exe arguments that run batch file `file` with `args`, or why they
  * cannot be built without altering what the program would receive.
@@ -94,9 +106,13 @@ function textOf(error: unknown): string {
  * Microsoft C runtime rules; every `%` becomes `%%cd:~,%` (docs/dependencies.md,
  * "Windows batch-file quoting"). The refusals and the switches are this
  * package's own, and come first, so that nothing the quoting would alter or
- * throw for reaches it. The module is loaded here, on the one path that needs
- * it. Loading it, or quoting with it, can fail only if the build shipped it
- * broken; that is a refusal too, so `runProcess` still never throws.
+ * throw for reaches it. cross-spawn then refuses, by its own rules, a path
+ * holding `^` or `%`: a batch file that reads its own path (as through
+ * `%~dp0`) would have cmd.exe expand a `%` and drop a `^` in it. That is a
+ * refusal that says so. The module is loaded here, on the one path that needs
+ * it. Loading it, or quoting with it, can otherwise fail only if the build
+ * shipped it broken; that is a refusal too, so `runProcess` still never
+ * throws.
  */
 async function batchFileArguments(
   file: string,
@@ -114,10 +130,24 @@ async function batchFileArguments(
         "Pass multi-line text through the input option when the program reads stdin, or in a temporary file",
     };
   }
+  let quoting: typeof Quoting;
+  let command: string;
+  try {
+    quoting = await import("./vendor/cross-spawn/escape.js");
+    command = quoting.batchCommand(file);
+  } catch (error) {
+    if (refusedByCrossSpawn(error) && /[\^%]/.test(file)) {
+      return {
+        refused:
+          "its path holds ^ or %, which cross-spawn refuses for a batch file: one that reads its own path, " +
+          "as through %~dp0, would have cmd.exe expand a % and drop a ^ in it. Move or rename it to a path without them",
+      };
+    }
+    return { refused: `its path could not be quoted for cmd.exe (${textOf(error)})` };
+  }
   let line: string;
   try {
-    const { batchCommand, batchArgument } = await import("./vendor/cross-spawn/escape.js");
-    line = [batchCommand(file), ...args.map((argument) => batchArgument(argument))].join(" ");
+    line = [command, ...args.map((argument) => quoting.batchArgument(argument))].join(" ");
   } catch (error) {
     return { refused: `its arguments could not be quoted for cmd.exe (${textOf(error)})` };
   }

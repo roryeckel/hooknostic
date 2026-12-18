@@ -1,7 +1,7 @@
 import { lstat, mkdir, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { isAbsolute, join, posix, relative, resolve, win32 } from "node:path";
 
-import spawn from "cross-spawn";
+import { spawn } from "cross-spawn";
 
 import { errorMessage } from "@hooknostic/runtime";
 import type {
