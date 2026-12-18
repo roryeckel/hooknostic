@@ -48,7 +48,16 @@ const depValidFunction = validate as (
   requestor: DepValidRequestor,
 ) => unknown;
 
-/** Whether arborist holds `child` to satisfy the dependency spec `requested` of `requestor`. */
-export function depValid(child: DepValidChild, requested: string, requestor: DepValidRequestor): boolean {
-  return Boolean(depValidFunction(child, requested, undefined, requestor));
+/**
+ * Whether arborist holds `child` to satisfy the dependency spec `requested`
+ * of `requestor`, or the range `accept` the requestor's `acceptDependencies`
+ * gives the same edge.
+ */
+export function depValid(
+  child: DepValidChild,
+  requested: string,
+  accept: string | undefined,
+  requestor: DepValidRequestor,
+): boolean {
+  return Boolean(depValidFunction(child, requested, accept, requestor));
 }

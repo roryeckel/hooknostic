@@ -29,7 +29,7 @@ const UNREVIEWED = `${REVIEWED.version}-unreviewed.0`;
 // What tsc leaves in dist/ for src/vendor/arborist/dep-valid.ts, in short.
 const TSC_OUTPUT =
   'import validate from "../../../node_modules/@npmcli/arborist/lib/dep-valid.js";\n' +
-  "export function depValid(child, requested, requestor) { return Boolean(validate(child, requested, undefined, requestor)); }\n";
+  "export function depValid(child, requested, accept, requestor) { return Boolean(validate(child, requested, accept, requestor)); }\n";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -123,8 +123,9 @@ describe("building arborist's dep-valid into agent-plugin", () => {
       isLink: false,
       realpath: "/node_modules/x",
     });
-    expect(module.depValid(child("1.2.0"), "^1.0.0", requestor)).toBe(true);
-    expect(module.depValid(child("1.1.0-beta.1"), "^1.0.0", requestor)).toBe(false);
+    expect(module.depValid(child("1.2.0"), "^1.0.0", undefined, requestor)).toBe(true);
+    expect(module.depValid(child("1.1.0-beta.1"), "^1.0.0", undefined, requestor)).toBe(false);
+    expect(module.depValid(child("2.0.0"), "^1.0.0", "^2.0.0", requestor)).toBe(true);
   });
 
   it("writes the same bytes from any staging directory", async () => {
@@ -195,6 +196,12 @@ describe("building arborist's dep-valid into agent-plugin", () => {
       "lib/dep-valid.js",
       (text: string) => text.replace("return child.resolved === requested.fetchSpec", "return true"),
       'depValid("https://example.com/x.tgz" against {"version":"1.0.0","resolved":"https://example.com/y.tgz"}',
+    ],
+    [
+      "starts to require a module by a name computed at run time",
+      "lib/from-path.js",
+      (text: string) => `const which = ["node", "fs"].join(":");\nrequire(which);\n${text}`,
+      "the bundle loads a module it cannot name at build time",
     ],
     [
       "starts to require another module",

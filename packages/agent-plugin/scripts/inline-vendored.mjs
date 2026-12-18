@@ -68,11 +68,12 @@ const git = (version, repo = "o/x", commit = COMMIT) => ({
 
 /**
  * What the runtime package check relies on: a lock entry for `x`, the spec
- * that depends on it, the spec the lockfile records for that edge, and the
- * verdict arborist 10.0.5 gives. Loose semver without prereleases, a
- * registry resolution for a dist-tag, the exact URL for a tarball, the same
- * repository (and commit, or `#semver:` range) for git, and, since arborist
- * 9.8.0, a git ref equal to the one the lockfile recorded.
+ * that depends on it, the spec the lockfile records for that edge, the
+ * verdict arborist 10.0.5 gives, and the edge's `acceptDependencies` range,
+ * if any. Loose semver without prereleases, a registry resolution for a
+ * dist-tag, the exact URL for a tarball, the same repository (and commit, or
+ * `#semver:` range) for git, since arborist 9.8.0 a git ref equal to the one
+ * the lockfile recorded, and a version the accepted range allows.
  */
 const VECTORS = [
   ["^1.0.0", registry("1.2.0"), undefined, true],
@@ -92,6 +93,8 @@ const VECTORS = [
   [`github:o/x#${OTHER_COMMIT}`, git("1.0.0"), undefined, false],
   ["github:o/x#semver:^1", git("1.4.0"), undefined, true],
   ["github:o/x#semver:^2", git("1.4.0"), undefined, false],
+  ["^1.0.0", registry("2.0.0"), undefined, false],
+  ["^1.0.0", registry("2.0.0"), undefined, true, "^2.0.0"],
 ];
 
 function fail(message) {
@@ -161,17 +164,17 @@ async function checkContract(bundledPath, id) {
   const module = await import(`${pathToFileURL(bundledPath).href}?check=${Date.now()}`);
   if (typeof module.depValid !== "function") fail(`${id}: depValid is ${typeof module.depValid}, not a function`);
   const problems = [];
-  for (const [spec, entry, lockedSpec, expected] of VECTORS) {
+  for (const [spec, entry, lockedSpec, expected, accept] of VECTORS) {
     const { child, requestor } = edge(spec, entry, lockedSpec);
     let actual;
     try {
-      actual = module.depValid(child, spec, requestor);
+      actual = module.depValid(child, spec, accept, requestor);
     } catch (error) {
       actual = `<threw ${error.message}>`;
     }
     if (actual !== expected) {
       problems.push(
-        `depValid(${JSON.stringify(spec)} against ${JSON.stringify(entry)}${lockedSpec === undefined ? "" : `, locked from ${JSON.stringify(lockedSpec)}`}) gives ${JSON.stringify(actual)}, not ${expected}`,
+        `depValid(${JSON.stringify(spec)} against ${JSON.stringify(entry)}${lockedSpec === undefined ? "" : `, locked from ${JSON.stringify(lockedSpec)}`}${accept === undefined ? "" : `, accepting ${accept}`}) gives ${JSON.stringify(actual)}, not ${expected}`,
       );
     }
   }
@@ -289,6 +292,14 @@ export default async function inlineVendored(staging, packageDir, reviewed = REV
   const imports = output.imports.map((entry) => entry.path).sort();
   if (JSON.stringify(imports) !== JSON.stringify([...SHARED].sort())) {
     fail(`the bundle imports ${imports.join(", ")}, not exactly ${SHARED.join(", ")}`);
+  }
+  // A `require` or `import()` of a name computed at run time is not in the
+  // metafile; esbuild leaves its run-time require helper (or the import) in.
+  const dynamic = /\bvar __require\b|\btypeof require\b|\bimport\s*\(/.exec(result.outputFiles[0].text);
+  if (dynamic !== null) {
+    fail(
+      `the bundle loads a module it cannot name at build time (${dynamic[0]}); the vendored module may load only ${SHARED.join(", ")}`,
+    );
   }
 
   // An ordinary comment; the notice that travels is the LICENSE.md beside this file.

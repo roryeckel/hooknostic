@@ -1,15 +1,18 @@
 /**
  * The runtime package check against npm itself: each case is a manifest and
- * lockfile that the arborist inside a real npm loads as `npm ci` does
- * (`loadVirtual`, offline), and the check must accept it exactly when that
- * arborist finds every edge valid and every required one locked.
+ * lockfile that the arborist inside a real npm loads into its virtual tree
+ * (`loadVirtual`, offline, the tree `npm ci` starts from), and the check must
+ * accept it exactly when every edge of that tree is free of errors, a missing
+ * optional one aside. `npm ci` checks more after loading (it builds the ideal
+ * tree and compares the two); this compares what both decide edge by edge.
  *
  * The npms are this package's devDependencies `npm-10`, `npm-11` and `npm-12`
  * (catalog aliases, one major line each), the npm that Node 22, 24 and 26
  * ship or can run; Renovate updates each within its line, so a release whose
  * arborist decides a case differently fails here. The check builds in one
  * arborist, the reviewed one (ADR-0050); npm 10 bundles an older one, and the
- * one case where they differ is pinned below.
+ * one case where they differ is pinned below. Where the check is stricter
+ * than npm on purpose, by a rule of its own, the case says so.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -24,8 +27,8 @@ import { validateNpmRuntimePackage } from "./runtime-package.js";
 const here = createRequire(join(fileURLToPath(new URL("..", import.meta.url)), "package.json"));
 
 interface Edge {
-  invalid: boolean;
-  missing: boolean;
+  /** `MISSING`, `INVALID`, `PEER LOCAL`, `DETACHED`, or null when the edge is valid. */
+  error: string | null;
   optional: boolean;
   name: string;
   from: { location: string };
@@ -63,9 +66,8 @@ async function npmFindings(Arborist: ArboristClass, manifest: object, lockfile: 
   const findings: string[] = [];
   for (const node of tree.inventory.values()) {
     for (const edge of node.edgesOut.values()) {
-      if (edge.invalid) findings.push(`${edge.from.location || "(root)"} -> ${edge.name} invalid`);
-      else if (edge.missing && !edge.optional)
-        findings.push(`${edge.from.location || "(root)"} -> ${edge.name} missing`);
+      if (edge.error === null || (edge.error === "MISSING" && edge.optional)) continue;
+      findings.push(`${edge.from.location || "(root)"} -> ${edge.name} ${edge.error}`);
     }
   }
   return findings;
@@ -103,7 +105,12 @@ function pair(
 }
 
 /** Every case npm and the check must decide alike; `npm10` marks where npm 10's arborist decides otherwise. */
-const CASES: { name: string; pair: [object, object]; npm10?: "accepts" }[] = [
+/**
+ * Every case npm and the check must decide alike. `npm10` marks where npm
+ * 10's arborist decides otherwise; `stricter` marks a pair every npm accepts
+ * that the check refuses by a rule of its own, with the words it refuses in.
+ */
+const CASES: { name: string; pair: [object, object]; npm10?: "accepts"; stricter?: string }[] = [
   {
     name: "a range a registry version satisfies",
     pair: pair({ x: "^1.0.0" }, { "node_modules/x": registry("x", "1.2.0") }),
@@ -243,6 +250,88 @@ const CASES: { name: string; pair: [object, object]; npm10?: "accepts" }[] = [
     ),
   },
   {
+    // arborist does not put an edge under a `*` override.
+    name: "a `*` override over a dependency the lock misses",
+    pair: pair(
+      { y: "^1.0.0" },
+      {
+        "node_modules/y": registry("y", "1.0.0", { dependencies: { x: "^1.0.0" } }),
+        "node_modules/x": registry("x", "2.0.0"),
+      },
+      { overrides: { x: "*" } },
+    ),
+  },
+  {
+    name: "a locked package's acceptDependencies range",
+    pair: pair(
+      { y: "^1.0.0" },
+      {
+        "node_modules/y": registry("y", "1.0.0", {
+          dependencies: { x: "^1.0.0" },
+          acceptDependencies: { x: "^2.0.0" },
+        }),
+        "node_modules/x": registry("x", "2.0.0"),
+      },
+    ),
+  },
+  {
+    name: "the manifest's acceptDependencies range",
+    pair: pair({ x: "^1.0.0" }, { "node_modules/x": registry("x", "2.0.0") }, { acceptDependencies: { x: "^2.0.0" } }),
+  },
+  {
+    // arborist builds peer edges first; a dependency of the same name replaces one.
+    name: "a range a locked package names as dependency and peer",
+    pair: pair(
+      { y: "^1.0.0" },
+      {
+        "node_modules/y": registry("y", "1.0.0", {
+          dependencies: { x: "^1.0.0" },
+          peerDependencies: { x: "^2.0.0" },
+        }),
+        "node_modules/x": registry("x", "1.5.0"),
+      },
+    ),
+  },
+  {
+    name: "a git ref a locked package names as dependency and peer",
+    pair: pair(
+      { y: "^1.0.0" },
+      {
+        "node_modules/y": registry("y", "1.0.0", {
+          dependencies: { x: "github:o/x#v1" },
+          peerDependencies: { x: "github:o/x#v2" },
+        }),
+        "node_modules/x": gitEntry("o/x"),
+      },
+    ),
+  },
+  {
+    name: "a required peer locked inside the package that needs it",
+    pair: pair(
+      { y: "^1.0.0" },
+      {
+        "node_modules/y": registry("y", "1.0.0", { peerDependencies: { x: "^1.0.0" } }),
+        "node_modules/y/node_modules/x": registry("x", "1.0.0"),
+      },
+    ),
+  },
+  {
+    name: "a non-hosted git URL locked to a tarball of the same URL",
+    pair: pair(
+      { x: `git+https://example.com/x.git#${COMMIT}` },
+      { "node_modules/x": { version: "1.0.0", resolved: "https://example.com/x.git" } },
+    ),
+    stricter: "has no git resolution in the lockfile",
+  },
+  {
+    name: "a non-hosted git URL pinned to one commit and locked to another",
+    pair: pair(
+      { x: `git+https://example.com/x.git#${COMMIT}` },
+      { "node_modules/x": { version: "1.0.0", resolved: `git+https://example.com/x.git#${"f".repeat(40)}` } },
+    ),
+    stricter: `resolves in the lockfile to commit "${"f".repeat(40)}" instead of the pinned ${COMMIT}`,
+  },
+  {
     // npm drops a name under optionalDependencies from dependencies as it
     // loads the entry, so the edge's ref is the one recorded.
     name: "a git edge a lock entry names as dependency and optional dependency",
@@ -260,8 +349,8 @@ const CASES: { name: string; pair: [object, object]; npm10?: "accepts" }[] = [
   {
     // The lockfile's root recorded another git ref than the manifest asks
     // for. arborist 9.8.0 and later (npm 11, 12) refuse the edge; npm 10's
-    // arborist 8 accepts it, though `npm ci` also refuses a lock whose root
-    // differs from the manifest, as the check does.
+    // arborist 8 accepts it. The check refuses any root that differs from
+    // the manifest, a rule of its own, before arborist sees the edge.
     name: "a git edge the lockfile's root recorded with another ref",
     pair: [
       { name: "runtime", version: "1.0.0", dependencies: { x: "github:o/x#v2" } },
@@ -295,7 +384,19 @@ describe("the runtime package check against npm's own arborist", () => {
     expect(verdicts.filter((accepted) => !accepted).length).toBeGreaterThan(5);
   });
 
-  for (const testCase of CASES) {
+  for (const testCase of CASES.filter((candidate) => candidate.stricter !== undefined)) {
+    it(`refuses ${testCase.name}, which every npm accepts, by its own rule`, async () => {
+      const [manifest, lockfile] = testCase.pair;
+      for (const npm of NPMS) {
+        expect(await npmFindings(npm.Arborist, manifest, lockfile), `npm ${npm.version}`).toEqual([]);
+      }
+      const result = validateNpmRuntimePackage(JSON.stringify(manifest), JSON.stringify(lockfile));
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain(testCase.stricter);
+    });
+  }
+
+  for (const testCase of CASES.filter((candidate) => candidate.stricter === undefined)) {
     it(`decides ${testCase.name} as npm 11 and 12 do${testCase.npm10 === undefined ? ", and npm 10" : ""}`, async () => {
       const [manifest, lockfile] = testCase.pair;
       const result = validateNpmRuntimePackage(JSON.stringify(manifest), JSON.stringify(lockfile));
