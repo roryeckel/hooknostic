@@ -34,7 +34,15 @@ it("makes Renovate wait a day before proposing a PyPI release, as it does for np
     expect(pypi?.[key], key).toBe(npm[key]);
   }
   expect(Object.keys(pypi).filter((key) => key.startsWith("match"))).toEqual(["matchDatasources"]);
-  expect(config.vulnerabilityAlerts).not.toHaveProperty("minimumReleaseAge");
+  // No rule that can reach the LiteLLM requirement may set another age.
+  const reachesLitellm = (rule) =>
+    rule.matchDatasources?.includes("pypi") ||
+    rule.matchManagers?.includes("pip_requirements") ||
+    rule.matchPackageNames?.includes("litellm");
+  const ages = config.packageRules.filter((rule) => "minimumReleaseAge" in rule && reachesLitellm(rule));
+  expect(ages.map((rule) => rule.minimumReleaseAge)).toEqual([npm.minimumReleaseAge]);
+  // Security updates bypass the wait through Renovate's default, null.
+  expect(config.vulnerabilityAlerts.minimumReleaseAge ?? null).toBeNull();
 });
 
 it("has Renovate dedupe the pnpm lockfile it writes, as the dependency-policy job requires", () => {

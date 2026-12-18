@@ -286,7 +286,9 @@ app supplies that token. See [Renovate local dry runs](https://docs.renovatebot.
 pnpm installs enforce a 24-hour minimum release age (`minimumReleaseAge: 1440`).
 Renovate's npm datasource uses the same one-day wait, requires release timestamps,
 and filters pending releases before routine branch creation. Its PyPI datasource
-(the LiteLLM requirement) has the same rule, although no install guard backs it. The install guard
+(the LiteLLM requirement) has the same rule, although no install guard backs it.
+Renovate adds its default 30-minute `minimumReleaseAgeBuffer` to both, so a
+release becomes eligible 24.5 hours after its timestamp. The install guard
 still applies to transitive dependencies and lockfile maintenance; Renovate's
 direct-update check does not replace it. A companion dependency published later
 can therefore still delay a frozen install.
@@ -347,12 +349,12 @@ fails each **lint + typecheck + test** job at **Committed example artifacts are
 reproducible**, which lists the changed `examples/local-project` files. Do not
 push the regenerated files onto the `renovate/` branch: a commit by the author
 in `gitIgnoredAuthors` is discarded at Renovate's next rebase, and a commit by
-anyone else stops Renovate from updating the branch. Instead, open a PR to
-`master` that makes the same update and commits what `pnpm build:examples`
-changes at the repository root. Once it merges, Renovate finds the update
-already applied and drops it from its PR, or closes the PR if nothing else is
-left. Extending the writer to `examples/local-project` would remove this
-manual step; that is a separate, reviewed change to the writer's allowed paths.
+anyone else stops Renovate from updating the branch. Do not reproduce the bump
+on a human branch either. Hold the bot PR, and land a separately reviewed
+prerequisite on `master` that lets automation produce those files: extend
+generation and the writer's narrowly scoped allowlist (and readiness) to
+`examples/local-project`. Then request Renovate's rebase, and let the writer
+refresh the new head.
 
 An initial red readiness check is expected when artifacts need refreshing. If
 no successor arrives, inspect **Renovate artifacts** and **Apply Renovate artifacts**
@@ -755,28 +757,39 @@ applied only to npm, and no install guard backs the LiteLLM requirement, which
 the sidecar installs with pip and harness-watch with pipx. `renovate.json` now
 gives the `pypi` datasource the npm rule's three settings: `minimumReleaseAge:
 "1 day"`, `minimumReleaseAgeBehaviour: "timestamp-required"` and
-`internalChecksFilter: "strict"`. A test fails unless they match the npm rule.
+`internalChecksFilter: "strict"`. A test fails unless they match the npm rule
+and no rule that reaches LiteLLM sets another age.
 
 Checked in the source of both validated Renovate versions, 44.264.1 and
-44.206.2: the PyPI datasource declares release timestamp support and takes a
-version's timestamp from the earliest `upload_time` of its files, through the
-JSON API at `https://pypi.org/pypi/` that it uses by default. A version with no
-timestamp is marked pending under `timestamp-required`, never proposed, and
-`strict` keeps a pending version from being proposed at all, so Renovate
-offers the newest release that has passed the wait instead.
+44.206.2:
 
-Security updates keep bypassing the wait, as for npm. Renovate appends a rule per
-vulnerability alert after ours, and that rule forces the `vulnerabilityAlerts`
-settings, whose default `minimumReleaseAge` is `null`; our `vulnerabilityAlerts`
-block does not set it.
+- The PyPI datasource declares release timestamp support and takes a version's
+  timestamp from the earliest `upload_time` of its files, through the JSON API
+  at `https://pypi.org/pypi/` that it uses by default. A local lookup with each
+  version returned every LiteLLM release with a timestamp.
+- Under `timestamp-required`, a version without a timestamp counts as pending.
+  For routine updates Renovate walks the candidates from the newest down and
+  takes the first one past the wait; when every candidate is pending, `strict`
+  creates no branch. A Dependency Dashboard checkbox can still request a pending
+  update, as for npm.
+- Both versions add a default `minimumReleaseAgeBuffer` of 30 minutes, so a
+  release becomes eligible 24.5 hours after its timestamp, for npm as for PyPI.
+- Security updates keep bypassing the wait, as for npm. Renovate appends rules
+  for vulnerability alerts, per affected dependency, after ours, and they force
+  the `vulnerabilityAlerts` settings, whose default `minimumReleaseAge` is
+  `null`; our `vulnerabilityAlerts` block does not set it.
 
 The wait does not replace the 1.114.x hold: 1.114.0 passed a day's age on
 2026-12-17, and only the hold's `allowedVersions` keeps it out. That filter
-applies before the age check, and also to security updates, which force only
-the `vulnerabilityAlerts` settings. A security fix that exists only in 1.114.x
-would therefore need the hold lifted first. When the hold is removed, a fixed
-release still waits a day.
+applies before the age check, and to security updates too, which force only the
+`vulnerabilityAlerts` settings, so a security fix that exists only in 1.114.x
+would need the hold lifted first. Once the hold is removed, a fixed release
+still waits for routine updates; a security update does not.
 
-Effect on #392: while 1.113.6 is under a day old (until 2026-12-18 04:32 UTC),
-Renovate offers 1.113.5, the newest release past the wait, and moves to 1.113.6
-on its first run after that. Its probe and CI then run on whichever it offers.
+Effect on #392: with the releases published so far, a routine lookup selects
+1.113.5 until 2026-12-18 05:02:51 UTC, then 1.113.6. Before this change
+landed, the hosted app's lookup of `litellm` failed once with `no-result`
+(a Dependency Dashboard warning), and Renovate dropped LiteLLM from #392's head
+`7adc2d4d`; a local lookup at the same versions succeeded. The PR carries
+whichever version the next successful lookup offers, and its sidecar probe
+validates that version.
