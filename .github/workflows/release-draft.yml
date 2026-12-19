@@ -165,9 +165,11 @@ jobs:
         run: |
           FLAGS=(--target "$(git rev-parse HEAD)" --notes-file release-notes.md --title "v$VERSION")
           [ "$DRAFT" = "true" ] && FLAGS+=(--draft)
-          # Prerelease flag from the version suffix; a prerelease also gets the
-          # npm `next` dist-tag in stage 3.
-          if echo "$VERSION" | grep -qiE -- '-(rc|alpha|a|beta|b|dev|pre|preview)[.-]?[0-9]*$'; then
+          # Any SemVer prerelease suffix (0.16.0-next.1, 1.0.0-rc.1) marks a
+          # GitHub prerelease. The version was validated above, so a hyphen can
+          # only open a prerelease; stage 3 gives the same versions the npm
+          # `next` dist-tag by the same test.
+          if [[ "$VERSION" == *-* ]]; then
             FLAGS+=(--prerelease)
           fi
           gh release create "v$VERSION" "${FLAGS[@]}"
