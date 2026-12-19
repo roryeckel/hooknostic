@@ -9,8 +9,12 @@ allowBuilds:
 overrides:
   # The compatibility package otherwise permits any TypeScript 6.x API.
   "@typescript/typescript6>@typescript/old": "npm:typescript@~6.0.3"
-  # GHSA-g3hv-75wg-m249 needs no override: the lint tooling's own minimatch
-  # requirements now start at 11.0.1 (docs/dependencies.md, 2026-11-13 record).
+  # GHSA-g3hv-75wg-m249: the lint tooling's own minimatch requirements now
+  # start at 11.0.1 (docs/dependencies.md, 2026-11-13 record). arborist 10.0.5,
+  # a devDependency whose dep-valid agent-plugin builds in, still asks for
+  # ^10.0.3; it shares the catalog's patched minimatch instead (2026-12-18
+  # record).
+  "@npmcli/arborist>minimatch": "catalog:"
 
 # Shared external requirements. Intentional differences have named catalogs.
 catalog:
@@ -18,6 +22,7 @@ catalog:
   "jsonc-parser": "^3.3.1"
   "@eslint/js": "^10.0.1"
   "@modelcontextprotocol/server": "^2.5.0"
+  "@npmcli/arborist": "^10.0.5"
   "@types/node": "^22.20.8"
   "@types/npm-package-arg": "^6.1.4"
   "@types/semver": "^7.8.0"
@@ -29,6 +34,11 @@ catalog:
   "eslint-plugin-simple-import-sort": "^14.0.0"
   "minimatch": "^11.0.13"
   "node-pty": "^1.1.0"
+  # The npm each supported Node ships or can run, for testing the runtime
+  # package check against the arborist inside it (ADR-0050); one major each.
+  "npm-10": "npm:npm@^10.9.11"
+  "npm-11": "npm:npm@^11.21.3"
+  "npm-12": "npm:npm@^12.2.3"
   "npm-package-arg": "^14.0.0"
   "prettier": "^3.10.3"
   "typescript": "npm:@typescript/typescript6@~6.0.2"

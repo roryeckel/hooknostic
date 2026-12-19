@@ -7,7 +7,11 @@ build its own quoting file into Hooknostic's packages instead, and set the rule
 below for all third-party code. This record states that rule, applies it to
 every copy the repository had, and records the option the owner did not take.
 Amended before it merged, 2026-12-17: the owner chose to build in cross-spawn
-8.0.0 rather than 7.1.2 (Applied, below).
+8.0.0 rather than 7.1.2 (Applied, below). Amended 2026-12-18: the owner chose
+to build in arborist's own `dep-valid` instead of the port, and to have
+Renovate track the origin of every remaining copy, with a check that fails
+until a changed origin is reviewed (point 3 and "Applied, 2026-12-18",
+below).
 
 Builds on ADR-0006 (a generated artifact is dependency-free), ADR-0040 (the
 SDK's root needs nothing installed beside it) and ADR-0041 (Yarn
@@ -81,13 +85,18 @@ Three constraints shape any answer:
 
 3. **Copy or translate only where no package fits**: the source is not
    published as a usable package (Codex is Rust; OpenCode's matcher is
-   internal to its app), or using the package would defeat the purpose (the
-   lockfile check must match whatever arborist the consumer's npm bundles, so
-   a dependency on a pinned arborist would not). A copy records, where the
-   code is: its origin (project, file and function), the version or commit
-   it follows, why no package fits, and its licence with the notice the
-   licence asks for. It is reviewed whenever its origin is: the capture
-   regime (ADR-0008, harness-watch) for harness code.
+   internal to its app). A copy records, where the code is: its origin
+   (project, file and function), the release or commit it was reviewed at,
+   why no package fits, and its licence with the notice the licence asks for.
+   Its origin's release is tracked like a dependency's (amended 2026-12-18):
+   recorded once in `scripts/translated-origins.json` with the SHA-256 of each
+   upstream file the copy mirrors, and once as a marker in the copy's
+   provenance comment, both updated by Renovate; a check fails until every
+   upstream file that changed in a new release has been reviewed against the
+   copy and its hash recorded (`docs/dependencies.md`, "Reviewing a
+   translated origin"). That release is a fact about the source, not about
+   which harness builds work, which stays in the adapters' `validatedOn`
+   records (ADR-0008).
 
 4. **A release or advisory of built-in code means reviewing everything around
    it.** For cross-spawn that is all of `runProcess` and the MCP launcher,
@@ -137,6 +146,33 @@ installed package.
 - **Translations.** The arborist, Codex and OpenCode code stays translated,
   for the reasons in point 3, and now records its origin, version and licence
   where it is, with notices in `NOTICE` files that the packages ship.
+  (Superseded for arborist, and for how the others are tracked, below.)
+
+### Applied, 2026-12-18
+
+- **arborist.** The port of `dep-valid` assumed that matching the consumer's
+  npm ruled out a package. It did not: the port pinned a behaviour too (npm
+  10's, it turned out, not that of the 10.0.2 it named), and the runtime
+  package check runs in Hooknostic's own build, on the author's lockfile, not
+  in an artifact. agent-plugin now builds in `@npmcli/arborist`'s own
+  `lib/dep-valid.js` and `lib/from-path.js` (point 2), from a devDependency,
+  as the SDK does cross-spawn's files: a reviewed version and SHA-256 per
+  file, fixed vectors, the files' `require` of `semver`, `npm-package-arg`
+  and `node:path` answered with agent-plugin's own imports (whose versions
+  must satisfy arborist's ranges), and arborist's `LICENSE.md` beside the
+  bytes. The published agent-plugin and the CLI install no arborist. The
+  check's spec policy, graph walk, overrides and install-script rule stay its
+  own. A test loads each case into the virtual tree of the arborist inside
+  npm 10, 11 and 12 (devDependencies, one major line each) and requires the
+  check to decide each edge as they do, apart from two rules of its own that
+  are stricter on purpose.
+- **Codex and OpenCode.** Still translated (point 3), now tracked: Renovate
+  offers Codex's plain `rust-vX.Y.Z` tags, with the commit each names, and
+  OpenCode 1.x releases of `opencode-ai`, in one weekly pull request; the
+  `dependency-policy` job fails it until the upstream files that changed are
+  reviewed. The NOTICE files, and the notice emitted with the OpenCode
+  matcher, name the origin without a release, so a bump changes no generated
+  artifact.
 
 ## Consequences
 
@@ -148,8 +184,9 @@ installed package.
   `master`.
 - A hook that calls `runProcess` carries cross-spawn's two files and its MIT
   notice; one that does not grows by nothing from this. The SDK's NOTICE for
-  the translated Codex code adds 374 bytes to every artifact. Measured on a
-  real `hooknostic build` in `docs/dependencies.md`.
+  the translated Codex code adds 374 bytes to every artifact, measured on a
+  real `hooknostic build` in `docs/dependencies.md`; 15 fewer since it names
+  no Codex release (2026-12-18).
 - `src/util/escape.js` and `src/util/validate.js` are internal files: semver
   does not protect them, and 8's `exports` map says so. The SDK's source
   imports them by their path in `node_modules`, which works wherever the
@@ -161,6 +198,19 @@ installed package.
   environment's `Scripts\python.exe`, does.
 - The CLI's code-splitting bundle drops chunks nothing imports, because
   esbuild makes one of every `import()` target, `runProcess`'s included.
+- An arborist release, even a patch, fails agent-plugin's build until the
+  check is reviewed against it, as cross-spawn's fail the SDK's. arborist's
+  `dep-valid` takes arborist's own node objects, which semver does not
+  protect: the check builds the fields it reads, and the npm 10/11/12 test is
+  what shows they are still the ones `npm ci` hands it.
+- A Codex or OpenCode release that changes a mirrored file fails the weekly
+  pull request's `dependency-policy` job until someone reviews it; one that
+  does not passes, and merging it is the record that the copy still matches.
+  Codex ships stable releases several times a week, so most weeks bring that
+  pull request. The check reads only the files listed: a change elsewhere
+  that alters what a copy should do (a caller, a config schema) is caught by
+  the captures and playback (ADR-0008), not here.
+
 ## Strongest argument against
 
 Building in from a file the package does not export couples the SDK to

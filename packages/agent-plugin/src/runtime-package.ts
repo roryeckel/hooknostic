@@ -9,9 +9,11 @@
  * a package whose lifecycle scripts are skipped (ADR-0012). The rest of the
  * rules are npm's own, taken from its own packages rather than reimplemented:
  * `validate-npm-package-name` for names, `npm-package-arg` (with
- * `hosted-git-info`) to classify every dependency spec, arborist's `dep-valid`
- * — ported below — for whether a lock entry satisfies its spec, and its
- * lockfile validation for a complete locked graph.
+ * `hosted-git-info`) to classify every dependency spec, and arborist's own
+ * `dep-valid`, built into this package (`./vendor/arborist`, ADR-0050), for
+ * whether a lock entry satisfies its spec. The walk of the locked graph, the
+ * flat overrides, the refused protocols and the install-script rule are this
+ * package's own.
  */
 
 import npa from "npm-package-arg";
@@ -19,6 +21,7 @@ import semver from "semver";
 import validatePackageName from "validate-npm-package-name";
 
 import { contentsText, isJsonObject as object, parseJsonObject } from "./json.js";
+import { depValid, type DepValidChild, type DepValidRequestor } from "./vendor/arborist/dep-valid.js";
 
 export interface NpmRuntimeManifest {
   dependencies: Record<string, string>;
@@ -261,30 +264,32 @@ function policyProblem(parsed: npa.Result): string | undefined {
   }
 }
 
-/**
- * Whether `version` satisfies `range` under npm's rules: arborist calls
- * `semver.satisfies(version, range, true)`, i.e. loose parsing and *no*
- * `includePrerelease`, so `1.1.0-beta.1` does not satisfy `^1.0.0`.
- */
+/** `semver.satisfies` as arborist calls it: loose parsing and no prereleases. */
 function satisfies(version: string, range: string): boolean {
   return semver.satisfies(version, range, { loose: true });
 }
 
+/** Where an edge starts: its key in the lockfile's `packages` map, and that map. */
+interface EdgeSource {
+  packages: Record<string, unknown>;
+  location: string;
+  /** The requestor's `acceptDependencies`: a second range npm accepts for an edge. */
+  accept: Record<string, unknown> | undefined;
+}
+
+/** A manifest's or lock entry's `acceptDependencies` ranges, when it has any. */
+function acceptDependencies(entry: Record<string, unknown>): Record<string, unknown> | undefined {
+  const accept = entry["acceptDependencies"];
+  return object(accept) ? accept : undefined;
+}
+
 /**
- * Why a lock entry does not satisfy the spec `requested` — a port of
- * arborist's `dep-valid`, case by case — or `undefined` when it does.
- *
- * Origin: npm/cli `workspaces/arborist/lib/dep-valid.js`, `depValid`, as at
- * @npmcli/arborist 10.0.2 (npm v12.0.2, commit b888cc9a; the file is the
- * same at v11.19.1), the newest release when this was ported. ISC, Copyright
- * npm, Inc.; its notice is in this package's NOTICE. Ported rather than
- * imported because the check must agree with the arborist inside whichever
- * npm runs the consumer's `npm ci`, not with one this package would pin
- * (ADR-0012, ADR-0050). Left out on purpose: the `directory` and `file`
- * cases, which the policy refuses before this, and the `lockedGitCommittish`
- * check arborist added after that release.
+ * Why arborist's `dep-valid` refused the lock entry for the spec `requested`,
+ * in the terms of the spec's kind. The verdict is arborist's (`edgeProblem`);
+ * this only words it. What it cannot place gets a general sentence.
  */
-function resolutionProblem(requested: npa.Result, entry: Record<string, unknown>, locked: string): string | undefined {
+function rejectionReason(requested: npa.Result, entry: Record<string, unknown>, locked: string): string {
+  const general = `is locked at ${locked}, which npm's arborist does not accept for the spec`;
   const resolved = typeof entry["resolved"] === "string" ? entry["resolved"] : undefined;
   const parseResolved = (): npa.Result | undefined => {
     try {
@@ -296,23 +301,15 @@ function resolutionProblem(requested: npa.Result, entry: Record<string, unknown>
   switch (requested.type) {
     case "range":
     case "version":
-      // "if it's a version or a range other than '*', semver it"
-      if (requested.type === "range" && requested.fetchSpec === "*") return undefined;
       return satisfies(locked, requested.fetchSpec ?? "")
-        ? undefined
+        ? general
         : `is locked at ${locked}, which does not satisfy the spec`;
     case "alias":
-      return resolutionProblem((requested as npa.AliasResult).subSpec, entry, locked);
+      return rejectionReason((requested as npa.AliasResult).subSpec, entry, locked);
     case "tag":
-      // "we just verify that it has a tarball resolution; presumably it came
-      // from the registry and was tagged at some point"
-      return resolved !== undefined && parseResolved()?.type === "remote"
-        ? undefined
-        : "has no registry tarball resolution in the lockfile (a dist-tag must have been resolved through a registry)";
+      return "has no registry tarball resolution in the lockfile (a dist-tag must have been resolved through a registry)";
     case "remote":
-      return resolved === requested.fetchSpec
-        ? undefined
-        : `resolves in the lockfile to ${JSON.stringify(resolved)} instead of the manifest URL`;
+      return `resolves in the lockfile to ${JSON.stringify(resolved)} instead of the manifest URL`;
     case "git": {
       const range = requested.gitRange;
       if (range !== undefined && semver.validRange(range, { loose: true }) === null) {
@@ -331,8 +328,10 @@ function resolutionProblem(requested: npa.Result, entry: Record<string, unknown>
       if ((requestedHost === undefined) !== (resolvedHost === undefined) || wanted !== actual) {
         return `resolves in the lockfile to repository ${String(actual)} instead of ${String(wanted)}`;
       }
-      if (range === undefined) return undefined;
-      return satisfies(locked, range) ? undefined : `is locked at ${locked}, which does not satisfy the range ${range}`;
+      if (range !== undefined && !satisfies(locked, range)) {
+        return `is locked at ${locked}, which does not satisfy the range ${range}`;
+      }
+      return general;
     }
     default:
       return `uses a ${requested.type} spec the validator does not model`;
@@ -340,15 +339,115 @@ function resolutionProblem(requested: npa.Result, entry: Record<string, unknown>
 }
 
 /**
+ * The lock entry of the package at `source` as `npm ci` holds it once loaded:
+ * a name under `optionalDependencies` is no longer under `dependencies`
+ * (`npm ci` on npm 11.21.3 and 12.2.3 loads such an entry without it).
+ */
+function loadedEntry(source: EdgeSource): Record<string, unknown> | undefined {
+  const entry = source.packages[source.location];
+  if (!object(entry)) return undefined;
+  const optional = entry["optionalDependencies"];
+  const dependencies = entry["dependencies"];
+  if (!object(optional) || !object(dependencies)) return entry;
+  const rest = Object.fromEntries(Object.entries(dependencies).filter(([name]) => !Object.hasOwn(optional, name)));
+  return { ...entry, dependencies: rest };
+}
+
+/**
+ * Whether npm's own arborist holds the lock entry for `name` to satisfy
+ * `spec`, the edge from the package at `source`: its `dep-valid`, built into
+ * this package from the reviewed @npmcli/arborist (`./vendor/arborist`,
+ * ADR-0050), given the lock entry, the requestor's lock entry and the
+ * `acceptDependencies` range for the edge, as npm's own tree holds them once
+ * it has loaded the lockfile. npm 10 bundles arborist 8, which accepts a git
+ * edge whose ref the lockfile's root recorded differently, where npm 11 and
+ * 12 refuse it; the check requires the root to declare exactly the manifest's
+ * dependencies, its own rule, so that case never reaches arborist
+ * (runtime-package.npm.test.ts).
+ */
+function arboristAccepts(
+  name: string,
+  spec: string,
+  entry: Record<string, unknown>,
+  locked: string,
+  source: EdgeSource,
+): boolean {
+  // A non-string range was refused before this (`edgeProblem`).
+  const range = source.accept?.[name];
+  const accept = typeof range === "string" ? range : undefined;
+  const child: DepValidChild = {
+    name,
+    version: locked,
+    resolved: typeof entry["resolved"] === "string" ? entry["resolved"] : undefined,
+    package: { version: locked },
+    isLink: false,
+    realpath: `/${source.location === "" ? "" : `${source.location}/`}node_modules/${name}`,
+  };
+  const realpath = `/${source.location}`;
+  // arborist reads only the requestor's own entry from the lockfile: the spec
+  // a git edge was locked from (`lockedGitCommittish`).
+  const requestorEntry = loadedEntry(source);
+  const requestor: DepValidRequestor = {
+    location: source.location,
+    realpath,
+    root: {
+      realpath: "/",
+      meta: { data: { packages: requestorEntry === undefined ? {} : { [source.location]: requestorEntry } } },
+    },
+    edgesOut: new Map([[name, { name }]]),
+    installLinks: false,
+    errors: [],
+  };
+  return depValid(child, spec, accept, requestor);
+}
+
+/**
+ * Why a git spec's lock entry is not a resolution of it, by this package's
+ * own rule, or `undefined`: npm writes a git dependency's `resolved` as a git
+ * URL with the commit it checked out, so anything else was not written for
+ * this spec. arborist compares a non-hosted repository by its URL alone, so
+ * a pinned commit is compared here too.
+ */
+function gitResolutionProblem(requested: npa.Result, entry: Record<string, unknown>): string | undefined {
+  if (requested.type !== "git") return undefined;
+  let resolved: npa.Result | undefined;
+  try {
+    resolved = typeof entry["resolved"] === "string" ? npa(entry["resolved"]) : undefined;
+  } catch {
+    resolved = undefined;
+  }
+  if (resolved?.type !== "git") return "has no git resolution in the lockfile";
+  const pinned = requested.gitCommittish ?? "";
+  if (requested.hosted === undefined && /^[a-fA-F0-9]{40,64}$/.test(pinned)) {
+    const actual = resolved.gitCommittish ?? "";
+    if (actual.toLowerCase() !== pinned.toLowerCase()) {
+      return `resolves in the lockfile to commit ${JSON.stringify(actual)} instead of the pinned ${pinned}`;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Why the lock entry for one dependency edge does not satisfy its spec — the
- * spec is uninstallable, an `npm:` alias resolved to another package, or the
- * resolution fails `dep-valid` — or `undefined` when it does. The same rule
+ * spec is uninstallable, an `npm:` alias resolved to another package, or npm's
+ * arborist refuses the resolution — or `undefined` when it does. The same rule
  * applies to every edge, from the root and between locked packages.
  */
-function edgeProblem(name: string, spec: string, entry: Record<string, unknown>, locked: string): string | undefined {
+function edgeProblem(
+  name: string,
+  spec: string,
+  entry: Record<string, unknown>,
+  locked: string,
+  source: EdgeSource,
+): string | undefined {
   const result = parseSpec(name, spec);
   if (!result.ok) {
     return `uses spec ${JSON.stringify(spec)}, which npm cannot install (${result.reason}); use a registry version range`;
+  }
+  // arborist throws for such an edge before it reads the lockfile further.
+  const accepted = source.accept?.[name];
+  if (accepted !== undefined && typeof accepted !== "string") {
+    return `has the acceptDependencies value ${JSON.stringify(accepted)}, which npm refuses (it must be a string)`;
   }
   const { parsed } = result;
   if (parsed.type === "alias") {
@@ -357,7 +456,10 @@ function edgeProblem(name: string, spec: string, entry: Record<string, unknown>,
       return `resolves in the lockfile to package ${JSON.stringify(entry["name"])} instead of alias target ${JSON.stringify(target)}`;
     }
   }
-  return resolutionProblem(parsed, entry, locked);
+  const gitProblem = gitResolutionProblem(parsed, entry);
+  if (gitProblem !== undefined) return gitProblem;
+  if (arboristAccepts(name, spec, entry, locked, source)) return undefined;
+  return rejectionReason(parsed, entry, locked);
 }
 
 /**
@@ -387,15 +489,18 @@ function parseOverrides(
     if (value.startsWith("$")) return unsupported("$reference values are not modelled");
     if (semver.validRange(value, { loose: true }) === null)
       return unsupported("only semver range overrides are modelled");
+    // arborist reads an empty override as `*`, and a `*` override changes no
+    // edge's spec, so it conflicts with nothing.
+    const range = value === "" ? "*" : value;
     // npm's own rule: a direct dependency may only be overridden to its own spec.
     const direct = dependencies[key];
-    if (direct !== undefined && direct !== value) {
+    if (direct !== undefined && range !== "*" && direct !== range) {
       return {
         ok: false,
         error: `runtime package manifest override ${JSON.stringify(key)} (${JSON.stringify(value)}) conflicts with the direct dependency spec ${JSON.stringify(direct)}; npm requires them to match`,
       };
     }
-    overrides[key] = value;
+    overrides[key] = range;
   }
   return { ok: true, overrides };
 }
@@ -436,32 +541,51 @@ function lockedGraphProblem(packages: Record<string, unknown>, overrides: Record
     }
     if (typeof entry["version"] !== "string") return `lockfile entry ${JSON.stringify(location)} has no version`;
     const meta = object(entry["peerDependenciesMeta"]) ? entry["peerDependenciesMeta"] : {};
-    // arborist reads `optionalDependencies` before `dependencies`: a name in
-    // both is one optional edge with the optional spec, not two edges.
-    const optionalNames = object(entry["optionalDependencies"])
-      ? new Set(Object.keys(entry["optionalDependencies"]))
-      : new Set<string>();
+    // arborist builds peer edges, then `dependencies`, then
+    // `optionalDependencies`, each replacing an edge of the same name: a name
+    // in two sections is one edge, with the spec of the later one.
+    const namesIn = (section: string) =>
+      object(entry[section]) ? new Set(Object.keys(entry[section])) : new Set<string>();
+    const optionalNames = namesIn("optionalDependencies");
+    const dependencyNames = namesIn("dependencies");
     for (const section of LOCKED_SECTIONS) {
       const declared = entry[section];
       if (declared === undefined) continue;
       if (!stringRecord(declared)) return `lockfile entry ${JSON.stringify(location)} has a malformed ${section} map`;
       for (const [name, declaredSpec] of Object.entries(declared)) {
         if (section === "dependencies" && optionalNames.has(name)) continue;
-        // An overridden edge is judged by the override, never by its own spec.
-        const spec = overrides[name] ?? declaredSpec;
+        if (section === "peerDependencies" && (dependencyNames.has(name) || optionalNames.has(name))) continue;
+        // An overridden edge is judged by the override, never by its own spec;
+        // arborist leaves an edge to its own spec under a `*` override.
+        const override = overrides[name];
+        const spec = override !== undefined && override !== "*" ? override : declaredSpec;
         const peerMeta = meta[name];
         const optional =
           section === "optionalDependencies" ||
           (section === "peerDependencies" && object(peerMeta) && peerMeta["optional"] === true);
+        // arborist refuses this while building the edge, locked or not.
+        const accepted = acceptDependencies(entry)?.[name];
+        if (accepted !== undefined && typeof accepted !== "string") {
+          return `lockfile entry ${JSON.stringify(location)} dependency ${JSON.stringify(name)} has the acceptDependencies value ${JSON.stringify(accepted)}, which npm refuses (it must be a string)`;
+        }
         const dependency = locate(packages, location, name);
         if (dependency === undefined) {
           if (optional) continue;
           return `lockfile entry ${JSON.stringify(location)} depends on ${JSON.stringify(name)} (${JSON.stringify(spec)}), which is not locked anywhere it resolves`;
         }
+        // npm refuses a peer locked inside the package that needs it
+        // (arborist's PEER LOCAL): a peer is the parent's to provide.
+        if (section === "peerDependencies" && dependency === packages[`${location}/node_modules/${name}`]) {
+          return `lockfile entry ${JSON.stringify(location)} peer dependency ${JSON.stringify(name)} is locked inside it, at ${JSON.stringify(`${location}/node_modules/${name}`)}, where npm does not accept a peer; lock it beside ${JSON.stringify(location)}`;
+        }
         const version = dependency["version"];
         if (typeof version !== "string")
           return `lockfile entry for ${JSON.stringify(name)} under ${JSON.stringify(location)} has no version`;
-        const problem = edgeProblem(name, spec, dependency, version);
+        const problem = edgeProblem(name, spec, dependency, version, {
+          packages,
+          location,
+          accept: acceptDependencies(entry),
+        });
         if (problem !== undefined)
           return `lockfile entry ${JSON.stringify(location)} dependency ${JSON.stringify(name)} ${problem}`;
       }
@@ -518,32 +642,36 @@ function sameDependencies(a: Record<string, string>, b: Record<string, string>):
  * - the lockfile is an npm `package-lock.json` with `lockfileVersion` 2 or 3
  *   (pnpm and yarn lockfiles are not npm lockfiles and are rejected by name);
  * - the lockfile's root entry (`packages[""]`) declares exactly the manifest's
- *   dependencies, so the manifest and lockfile were generated together;
+ *   dependencies, so the manifest and lockfile were generated together (this
+ *   package's own rule, stricter than npm's);
  * - every manifest dependency has a `node_modules/<name>` entry with a
- *   `version` that satisfies its spec as arborist's `dep-valid` checks it,
- *   with the spec classified by `npm-package-arg`: a semver range or version
- *   (bare or in an `npm:` alias) under npm's loose, prerelease-excluding
- *   semantics; a dist-tag with a registry tarball `resolved`; a tarball URL
- *   whose `resolved` is exactly that URL; a git URL or hosted shorthand
- *   (`hosted-git-info` forms, `https://github.com/o/r.git` and GitLab
- *   subgroups included) whose `resolved` names the same repository, the same
- *   commit when the spec pins one, and a satisfying version for `#semver:`;
- * - every locked package's own `dependencies` and non-optional
- *   `peerDependencies` are locked where they resolve and satisfy their specs
- *   under the same rules, so the lock is a complete graph and `npm ci` has
- *   nothing to re-resolve; `link:` entries are rejected;
+ *   `version` that satisfies its spec, or the manifest's `acceptDependencies`
+ *   range, as arborist's own `dep-valid` decides, with the spec classified by
+ *   `npm-package-arg`: a semver range or version (bare or in an `npm:` alias)
+ *   under npm's loose, prerelease-excluding semantics; a dist-tag with a
+ *   registry tarball `resolved`; a tarball URL whose `resolved` is exactly
+ *   that URL; a git URL or hosted shorthand (`hosted-git-info` forms,
+ *   `https://github.com/o/r.git` and GitLab subgroups included) whose
+ *   `resolved` is a git URL of the same repository, at the same commit when
+ *   the spec pins one (for a repository that is not hosted, this package's
+ *   own rule), with a satisfying version for `#semver:`;
+ * - every locked package's own edges (a peer replaced by a dependency of the
+ *   same name, and an optional peer, aside) are locked where they resolve,
+ *   a peer outside the package that needs it, and satisfy their specs under
+ *   the same rules, so the lock is a complete graph and `npm ci` has nothing
+ *   to re-resolve; `link:` entries are rejected;
  * - local paths, `file:`, `git+file:`, and package-manager protocols
  *   (`workspace:`, `link:`, …) are rejected outright, on any edge;
  * - no locked package declares `hasInstallScript`, unless its name is listed
- *   in `options.allowInstallScripts`. This rule alone is not npm's: the
- *   harness install skips lifecycle scripts rather than refusing them, so
- *   without it a package that needs setup passes `check` and fails at import
- *   time in the installed plugin.
+ *   in `options.allowInstallScripts`. This rule is not npm's: the harness
+ *   install skips lifecycle scripts rather than refusing them, so without it
+ *   a package that needs setup passes `check` and fails at import time in
+ *   the installed plugin.
  *
  * Flat `overrides` (`{ name: range }`) are applied to every edge the way
- * arborist applies them; nested, selector, and `$ref` overrides are rejected
- * as unmodelled, and an override of a direct dependency must equal its spec
- * (npm's rule).
+ * arborist applies them, a `*` override leaving each edge its own spec;
+ * nested, selector, and `$ref` overrides are rejected as unmodelled, and an
+ * override of a direct dependency must equal its spec (npm's rule).
  */
 export function validateNpmRuntimePackage(
   manifestInput: string | Uint8Array,
@@ -613,8 +741,12 @@ export function validateNpmRuntimePackage(
         };
       }
       // `npm ci` refuses a lock entry that no longer satisfies the manifest
-      // spec; the check per spec kind is arborist's `dep-valid`.
-      const problem = edgeProblem(name, spec, entry, locked);
+      // spec, as arborist's `dep-valid` decides.
+      const problem = edgeProblem(name, spec, entry, locked, {
+        packages,
+        location: "",
+        accept: acceptDependencies(manifest),
+      });
       if (problem !== undefined) {
         return {
           ok: false,

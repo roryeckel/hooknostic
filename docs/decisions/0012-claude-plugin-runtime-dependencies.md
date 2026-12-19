@@ -83,3 +83,19 @@ copy.
   lock's `os`/`cpu` fields are the complementary signal for platform-specific
   packages and remain unchecked; a plugin cache is per-machine, so that is a
   differently shaped problem than this one.
+
+## Amendment — 2026-12-18
+
+`dep-valid` is no longer ported: the check takes each verdict on whether a
+lock entry satisfies its spec from arborist's own `lib/dep-valid.js`, which
+`@hooknostic/agent-plugin` builds in from a reviewed `@npmcli/arborist`
+(ADR-0050), with the requestor's `acceptDependencies` range. The rest of the
+rules above stay the check's own; two are stricter than npm on purpose: the
+lockfile's root must declare exactly the manifest's dependencies, and a git
+spec must resolve to a git URL, at the commit it pins. A test loads each case
+into the virtual tree of the arborist inside npm 10, 11 and 12 and requires
+the check to decide each edge as they do, those rules aside
+(`packages/agent-plugin/src/runtime-package.npm.test.ts`). It found four
+places where the port had not: a peer that a dependency of the same name
+replaces, a peer locked inside the package that needs it, a `*` or empty
+override, and `acceptDependencies` (`docs/dependencies.md`, 2026-12-18).

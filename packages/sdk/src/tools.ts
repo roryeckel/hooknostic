@@ -259,11 +259,13 @@ const PATCH_MOVE = "*** Move to: ";
  * de-duplicated; a patch with no file operation targets nothing (`[]`).
  *
  * Origin: the header handling of openai/codex `codex-rs/apply-patch/src/
- * parser.rs` and `streaming_parser.rs` at rust-v0.156.1 (commit b412ff32; both
- * files are the same at rust-v0.157.1), translated from Rust and reduced to
- * the paths. Apache-2.0, Copyright 2025 OpenAI; Codex's NOTICE is reproduced
- * in this package's NOTICE. Translated because Codex publishes no package this
- * could use (ADR-0050); it is reviewed with the Codex captures (ADR-0026).
+ * parser.rs` and `streaming_parser.rs`, translated from Rust and reduced to
+ * the paths, as reviewed at rust-v0.179.0 (commit def35dcf1e9d26e96d542cbe87d9db15d088cb6b).
+ * Apache-2.0, Copyright 2025 OpenAI; Codex's NOTICE is reproduced in this
+ * package's NOTICE. Translated because Codex publishes no package this could
+ * use (ADR-0050). Renovate moves the release above; the dependency-policy job
+ * fails until the files it names are reviewed again
+ * (scripts/translated-origins.json).
  */
 export function parsePatchPaths(text: string): string[] | undefined {
   const lines = text.trim().split(/\r?\n/);

@@ -1,6 +1,6 @@
 ---
 name: dependency-upgrades
-description: Work through every open version upgrade mostly autonomously — Renovate PRs (`renovate/` branches, "chore(deps)" titles), the Dependency Dashboard issue (pending-approval majors, awaiting-schedule, lock file maintenance), Dependabot/vulnerability alerts, and harness-watch record PRs and issues (`harness-watch/<harness>` branches, playback-failure and range-extension issues). Use when asked to "handle the upgrades", update or bump dependencies, review or merge Renovate or harness-watch PRs, approve a major on the dashboard, research breaking changes, or when touching `renovate.json`, `pnpm-workspace.yaml` catalogs, cross-spawn or `packages/sdk/scripts/inline-vendored.mjs` (REVIEWED), `packageManager`, `.github/node/*/.node-version`, `.github/requirements/*.txt`, or Action `uses:` pins.
+description: Work through every open version upgrade mostly autonomously — Renovate PRs (`renovate/` branches, "chore(deps)" titles), the Dependency Dashboard issue (pending-approval majors, awaiting-schedule, lock file maintenance), Dependabot/vulnerability alerts, and harness-watch record PRs and issues (`harness-watch/<harness>` branches, playback-failure and range-extension issues). Use when asked to "handle the upgrades", update or bump dependencies, review or merge Renovate or harness-watch PRs, approve a major on the dashboard, research breaking changes, or when touching `renovate.json`, `pnpm-workspace.yaml` catalogs, cross-spawn or `packages/sdk/scripts/inline-vendored.mjs` (REVIEWED), `@npmcli/arborist` or `packages/agent-plugin/scripts/inline-vendored.mjs`, the `npm-10`/`npm-11`/`npm-12` catalog aliases, the "translated code origins" PR or `scripts/translated-origins.json`, `packageManager`, `.github/node/*/.node-version`, `.github/requirements/*.txt`, or Action `uses:` pins.
 ---
 
 # Dependency upgrades
@@ -98,7 +98,20 @@ A grouped PR is one row per member package.
   the lockfile and `REVIEWED` together, with any change the review calls for
   to the launcher's accepted range (`LAUNCHER_CROSS_SPAWN_FLOOR` and
   `CEILING` in `packages/core/src/mcp-launcher.ts`); Renovate then closes its own PR. This
-  is the one exception to "bot PRs first".
+  is the one exception to "bot PRs first", shared by the two below.
+- `@npmcli/arborist`, at any version: agent-plugin builds in its
+  `lib/dep-valid.js`, which decides the runtime package check, and refuses a
+  release until `REVIEWED` in `packages/agent-plugin/scripts/inline-vendored.mjs`
+  names it. Same flow as cross-spawn: `docs/dependencies.md` "Reviewing an
+  arborist release". The `npm-10`/`npm-11`/`npm-12` aliases the check is
+  tested against stay in the grouped PR; a failure of
+  `runtime-package.npm.test.ts` there needs that same review.
+- The "translated code origins" PR (Renovate custom regex managers on Codex
+  and OpenCode releases): its `dependency-policy` job fails while an upstream
+  file a translation mirrors has changed. Review the translation, record the
+  new SHA-256 in `scripts/translated-origins.json`, and land both in one PR to
+  `master`: `docs/dependencies.md` "Reviewing a translated origin". The
+  release it records is about the source, not a harness `validatedOn` fact.
 
 **Medium** — every intervening release note: other dev tooling whose output
 is checked (`prettier`, `eslint` and its plugins, `@types/*` within the

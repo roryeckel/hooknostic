@@ -29,8 +29,7 @@
   "files": [
     "dist",
     "schemas",
-    "LICENSE",
-    "NOTICE"
+    "LICENSE"
   ],
   "exports": {
     ".": {
@@ -41,7 +40,7 @@
     "./schemas/1.0.0/mcp.schema.json": "./schemas/1.0.0/mcp.schema.json"
   },
   "scripts": {
-    "bundle": "node ../../scripts/build-package-dist.mjs"
+    "bundle": "node ../../scripts/build-package-dist.mjs --after scripts/inline-vendored.mjs"
   },
   "dependencies": {
     "minimatch": "catalog:",
@@ -51,8 +50,13 @@
     "yaml": "catalog:"
   },
   "devDependencies": {
+    "@npmcli/arborist": "catalog:",
     "@types/npm-package-arg": "catalog:",
     "@types/semver": "catalog:",
-    "@types/validate-npm-package-name": "catalog:"
+    "@types/validate-npm-package-name": "catalog:",
+    "esbuild": "catalog:",
+    "npm-10": "catalog:",
+    "npm-11": "catalog:",
+    "npm-12": "catalog:"
   }
 }

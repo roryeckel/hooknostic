@@ -1,7 +1,7 @@
 src/git-worktree.ts (linkedWorktree) is translated from OpenAI Codex
-(https://github.com/openai/codex, codex-rs/git-utils/src/trust.rs,
-rust-v0.156.1), licensed under the Apache License 2.0. Codex's NOTICE reads,
-in the part that concerns that code:
+(https://github.com/openai/codex, codex-rs/git-utils/src/trust.rs), licensed
+under the Apache License 2.0. Codex's NOTICE reads, in the part that concerns
+that code:
 
 OpenAI Codex
 Copyright 2025 OpenAI

@@ -41,7 +41,7 @@ async function canonical(path: string): Promise<string | undefined> {
  * layout that does not verify.
  *
  * Mirrors codex-rs `resolve_root_git_project_for_trust`
- * (`git-utils/src/trust.rs`, rust-v0.156.1) step for step, because what
+ * (`git-utils/src/trust.rs`) step for step, because what
  * matters is exactly when Codex redirects, not what `git` would call a
  * worktree: it reads files and never runs `git`, and it declines bare
  * repositories and unverifiable metadata. Every failure here returns
@@ -53,10 +53,16 @@ async function canonical(path: string): Promise<string | undefined> {
  * warn. Source-derived and not worth mirroring for such a layout.
  *
  * Origin: openai/codex `codex-rs/git-utils/src/trust.rs`,
- * `resolve_root_git_project_for_trust`, at rust-v0.156.1 (commit b412ff32),
- * translated from Rust. Apache-2.0, Copyright 2025 OpenAI; Codex's NOTICE is
- * reproduced in this package's NOTICE, which the CLI's bundled notices carry.
- * Translated because Codex publishes no package this could use (ADR-0050).
+ * `resolve_root_git_project_for_trust`, with the `find_up.rs` it walks up
+ * with, translated from Rust, as reviewed at rust-v0.179.0 (commit def35dcf1e9d26e96d542cbe87d9db15d088cb6b).
+ * From 0.179.0 Codex routes its native lookup through a private
+ * `resolve_root` it shares with a new URI variant; the native steps, which
+ * Codex's config loader calls, are the same as at 0.156.1. Apache-2.0,
+ * Copyright 2025 OpenAI; Codex's NOTICE is reproduced in this package's
+ * NOTICE, which the CLI's bundled notices carry. Translated because Codex
+ * publishes no package this could use (ADR-0050). Renovate moves the release
+ * above; the dependency-policy job fails until the files it names are
+ * reviewed again (scripts/translated-origins.json).
  */
 export async function linkedWorktree(dir: string): Promise<LinkedWorktree | undefined> {
   // The nearest `.git`, skipping a `.git` directory without HEAD (not a
