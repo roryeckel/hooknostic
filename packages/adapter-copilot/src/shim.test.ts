@@ -6,9 +6,12 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { bundleRuntime } from "@hooknostic/core";
+import { buildPluginIR, bundleRuntime } from "@hooknostic/core";
+import { definePlugin, hook } from "@hooknostic/sdk";
 
-import { copilotShimEntrySource } from "./index.js";
+import { generateCopilotArtifacts } from "./generate.js";
+import { copilotHarness } from "./harness.js";
+import { copilotAdapter, copilotShimEntrySource } from "./index.js";
 import { STOP_TRANSCRIPT_POLL_MS, STOP_TRANSCRIPT_WAIT_MS } from "./transcript-read.js";
 
 const PACKAGES = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
@@ -734,11 +737,115 @@ describe("Copilot command shim stop transcript", () => {
     });
   });
 
-  it("does not look for a build whose target range does not rate the field", async () => {
+  it("does not look for a build that did not budget the wait: its entry hands the shim no flag", async () => {
     const { payload, transcript } = await stopFixture("turn-stop-transcript");
     const early = await stopFixture("turn-stop-transcript-early");
     for (const text of [transcript, early.transcript]) {
       expect(await stop(DECLARED, payload, text, { entry: {} })).toEqual(UNTOUCHED);
+    }
+  });
+
+  it("does not wait in a build that budgeted no wait, though the plugin it loads declares the field", async () => {
+    // A plugin whose hooks at run time are not the ones the build saw: it
+    // declared nothing when the build evaluated it, and declares the field
+    // when the shim loads it. The build put no second in the deadline, so
+    // the shim must not spend one. The entry's flag and the deadline are
+    // the adapter's own, from one IR; the plugin the shim loads is DECLARED.
+    const { payload, transcript, lastMessage } = await stopFixture("turn-stop-transcript");
+    const early = await stopFixture("turn-stop-transcript-early");
+    const built = (fields: readonly "lastMessage"[]) => {
+      const { ir, diagnostics } = buildPluginIR(
+        definePlugin({
+          name: "stop",
+          hooks: [
+            hook("turn.stop", {
+              id: "stop",
+              timeoutMs: 500,
+              fields,
+              capabilities: { "turn.stop.prevent": "required" },
+              async run() {},
+            }),
+          ],
+        }),
+      );
+      expect(diagnostics).toEqual([]);
+      const target = {
+        id: "copilot",
+        version: copilotHarness.recommendedRange,
+        delivery: "project" as const,
+        output: "./out",
+      };
+      const policy = {
+        onHookError: "continue" as const,
+        timeoutMs: 5_000,
+        contextCharLimit: 4_000,
+        notifyCharLimit: 4_000,
+      };
+      const source = copilotAdapter().shimEntry!({
+        targetId: target.id,
+        entryImportPath: "./hooks.ts",
+        capabilities: CAPS,
+        minimumCapabilityLevel: "emulated",
+        policy,
+        targetRange: target.version,
+        hooks: ir!.hooks,
+      });
+      const artifacts = generateCopilotArtifacts(
+        ir!,
+        target,
+        { code: "" },
+        { runtime: { ...policy, processAllowanceMs: 500 } },
+      );
+      const document = JSON.parse(
+        artifacts.find((artifact) => artifact.path.endsWith(".json"))!.contents as string,
+      ) as {
+        hooks: { agentStop: { args: string[]; timeoutSec: number }[] };
+      };
+      const [stopEntry] = document.hooks.agentStop;
+      return {
+        // What the generated entry hands the shim, and the hint and deadline of the entry Copilot runs it by.
+        entry: /^ {2}stopTranscript: true,$/m.test(source) ? { stopTranscript: true } : {},
+        args: stopEntry!.args.slice(1),
+        timeoutSec: stopEntry!.timeoutSec,
+      };
+    };
+    const undeclared = built([]);
+    // 500 ms of handler and 500 ms of allowance: no second for a wait.
+    expect(undeclared).toEqual({ entry: {}, args: ["agentStop"], timeoutSec: 1 });
+    for (const text of [transcript, early.transcript, undefined]) {
+      expect(await stop(DECLARED, payload, text, undeclared)).toEqual(UNTOUCHED);
+    }
+    // The control: the build that saw the declaration budgets the second, and its shim reads.
+    const declared = built(["lastMessage"]);
+    expect(declared).toEqual({ entry: { stopTranscript: true }, args: ["agentStop"], timeoutSec: 2 });
+    expect(await stop(DECLARED, payload, transcript, declared)).toMatchObject({
+      lastMessage,
+      look: { held: true, looks: 1 },
+      touched: ["openSync"],
+    });
+  });
+
+  it("does not wait under an entry registered for another event, though the payload states Stop", async () => {
+    // A PascalCase payload names its own event, and the decoder takes its
+    // word over the hint: it is a turn.stop under any entry. The wait is in
+    // the agentStop entry's deadline alone, the only hint a generated stop
+    // entry passes (generate.ts), so no other entry makes it. The hooks still
+    // get their stop, without its message.
+    const pascal = await stopFixture("turn-stop-pascal-transcript");
+    const early = await stopFixture("turn-stop-transcript-early");
+    expect(pascal.payload).toMatchObject({ hook_event_name: "Stop" });
+    expect(pascal.lastMessage).toBeDefined();
+    for (const hint of ["preToolUse", "sessionEnd", "subagentStop", "Stop", "agentstop", ""]) {
+      for (const text of [pascal.transcript, early.transcript]) {
+        expect(await stop(DECLARED, pascal.payload, text, { args: [hint] }), hint).toEqual(UNTOUCHED);
+      }
+    }
+    // The controls: the stop entry's own hint, and none, as before.
+    for (const args of [["agentStop"], []]) {
+      expect(await stop(DECLARED, pascal.payload, pascal.transcript, { args }), String(args)).toMatchObject({
+        lastMessage: pascal.lastMessage,
+        look: { held: true, looks: 1 },
+      });
     }
   });
 

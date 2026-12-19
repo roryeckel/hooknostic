@@ -9,6 +9,7 @@ import {
   type CopilotTranscriptCost,
   copilotTranscriptPath,
   readCopilotStopTranscript,
+  STOP_TRANSCRIPT_PARSE_BUDGET,
 } from "./transcript.js";
 
 const FIXTURES = resolve(import.meta.dirname, "../../../fixtures/copilot/1.0");
@@ -155,6 +156,19 @@ describe("readCopilotStopTranscript", () => {
     const ended = new Log().step("0", "final");
     ended.add("hook.end", { hookType: "agentStop", input: { sessionId: SESSION, timestamp: STAMP } });
     expect(read(ended)).toEqual({ settled: false });
+    // Nor is any other event that is the stop's hook.start in all but its
+    // type, and mentions hook.start: the type is read from the parsed event.
+    const log = turn();
+    const marker = log.last("hook.start");
+    for (const type of ["hook.progress", "hook.end", "session.info", 7, undefined]) {
+      const decoy = { ...marker, type, data: { ...marker.data, note: "written at hook.start" } } as unknown as Event;
+      const text = log.replace(marker, decoy).text;
+      expect(text, String(type)).toContain("hook.start");
+      expect(read(text), String(type)).toEqual({ settled: false });
+    }
+    // The control: the same note on the hook.start itself.
+    const noted = { ...marker, data: { ...marker.data, note: "written at hook.start" } };
+    expect(read(log.replace(marker, noted))).toEqual({ settled: true, lastMessage: "final" });
   });
 
   it("finds the stop by the PascalCase payload's ISO timestamp and session_id, the same instant and session", () => {
@@ -247,6 +261,99 @@ describe("readCopilotStopTranscript", () => {
     const partial = turn();
     const half = JSON.stringify({ type: "hook.end", data: { hookInvocationId: marker.data["hookInvocationId"] } });
     expect(read(partial.raw(half.slice(0, -1)))).toEqual({ settled: false });
+  });
+
+  it("reads the type and the invocation of what follows the marker from the parsed event, not from its text", () => {
+    const invocation = `invocation-${STAMP}-top`;
+    const after = (type: string, data: Extra) => {
+      const log = turn();
+      expect(log.last("hook.start").data["hookInvocationId"]).toBe(invocation);
+      log.add(type, data);
+      return log;
+    };
+    // A hook.start, not a hook.end, that carries the marker's invocation and
+    // the words hook.end: only its type says it ends nothing.
+    const started = after("hook.start", {
+      hookInvocationId: invocation,
+      hookType: "agentStop",
+      note: "no hook.end yet",
+    });
+    expect(read(started)).toEqual({ settled: true, lastMessage: "final" });
+    // A hook.end of another invocation that names this one in its content:
+    // only the parsed id says whose it is.
+    const another = after("hook.end", { hookInvocationId: "another-invocation", output: `after ${invocation}` });
+    expect(read(another)).toEqual({ settled: true, lastMessage: "final" });
+    // The control: the same event as this invocation's own hook.end.
+    expect(read(after("hook.end", { hookInvocationId: invocation, note: "no hook.end yet" }))).toEqual({
+      settled: false,
+    });
+  });
+
+  it("does not settle while what follows the marker is half written, or written with escapes", () => {
+    // The reviewer's inputs. No capture shows either: every kept read ended
+    // with a newline, and its marker, where it held one, was its last line.
+    const log = turn();
+    const marker = log.last("hook.start");
+    const invocation = marker.data["hookInvocationId"] as string;
+    const ending = JSON.stringify({
+      type: "hook.end",
+      data: { hookInvocationId: invocation, hookType: "agentStop", success: true },
+      id: "close",
+      parentId: marker.id,
+    });
+    expect(read(log.text + `${ending}\n`)).toEqual({ settled: false });
+    // The hook.end cut anywhere, the newline not yet written: a line not yet whole, whatever it will be.
+    for (let cut = 1; cut <= ending.length; cut += 1) {
+      expect(read(log.text + ending.slice(0, cut)), `cut at ${cut}`).toEqual({ settled: false });
+    }
+    // The same line written with an escape in its type, and in the invocation id.
+    const escapedType = ending.replace('"hook.end"', '"hook\\u002eend"');
+    const escapedId = ending.replace(invocation, invocation.replace("-", "\\u002d"));
+    for (const escaped of [escapedType, escapedId]) {
+      expect(escaped).not.toBe(ending);
+      expect(JSON.parse(escaped)).toEqual(JSON.parse(ending));
+      expect(read(log.text + `${escaped}\n`)).toEqual({ settled: false });
+    }
+    // Any other event, whole but for its newline, is a line half written too;
+    // with the newline it is an event, and ends nothing.
+    const info = JSON.stringify({ type: "session.info", data: { message: "written while the hook runs" } });
+    expect(read(log.text + info)).toEqual({ settled: false });
+    expect(read(log.text + `${info}\n`)).toEqual({ settled: true, lastMessage: "final" });
+    // A whole line there that is no JSON object: what it was is not known.
+    for (const line of ["not json", "7", "null", "[1,2]", '"hook.end"', `{"type":"session.info"`, ` ${info}`]) {
+      expect(read(log.text + `${line}\n`), line).toEqual({ settled: false });
+    }
+    // Blank lines are not lines, and a carriage return before the newline is part of the newline.
+    expect(read(`${log.text}\n\r\n  \n`)).toEqual({ settled: true, lastMessage: "final" });
+    expect(read(`${log.text}  `)).toEqual({ settled: true, lastMessage: "final" });
+    expect(read(log.text.replaceAll("\n", "\r\n"))).toEqual({ settled: true, lastMessage: "final" });
+    expect(read(`${log.text}${ending}\r\n`)).toEqual({ settled: false });
+  });
+
+  it("does not settle on a marker the agent has gone on past, though its hook.end is missing", () => {
+    // A later stop that shares an earlier one's instant, the earlier
+    // hook.end lost: only what the agent wrote next says that stop is over.
+    const sub = { agentId: SUB };
+    const gone: [string, (log: Log) => unknown][] = [
+      ["user.message", (log) => log.user("second prompt")],
+      ["assistant.turn_start", (log) => log.add("assistant.turn_start", { turnId: "0" })],
+      ["assistant.message", (log) => log.add("assistant.message", { content: "second reply", turnId: "0" })],
+      ["assistant.turn_end", (log) => log.add("assistant.turn_end", { turnId: "0" })],
+    ];
+    for (const [name, write] of gone) {
+      const log = turn();
+      write(log);
+      expect(read(log), name).toEqual({ settled: false });
+    }
+    // Another agent's events after the marker say nothing of this agent's stop.
+    const beside = turn();
+    beside.user("to the subagent", sub).step("0", "sub reply", sub);
+    expect(read(beside)).toEqual({ settled: true, lastMessage: "final" });
+    // And the top-level agent's say nothing of a subagent's.
+    const under = new Log().step("0", "sub reply", sub);
+    under.stop(STAMP, sub);
+    under.user("to the parent").step("0", "parent reply");
+    expect(read(under, subPayload)).toEqual({ settled: true, lastMessage: "sub reply" });
   });
 
   it("declines a marker that states no invocation, without waiting for one", () => {
@@ -507,24 +614,128 @@ describe("readCopilotStopTranscript", () => {
       // and a marker that links to an event that is no turn end, whose own
       // parent is a message with text.
       ["a marker that links to a tool's result, whose parent is the preamble", viaToolResult],
-      ["a linked event written after the marker", new Log()],
     ];
-    const late = cases.at(-1)![1];
-    late.events.push(...log.events.filter((event) => event !== end), end);
     for (const [name, broken] of cases) {
       expect(broken.text, name).toContain("preamble");
       expect(read(broken), name).toEqual({ settled: true });
     }
-    // Where only one of the two states a turn, the link stands: nothing disagrees.
+    // The linked turn end written after the marker is the agent gone on past
+    // it: no message either, and not settled, since that stop is over.
+    const late = new Log();
+    late.events.push(...log.events.filter((event) => event !== end), end);
+    expect(read(late)).toEqual({ settled: false });
+    // Both state a turn, a string, in every captured pair (2,770 reads): a
+    // pair where either does not, or where the two agree on something that
+    // is no string, is a shape no capture shows, and is declined.
     const { turnId: _turn, ...unturned } = message.data;
-    expect(read(log.replace(message, { ...message, data: unturned }))).toEqual({ settled: true, lastMessage: "final" });
-    expect(read(log.replace(end, { ...end, data: {} }))).toEqual({ settled: true, lastMessage: "final" });
+    expect(read(log.replace(message, { ...message, data: unturned }))).toEqual({ settled: true });
+    expect(read(log.replace(end, { ...end, data: {} }))).toEqual({ settled: true });
+    const both = (turnId: unknown) =>
+      log
+        .replace(message, { ...message, data: { ...message.data, turnId } })
+        .replace(end, { ...end, data: { turnId } });
+    for (const turnId of [1, null, undefined, true]) {
+      expect(read(both(turnId)), String(turnId)).toEqual({ settled: true });
+    }
+    // The control: the same replacement with a string.
+    expect(read(both("turn-7"))).toEqual({ settled: true, lastMessage: "final" });
   });
 
-  it("ignores what follows the stop's hook.start, short of its own hook.end", () => {
+  it("does not follow a link back past anything newer of the stopping agent", () => {
+    // The reviewer's inputs: a blocked stop, its continuation, and a second
+    // stop whose links are redirected to the first one's events. Both turns'
+    // steps are turn "0", as in the captures, so the turn ids agree.
+    const continued = (redirect: "nothing" | "the marker" | "the turn end") => {
+      const log = new Log().user("first prompt").step("0", "first reply");
+      const firstMessage = log.last("assistant.message");
+      const firstEnd = log.last("assistant.turn_end");
+      log.end(log.stop(STAMP - 3_000)).user("block reason");
+      log.add("assistant.turn_start", { turnId: "0" });
+      const message = log.add("assistant.message", { content: "continued", toolRequests: [], turnId: "0" });
+      const end = log.add(
+        "assistant.turn_end",
+        { turnId: "0" },
+        { parentId: redirect === "the turn end" ? firstMessage.id : message.id },
+      );
+      log.stop(STAMP, { parentId: redirect === "the marker" ? firstEnd.id : end.id });
+      expect(log.text).toContain("first reply");
+      return read(log);
+    };
+    expect(continued("nothing")).toEqual({ settled: true, lastMessage: "continued" });
+    // The marker linked to the first stop's turn end, and the second turn end to the first stop's message.
+    expect(continued("the marker")).toEqual({ settled: true });
+    expect(continued("the turn end")).toEqual({ settled: true });
+
+    // Each kind of event on its own, between the linked message and its turn
+    // end, and between the turn end and the marker.
+    const between = (line: (log: Log) => void, where: "before the turn end" | "after it") => {
+      const log = new Log().user("go");
+      log.add("assistant.turn_start", { turnId: "0" });
+      const message = log.add("assistant.message", { content: "final", turnId: "0" });
+      if (where === "before the turn end") line(log);
+      const end = log.add("assistant.turn_end", { turnId: "0" }, { parentId: message.id });
+      if (where === "after it") line(log);
+      log.stop(STAMP, { parentId: end.id });
+      return read(log);
+    };
+    for (const where of ["before the turn end", "after it"] as const) {
+      for (const type of ["user.message", "assistant.turn_start", "assistant.message", "assistant.turn_end"]) {
+        const data = { content: "newer", turnId: "0" };
+        expect(
+          between((log) => log.add(type, data), where),
+          `${type} ${where}`,
+        ).toEqual({ settled: true });
+        // Another agent's is not the stopping agent's: one file holds a subagent's events and its parent's.
+        expect(
+          between((log) => log.add(type, data, { agentId: SUB }), where),
+          `a subagent's ${type} ${where}`,
+        ).toEqual({ settled: true, lastMessage: "final" });
+      }
+      // Hook events and everything else of the agent's start nothing newer.
+      for (const type of [
+        "hook.start",
+        "hook.end",
+        "session.info",
+        "tool.execution_complete",
+        "session.usage_record",
+      ]) {
+        expect(
+          between((log) => log.add(type, { hookInvocationId: "another", hookType: "notification" }), where),
+          `${type} ${where}`,
+        ).toEqual({ settled: true, lastMessage: "final" });
+      }
+      // A line there that is no JSON object: what it was is not known.
+      for (const line of ["not json", '{"type":"user.message"', "[]"]) {
+        expect(
+          between((log) => log.raw(line), where),
+          `${line} ${where}`,
+        ).toEqual({ settled: true });
+      }
+      expect(
+        between((log) => log.raw("").raw("  "), where),
+        `blank lines ${where}`,
+      ).toEqual({ settled: true, lastMessage: "final" });
+    }
+    // A subagent's stop reads its own events alike: its parent's lie between, and its own newer ones decline it.
+    const sub = { agentId: SUB };
+    const nested = (newer: Extra) => {
+      const log = new Log().user("subagent prompt", sub);
+      log.add("assistant.turn_start", { turnId: "0" }, sub);
+      const message = log.add("assistant.message", { content: "sub reply", turnId: "0" }, sub);
+      log.add("user.message", { content: "newer" }, newer);
+      const end = log.add("assistant.turn_end", { turnId: "0" }, { ...sub, parentId: message.id });
+      log.stop(STAMP, { ...sub, parentId: end.id });
+      return read(log, subPayload);
+    };
+    expect(nested({})).toEqual({ settled: true, lastMessage: "sub reply" });
+    expect(nested(sub)).toEqual({ settled: true });
+  });
+
+  it("ignores the whole events that follow the stop's hook.start, short of its own hook.end", () => {
     // No capture shows anything written between a stop's hook.start and its
     // hook.end. Were something to land there while the hook runs (a background
     // agent's event, say), the links still say which message is the stop's.
+    // Each such line is parsed: one that is not whole unsettles the read.
     const log = turn();
     log.add("session.info", { message: "written while the hook runs" });
     log.step("0", "another agent's reply", { agentId: "background" });
@@ -550,8 +761,6 @@ describe("readCopilotStopTranscript", () => {
     const message = log.last("assistant.message");
     const end = log.last("assistant.turn_end");
     log.stop(STAMP, { parentId: end.id });
-    // The next event, half written when the hook read.
-    log.raw('{"type":"session.info","data":{"mess');
     expect(read(log)).toEqual({ settled: true, lastMessage: "final" });
     // Events whose data is not an object are passed over, not thrown on.
     // Later in the file than the marker, so each is met first on the way back to it.
@@ -563,15 +772,18 @@ describe("readCopilotStopTranscript", () => {
     const said = odd.last("assistant.message");
     expect(read(odd.replace(said, JSON.stringify({ ...said, data: "final" })))).toEqual({ settled: true });
     expect(read(odd.replace(said, JSON.stringify({ type: said.type, id: said.id })))).toEqual({ settled: true });
-    // The message's line cut off, and an earlier event of the same id before it: neither is read.
+    // The message's line cut off, and an earlier event of the same id just
+    // before it: neither is read. The link stops at the cut line, and a line
+    // that is no event between a message and the marker declines it as well.
     const earlier = { ...message, data: { ...message.data, content: "an earlier event of that id" } };
     const cut = JSON.stringify(message).slice(0, -9);
+    const at = log.events.indexOf(message);
     const broken = log.replace(message, cut);
-    broken.events.splice(6, 0, earlier);
+    broken.events.splice(at, 0, earlier);
     expect(read(broken)).toEqual({ settled: true });
     // The control: without the cut line, that earlier event is the one the id leads to.
     const control = log.without((event) => event === message);
-    control.events.splice(6, 0, earlier);
+    control.events.splice(at, 0, earlier);
     expect(read(control)).toEqual({ settled: true, lastMessage: "an earlier event of that id" });
     // The same for the turn end's line.
     expect(read(log.replace(end, JSON.stringify(end).slice(0, -9)))).toEqual({ settled: true });
@@ -607,6 +819,61 @@ describe("readCopilotStopTranscript", () => {
     const mentioned: CopilotTranscriptCost = { parses: 0 };
     expect(read(mentions.repeat(1_000), payload, mentioned)).toEqual({ settled: false });
     expect(mentioned.parses).toBe(0);
+  });
+
+  it("parses no line that is not wrapped in braces, and no more than its budget of those that are", () => {
+    expect(STOP_TRANSCRIPT_PARSE_BUDGET).toBe(2_048);
+    const counted = (text: string, from: unknown = payload) => {
+      const cost: CopilotTranscriptCost = { parses: 0 };
+      return { result: read(text, from, cost), parses: cost.parses };
+    };
+    // The reviewer's input: a mebibyte of lines that each mention hook.start
+    // and agentStop, and so each were parsed, and threw. None is an object.
+    const bare = "hook.startagentStop\n".repeat(52_428);
+    expect(bare.length).toBeGreaterThan(1_048_000);
+    expect(counted(bare)).toEqual({ result: { settled: false }, parses: 0 });
+    // The same with an opening brace and no closing one, and the reverse.
+    expect(counted('{"hook.start":"agentStop"\n'.repeat(40_329))).toEqual({ result: { settled: false }, parses: 0 });
+    expect(counted('"hook.start":"agentStop"}\n'.repeat(40_329))).toEqual({ result: { settled: false }, parses: 0 });
+    // Wrapped in braces and still not JSON: each costs a parse, and the call
+    // stops at its budget, with no marker accepted: not settled.
+    const braced = '{"hook.start":"agentStop"]}\n';
+    expect(() => JSON.parse(braced)).toThrow();
+    expect(counted(braced.repeat(37_449))).toEqual({
+      result: { settled: false },
+      parses: STOP_TRANSCRIPT_PARSE_BUDGET,
+    });
+    // Valid events that are other stops' markers spend it alike.
+    const stops = new Log();
+    for (let stop = 0; stop < STOP_TRANSCRIPT_PARSE_BUDGET + 50; stop += 1) stops.stop(STAMP - 1 - stop);
+    expect(counted(stops.text)).toEqual({ result: { settled: false }, parses: STOP_TRANSCRIPT_PARSE_BUDGET });
+    // One budget for the whole call. With the marker accepted and the budget
+    // spent on the lines after it, the answer is settled, and no message:
+    // the marker, then 2,047 of the events behind it.
+    const info = `${JSON.stringify({ type: "session.info", data: {} })}\n`;
+    const trailing = (lines: number) => counted(turn().text + info.repeat(lines));
+    expect(trailing(STOP_TRANSCRIPT_PARSE_BUDGET)).toEqual({
+      result: { settled: true },
+      parses: STOP_TRANSCRIPT_PARSE_BUDGET,
+    });
+    // The marker, the lines after it and the two links come to the budget exactly here, and are all read.
+    expect(trailing(STOP_TRANSCRIPT_PARSE_BUDGET - 3)).toEqual({
+      result: { settled: true, lastMessage: "final" },
+      parses: STOP_TRANSCRIPT_PARSE_BUDGET,
+    });
+    // One more line, and the last link is not followed.
+    expect(trailing(STOP_TRANSCRIPT_PARSE_BUDGET - 2)).toEqual({
+      result: { settled: true },
+      parses: STOP_TRANSCRIPT_PARSE_BUDGET,
+    });
+    // And on the lines between the linked message and the marker.
+    const wide = new Log().user("go");
+    wide.add("assistant.turn_start", { turnId: "0" });
+    const message = wide.add("assistant.message", { content: "final", turnId: "0" });
+    const end = wide.add("assistant.turn_end", { turnId: "0" }, { parentId: message.id });
+    for (let line = 0; line < STOP_TRANSCRIPT_PARSE_BUDGET; line += 1) wide.raw(info.trimEnd());
+    wide.stop(STAMP, { parentId: end.id });
+    expect(counted(wide.text)).toEqual({ result: { settled: true }, parses: STOP_TRANSCRIPT_PARSE_BUDGET });
   });
 
   it("reads the captured transcripts as their canonicals record", () => {

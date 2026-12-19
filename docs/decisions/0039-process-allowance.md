@@ -398,6 +398,14 @@ ran.
    to the `agentStop` entry when a hook that reaches the event declares the
    field and the target's range rates it: what the shim asks before it reads.
    A plugin that declares no such field keeps the deadline it had.
+   (2026-12-19: the shim asked it of the plugin it loaded, and the generator
+   of the build's IR, so the two could disagree and a shim could wait where
+   no second was added. It is now one decision, made at build time from the
+   IR's hooks, `copilotGathersStopTranscript`: the generator sizes the
+   deadline by it, and the generated entry hands it to the shim, which never
+   waits without it. The build passes those hooks to the entry as
+   `ShimEntryOptions.hooks`. The shim still asks the loaded plugin as well,
+   and does not wait under an entry registered for another event.)
 3. **One constant.** The amount is the reader's own bound, which the generator
    imports, so the deadline cannot fall behind the wait.
 4. **Under a cap it is part of what must fit** (decision 3): it is budgeted as
@@ -410,10 +418,15 @@ Consequences:
 
 - A Copilot `agentStop` entry whose hooks declare the field has a deadline 1 s
   longer: 11 s at defaults. No other entry and no other target changes. The
-  committed examples declare no field, so their artifacts are unchanged.
+  committed examples declare no field, so their native deadlines are
+  unchanged. Their Copilot runtime artifacts are rebuilt, as for any change
+  to the shim: they hold the reader, and since 2026-12-19 their entries no
+  longer tell the shim it may wait.
 - The 1 s bounds the shim's waits, not the hook. A look under way when it
-  passes is finished, a timer that fires late is not cut short, and one last
-  look follows. That overrun comes out of the allowance, as a slow start does,
-  and a filesystem call that stalls is not bounded.
+  passes is finished, and is the last look if it read the file; one that
+  found the file unchanged and read nothing is followed by one last look. A
+  timer that fires late is not cut short. That overrun comes out of the
+  allowance, as a slow start does, and a filesystem call that stalls is not
+  bounded.
 - What Copilot does to an `agentStop` hook that outlives its `timeoutSec` is
   not captured, so nothing is claimed about a wait that does outrun it.

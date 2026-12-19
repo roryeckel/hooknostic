@@ -18,14 +18,18 @@ import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyCopilot, type CopilotPromptContextChannel } from "./apply.js";
 import { decodeCopilot } from "./decode.js";
-import { copilotHookRuntimePath, copilotHooksPath, generateCopilotArtifacts } from "./generate.js";
+import {
+  copilotGathersStopTranscript,
+  copilotHookRuntimePath,
+  copilotHooksPath,
+  generateCopilotArtifacts,
+} from "./generate.js";
 import { copilotHarness } from "./harness.js";
 import { copilotHookEntryProblem } from "./hook-entries.js";
 import { copilotCapabilityProfiles } from "./profile.js";
 import { projectComponentProfiles, projectComponents, projectIntegration } from "./project.js";
 import { copilotAgentPluginProjector } from "./project-agent-plugin.js";
 import { copilotSkillPolicy } from "./skill-policy.js";
-import { ratesStopLastMessage } from "./stop-transcript-rating.js";
 import {
   classifyCopilotTool,
   COPILOT_FILE_SHAPES,
@@ -220,7 +224,14 @@ export function copilotAdapter(): HarnessAdapter {
         ...options,
         promptContext: copilotPromptContextChannel(options.capabilities["prompt.before.context.add"]),
         toolCallIds: toolCallIdsFor(options.targetRange),
-        stopTranscript: ratesStopLastMessage(options.targetRange, copilotCapabilityProfiles),
+        // The decision the generator sizes the agentStop deadline by, from
+        // the same hooks: the shim waits only where the wait was budgeted.
+        stopTranscript: copilotGathersStopTranscript(
+          options.hooks,
+          options.targetId ?? "copilot",
+          options.targetRange,
+          copilotCapabilityProfiles,
+        ),
       });
     },
 

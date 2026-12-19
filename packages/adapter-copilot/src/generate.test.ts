@@ -4,12 +4,12 @@ import type { CapabilityProfile } from "@hooknostic/core";
 import { buildPluginIR } from "@hooknostic/core";
 import { block, definePlugin, hook } from "@hooknostic/sdk";
 
-import { COPILOT_NATIVE_EVENT, copilotStopTranscriptWaitMs, generateCopilotArtifacts } from "./generate.js";
+import { COPILOT_NATIVE_EVENT, copilotGathersStopTranscript, generateCopilotArtifacts } from "./generate.js";
 import { copilotHarness } from "./harness.js";
 import { copilotAdapter } from "./index.js";
 import { copilotCapabilityProfiles } from "./profile.js";
 import { projectIntegration } from "./project.js";
-import { STOP_TRANSCRIPT_WAIT_MS } from "./transcript-read.js";
+import { STOP_TRANSCRIPT_NATIVE_EVENT, STOP_TRANSCRIPT_WAIT_MS } from "./transcript-read.js";
 
 const PACKAGE_TARGET = {
   id: "copilot",
@@ -256,17 +256,58 @@ describe("the agentStop entry's deadline", () => {
     expect(deadlines(ir)).toEqual({ agentStop: 2, preToolUse: 1, subagentStop: 1, sessionEnd: 1 });
   });
 
-  it("asks what the shim asks before it reads", () => {
-    const reaching = irOf(stop("reads", DECLARES)).hooks;
+  it("decides the wait from the build's hooks, its target and its range", () => {
+    const hooks = irOf(stop("reads", DECLARES)).hooks;
     const range = copilotHarness.recommendedRange;
-    expect(copilotStopTranscriptWaitMs("agentStop", reaching, range)).toBe(STOP_TRANSCRIPT_WAIT_MS);
-    expect(copilotStopTranscriptWaitMs("agentStop", reaching, range, copilotCapabilityProfiles)).toBe(
-      STOP_TRANSCRIPT_WAIT_MS,
-    );
-    expect(copilotStopTranscriptWaitMs("subagentStop", reaching, range)).toBe(0);
-    expect(copilotStopTranscriptWaitMs("Stop", reaching, range)).toBe(0);
-    expect(copilotStopTranscriptWaitMs("agentStop", irOf(stop("plain")).hooks, range)).toBe(0);
-    expect(copilotStopTranscriptWaitMs("agentStop", reaching, undefined)).toBe(0);
-    expect(copilotStopTranscriptWaitMs("agentStop", reaching, range, [])).toBe(0);
+    expect(STOP_TRANSCRIPT_NATIVE_EVENT).toBe("agentStop");
+    expect(COPILOT_NATIVE_EVENT["turn.stop"]).toBe(STOP_TRANSCRIPT_NATIVE_EVENT);
+    expect(copilotGathersStopTranscript(hooks, "copilot", range)).toBe(true);
+    expect(copilotGathersStopTranscript(hooks, "copilot", range, copilotCapabilityProfiles)).toBe(true);
+    // No hooks to ask (a shim bundled without an IR), none that declares, no range, no rating.
+    expect(copilotGathersStopTranscript(undefined, "copilot", range)).toBe(false);
+    expect(copilotGathersStopTranscript([], "copilot", range)).toBe(false);
+    expect(copilotGathersStopTranscript(irOf(stop("plain")).hooks, "copilot", range)).toBe(false);
+    expect(copilotGathersStopTranscript(hooks, "copilot", undefined)).toBe(false);
+    expect(copilotGathersStopTranscript(hooks, "copilot", range, [])).toBe(false);
+    // A declaration on another event, or one that does not reach this target, is not the stop's.
+    const sub = hook("agent.stop", { id: "sub", fields: ["lastMessage"], async run() {} });
+    expect(copilotGathersStopTranscript(irOf(stop("plain"), sub).hooks, "copilot", range)).toBe(false);
+    const elsewhere = stop("elsewhere", { ...DECLARES, targets: { exclude: ["copilot"] } });
+    expect(copilotGathersStopTranscript(irOf(stop("plain"), elsewhere).hooks, "copilot", range)).toBe(false);
+    expect(copilotGathersStopTranscript(irOf(stop("plain"), elsewhere).hooks, "another-target", range)).toBe(true);
+  });
+
+  it("builds a shim that waits exactly where the deadline holds the wait", () => {
+    // One decision for both: the entry's flag and the agentStop entry's
+    // second, from the same IR. A shim that waited in a build that did not
+    // budget the wait would spend the handlers' time and the allowance.
+    const elsewhere = stop("elsewhere", { ...DECLARES, targets: { exclude: ["copilot"] } });
+    const sub = hook("agent.stop", { id: "sub", timeoutMs: 500, fields: ["lastMessage"], async run() {} });
+    const builds: [string, ReturnType<typeof irOf>, string | undefined, boolean][] = [
+      ["a hook that declares the field", irOf(stop("reads", DECLARES)), PACKAGE_TARGET.version, true],
+      ["one that declares beside one that does not", irOf(stop("plain"), stop("reads", DECLARES)), "1.0.129", true],
+      ["no hook that declares it", irOf(stop("plain")), PACKAGE_TARGET.version, false],
+      ["a declaration that does not reach the target", irOf(stop("plain"), elsewhere), PACKAGE_TARGET.version, false],
+      ["a declaration on a subagent's stop", irOf(stop("plain"), sub), PACKAGE_TARGET.version, false],
+      ["a range no profile covers", irOf(stop("reads", DECLARES)), ">=11.0.0 <12", false],
+    ];
+    for (const [name, ir, version, waits] of builds) {
+      const entry = copilotAdapter().shimEntry!({
+        targetId: "copilot",
+        entryImportPath: "./hooks.ts",
+        capabilities: {},
+        minimumCapabilityLevel: "exact",
+        policy: { onHookError: "continue", timeoutMs: 500, contextCharLimit: 10_000, notifyCharLimit: 1_000 },
+        ...(version === undefined ? {} : { targetRange: version }),
+        hooks: ir.hooks,
+      });
+      expect(/^ {2}stopTranscript: true,$/m.test(entry), name).toBe(waits);
+      const target = { ...PACKAGE_TARGET, ...(version === undefined ? {} : { version }) };
+      const budgets = ir.hooks.filter((each) => each.event === "turn.stop" && each.id !== "elsewhere").length * 500;
+      // 500 ms of allowance beside the handlers' budgets, and the reader's bound where the shim waits.
+      expect(deadlines(ir, SMALL, target)["agentStop"], name).toBe(
+        Math.ceil((budgets + 500 + (waits ? STOP_TRANSCRIPT_WAIT_MS : 0)) / 1_000),
+      );
+    }
   });
 });

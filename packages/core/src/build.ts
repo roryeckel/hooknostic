@@ -1478,6 +1478,8 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
               minimumCapabilityLevel: compatibility.minimum,
               policy: dispatcherRuntimePolicy(runtimePolicy),
               targetRange: spec.version,
+              // The hooks `compile` is handed below: one IR for both.
+              hooks: ir.hooks,
               ...(pluginRootOffset === undefined ? {} : { pluginRootOffset }),
             }),
             resolveDir: configDir,

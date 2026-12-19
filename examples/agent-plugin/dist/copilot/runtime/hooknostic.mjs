@@ -8451,6 +8451,7 @@ function copilotStopIdentity(payload) {
 function copilotTranscriptPath(payload) {
   return namedAt(payload, ["transcriptPath", "transcript_path"]);
 }
+var STOP_TRANSCRIPT_PARSE_BUDGET = 2048;
 function lineAt(text, hit) {
   const start = hit === 0 ? 0 : text.lastIndexOf("\n", hit - 1) + 1;
   const end = text.indexOf("\n", hit);
@@ -8462,18 +8463,33 @@ function lineBefore(text, needle, before) {
   const hit = text.lastIndexOf(needle, from);
   return hit === -1 ? void 0 : lineAt(text, hit);
 }
-function lineAfter(text, needle, from) {
-  if (needle === "" || from >= text.length) return void 0;
-  const hit = text.indexOf(needle, from);
-  return hit === -1 ? void 0 : lineAt(text, hit);
-}
-function eventOf(line, cost) {
-  if (cost !== void 0) cost.parses += 1;
-  try {
-    return recordOf(JSON.parse(line));
-  } catch {
-    return void 0;
+function blank(text, start, end) {
+  for (let at = start; at < end; at += 1) {
+    const code = text.charCodeAt(at);
+    if (code !== 32 && code !== 9 && code !== 13) return false;
   }
+  return true;
+}
+var BUDGET_SPENT = /* @__PURE__ */ Symbol("the parse budget is spent");
+var OPEN_BRACE = 123;
+var CLOSE_BRACE = 125;
+var CARRIAGE_RETURN = 13;
+function parserOf(text, cost) {
+  let left = STOP_TRANSCRIPT_PARSE_BUDGET;
+  return (start, to) => {
+    const end = to > start && text.charCodeAt(to - 1) === CARRIAGE_RETURN ? to - 1 : to;
+    if (end <= start || text.charCodeAt(start) !== OPEN_BRACE || text.charCodeAt(end - 1) !== CLOSE_BRACE) {
+      return void 0;
+    }
+    if (left === 0) throw BUDGET_SPENT;
+    left -= 1;
+    if (cost !== void 0) cost.parses += 1;
+    try {
+      return recordOf(JSON.parse(text.slice(start, end)));
+    } catch {
+      return void 0;
+    }
+  };
 }
 function recordsStop(event, stop) {
   if (event?.["type"] !== "hook.start" || event["agentId"] !== stop.agentId) return false;
@@ -8482,52 +8498,82 @@ function recordsStop(event, stop) {
   const input = recordOf(data["input"]);
   return epochMs(input?.["timestamp"]) === stop.stamp && input?.["agentId"] === stop.agentId && input?.["sessionId"] === stop.sessionId;
 }
-function invocationEnded(text, invocation, from, cost) {
-  for (let at = lineAfter(text, invocation, from); at !== void 0; at = lineAfter(text, invocation, at.end + 1)) {
-    const line = text.slice(at.start, at.end);
-    if (!line.includes("hook.end")) continue;
-    const event = eventOf(line, cost);
-    if (event === void 0) return true;
-    if (event["type"] === "hook.end" && recordOf(event["data"])?.["hookInvocationId"] === invocation) return true;
+function unsettledAfter(text, from, invocation, agentId, parse2) {
+  for (let start = from; start < text.length; ) {
+    const newline = text.indexOf("\n", start);
+    const end = newline === -1 ? text.length : newline;
+    if (!blank(text, start, end)) {
+      if (newline === -1) return true;
+      const event = parse2(start, end);
+      if (event === void 0) return true;
+      const type = event["type"];
+      if (type === "hook.end" && recordOf(event["data"])?.["hookInvocationId"] === invocation) return true;
+      if (event["agentId"] === agentId && typeof type === "string" && NEWER.has(type)) return true;
+    }
+    start = end + 1;
   }
   return false;
 }
-function linkedEvent(text, id, before, cost) {
+function linkedEvent(text, id, before, parse2) {
   if (typeof id !== "string" || id === "") return void 0;
   for (let at = lineBefore(text, id, before); at !== void 0; at = lineBefore(text, id, at.start)) {
-    const event = eventOf(text.slice(at.start, at.end), cost);
+    const event = parse2(at.start, at.end);
     if (event === void 0) return void 0;
-    if (event["id"] === id) return { event, start: at.start };
+    if (event["id"] === id) return { event, ...at };
   }
   return void 0;
 }
-function readCopilotStopTranscript(text, payload, cost) {
-  const stop = copilotStopIdentity(payload);
-  if (stop === void 0) return { settled: false };
-  let marker;
-  for (let at = lineBefore(text, "hook.start", text.length + 1); at !== void 0; at = lineBefore(text, "hook.start", at.start)) {
-    const line = text.slice(at.start, at.end);
-    if (!line.includes("agentStop")) continue;
-    const event = eventOf(line, cost);
-    if (!recordsStop(event, stop)) continue;
-    marker = { event, ...at };
-    break;
+var NEWER = /* @__PURE__ */ new Set(["user.message", "assistant.turn_start", "assistant.message", "assistant.turn_end"]);
+function newerBetween(text, from, to, linked, agentId, parse2) {
+  for (let start = from; start < to; ) {
+    const newline = text.indexOf("\n", start);
+    const end = newline === -1 || newline > to ? to : newline;
+    if (start !== linked && !blank(text, start, end)) {
+      const event = parse2(start, end);
+      if (event === void 0) return true;
+      const type = event["type"];
+      if (event["agentId"] === agentId && typeof type === "string" && NEWER.has(type)) return true;
+    }
+    start = end + 1;
   }
-  if (marker === void 0) return { settled: false };
+  return false;
+}
+function messageOf(text, stop, marker, parse2) {
   const invocation = recordOf(marker.event["data"])?.["hookInvocationId"];
   if (typeof invocation !== "string" || invocation === "") return { settled: true };
-  if (invocationEnded(text, invocation, marker.end + 1, cost)) return { settled: false };
-  const end = linkedEvent(text, marker.event["parentId"], marker.start, cost);
+  if (unsettledAfter(text, marker.end + 1, invocation, stop.agentId, parse2)) return { settled: false };
+  const end = linkedEvent(text, marker.event["parentId"], marker.start, parse2);
   if (end?.event["type"] !== "assistant.turn_end" || end.event["agentId"] !== stop.agentId) return { settled: true };
-  const message = linkedEvent(text, end.event["parentId"], end.start, cost);
+  const message = linkedEvent(text, end.event["parentId"], end.start, parse2);
   if (message?.event["type"] !== "assistant.message" || message.event["agentId"] !== stop.agentId) {
     return { settled: true };
   }
   const said = recordOf(message.event["data"]);
-  const endTurn = recordOf(end.event["data"])?.["turnId"];
-  if (endTurn !== void 0 && said?.["turnId"] !== void 0 && endTurn !== said["turnId"]) return { settled: true };
-  const content = said?.["content"];
+  const turn = recordOf(end.event["data"])?.["turnId"];
+  if (typeof turn !== "string" || said?.["turnId"] !== turn) return { settled: true };
+  if (newerBetween(text, message.end + 1, marker.start, end.start, stop.agentId, parse2)) return { settled: true };
+  const content = said["content"];
   return typeof content === "string" && content !== "" ? { settled: true, lastMessage: content } : { settled: true };
+}
+function readCopilotStopTranscript(text, payload, cost) {
+  const stop = copilotStopIdentity(payload);
+  if (stop === void 0) return { settled: false };
+  const parse2 = parserOf(text, cost);
+  let marker;
+  try {
+    for (let at = lineBefore(text, "hook.start", text.length + 1); at !== void 0; at = lineBefore(text, "hook.start", at.start)) {
+      if (!text.slice(at.start, at.end).includes("agentStop")) continue;
+      const event = parse2(at.start, at.end);
+      if (!recordsStop(event, stop)) continue;
+      marker = { event, ...at };
+      break;
+    }
+    if (marker === void 0) return { settled: false };
+    return messageOf(text, stop, marker, parse2);
+  } catch (error2) {
+    if (error2 !== BUDGET_SPENT) throw error2;
+    return marker === void 0 ? { settled: false } : { settled: true };
+  }
 }
 var CopilotDecodeError = class extends Error {
 };
@@ -8693,6 +8739,7 @@ function decodeCopilot(nativeEvent, invocation, nativeEventName, options = {}, e
 }
 var STOP_TRANSCRIPT_POLL_MS = 20;
 var STOP_TRANSCRIPT_WAIT_MS = 1e3;
+var STOP_TRANSCRIPT_NATIVE_EVENT = "agentStop";
 function declaresStopLastMessage(hooks) {
   return hooks.some((hook2) => hook2.event === "turn.stop" && (hook2.fields ?? []).includes("turn.stop.lastMessage"));
 }
@@ -8725,7 +8772,11 @@ function readTranscriptTail(path, capBytes, known, io = NODE_IO) {
       if (read === 0) break;
       filled += read;
     }
-    const whole = filled === buffer.length;
+    if (filled !== buffer.length) return { size, mtimeMs, reusable: false };
+    const after = io.fstatSync(descriptor);
+    if (after.size < size || after.size === size && after.mtimeMs !== mtimeMs) {
+      return { size, mtimeMs, reusable: false };
+    }
     let begin = 0;
     if (windowStart > 0) {
       const newline = buffer.subarray(0, filled).indexOf(NEWLINE);
@@ -8737,7 +8788,7 @@ function readTranscriptTail(path, capBytes, known, io = NODE_IO) {
     } catch {
       return { size, mtimeMs, reusable: false };
     }
-    return { size, mtimeMs, text, reusable: whole };
+    return { size, mtimeMs, text, reusable: true };
   } catch {
     return void 0;
   } finally {
@@ -8796,9 +8847,10 @@ function validateCopilotEffect(effect, event) {
 function readsStopMessage(plugin, targetId) {
   return declaresStopLastMessage(plugin.hooks.filter((hook2) => hookAppliesToTarget(hook2, targetId)));
 }
-async function gatherStopTranscript(event, nativeEvent, plugin, options, trace) {
+async function gatherStopTranscript(event, nativeEvent, hint, plugin, options, trace) {
   try {
     if (options.stopTranscript !== true || event.event !== "turn.stop") return {};
+    if (hint !== void 0 && hint !== STOP_TRANSCRIPT_NATIVE_EVENT) return {};
     if (!readsStopMessage(plugin, options.targetId ?? "copilot")) return {};
     const path = copilotTranscriptPath(nativeEvent);
     if (path === void 0 || copilotStopIdentity(nativeEvent) === void 0) return {};
@@ -8849,7 +8901,7 @@ async function runCopilotCommandShim(source, options) {
     };
     const decode2 = (enrichment2) => decodeCopilot(nativeEvent, invocation, hint, decoding, enrichment2);
     let event = decode2();
-    const enrichment = await gatherStopTranscript(event, nativeEvent, plugin, options, trace);
+    const enrichment = await gatherStopTranscript(event, nativeEvent, hint, plugin, options, trace);
     if (enrichment.transcript !== void 0) {
       try {
         event = decode2(enrichment);
@@ -8899,8 +8951,7 @@ await runCopilotCommandShim(() => Promise.resolve().then(() => (init_hooks(), ho
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
   pluginRoot: pluginRootFrom(import.meta.url, ".."),
-  promptContext: "modifiedPrompt",
-  stopTranscript: true
+  promptContext: "modifiedPrompt"
 });
 /*!
 Bundled package notices

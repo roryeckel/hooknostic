@@ -1862,24 +1862,55 @@ The reader's rule:
    event's top-level `agentId` both the payload's `agentId` (`agent_id`), and
    both absent for a top-level stop. A payload that states no timestamp or no
    session id is not looked for at all.
-2. **Not an ended invocation.** A `hook.end` after the marker with the
-   marker's `data.hookInvocationId` means that hook has finished. The marker
-   is then an earlier stop's, and the read is not settled: this stop's own
-   may not be written yet. A marker with no invocation id, which no run
-   shows, is declined without a wait.
+2. **Nothing unread after it, and not an ended invocation.** Every line after
+   the marker is parsed. A `hook.end` there with the marker's
+   `data.hookInvocationId` means that hook has finished. The marker is then
+   an earlier stop's, and the read is not settled: this stop's own may not be
+   written yet. A line there that is not a JSON object, and text after the
+   last newline, leave the read not settled as well: either may be that
+   `hook.end` half written, and the next look reads it whole. So does a
+   `user.message`, `assistant.turn_start`, `assistant.message` or
+   `assistant.turn_end` of the stopping agent after the marker: the agent has
+   gone on, so that stop is over even with its `hook.end` missing. A marker with
+   no invocation id, which no run shows, is declined without a wait.
 3. **The links.** The event whose `id` is the marker's `parentId` must be an
    `assistant.turn_end` of the same agent. The event whose `id` is that one's
-   `parentId` must be an `assistant.message` of the same agent, and of the
-   same `data.turnId` where both state one.
-4. **The message** is that event's `data.content` when it is a non-empty
+   `parentId` must be an `assistant.message` of the same agent. Both must
+   state `data.turnId`, a string, and the same one.
+4. **Nothing newer between.** From the linked message to the marker, no line
+   may be the stopping agent's `user.message`, `assistant.turn_start`,
+   `assistant.message`, or an `assistant.turn_end` other than the linked
+   one, nor a line that is not a JSON object. Other agents' events, hook
+   events and the agent's other events there are passed over.
+5. **The message** is that event's `data.content` when it is a non-empty
    string. An empty one is absent.
 
 Any break is absent, never the nearest text: an id that is missing or names
 no event in the read, an event of another type or another agent, a line that
 mentions a linked id and does not parse, a linked event before the bytes
 read. The reader does not require the marker to be the file's last line.
-Only lines that could be one of those events are parsed (three, on a read
-that holds the stop), so a file of lines that do not parse costs no parse.
+
+What a read costs. A line is handed to `JSON.parse` only when it begins with
+`{` and ends with `}`, and only where the rule reads it: a line that mentions
+`hook.start` and `agentStop`, on the way back to the marker; every line after
+the marker; a line that mentions a linked id; and every line between the
+linked message and the marker but the linked turn end's. That is three
+parses on a read as captured that holds the stop. It is not bounded by what
+the file holds, so it is bounded by count: one call parses at most 2,048
+lines, and with those spent it answers not settled if no marker was accepted
+yet, and absent otherwise. A file of lines that are not wrapped in braces
+costs no parse; a mebibyte of lines that are, and are not JSON, costs 2,048.
+An `agentStop` `hook.start` line was 603 bytes or more with its newline in
+the kept reads (3,853 of them), so a mebibyte holds at most 1,738.
+
+The second and fourth steps, the turn ids as a requirement and the budget
+were added on 2026-12-19, after a review built inputs the rule as first
+committed answered wrongly: a `hook.end` cut short or written with an escape
+(`hook.end`), which let an earlier stop's reply through, and a marker or
+a turn end whose `parentId` led back to an earlier prompt's events. None is a
+captured shape. What the kept reads say of the facts those steps rest on is
+in the list below; the experiments' inputs were made in memory, as the three
+above were.
 
 What the raw runs show of the facts this rests on, read afterwards on every
 build and both platforms:
@@ -1902,9 +1933,17 @@ build and both platforms:
   `hook.start` of the same agent, it held that one's `hook.end` too: 839 of
   839 times (420 on Windows, 419 on Linux), and 15 of 15 with a real model.
 - **The turn.** Both linked events stated `data.turnId`, a string, and the
-  two agreed, at every `hook.start`.
+  two agreed, at every `hook.start`, and in every kept read that held a
+  marker and its links (2,706 with the loopback model, 64 with a real one).
 - **Nothing follows the marker.** In every read that held the stop's
-  `hook.start` it was the last line, and every read ended with a newline.
+  `hook.start` it was the last line (the same 2,770 reads), and every read
+  ended with a newline: all 3,803, none ending inside a line. Every line of
+  every read was a JSON object, wrapped in braces, and none was blank.
+- **Nothing lies between the message and the marker but the turn end.** In
+  those 2,770 reads the linked `assistant.turn_end` was the only line
+  between the linked `assistant.message` and the `hook.start`. So no capture
+  shows another agent's event, a hook event or any other line there: passing
+  those over is the reader's policy, not a captured case.
 
 Run over every kept read (2026-12-19), the reader gave the probe's rule's
 answer on each: the same reads settled, with the same message or none.
@@ -1922,6 +1961,11 @@ stop 1.0.123 and later fire after an empty reply, for which the cases state
 none; the reader gave absent there, as the probe's rule did. All 64 settled
 real-model reads gave the message the final transcript links to. No read
 lost a message to the stricter rule.
+
+Run again over the same 3,803 reads on the rule as amended that day (steps 2
+and 4, the turn ids, the budget): every answer was the one the rule gave
+before, read for read, so the table stands and no message was lost. No read
+cost more than three parses.
 
 Not driven: macOS; a model on GitHub's own provider, which the issue used,
 and a real model on the Responses wire or in the TUI (one real model was
@@ -2157,7 +2201,7 @@ The model did as asked in every session: every reply held its marker line,
 the preamble came beside the call in one step, and the tool case's call came
 with no text.
 
-**Results: streaming changed nothing about the write.**
+**Results: streaming changed nothing about what a read finds.**
 
 | Build | Stops | First read lacked the stop's events | Hook process started at | First read at | Stop's events readable at |
 | --- | --- | --- | --- | --- | --- |
@@ -2166,16 +2210,22 @@ with no text.
 | 1.0.110, Windows | 6 | 6 | 36 to 40 ms | 64 to 70 ms | 103 to 107 ms |
 | 1.0.129, Linux | 2 | 2 | 6 ms | 24 and 25 ms | 104 ms |
 
-- **The message is written once, whole, after the stream ends.** The streams
+- **The message was first seen whole, after the stream ended.** The streams
   lasted 6 to 9 s for the short replies and 17 to 56 s for the long ones
   (2,077 to 2,286 characters of reply, 636 to 4,614 output tokens, 156 to
   4,151 of them reasoning). While a step streamed, the file did not change: the
-  longest stretch without a write was 55.8 s. Each of the 43 steps left one
-  `assistant.message`, first seen 107 to 153 ms after its own timestamp, in
-  the write that also brought the step's `assistant.turn_end`.
-- **No partial message and no delta event.** Every change to the file was an
-  append that ended on a line end, 4 or 5 a process. The event types are the
-  loopback runs' own; none is a delta.
+  longest stretch without a change seen was 55.8 s. Each of the 43 steps left
+  one `assistant.message`, first seen 107 to 153 ms after its own timestamp,
+  whole, in the change that also brought the step's `assistant.turn_end`.
+- **No partial message and no delta event was seen.** Every change the runner
+  saw was an append that ended on a line end, 4 or 5 a process. The event
+  types are the loopback runs' own; none is a delta.
+- **What the 20 ms sampling can and cannot show.** The runner read the file
+  every 20 ms, so a change it saw is what the file gained between two reads,
+  not one write. These runs show that no read found a message in part, and
+  that a message and its turn end were never seen apart. They do not show
+  that Copilot wrote each message in one physical write: several writes
+  inside one 20 ms interval look the same.
 - **The same lag at the stop.** All 32 immediate reads lacked the stop's
   events, and they were readable 102 to 114 ms after the payload's timestamp.
   The hook started no later than in the loopback runs, and the file was
@@ -2248,13 +2298,21 @@ How it was measured:
   much sooner.
 
 **With the loopback model.** The lane's `rewrite` script (a shell call, then
-a reply): 20 sessions a run, and 5 more whose first stop is blocked once, 30
-stops. At a model latency of 1,500 ms, 12 and 4, 20 stops; a loopback proxy
-held each completion back, the playback model having no delay of its own.
-Windows 11 with Node 24.20.0, and Linux in a `node:24.24.0-bookworm`
-container, loopback only (`scripts/without-network.sh`). All 164 Copilot
-process logs reported offline mode and no sign-in. Times are milliseconds
-after the payload's timestamp, as minimum/median/maximum.
+a reply). A run is one build on one platform at one latency, a row of the
+table: 20 sessions, and 5 more whose first stop is blocked once, so 25
+sessions and 30 stops. At a model latency of 1,500 ms, 12 and 4: 16 sessions
+and 20 stops; a loopback proxy held each completion back, the playback model
+having no delay of its own. Windows 11 with Node 24.20.0, and Linux in a
+`node:24.24.0-bookworm` container, loopback only
+(`scripts/without-network.sh`). Ten runs: 205 sessions (123 on Windows, 82 on
+Linux), one Copilot process and one process log each, and 250 stops. All 205
+process logs reported offline mode and no sign-in. (This paragraph said 164
+until 2026-12-19. The runs' own records count 25 or 16 logs a run, each
+offline and none signed in, 205 in all; 164 is what four of the five build
+and platform pairs come to, at 41 sessions a pair, and how it was arrived at
+is not recorded.)
+Times are milliseconds after the payload's timestamp, as
+minimum/median/maximum.
 
 | Platform, build, latency | Stops | Held on look | Not held | Waited, ms | Hook process began | First look | Held at |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -2280,7 +2338,11 @@ offline rules are those of [With a real model](#with-a-real-model). Five
 prompts: a short reply; a long one, about 350 words and then a marker line; a
 tool call then a reply; a preamble beside a tool call, then a reply; and a
 second prompt in a resumed session. Three times each on 1.0.129 and once each
-on 1.0.101 and 1.0.110, on Windows: 27 sessions, one at a time, 30 stops.
+on 1.0.101 and 1.0.110, on Windows: 25 sessions, one at a time. The resumed
+case is one session run by two Copilot processes, each with its own stop, so
+30 Copilot processes and 30 stops, which the table counts. (This paragraph
+said 27 sessions until 2026-12-19: the number of session logs the drive
+kept, these 25 and the control's two, below.)
 
 | Build | Prompt | Stops | `lastMessage` is the reply `-p` printed | and the message the `hook.start` links to | Held on look | Waited, ms |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -2306,10 +2368,11 @@ on 1.0.101 and 1.0.110, on Windows: 27 sessions, one at a time, 30 stops.
 - **The sessions were unaffected**: every Copilot process and every hook
   process exited 0, one hook process a stop, and nothing of the trace reached
   Copilot's stdout.
-- **The control.** The same plugin without the declaration, two stops on
-  1.0.129: no `lastMessage`, and no look.
-- **Offline, and the key.** All 32 process logs reported offline mode, no
-  authenticated GitHub host and a policy with no source. The provider's key
+- **The control.** The same plugin without the declaration, two sessions on
+  1.0.129, a Copilot process and a stop each: no `lastMessage`, and no look.
+- **Offline, and the key.** All 32 process logs, the 30 processes above and
+  the control's two, reported offline mode, no authenticated GitHub host and
+  a policy with no source. The provider's key
   was read in the drive's own process and set only in the Copilot child's
   environment; every kept file was searched for its value, which was in none.
 
@@ -2323,6 +2386,13 @@ six, the long reply (2,163 characters) whole, with no reasoning text in any.
 The rebuilt plugin's `agentStop` entry had `timeoutSec: 11`, and the
 control's 10. All six process logs reported offline mode, and the key's
 value was in no kept file.
+
+Not run again through Copilot on the rule as amended later that day (what
+follows the marker, the turn ids, nothing newer between, the parse budget,
+the build's gate). What stands in for it is the replay above: that rule gave
+the earlier rule's answer on all 3,803 kept reads, and on the final
+transcripts of the 30 real-model stops here, cut after each stop's
+`hook.start`, it gave what the shim had handed the hook in all 30.
 
 What this shows, and what it does not:
 - **On Windows the hook's own start uses up most of the 100 ms.** Its process

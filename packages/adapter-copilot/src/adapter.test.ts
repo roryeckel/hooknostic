@@ -4,8 +4,9 @@ import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { rangeCoversVersion } from "@hooknostic/core";
+import { buildPluginIR, rangeCoversVersion } from "@hooknostic/core";
 import type { HookResult } from "@hooknostic/sdk";
+import { definePlugin, hook } from "@hooknostic/sdk";
 import {
   batchFile,
   batchWord,
@@ -24,7 +25,13 @@ import {
   copilotCapabilityProfiles,
 } from "./index.js";
 import { COPILOT_LEGACY_TOOL_CALL_ID_RANGE, COPILOT_NO_TOOL_CALL_ID_RANGE, COPILOT_RANGE } from "./profile.js";
-import { STOP_TRANSCRIPT_POLL_MS, STOP_TRANSCRIPT_READ_CAP_BYTES, STOP_TRANSCRIPT_WAIT_MS } from "./transcript-read.js";
+import { STOP_TRANSCRIPT_PARSE_BUDGET } from "./transcript.js";
+import {
+  STOP_TRANSCRIPT_NATIVE_EVENT,
+  STOP_TRANSCRIPT_POLL_MS,
+  STOP_TRANSCRIPT_READ_CAP_BYTES,
+  STOP_TRANSCRIPT_WAIT_MS,
+} from "./transcript-read.js";
 
 describeAdapterContract(copilotAdapter(), {
   fixturesDir: resolve(import.meta.dirname, "../../../fixtures/copilot/1.0"),
@@ -194,9 +201,13 @@ describe("Copilot turn.stop.lastMessage", () => {
       expect(record.what).toMatch(
         /halogen-qwen3\.8-flash-next through an OpenAI-compatible endpoint, on the completions wire, streaming; headless -p;/,
       );
-      // Streaming changed nothing about the write, and every immediate read was early.
+      // Streaming changed nothing about what a read finds, and every immediate read was early.
       expect(record.what).toMatch(/streamed for \d+ to \d+ s; the file did not change while a step streamed/);
-      expect(record.what).toMatch(/written once, whole, after its stream ended/);
+      // What a runner that samples every 20 ms can say: seen whole, not written once.
+      expect(record.what).toMatch(
+        /first seen whole, after its stream ended, by a runner that read the file every 20 ms \(which shows no read found a message in part, not that it was one write\)/,
+      );
+      expect(record.what).not.toMatch(/written once/);
       const early = /assistant\.message in (\d+) of (\d+) stops; the stop's own hook\.start/.exec(record.what);
       expect(early, record.id).not.toBeNull();
       expect(early![1], record.id).toBe(early![2]);
@@ -244,7 +255,14 @@ describe("Copilot turn.stop.lastMessage", () => {
       /only when a turn\.stop hook that applies to the target declares the field/,
       // The wait is budgeted, and the bound is on the waits.
       /The build budgets the wait: where such a hook declares the field, the agentStop entry's timeoutSec adds that 1 s to the hooks' budgets and runtime\.processAllowanceMs/,
-      /bounds the waits, not the hook: a look under way when it passes is finished, a late timer is not cut short and one last look follows, so a stalled filesystem call is not bounded/,
+      // As transcript-read.ts has it: a look that ran past the bound is the last when it read the file.
+      /bounds the waits, not the hook: a look under way when it passes is finished, and is the last if it read the file; one that found the file unchanged and read nothing is followed by one last look, which reads it\. A late timer is not cut short, and a stalled filesystem call is not bounded/,
+      // The rule as it stands: what follows the marker, the turn ids, nothing newer between, the cost, the build's gate.
+      /Every line after that hook\.start is parsed to tell, and the read is not taken either while one of them is not a whole JSON object or the file ends inside a line/,
+      /The two linked events must state one turnId, and from that message to the hook\.start nothing newer of the agent may lie \(a user\.message, an assistant\.turn_start, another assistant\.message or assistant\.turn_end\)/,
+      /where the linked events do not state one turnId, or something newer of the agent lies between them and the hook\.start/,
+      /or changed under the read \(cut shorter, or rewritten at the same size\)/,
+      /The build decides it, from the hooks it compiles: its shim waits only where the build saw such a hook, and then only under the agentStop entry and for a loaded plugin that declares the field too/,
       /What Copilot does to an agentStop hook that outlives its timeoutSec is not captured/,
       /Measured through the generated hook on a quiet host, it held the stop on its first to third look on Windows and its fourth or fifth on Linux, after at most 82 ms/,
       // What a format change costs, without promising it fails safe.
@@ -268,6 +286,10 @@ describe("Copilot turn.stop.lastMessage", () => {
     );
     expect(rationale).toContain(`timeoutSec adds that ${STOP_TRANSCRIPT_WAIT_MS / 1_000} s to the hooks' budgets`);
     expect(rationale).toContain(`before the last ${STOP_TRANSCRIPT_READ_CAP_BYTES / 1_048_576} MiB of the file`);
+    expect(rationale).toContain(
+      `would take more than ${STOP_TRANSCRIPT_PARSE_BUDGET.toLocaleString("en-US")} parsed lines`,
+    );
+    expect(rationale).toContain(`under the ${STOP_TRANSCRIPT_NATIVE_EVENT} entry`);
     // What it no longer says: the scan it replaced, a wait taken from the
     // allowance, a categorical early read, and a promise that any format
     // change fails safe.
@@ -292,14 +314,27 @@ describe("Copilot turn.stop.lastMessage", () => {
   // The gate itself, against a profile set where one range does not rate the
   // field, is pinned in stop-transcript-rating.test.ts: here every profile
   // rates it, so only the flag's presence and the missing range can show.
-  it("builds a shim that may read the file for every range the profiles cover, and not without a range", () => {
-    const entry = (targetRange?: string) =>
+  //
+  // The flag is the build's own decision to wait (generate.test.ts pins it
+  // against the deadline): it needs the build's hooks as well as the range.
+  it("builds a shim that may read the file for every range the profiles cover, for hooks that declare the field", () => {
+    const declared = buildPluginIR(
+      definePlugin({
+        name: "stop",
+        hooks: [hook("turn.stop", { id: "stop", fields: ["lastMessage"], async run() {} })],
+      }),
+    ).ir!.hooks;
+    const plain = buildPluginIR(
+      definePlugin({ name: "stop", hooks: [hook("turn.stop", { id: "stop", async run() {} })] }),
+    ).ir!.hooks;
+    const entry = (targetRange?: string, hooks: typeof declared | "none" = declared) =>
       adapter.shimEntry!({
         entryImportPath: "./hooks.ts",
         capabilities: {},
         minimumCapabilityLevel: "exact",
         policy: { onHookError: "continue", timeoutMs: 10_000, contextCharLimit: 10_000, notifyCharLimit: 1_000 },
         ...(targetRange === undefined ? {} : { targetRange }),
+        ...(hooks === "none" ? {} : { hooks }),
       });
     for (const range of [
       ...copilotCapabilityProfiles.map((profile) => profile.range),
@@ -307,6 +342,9 @@ describe("Copilot turn.stop.lastMessage", () => {
       copilotHarness.referenceVersion,
     ]) {
       expect(entry(range), range).toMatch(/^ {2}stopTranscript: true,$/m);
+      // Not for hooks that do not declare it, and not for a shim bundled without the build's hooks.
+      expect(entry(range, plain), range).not.toContain("stopTranscript");
+      expect(entry(range, "none"), range).not.toContain("stopTranscript");
     }
     // Without a range nothing says the target's builds are ones the field is rated on.
     expect(entry()).not.toContain("stopTranscript");

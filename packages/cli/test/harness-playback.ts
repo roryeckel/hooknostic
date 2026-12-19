@@ -603,6 +603,9 @@ export async function buildPlaybackArtifact(
       harnessVersion: override.version ?? adapter.harness.referenceVersion,
       // As buildProject does: the shim settles version-line facts from it.
       targetRange: target.version,
+      // And the hooks it compiles: what an adapter decides from them, its
+      // entry and its shim decide alike.
+      hooks: ir.hooks,
     }),
     resolveDir: artifactDir,
     alias: {

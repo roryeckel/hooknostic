@@ -149,7 +149,9 @@ a field, under decision 7's rules for an in-process adapter:
 - **Only when asked.** The generated hook process reads the file only when a
   hook that applies to the target declares the field, and only where the
   target's range rates it. An undeclared read is absent, and a plugin that
-  declares nothing pays neither the read nor its wait.
+  declares nothing pays neither the read nor its wait. (2026-12-19: the build
+  asks this of the hooks it compiles and hands the hook process its answer;
+  see "The build's gate" below.)
 - **Beside the envelope.** What the shim reads reaches the decoder beside the
   payload, never inside it. `event.raw` stays the payload as the harness sent
   it, and the decoder stays the one producer of the field.
@@ -195,8 +197,11 @@ transcript"; 1.0.101 to 1.0.129, Windows and Linux, a loopback model):
 - **A real model changed none of it.** Against `halogen-qwen3.8-flash-next`
   on an OpenAI-compatible endpoint, completions wire, streaming (32 stops;
   1.0.101, 1.0.110 and 1.0.129 on Windows, 1.0.129 on Linux), each
-  `assistant.message` was written once, whole, after its stream ended, and
-  the file did not change while a step streamed, for up to 56 s. All 32
+  `assistant.message` was first seen whole, after its stream ended, and
+  the file did not change while a step streamed, for up to 56 s. (2026-12-19:
+  this said "written once". The runner sampled the file every 20 ms, which
+  shows that no read found a message in part, not that Copilot made one
+  physical write of it.) All 32
   immediate reads lacked the stop's events, which were readable at 102 to
   114 ms. The linked message was the reply `-p` printed in every stop, and
   reasoning stayed in `reasoningText`.
@@ -214,6 +219,62 @@ With the final step's `assistant.turn_start` deleted from the captured
 transcripts, that scan walked into the step before and answered with its
 text; the links answer with the stop's own message or with none.
 
+**Note, 2026-12-19: four things the rule gained after a second review.** The
+review built inputs, none of them a captured shape, that the rule as written
+above answered with an earlier stop's or an earlier prompt's text. The rule
+now also holds these, and the paragraph above stands with them added:
+
+- **What follows the `hook.start` is read whole.** Every line after it is
+  parsed, not only those that mention `hook.end`. The read is not settled
+  while a line there is not a JSON object, or while the file ends inside a
+  line: a `hook.end` half written, or written with an escape in its type or
+  its invocation id, had let an ended stop's marker through. In all 3,803
+  kept reads the text ended with a newline and every line parsed, and in the
+  2,770 that held a marker it was the last line. For the same reason the
+  read is not settled where the stopping agent has gone on after the marker
+  (a `user.message`, `assistant.turn_start`, `assistant.message` or
+  `assistant.turn_end` of its own): that stop is over even if its `hook.end`
+  is missing.
+- **The two linked events state one `turnId`.** Both must state it, a string,
+  and the same. The rule had compared them only where both stated one; every
+  captured pair states both (those 2,770 reads).
+- **Nothing newer of the agent lies between the message and the
+  `hook.start`.** A `user.message`, an `assistant.turn_start`, another
+  `assistant.message` or `assistant.turn_end` of the stopping agent there,
+  or a line that is not a JSON object, means the links lead back past a
+  newer prompt or reply: no message. Other agents' events and hook events
+  there are passed over, as a policy: in the captures the linked turn end
+  was the only line between the two, in all 2,770 reads.
+- **One read is judged within a budget of parses.** A line is parsed only if
+  it begins with `{` and ends with `}`, and one call parses at most 2,048
+  lines over everything it does. Spent before a marker is accepted, the read
+  is not settled; spent after, it is settled with no message. A captured
+  read costs three. Without it the cost followed whatever the file held: a
+  mebibyte of short lines that mention `hook.start` and `agentStop` was
+  52,428 parses.
+
+Replayed over the 3,803 kept reads, the rule so amended gave the answer it
+gave before on every one.
+
+**Note, 2026-12-19: the read is the file as it stood, or nothing.** A read
+that ends short of the size it was told hands on no text; nor does one after
+which the file is smaller, or the same size with another modification time.
+A file that only grew is accepted, the log being appended to. None is a
+captured case.
+
+**The build's gate (2026-12-19).** "Only when asked" was checked in the hook
+process alone, of the plugin as it loads there, while the deadline was sized
+at build time from the plugin as the build evaluated it. A plugin whose
+hooks differ between the two could wait a second nobody budgeted. Both now
+come from one decision made at build time, from the hooks the build compiles
+(`ShimEntryOptions.hooks`): the target's range rates the field and a hook
+that reaches the `agentStop` entry declares it. Where it holds, the entry's
+deadline has the second and the hook process is told it may wait; it then
+waits only if the loaded plugin declares the field too, and only when the
+entry was not registered for another event (a payload that states `Stop` is
+a `turn.stop` under any entry, and the `agentStop` entry is the only one
+budgeted). A shim bundled without the build's hooks never waits.
+
 **The bound.** The shim looks every 20 ms, reads at most the file's last
 mebibyte, and starts no wait once 1 s has passed since its first look. A look
 under way at that moment is finished, a timer that fires late is not cut
@@ -224,6 +285,11 @@ generator adds that same constant to the `agentStop` entry's `timeoutSec`
 when a reaching hook declares the field and the target's range rates it.
 What Copilot does to an `agentStop` hook that outlives its `timeoutSec` is
 not captured.
+
+(2026-12-19, to match the reader: the look under way when the bound passes
+is itself the last look when it read the file. Only a look that found the
+file's size and time unchanged, and so read nothing, is followed by one
+more, which reads the file whatever they say.)
 
 Measured through the generated hook (`.capture/copilot/README.md`, "The
 dispatcher's looks"), the wait was short on a quiet host: the stop was held

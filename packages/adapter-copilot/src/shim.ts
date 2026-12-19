@@ -22,7 +22,7 @@ import { applyCopilot, type CopilotPromptContextChannel } from "./apply.js";
 import { CopilotDecodeError, type CopilotEnrichment, decodeCopilot } from "./decode.js";
 import { copilotFileCodec, copilotShellCodec } from "./toolmap.js";
 import { copilotStopIdentity, copilotTranscriptPath } from "./transcript.js";
-import { declaresStopLastMessage, readSettledStopTranscript } from "./transcript-read.js";
+import { declaresStopLastMessage, readSettledStopTranscript, STOP_TRANSCRIPT_NATIVE_EVENT } from "./transcript-read.js";
 import { validateCopilotEffect } from "./validate.js";
 
 export interface CopilotShimOptions {
@@ -49,18 +49,23 @@ export interface CopilotShimOptions {
    */
   toolCallIds?: boolean;
   /**
-   * Whether the build's target range rates `turn.stop.lastMessage`, so the
-   * shim may read the session event log a stop names (settled at build time,
-   * like `toolCallIds`). It still reads only for a hook that declares the
-   * field.
+   * Whether the build budgeted the wait for the stop transcript: it added
+   * the reader's bound to this target's `agentStop` deadline, which it does
+   * where the target's range rates `turn.stop.lastMessage` and a hook of the
+   * build-time IR that reaches `agentStop` declares the field
+   * (`copilotGathersStopTranscript`, generate.ts, decides both). Settled at
+   * build time, like `toolCallIds`. Without it the shim never looks at the
+   * file, whatever the plugin it loads declares.
    */
   stopTranscript?: boolean;
 }
 
 /**
  * Whether a `turn.stop` hook that applies to the target declares
- * `turn.stop.lastMessage`: the hooks the build budgeted the wait for
- * (generate.ts asks the same of the same hooks).
+ * `turn.stop.lastMessage`, in the plugin as loaded. The second condition,
+ * after the build's own answer (`stopTranscript`): a plugin whose hooks
+ * differ at run time from the ones the build saw is read for only where both
+ * declare the field.
  */
 function readsStopMessage(plugin: PluginSpec, targetId: string): boolean {
   return declaresStopLastMessage(plugin.hooks.filter((hook) => hookAppliesToTarget(hook, targetId)));
@@ -75,12 +80,20 @@ function readsStopMessage(plugin: PluginSpec, targetId: string): boolean {
  *
  * `event` is the payload already decoded, so a payload the decoder declines
  * never gets here, and what counts as a stop is the decoder's answer alone.
- * Gathered only when all of these hold: the build's target range rates the
- * field, the event is a `turn.stop`, a hook that applies to the target
- * declares the field, and the payload names a file and states what its
- * `hook.start` is found by, an instant and a session. Anything else, and a
- * file that is missing, unreadable or never settles, costs the field alone:
- * the event stays a bare `turn.stop`, and the file is never opened.
+ * Gathered only when all of these hold: the build budgeted the wait
+ * (`stopTranscript`), the event is a `turn.stop`, the entry was not
+ * registered for another event, a hook of the loaded plugin that applies to
+ * the target declares the field, and the payload names a file and states
+ * what its `hook.start` is found by, an instant and a session. Anything
+ * else, and a file that is missing, unreadable or never settles, costs the
+ * field alone: the event stays a bare `turn.stop`, and the file is never
+ * opened.
+ *
+ * `hint` is the event the entry was registered for, as the shim read it at
+ * its start. The wait is in the `agentStop` entry's deadline and in no
+ * other, and a payload that states `Stop` decodes as a `turn.stop` under any
+ * hint, so an entry registered for another event does not wait. With no hint
+ * the entry is not one a build generated, and the payload's own word stands.
  *
  * Under HOOKNOSTIC_DEBUG a line says how the look went, and only when the file
  * was looked at.
@@ -88,12 +101,14 @@ function readsStopMessage(plugin: PluginSpec, targetId: string): boolean {
 async function gatherStopTranscript(
   event: HookEvent,
   nativeEvent: unknown,
+  hint: string | undefined,
   plugin: PluginSpec,
   options: CopilotShimOptions,
   trace: ((message: () => string) => void) | undefined,
 ): Promise<CopilotEnrichment> {
   try {
     if (options.stopTranscript !== true || event.event !== "turn.stop") return {};
+    if (hint !== undefined && hint !== STOP_TRANSCRIPT_NATIVE_EVENT) return {};
     if (!readsStopMessage(plugin, options.targetId ?? "copilot")) return {};
     const path = copilotTranscriptPath(nativeEvent);
     if (path === undefined || copilotStopIdentity(nativeEvent) === undefined) return {};
@@ -166,7 +181,7 @@ export async function runCopilotCommandShim(source: CommandPluginSource, options
     // here, before any file is looked at. A stop is then decoded again with
     // what was gathered beside it.
     let event = decode();
-    const enrichment = await gatherStopTranscript(event, nativeEvent, plugin, options, trace);
+    const enrichment = await gatherStopTranscript(event, nativeEvent, hint, plugin, options, trace);
     if (enrichment.transcript !== undefined) {
       try {
         event = decode(enrichment);

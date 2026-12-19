@@ -9,6 +9,7 @@ import {
   readSync,
   rmSync,
   statSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -267,27 +268,159 @@ describe("readTranscriptTail", () => {
     });
   });
 
-  it("does not let a read that ended short of the file's size stand for the file", () => {
-    // The size is asked once and the bytes read after: a file cut shorter
-    // between the two ends the read early. What was read is handed on, and the
-    // next look must read again: this size and time are not the file's.
+  it("hands on nothing from a read that ended short of the file's size, whole file or window", () => {
+    // The size is asked and the bytes read after: a file cut shorter between
+    // the two ends the read early. What was read is part of a file that is no
+    // longer there, so none of it is handed on, and the next look reads again.
     const path = join(scratch(), "events.jsonl");
     writeFileSync(path, EARLY);
+    const mtimeMs = statSync(path).mtimeMs;
     const longer = io({
       fstatSync: (descriptor) => {
         const stat = fstatSync(descriptor);
         return { isFile: () => stat.isFile(), size: stat.size + 500, mtimeMs: stat.mtimeMs };
       },
     });
-    const short = readTranscriptTail(path, 1_048_576, undefined, longer);
-    expect(short).toEqual({ size: EARLY.length + 500, mtimeMs: statSync(path).mtimeMs, text: EARLY, reusable: false });
-    // A read cut short inside a line the window began in: nothing whole, and still not reusable.
-    expect(readTranscriptTail(path, 400, undefined, io({ readSync: () => 0 }))).toMatchObject({
-      text: "",
+    expect(readTranscriptTail(path, 1_048_576, undefined, longer)).toEqual({
+      size: EARLY.length + 500,
+      mtimeMs,
       reusable: false,
     });
-    // The control: the same file read to its size.
-    expect(readTranscriptTail(path, 1_048_576, undefined, io({}))?.reusable).toBe(true);
+    // In a window: a cap smaller than the file, so the read starts inside it.
+    const cap = 120;
+    expect(cap).toBeLessThan(EARLY.length);
+    /** The first `most` bytes asked for, and then the file's end. */
+    const endsAfter = (most: number): TranscriptIo["readSync"] => {
+      let given = 0;
+      return (descriptor, buffer, offset, length, position) => {
+        const read = readSync(descriptor, buffer, offset, Math.min(length, most - given), position);
+        given += read;
+        return read;
+      };
+    };
+    const whole = readTranscriptTail(path, cap, undefined, io({}));
+    expect(whole).toMatchObject({ size: EARLY.length, reusable: true });
+    expect(whole!.text!.length).toBeGreaterThan(0);
+    expect(whole!.text!.length).toBeLessThan(cap);
+    expect(EARLY.endsWith(whole!.text!)).toBe(true);
+    // Cut short after its first whole line, inside the next, and before any byte.
+    const firstLine = cap + 1 - whole!.text!.length;
+    for (const most of [cap, firstLine + 1, firstLine, 10, 0]) {
+      expect(readTranscriptTail(path, cap, undefined, io({ readSync: endsAfter(most) })), `${most} bytes`).toEqual({
+        size: EARLY.length,
+        mtimeMs,
+        reusable: false,
+      });
+    }
+    // The control: one byte more is the window whole.
+    expect(readTranscriptTail(path, cap, undefined, io({ readSync: endsAfter(cap + 1) }))).toEqual(whole);
+  });
+
+  it("puts together a read the platform hands over in parts", () => {
+    // readSync may give fewer bytes than it was asked for without being at
+    // the file's end: only a read of no bytes is the end.
+    const path = join(scratch(), "events.jsonl");
+    writeFileSync(path, EARLY + BATCH);
+    const asked: number[] = [];
+    const inParts: TranscriptIo["readSync"] = (descriptor, buffer, offset, length, position) => {
+      asked.push(length);
+      return readSync(descriptor, buffer, offset, Math.min(length, 7), position);
+    };
+    const size = (EARLY + BATCH).length;
+    expect(readTranscriptTail(path, 1_048_576, undefined, io({ readSync: inParts }))).toEqual({
+      size,
+      mtimeMs: statSync(path).mtimeMs,
+      text: EARLY + BATCH,
+      reusable: true,
+    });
+    expect(asked).toHaveLength(Math.ceil(size / 7));
+    // And in a window, where the bytes before its first newline are dropped.
+    const cap = BATCH.length + 30;
+    expect(cap).toBeLessThan(size);
+    asked.length = 0;
+    expect(readTranscriptTail(path, cap, undefined, io({ readSync: inParts }))).toMatchObject({
+      text: BATCH,
+      reusable: true,
+    });
+    expect(asked).toHaveLength(Math.ceil((cap + 1) / 7));
+  });
+
+  it("hands on nothing from a file cut shorter or rewritten while it was read, and accepts one that grew", () => {
+    // Not captured cases: the log is appended to. The size and time are asked
+    // again once the bytes are read, on the same descriptor.
+    const path = join(scratch(), "events.jsonl");
+    /** The platform's read, and then `change` made to the file before the reader asks again. */
+    const during = (change: () => void) =>
+      io({
+        readSync: (descriptor, buffer, offset, length, position) => {
+          const read = readSync(descriptor, buffer, offset, length, position);
+          change();
+          return read;
+        },
+      });
+    const fresh = () => {
+      writeFileSync(path, EARLY + BATCH);
+      const stamp = new Date(1_797_640_079_000);
+      utimesSync(path, stamp, stamp);
+      return { size: (EARLY + BATCH).length, mtimeMs: stamp.getTime() };
+    };
+    const later = new Date(1_797_640_085_000);
+    // Cut shorter after the bytes were read: they are a file that is gone.
+    let before = fresh();
+    expect(
+      readTranscriptTail(
+        path,
+        1_048_576,
+        undefined,
+        during(() => truncateSync(path, EARLY.length)),
+      ),
+    ).toEqual({
+      ...before,
+      reusable: false,
+    });
+    // Rewritten to the same size, with another time.
+    before = fresh();
+    const rewrite = () => {
+      writeFileSync(path, (EARLY + BATCH).replace("final", "FINAL"));
+      utimesSync(path, later, later);
+    };
+    expect(readTranscriptTail(path, 1_048_576, undefined, during(rewrite))).toEqual({ ...before, reusable: false });
+    // Appended to: the bytes read are the start of what is there now, and are handed on.
+    before = fresh();
+    expect(
+      readTranscriptTail(
+        path,
+        1_048_576,
+        undefined,
+        during(() => appendFileSync(path, FILLER)),
+      ),
+    ).toEqual({
+      ...before,
+      text: EARLY + BATCH,
+      reusable: true,
+    });
+    expect(statSync(path).size).toBe(before.size + FILLER.length);
+    // Grown and stamped anew is growth still; the time alone decides only at the same size.
+    before = fresh();
+    const grow = () => {
+      appendFileSync(path, FILLER);
+      utimesSync(path, later, later);
+    };
+    expect(readTranscriptTail(path, 1_048_576, undefined, during(grow))?.text).toBe(EARLY + BATCH);
+    // The control: nothing changed.
+    before = fresh();
+    expect(
+      readTranscriptTail(
+        path,
+        1_048_576,
+        undefined,
+        during(() => {}),
+      ),
+    ).toEqual({
+      ...before,
+      text: EARLY + BATCH,
+      reusable: true,
+    });
   });
 
   it("gives nothing for a path that is missing or not a regular file", () => {

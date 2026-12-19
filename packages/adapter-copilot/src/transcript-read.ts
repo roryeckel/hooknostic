@@ -26,24 +26,36 @@ export const STOP_TRANSCRIPT_POLL_MS = 20;
  * under contention.
  *
  * The bound is on the waits, not on the hook: a look under way when it
- * passes is finished, a timer that fires late is not cut short, and one last
- * look is made past it. A look is synchronous file I/O, and a filesystem
- * call that stalls is not interrupted.
+ * passes is finished, and is the last if it read the file; one that read
+ * nothing, the file being as the look before saw it, is followed by one
+ * last look, which reads it. A timer that fires late is not cut short. A
+ * look is synchronous file I/O, and a filesystem call that stalls is not
+ * interrupted.
  *
  * The build budgets it. The generated `agentStop` entry's `timeoutSec` adds
  * this constant to the hooks' budgets and `runtime.processAllowanceMs`, when
- * a reaching hook declares the field and the target's range rates it
- * (generate.ts; ADR-0027, ADR-0039), so the wait is not taken from the
- * allowance or from a handler.
+ * a reaching hook of the build's IR declares the field and the target's
+ * range rates it (generate.ts; ADR-0027, ADR-0039), so the wait is not taken
+ * from the allowance or from a handler. The shim waits only in such a build:
+ * the generated entry hands it the same decision.
  */
 export const STOP_TRANSCRIPT_WAIT_MS = 1_000;
+
+/**
+ * The native event of the one generated entry whose deadline budgets the
+ * wait: the hint that entry passes its dispatcher as its first argument
+ * (generate.ts). A PascalCase `Stop` payload is a `turn.stop` too, and no
+ * generated entry is registered for `Stop`.
+ */
+export const STOP_TRANSCRIPT_NATIVE_EVENT = "agentStop";
 
 /**
  * Whether one of `hooks`, the hooks that reach a target's stop, declares
  * `turn.stop.lastMessage`. A declaration is the request (ADR-0027 §7): the
  * shim reads the file for no other plugin, and the build budgets the wait for
- * no other. Both ask here, so the hook that waits is the hook that was
- * budgeted for.
+ * no other. The build asks here of its IR's hooks and hands the shim its
+ * answer; the shim asks again of the plugin it loaded, and reads only where
+ * both said yes.
  */
 export function declaresStopLastMessage(
   hooks: readonly { event: string; fields?: readonly string[] | undefined }[],
@@ -102,13 +114,16 @@ export interface TranscriptTail {
   mtimeMs: number;
   /**
    * The text read. Absent when nothing was read, the file being as the last
-   * look saw it, and when the bytes read are not UTF-8.
+   * look saw it; when the bytes read are not UTF-8; and when the read is not
+   * known to be the file as it stood: it ended short of the size it was
+   * told, or the file was cut shorter or rewritten while it was read.
    */
   text?: string;
   /**
    * Whether a later look that finds this size and modification time may skip
-   * its read. Not after a read that ended short of the size, nor after bytes
-   * that did not decode: neither is the file as it stands at that size.
+   * its read. Not after a look that handed on no text for any reason but the
+   * file being as the last look saw it: that look read nothing it can stand
+   * for.
    */
   reusable: boolean;
 }
@@ -132,9 +147,18 @@ export interface TranscriptTail {
  * window survives whole, and decoding starts after a newline byte, which no
  * multi-byte UTF-8 sequence contains.
  *
- * A read that reaches the end of the file before the size it was told (a
- * file cut shorter between the two calls) hands on what it read, and is not
- * `reusable`: the next look reads again.
+ * What is handed on is the file as it stood, or nothing. The size is asked,
+ * the bytes are read, in as many reads as the platform takes to give them,
+ * and the size and modification time are asked again. A read that reaches
+ * the end of the file before the size it was told hands on no text; nor does
+ * one after which the file is smaller, or the same size with another
+ * modification time (cut shorter, or rewritten, while it was read): the
+ * bytes may be part one file and part another, and a rule applied to them
+ * could settle on a log that never was. Neither is `reusable`, so the next
+ * look reads again. A file that only grew is accepted: the log is appended
+ * to, and the bytes read are the start of what is there now. None of this is
+ * a captured case; a rewrite that leaves the size and the modification time
+ * as they were is not seen.
  */
 export function readTranscriptTail(
   path: string,
@@ -160,7 +184,11 @@ export function readTranscriptTail(
       if (read === 0) break;
       filled += read;
     }
-    const whole = filled === buffer.length;
+    if (filled !== buffer.length) return { size, mtimeMs, reusable: false };
+    const after = io.fstatSync(descriptor);
+    if (after.size < size || (after.size === size && after.mtimeMs !== mtimeMs)) {
+      return { size, mtimeMs, reusable: false };
+    }
     let begin = 0;
     // Whenever the window starts inside the file, and so also when it starts
     // at its second byte, where `from` is the first.
@@ -174,7 +202,7 @@ export function readTranscriptTail(
     } catch {
       return { size, mtimeMs, reusable: false };
     }
-    return { size, mtimeMs, text, reusable: whole };
+    return { size, mtimeMs, text, reusable: true };
   } catch {
     return undefined;
   } finally {
