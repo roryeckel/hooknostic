@@ -3,8 +3,8 @@
  * depends on it: `lib/dep-valid.js` of `@npmcli/arborist`, with the
  * `lib/from-path.js` it requires, built into the published package.
  *
- * Origin: `@npmcli/arborist`, ISC, at the version this package's
- * devDependency resolves (the lockfile pins it). Nothing here is copied: the
+ * Origin: `@npmcli/arborist`, ISC, at the version bundled in this package's
+ * `npm-12` devDependency (the lockfile pins it). Nothing here is copied: the
  * build (`scripts/inline-vendored.mjs`) bundles the package's own two files
  * over this module's output, writes arborist's LICENSE beside them, checks
  * that the function still decides as the runtime package check relies on,
@@ -17,7 +17,7 @@
  * node_modules, which tsc, vitest and esbuild all resolve.
  */
 // @ts-expect-error arborist ships no types.
-import validate from "../../../node_modules/@npmcli/arborist/lib/dep-valid.js";
+import validate from "../../../node_modules/npm-12/node_modules/@npmcli/arborist/lib/dep-valid.js";
 
 /** The fields of an arborist `Node` that `dep-valid` reads of the package an edge resolves to. */
 export interface DepValidChild {
