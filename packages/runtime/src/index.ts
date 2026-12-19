@@ -1,4 +1,13 @@
 export * from "./dispatch.js";
 export * from "./command-io.js";
 export * from "./plugin-root.js";
+export {
+  standardEvents,
+  standardCapabilities,
+  decodeStandardEvent,
+  dispatchStandardEvent,
+  encodeStandardReply,
+  runStandardCommand,
+} from "./agent-plugins.js";
+export { aggregateStandardReplies } from "./agent-plugins-results.js";
 export { debugEnabled, errorMessage, formatInternalError, isInstance, reportInternalError } from "./report.js";
