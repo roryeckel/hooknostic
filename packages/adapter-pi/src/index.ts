@@ -135,7 +135,7 @@ function modelFor(range: string | undefined): ModelSources | undefined {
 export function piAdapter(): HarnessAdapter {
   return {
     id: "pi",
-    adapterVersion: "0.15.0", // kept equal to package.json by versions.test.ts
+    adapterVersion: "0.16.0", // kept equal to package.json by versions.test.ts
     harness: piHarness,
     projectPaths: [".pi/extensions", ".pi/skills"],
     projectIntegration,

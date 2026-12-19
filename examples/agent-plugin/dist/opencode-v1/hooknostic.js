@@ -8586,8 +8586,8 @@ export {
 /*!
 Bundled package notices
 
-@hooknostic/adapter-opencode@0.15.0
-@hooknostic/runtime@0.15.0
+@hooknostic/adapter-opencode@0.16.0
+@hooknostic/runtime@0.16.0
 LICENSE
 Apache License
                            Version 2.0, January 2004
@@ -8795,7 +8795,7 @@ Apache License
 /*!
 Bundled package notices
 
-@hooknostic/sdk@0.15.0
+@hooknostic/sdk@0.16.0
 NOTICE
 @hooknostic/sdk is licensed under the Apache License 2.0 (LICENSE).
 
@@ -8809,8 +8809,8 @@ Copyright 2025 OpenAI
 
 ---
 
-@hooknostic/sdk@0.15.0
-hooknostic@0.15.0
+@hooknostic/sdk@0.16.0
+hooknostic@0.16.0
 LICENSE
 Apache License
                            Version 2.0, January 2004

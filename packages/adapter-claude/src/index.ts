@@ -135,7 +135,7 @@ function modelFor(range: string | undefined): ModelSources | undefined {
 export function claudeAdapter(): HarnessAdapter {
   return {
     id: "claude",
-    adapterVersion: "0.15.0", // kept equal to package.json by versions.test.ts
+    adapterVersion: "0.16.0", // kept equal to package.json by versions.test.ts
     harness: claudeHarness,
     projectPaths: [".claude/settings.json", ".claude/skills", ".mcp.json"],
     // disabledMcpjsonServers in .claude/settings.json keeps a named root
