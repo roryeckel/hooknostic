@@ -31,7 +31,7 @@ THE SOFTWARE.
 
 ---
 
-hooknostic@0.15.0
+hooknostic@0.16.0
 LICENSE
 Apache License
                            Version 2.0, January 2004

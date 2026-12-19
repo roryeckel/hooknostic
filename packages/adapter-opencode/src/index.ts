@@ -122,7 +122,7 @@ function modelFor(range: string | undefined): ModelSources | undefined {
 export function opencodeV1Adapter(): HarnessAdapter {
   return {
     id: "opencode",
-    adapterVersion: "0.15.0", // kept equal to package.json by versions.test.ts
+    adapterVersion: "0.16.0", // kept equal to package.json by versions.test.ts
     harness: opencodeHarness,
     projectPaths: [".opencode/plugins", ".agents/skills", "opencode.json", "opencode.jsonc"],
     projectIntegration,
