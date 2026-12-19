@@ -65,7 +65,8 @@ hooknostic debug: stop transcript did not hold this stop in 51 looks over 1001 m
 ```
 
 The second line is a stop whose `lastMessage` is absent because the file never
-showed it within the wait.
+showed it within the wait. The wait is budgeted: such a hook's `agentStop`
+deadline is one second longer than its budget and the process allowance.
 
 The trace goes to stderr. Handler errors and timeouts are reported there with a
 `hooknostic` prefix whether or not debugging is on. The in-process targets (OpenCode

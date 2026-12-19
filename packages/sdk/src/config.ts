@@ -70,6 +70,10 @@ export interface RuntimePolicy {
    * never less than zero. Raise it where starting the hook process is slow --
    * a contended host has spent seconds there, which a handler budget cannot
    * cover.
+   *
+   * One deadline adds a third amount: GitHub Copilot CLI's `agentStop`, when a
+   * `turn.stop` hook declares `lastMessage`, gets one more second for the
+   * dispatcher's wait on the session's event log (ADR-0027).
    */
   processAllowanceMs?: number;
   /** Conservative cap on accumulated model-visible context per dispatch. */

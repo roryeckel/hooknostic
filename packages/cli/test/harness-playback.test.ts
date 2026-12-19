@@ -4714,7 +4714,15 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
     } else {
       await replayOpenCodeFixtures(build, fixturesDir);
     }
-  });
+    // One process per fixture, in turn: about fifty for a command harness. The
+    // default 30 s covers their starts alone. Copilot's stop fixtures add
+    // waits to that: each one whose payload names a file this host does not
+    // have, or whose captured read is the early one, runs the shim's whole
+    // wait for the stop transcript, 1 s (four of them today), which left the
+    // other processes about half a second each. Two minutes is room for the
+    // starts on a loaded runner and for more such fixtures; what is replayed
+    // and compared is unchanged.
+  }, 120_000);
 
   it.skipIf(adapter?.id !== "claude")(
     "discovers a projected skill, starts all MCP transports with native variables, and runs combined hooks",

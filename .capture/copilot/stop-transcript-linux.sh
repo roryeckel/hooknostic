@@ -19,6 +19,9 @@
 #   docker run --network none --dns-option timeout:0 --dns-option attempts:1 \
 #     -e HKN_NO_NETWORK_UID=1000 -e HOOKNOSTIC_PLAYBACK_NETWORK=none \
 #     $COMMON $IMAGE bash /workspace/.capture/copilot/stop-transcript-linux.sh run <version> [step...]
+#   # the real-model half, with the network on and the provider's variables passed by name
+#   docker run --network bridge -e COPILOT_PROVIDER_BASE_URL -e COPILOT_PROVIDER_API_KEY -e ... \
+#     $COMMON $IMAGE bash /workspace/.capture/copilot/stop-transcript-linux.sh provider <version> [case...]
 #   # the kept records and the steps' logs, out to a folder of the host's
 #   docker run --network none $COMMON --mount type=bind,src=<folder>,dst=/out $IMAGE \
 #     bash /workspace/.capture/copilot/stop-transcript-linux.sh export
@@ -47,8 +50,21 @@
 #          another build's run removed fails to start. Logs and session state
 #          stay. A step the probe ends with exit 5 (a failed account or offline
 #          check) ends the run.
-# export   /st/repo/.capture/copilot/captured/stop-transcript and /st/logs,
-#          copied to /out.
+# export   /st/repo/.capture/copilot/captured/stop-transcript (and the
+#          provider mode's stop-transcript-provider) and /st/logs, copied to
+#          /out.
+# provider <version> [case...]
+#          stop-transcript-provider-probe.mjs, the real-model half, for one
+#          build. The provider is the caller's: its COPILOT_PROVIDER_* set comes
+#          in with `docker run -e NAME`, each name without a value, so the
+#          values are the docker client's own environment's and no command line
+#          holds one. The container needs a route to the provider, so this mode
+#          runs with the network on (--network bridge) and makes no
+#          assert-no-network check; Copilot still starts offline
+#          (COPILOT_OFFLINE=true, set by the probe) and its process logs are
+#          still checked. It first copies the checkout's .capture/copilot/*.mjs
+#          and scripts/*.mjs over the volume's copy, so the probe is the
+#          checkout's as it stands; nothing else of the volume's copy changes.
 set -u
 # An enclosing agent session's markers (scripts/environment-names.mjs,
 # SESSION_MARKERS) reach nothing this script starts.
@@ -120,9 +136,37 @@ case "$mode" in
     cp -r "$REPO/.capture/copilot/captured/stop-transcript/." /out/captured/ || exit 1
     cp -r /st/logs/. /out/logs/ || exit 1
     echo "exported $(find /out/captured -name summary.json | wc -l) runs"
+    if [ -d "$REPO/.capture/copilot/captured/stop-transcript-provider" ]; then
+      mkdir -p /out/captured-provider
+      cp -r "$REPO/.capture/copilot/captured/stop-transcript-provider/." /out/captured-provider/ || exit 1
+      echo "exported $(find /out/captured-provider -name summary.json | wc -l) provider runs"
+    fi
+    ;;
+  provider)
+    version="${1:-}"
+    [ -n "$version" ] || { echo "provider needs a version" >&2; exit 2; }
+    shift
+    # The names only: the values stay in the environment.
+    names="$(env | sed -n 's/^\(COPILOT_PROVIDER_[A-Z_]*\)=.*/\1/p' | paste -sd, -)"
+    [ -n "$names" ] || { echo "provider needs the COPILOT_PROVIDER_* set in the environment (docker run -e NAME)" >&2; exit 2; }
+    [ -d "$REPO" ] || { echo "no checkout copy at $REPO: run prepare first" >&2; exit 2; }
+    cp /workspace/.capture/copilot/*.mjs "$REPO/.capture/copilot/" || exit 1
+    cp /workspace/scripts/*.mjs "$REPO/scripts/" || exit 1
+    mkdir -p /st/logs
+    export COPILOT_BINARY="/st/builds/$version/node_modules/@github/copilot-linux-$(node -p process.arch)/copilot"
+    log="/st/logs/$version-provider.log"
+    {
+      echo "== $version provider: $*"
+      echo "started $(date -u +%Y-%m-%dT%H:%M:%SZ) loadavg $(cat /proc/loadavg) cpus $(nproc)"
+    } >> "$log"
+    node "$REPO/.capture/copilot/stop-transcript-provider-probe.mjs" --prefix "/st/builds/$version" --scratch "/st/provider-runs/$version" --pass "$names" "$@" >> "$log" 2>&1
+    code=$?
+    echo "ended $(date -u +%Y-%m-%dT%H:%M:%SZ) loadavg $(cat /proc/loadavg) exit=$code" >> "$log"
+    echo "[$version provider] exit=$code"
+    exit "$code"
     ;;
   *)
-    echo "usage: stop-transcript-linux.sh prepare <version>... | run <version> [step...] | export" >&2
+    echo "usage: stop-transcript-linux.sh prepare <version>... | run <version> [step...] | provider <version> [case...] | export" >&2
     exit 2
     ;;
 esac

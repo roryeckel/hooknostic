@@ -114,14 +114,19 @@ describe("Copilot turn.stop.lastMessage", () => {
     expect(all.length).toBeGreaterThanOrEqual(copilotCapabilityProfiles.length * 4);
     for (const profile of copilotCapabilityProfiles) {
       const ids = cited(profile);
-      const probes = profile.source.validatedOn.filter((record) => record.id?.startsWith("copilot-stop-transcript-"));
+      const every = profile.source.validatedOn.filter((record) => record.id?.startsWith("copilot-stop-transcript-"));
       // Every probe the profile records is cited, and nothing else.
-      expect(ids, profile.range).toEqual(probes.map((record) => record.id));
-      // The Windows probes, then the Linux ones, on the same builds.
+      expect(ids, profile.range).toEqual(every.map((record) => record.id));
+      // The loopback probes, on Windows and then on Linux, on the same builds;
+      // then the probes against a real model, pinned below.
+      const realModel = every.filter((record) => record.id!.startsWith("copilot-stop-transcript-provider-"));
+      const probes = every.filter((record) => !realModel.includes(record));
       const windows = probes.filter((record) => record.id === `copilot-stop-transcript-${record.version}`);
       const linux = probes.filter((record) => record.id === `copilot-stop-transcript-linux-${record.version}`);
       expect(windows.length, profile.range).toBeGreaterThanOrEqual(2);
       expect([...windows, ...linux], profile.range).toEqual(probes);
+      expect([...probes, ...realModel], profile.range).toEqual(every);
+      expect(realModel.length, profile.range).toBeGreaterThanOrEqual(1);
       expect(
         linux.map((record) => record.version),
         profile.range,
@@ -137,6 +142,13 @@ describe("Copilot turn.stop.lastMessage", () => {
           /With the model answering after 1\.5 s, a hook that read it at once, \d+ to \d+ ms after the payload's timestamp, found it without the turn's final assistant\.message in \d+ of \d+ stops(?: \(the other[^)]* held it\))?, and in those stops the stop's own hook\.start/,
         );
         expect(record.what).toMatch(/COPILOT_OFFLINE=true[\s\S]*no Copilot model credit was spent\.$/);
+        // What the adapter's reader rests on: the session, the links and the hook.end, on this build.
+        expect(record.what).toMatch(
+          /hook\.start's data\.input stated the payload's sessionId, its parentId was the id of an assistant\.turn_end of the same agent, and that event's parentId was the id of that agent's final assistant\.message/,
+        );
+        expect(record.what).toMatch(
+          /one hook\.end, of the same data\.hookInvocationId[\s\S]*no read a hook made held its own stop's/,
+        );
       }
       for (const record of windows) {
         expect(record.what).toMatch(/^Stop transcript over the loopback model \(stop-transcript-probe\.mjs, Windows;/);
@@ -156,6 +168,54 @@ describe("Copilot turn.stop.lastMessage", () => {
     }
   });
 
+  it("cites, in each profile, the probe against a real model on one of that profile's builds", () => {
+    const records = copilotCapabilityProfiles.flatMap((profile) =>
+      profile.source.validatedOn
+        .filter((record) => record.id?.startsWith("copilot-stop-transcript-provider-"))
+        .map((record) => ({ profile, record })),
+    );
+    expect(records.map(({ record }) => record.id)).toEqual([
+      "copilot-stop-transcript-provider-1.0.101",
+      "copilot-stop-transcript-provider-1.0.110",
+      "copilot-stop-transcript-provider-1.0.129",
+      "copilot-stop-transcript-provider-linux-1.0.129",
+    ]);
+    for (const { profile, record } of records) {
+      expect(rangeCoversVersion(profile.range, record.version), `${record.id} in ${profile.range}`).toBe(true);
+      expect(cited(profile), record.id).toContain(record.id);
+      expect(record.method).toBe("live-probe");
+      expect(record.artifact).toBe(".capture/copilot/README.md");
+      const linux = record.id!.includes("-linux-");
+      expect(record.what, record.id).toMatch(
+        linux
+          ? /^Stop transcript against a real model \(stop-transcript-provider-probe\.mjs, Linux, in a node:24\.24\.0-bookworm container with the network on;/
+          : /^Stop transcript against a real model \(stop-transcript-provider-probe\.mjs, Windows;/,
+      );
+      expect(record.what).toMatch(
+        /halogen-qwen3\.8-flash-next through an OpenAI-compatible endpoint, on the completions wire, streaming; headless -p;/,
+      );
+      // Streaming changed nothing about the write, and every immediate read was early.
+      expect(record.what).toMatch(/streamed for \d+ to \d+ s; the file did not change while a step streamed/);
+      expect(record.what).toMatch(/written once, whole, after its stream ended/);
+      const early = /assistant\.message in (\d+) of (\d+) stops; the stop's own hook\.start/.exec(record.what);
+      expect(early, record.id).not.toBeNull();
+      expect(early![1], record.id).toBe(early![2]);
+      expect(record.what).toMatch(/readable at \d+(?: to \d+)? ms, and nothing was appended after it/);
+      expect(record.what).toMatch(
+        /the message the hook\.start's parentId leads to through an assistant\.turn_end, in every stop/,
+      );
+      expect(record.what).toMatch(/reasoning was in reasoningText, with content a string/);
+      // Its own closing: no playback model answered here, and nothing of GitHub's was used.
+      expect(record.what).toMatch(/COPILOT_OFFLINE=true[\s\S]*No GitHub account or Copilot model was used\.$/);
+      expect(record.what).not.toMatch(/local playback model|no Copilot model credit was spent|loopback model \(/);
+      // The endpoint is not named: no address, port, URL or path of it.
+      expect(record.what).not.toMatch(/\d+\.\d+\.\d+\.\d+|https?:|localhost|:\d{4,5}\b|\.json\b|[A-Za-z]:\\/);
+    }
+    // 32 stops in all, as the capture counts them.
+    const stops = records.map(({ record }) => Number(/in \d+ of (\d+) stops/.exec(record.what)![1]));
+    expect(stops).toEqual([6, 6, 18, 2]);
+  });
+
   it("says where the text comes from, when it is absent and what is not established", () => {
     const rationales = new Set(copilotCapabilityProfiles.map((profile) => profile.fields?.[FIELD]?.rationale));
     // One rationale: the behaviour is the adapter's, the same on every build.
@@ -164,22 +224,37 @@ describe("Copilot turn.stop.lastMessage", () => {
     for (const part of [
       /session event log the payload names \(transcriptPath, or transcript_path/,
       /format no document states/,
-      /about 100 ms behind the hook, on Windows and on Linux/,
+      /about 100 ms behind the hook, on Windows and on Linux, with the loopback model and with a real model whose reply streamed/,
+      // Not categorical: some first reads held the message, and the records count them.
+      /read as the hook starts, it usually ends before the turn's final message, or does not exist yet/,
+      /The few first reads that already held it were made 102 ms or more after the payload's timestamp; the records give each build's counts/,
       /On Linux the hook starts sooner, so a read made at once is earlier still/,
-      /from its first read, until it holds the hook\.start event that records this very stop/,
-      /hookType agentStop, its input's timestamp the payload's, and its agent id the payload's agentId \(none for the top-level agent\)/,
-      /last assistant\.message with text in the same agent's last finished model step/,
+      /since its first read, until it holds the hook\.start event that records this very stop/,
+      /hookType agentStop, its input's timestamp and sessionId the payload's, and its agent id the payload's agentId \(none for the top-level agent\)/,
+      /A hook\.start whose hook has already ended, a later hook\.end of the same invocation, is an earlier stop's and is not taken/,
+      // The links are the rule, and nothing else is read.
+      /The message is the one that hook\.start links to, and nothing else in the file/,
+      /its parentId names an assistant\.turn_end of the same agent, and that event's parentId names an assistant\.message of the same agent, whose content is the message/,
       /subagent's agentStop yields the subagent's own reply, read from its parent session's file/,
-      /absent where that last step said nothing, even when an earlier step of the turn had text/,
-      /file is missing or cannot be read/,
-      /does not hold the stop within that time/,
-      /before the last \d+ MiB of the file, the most one read takes/,
+      /absent where that message has no text, even when an earlier step of the turn had text/,
+      /where a link is missing or leads to another kind of event or to another agent's/,
+      /file is missing, cannot be read or is not UTF-8/,
+      /does not hold the stop in that time/,
+      /where a linked event lies before the last \d+ MiB of the file, the most one read takes/,
       /only when a turn\.stop hook that applies to the target declares the field/,
-      /runtime\.processAllowanceMs/,
-      /where a model step was still open when the stop fired, which no captured stop shows/,
-      /If a build changes the file's format, the field goes absent and each stop of a declaring plugin waits out that time/,
-      /the scheduled playback asserts the message against the real binary in its lifecycle drive/,
-      /Not established: macOS, the captures being on Windows and Linux; a model that streams its reply[\s\S]*a host under load; an interrupted turn/,
+      // The wait is budgeted, and the bound is on the waits.
+      /The build budgets the wait: where such a hook declares the field, the agentStop entry's timeoutSec adds that 1 s to the hooks' budgets and runtime\.processAllowanceMs/,
+      /bounds the waits, not the hook: a look under way when it passes is finished, a late timer is not cut short and one last look follows, so a stalled filesystem call is not bounded/,
+      /What Copilot does to an agentStop hook that outlives its timeoutSec is not captured/,
+      /Measured through the generated hook on a quiet host, it held the stop on its first to third look on Windows and its fourth or fifth on Linux, after at most 82 ms/,
+      // What a format change costs, without promising it fails safe.
+      /one without that hook\.start costs each stop of a declaring plugin the wait and the field/,
+      /one whose links do not match is declined, the field absent/,
+      /one that keeps the links and changes what they mean could go undetected/,
+      /The scheduled playback asserts one ordinary final reply against the real binary in its lifecycle drive, so it would catch the first two there, and not in every case above/,
+      /Not established: macOS, the captures being on Windows and Linux; a model on GitHub's own provider[\s\S]*a host under load; an interrupted turn/,
+      /which a real model on an OpenAI-compatible endpoint did not reproduce on that build \(18 of 18 immediate reads were early\)/,
+      /a real model on the Responses wire, in the TUI, with a subagent or after a blocked stop, and any other model or endpoint/,
       // What the capture names as not driven, each of them.
       /parallel or background subagents; a custom agent; a stop after compaction; a session longer than two prompts/,
       /and builds after \d+\.\d+\.\d+, beyond what the scheduled playback verifies\.$/,
@@ -189,10 +264,23 @@ describe("Copilot turn.stop.lastMessage", () => {
     // The numbers it states are the reader's own. The profile spells them out
     // because harness-watch loads it on its own, without the reader beside it.
     expect(rationale).toContain(
-      `reads it again every ${STOP_TRANSCRIPT_POLL_MS} ms, for at most ${STOP_TRANSCRIPT_WAIT_MS / 1_000} s from its first read`,
+      `reads it again every ${STOP_TRANSCRIPT_POLL_MS} ms, and starts no wait once ${STOP_TRANSCRIPT_WAIT_MS / 1_000} s has passed since its first read`,
     );
+    expect(rationale).toContain(`timeoutSec adds that ${STOP_TRANSCRIPT_WAIT_MS / 1_000} s to the hooks' budgets`);
     expect(rationale).toContain(`before the last ${STOP_TRANSCRIPT_READ_CAP_BYTES / 1_048_576} MiB of the file`);
-    // Linux is captured: it is not among what is not established.
+    // What it no longer says: the scan it replaced, a wait taken from the
+    // allowance, a categorical early read, and a promise that any format
+    // change fails safe.
+    for (const stale of [
+      /last finished model step/,
+      /spent from runtime\.processAllowanceMs/,
+      /for at most 1 s from its first read/,
+      /If a build changes the file's format, the field goes absent/,
+      /a model that streams its reply over seconds/,
+      /so a later build may change it/,
+    ]) {
+      expect(rationale, String(stale)).not.toMatch(stale);
+    } // Linux is captured: it is not among what is not established.
     expect(rationale).not.toMatch(/Not established:[^.]*Linux and macOS/);
     // A plain entry: not a model field, so it names no sources and no range of its own.
     for (const profile of copilotCapabilityProfiles) {

@@ -6,6 +6,8 @@ Accepted, 2026-11-13. Amended 2026-12-08: under `onHookError: "block"`, a failur
 past the native deadline blocks where the harness offers a switch (see below).
 Amended 2026-12-15: a handler that throws or times out blocks wherever the target
 rates the event's block, below `compatibility.minimum` too (see below).
+Amended 2026-12-19: a wait the dispatcher makes before its handlers is a third
+part of the deadline, budgeted beside them (see below).
 
 ## Context
 
@@ -374,3 +376,44 @@ Tests hold all three through their real profiles and shims, the built Codex
 command shim and both OpenCode plugin modules, at each minimum, for a throw and a
 timeout that settles on the abort, and under `"continue"` as the control. A
 mutant that judges refused effects by the target fails the HN401 cases.
+
+## Amendment — 2026-12-19: a wait before the handlers is budgeted beside them
+
+Decision 2 gives a deadline two parts, the handler budgets and one allowance.
+GitHub Copilot CLI's dispatcher now does a third kind of work on `agentStop`.
+Where a `turn.stop` hook declares `turn.stop.lastMessage`, it waits for the
+session event log to hold the stop before any handler runs, and starts no wait
+once 1 s has passed (ADR-0027, 2026-12-18 amendment). That wait is not a
+handler's, and it is not process start. Left out of the deadline it came out
+of both: a 500 ms handler budget under a 500 ms allowance gave `timeoutSec: 1`,
+and a transcript that never arrived spent that whole second before the handler
+ran.
+
+1. **A deadline may have a third part: the dispatcher's own wait before its
+   first handler.** `ceil((sum of budgets + wait + processAllowanceMs) / 1000)`
+   seconds; `nativeTimeoutSeconds` takes the wait as `gatherMs`. It is zero for
+   every event of every other target, and for every Copilot event but
+   `agentStop`, so decision 2 holds there as written.
+2. **It is added only where the wait can happen.** Copilot's generator adds it
+   to the `agentStop` entry when a hook that reaches the event declares the
+   field and the target's range rates it: what the shim asks before it reads.
+   A plugin that declares no such field keeps the deadline it had.
+3. **One constant.** The amount is the reader's own bound, which the generator
+   imports, so the deadline cannot fall behind the wait.
+4. **Under a cap it is part of what must fit** (decision 3): it is budgeted as
+   a handler is, and the allowance takes what the cap leaves after both.
+   Copilot caps no event, so no build is refused by this today.
+5. **Still build-time only** (decision 5). The shim's bound is a constant, and
+   the dispatcher still reads nothing of the allowance.
+
+Consequences:
+
+- A Copilot `agentStop` entry whose hooks declare the field has a deadline 1 s
+  longer: 11 s at defaults. No other entry and no other target changes. The
+  committed examples declare no field, so their artifacts are unchanged.
+- The 1 s bounds the shim's waits, not the hook. A look under way when it
+  passes is finished, a timer that fires late is not cut short, and one last
+  look follows. That overrun comes out of the allowance, as a slow start does,
+  and a filesystem call that stalls is not bounded.
+- What Copilot does to an `agentStop` hook that outlives its `timeoutSec` is
+  not captured, so nothing is claimed about a wait that does outrun it.

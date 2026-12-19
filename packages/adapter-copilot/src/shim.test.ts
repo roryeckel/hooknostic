@@ -455,14 +455,43 @@ describe("Copilot command shim rewrite forms", () => {
 // a copy of the transcript in a temp folder, since the captured path is the
 // capture host's.
 //
-// Whether the shim looked at the file, how often and for how long is read from
-// its HOOKNOSTIC_DEBUG trace, which says so only when it looked: these tests
-// count looks, and do not time the process.
+// How often the shim looked at the file and for how long is read from its
+// HOOKNOSTIC_DEBUG trace. Whether it touched the file at all is not: a missing
+// trace line shows only that no look was reported. Every plugin here watches
+// node:fs itself as it loads, before the shim reads anything, and writes down
+// each call that names the transcript, so "never opened" is what was observed
+// in the generated bundle. These tests count looks, and do not time the process.
 describe("Copilot command shim stop transcript", () => {
   const CAPS = { "turn.stop.observe": "exact", "turn.stop.prevent": "exact" } as const;
   const READS = { stopTranscript: true };
   /** The most looks one wait can make: one at the start, and one after each interval of the bound. */
   const MOST_LOOKS = 1 + STOP_TRANSCRIPT_WAIT_MS / STOP_TRANSCRIPT_POLL_MS;
+
+  /**
+   * Every function of node:fs and node:fs/promises wrapped, as the plugin
+   * loads, to write its name down when its first argument is the transcript's
+   * path, and the module's named exports synced, so the shim's own imports of
+   * them (openSync and the rest are live bindings in the bundle) are the
+   * wrapped ones. The plugin loads before the shim decodes or reads anything.
+   */
+  const WATCH = `import watchedFs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    {
+      const target = process.env.HKN_TEST_TRANSCRIPT, log = process.env.HKN_TEST_TOUCHES;
+      const note = watchedFs.appendFileSync;
+      const named = (value) =>
+        (typeof value === "string" || value instanceof URL || Buffer.isBuffer(value)) && String(value) === target;
+      for (const holder of [watchedFs, watchedFs.promises]) {
+        for (const [name, real] of Object.entries(holder)) {
+          if (typeof real !== "function" || /^[A-Z_]/.test(name)) continue;
+          holder[name] = Object.assign(function (...args) {
+            if (log && named(args[0])) note(log, name + "\\n");
+            return real.apply(this, args);
+          }, real);
+        }
+      }
+      syncBuiltinESMExports();
+    }`;
 
   /**
    * A turn.stop hook that answers with what it was handed: the last message
@@ -473,6 +502,7 @@ describe("Copilot command shim stop transcript", () => {
     top = "",
   ) => `import { definePlugin, hook, preventStop } from "@hooknostic/sdk";
     import { appendFileSync, readFileSync } from "node:fs";
+    ${WATCH}
     ${top}
     export default definePlugin({ name: "stop", hooks: [hook("turn.stop", {
       id: "stop", ${declaration} capabilities: { "turn.stop.prevent": "required" },
@@ -525,26 +555,32 @@ describe("Copilot command shim stop transcript", () => {
     return path;
   }
 
-  /** The shim on `input` as a stop, traced. */
+  /**
+   * The shim on `input` as a stop, traced. `touched` is every node:fs call the
+   * process made that named `path`, by function name, in order.
+   */
   async function shim(
     source: string,
     input: Record<string, unknown>,
-    options: { entry?: Partial<Parameters<typeof copilotShimEntrySource>[0]>; args?: string[]; path?: string } = {},
+    options: { entry?: Partial<Parameters<typeof copilotShimEntrySource>[0]>; args?: string[]; path: string },
   ) {
+    const touches = `${options.path}.touches`;
+    await rm(touches, { force: true });
     const result = await runShim(
       source,
       JSON.stringify(input),
       CAPS,
       options.args ?? ["agentStop"],
       5_000,
-      { HOOKNOSTIC_DEBUG: "1", ...(options.path === undefined ? {} : { HKN_TEST_TRANSCRIPT: options.path }) },
+      { HOOKNOSTIC_DEBUG: "1", HKN_TEST_TRANSCRIPT: options.path, HKN_TEST_TOUCHES: touches },
       // Resolve, not reject, if the shim is still running: the assertion below names it.
       10_000,
       options.entry ?? READS,
     );
     expect(result.killed, result.stderr).toBe(false);
     expect(result.code, result.stderr).toBe(0);
-    return result;
+    const touched = (await readFile(touches, "utf8").catch(() => "")).split("\n").filter(Boolean);
+    return { ...result, touched };
   }
 
   /** Run the shim on `payload`, its transcript path repointed at `transcript` (a file's text, or none). */
@@ -565,8 +601,10 @@ describe("Copilot command shim stop transcript", () => {
     const seen = JSON.parse(reply.reason) as { lastMessage: string | null; rawKeys: string[] };
     // What the shim read never enters raw: it is the payload as received.
     expect(seen.rawKeys).toEqual(Object.keys(input).sort());
-    return { lastMessage: seen.lastMessage, look: lookOf(result.stderr) };
+    return { lastMessage: seen.lastMessage, look: lookOf(result.stderr), touched: result.touched };
   }
+  /** Nothing handed on, no look reported, and the file never named to node:fs. */
+  const UNTOUCHED = { lastMessage: null, look: undefined, touched: [] };
 
   it("hands a hook that declares the field the turn's final reply, not the preamble", async () => {
     const { payload, transcript, lastMessage } = await stopFixture("turn-stop-transcript");
@@ -576,6 +614,8 @@ describe("Copilot command shim stop transcript", () => {
     expect(seen.lastMessage).toBe(lastMessage);
     // The file held the stop already: one look, and no wait.
     expect(seen.look).toMatchObject({ held: true, looks: 1 });
+    // The watch every "never opened" below rests on: that one look is one open, seen.
+    expect(seen.touched).toEqual(["openSync"]);
   });
 
   it("reads a PascalCase Stop payload's transcript_path, and a subagent's stop from its parent's file", async () => {
@@ -625,7 +665,7 @@ describe("Copilot command shim stop transcript", () => {
     const early = await stopFixture("turn-stop-transcript-early");
     // A file that holds the message is not read; one that would never settle is not waited for.
     for (const transcript of [settled.transcript, early.transcript, undefined]) {
-      expect(await stop(UNDECLARED, settled.payload, transcript)).toEqual({ lastMessage: null, look: undefined });
+      expect(await stop(UNDECLARED, settled.payload, transcript)).toEqual(UNTOUCHED);
     }
     // Nor does a declaration scoped to another target ask this one to read:
     // the hook that does run here declares nothing.
@@ -637,7 +677,27 @@ describe("Copilot command shim stop transcript", () => {
     );
     expect(elsewhere).not.toBe(UNDECLARED);
     for (const transcript of [settled.transcript, early.transcript]) {
-      expect(await stop(elsewhere, settled.payload, transcript)).toEqual({ lastMessage: null, look: undefined });
+      expect(await stop(elsewhere, settled.payload, transcript)).toEqual(UNTOUCHED);
+    }
+  });
+
+  it("never opens the file for an event that is not a stop", async () => {
+    // The stop's payload under another event's hint: the session's end, and a
+    // subagent's stop, whose text Copilot hands over in the payload. Neither
+    // is a turn.stop, whatever file the payload names and whatever is declared.
+    const { payload, transcript } = await stopFixture("turn-stop-transcript");
+    const both = DECLARED.replace(
+      "hooks: [",
+      `hooks: [hook("agent.stop", { id: "sub", fields: ["lastMessage"], async run() {} }),
+        hook("session.end", { id: "end", async run() {} }), `,
+    );
+    expect(both).not.toBe(DECLARED);
+    for (const hint of ["sessionEnd", "subagentStop", "sessionStart"]) {
+      const path = await transcriptFile(transcript);
+      const result = await shim(both, { ...payload, transcriptPath: path }, { args: [hint], path });
+      expect(result.stderr, hint).toMatch(new RegExp(`^hooknostic debug: ${hint} -> `, "m"));
+      expect(lookOf(result.stderr), hint).toBeUndefined();
+      expect(result.touched, hint).toEqual([]);
     }
   });
 
@@ -678,20 +738,25 @@ describe("Copilot command shim stop transcript", () => {
     const { payload, transcript } = await stopFixture("turn-stop-transcript");
     const early = await stopFixture("turn-stop-transcript-early");
     for (const text of [transcript, early.transcript]) {
-      expect(await stop(DECLARED, payload, text, { entry: {} })).toEqual({ lastMessage: null, look: undefined });
+      expect(await stop(DECLARED, payload, text, { entry: {} })).toEqual(UNTOUCHED);
     }
   });
 
-  it("does not look for a stop payload that names no file or states no usable instant", async () => {
+  it("does not look for a stop payload that names no file, or states no usable instant or no session", async () => {
     const { payload, transcript } = await stopFixture("turn-stop-transcript");
     const path = await transcriptFile(transcript);
     const whole: Record<string, unknown> = { ...payload, transcriptPath: path };
     const { transcriptPath: _path, ...pathless } = whole;
     const { timestamp: _stamp, ...stampless } = whole;
+    const { sessionId: _session, ...sessionless } = whole;
+    expect(typeof whole["sessionId"]).toBe("string");
     for (const [name, input] of [
       ["no path", pathless],
       ["an empty path", { ...whole, transcriptPath: "" }],
       ["no timestamp", stampless],
+      // Every captured hook.start states the payload's session: without one no read can settle.
+      ["no session", sessionless],
+      ["an empty session", { ...whole, sessionId: "" }],
       // Each parses as some instant, and none is one a hook.start states.
       [
         "a timestamp without a zone",
@@ -705,10 +770,12 @@ describe("Copilot command shim stop transcript", () => {
       };
       expect(seen.lastMessage, name).toBeNull();
       expect(lookOf(result.stderr), name).toBeUndefined();
+      expect(result.touched, name).toEqual([]);
     }
     // The control: the same payload whole is looked at, and holds the stop.
     const control = await shim(DECLARED, whole, { path });
     expect(lookOf(control.stderr)).toMatchObject({ held: true, looks: 1 });
+    expect(control.touched).toEqual(["openSync"]);
   });
 
   it("does not look for a stop payload the decoder declines", async () => {
@@ -723,7 +790,61 @@ describe("Copilot command shim stop transcript", () => {
       expect(result.stdout).toBe("");
       expect(result.stderr).toMatch(/^hooknostic debug: ignored payload: agentStop event has no cwd$/m);
       expect(lookOf(result.stderr)).toBeUndefined();
+      expect(result.touched).toEqual([]);
     }
+  });
+
+  it("decodes both times for the event its entry was registered for, whatever a plugin does to process.argv", async () => {
+    const settled = await stopFixture("turn-stop-transcript");
+    const early = await stopFixture("turn-stop-transcript-early");
+    // As the plugin loads, before either decode: the hint is no longer the stop's.
+    for (const hint of ["sessionStart", "preToolUse"]) {
+      const atLoad = reporting(`fields: ["lastMessage"],`, `process.argv[2] = ${JSON.stringify(hint)};`);
+      const seen = await stop(atLoad, settled.payload, settled.transcript);
+      expect(seen, hint).toMatchObject({ lastMessage: settled.lastMessage, look: { held: true, looks: 1 } });
+    }
+    // And during the wait, between the two decodes: the batch lands at 150 ms,
+    // the edit at 30. The second decode is the stop's too, with its message.
+    const batch = settled.transcript.slice(early.transcript.length);
+    const during = reporting(
+      `fields: ["lastMessage"],`,
+      `setTimeout(() => { process.argv[2] = "preToolUse"; }, 30);
+       setTimeout(() => appendFileSync(process.env.HKN_TEST_TRANSCRIPT, readFileSync(process.env.HKN_TEST_TRANSCRIPT + ".batch")), 150);`,
+    );
+    const seen = await stop(during, settled.payload, early.transcript, { batch });
+    expect(seen.lastMessage).toBe(settled.lastMessage);
+    expect(seen.look?.held).toBe(true);
+    expect(seen.look!.looks).toBeGreaterThan(1);
+  });
+
+  it("dispatches the stop without its message when decoding what was gathered throws", async () => {
+    // The rule is applied twice to a read that holds the stop: by the reader,
+    // to judge it, and by the decoder. This plugin lets the first search for
+    // the stop's marker through and refuses every one after it, so the second
+    // decode throws. Enrichment may cost the field; it must not cost the hooks
+    // their event, which was decoded from the payload before any file was read.
+    const { payload, transcript, lastMessage } = await stopFixture("turn-stop-transcript");
+    expect(lastMessage).toBeDefined();
+    const refusing = reporting(
+      `fields: ["lastMessage"],`,
+      `let searches = 0;
+       const search = String.prototype.lastIndexOf;
+       String.prototype.lastIndexOf = function (needle, ...rest) {
+         if (needle === "hook.start" && (searches += 1) > 1) throw new Error("second read refused");
+         return search.call(this, needle, ...rest);
+       };`,
+    );
+    const path = await transcriptFile(transcript);
+    const result = await shim(refusing, { ...payload, transcriptPath: path }, { path });
+    // The hook ran, on a bare turn.stop, and its answer reached Copilot.
+    const reply = JSON.parse(result.stdout) as { decision: string; reason: string };
+    expect(reply.decision).toBe("block");
+    expect((JSON.parse(reply.reason) as { lastMessage: string | null }).lastMessage).toBeNull();
+    expect(lookOf(result.stderr)).toMatchObject({ held: true, looks: 1 });
+    expect(result.stderr).toMatch(/^hooknostic debug: no lastMessage: the stop transcript could not be decoded$/m);
+    expect(result.stderr).not.toMatch(/internal error/i);
+    // The control: without the refusal the same file gives the message.
+    expect((await stop(DECLARED, payload, transcript)).lastMessage).toBe(lastMessage);
   });
 });
 

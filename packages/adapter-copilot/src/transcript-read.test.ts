@@ -1,5 +1,17 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,11 +19,14 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  declaresStopLastMessage,
   readSettledStopTranscript,
   readTranscriptTail,
   STOP_TRANSCRIPT_POLL_MS,
   STOP_TRANSCRIPT_READ_CAP_BYTES,
   STOP_TRANSCRIPT_WAIT_MS,
+  type TranscriptIo,
+  type TranscriptTail,
 } from "./transcript-read.js";
 
 const REPO = resolve(import.meta.dirname, "../../..");
@@ -19,8 +34,9 @@ const REPO = resolve(import.meta.dirname, "../../..");
 // Constructed logs, as in transcript.test.ts: the captured event shapes,
 // reduced to what the rule reads.
 const STAMP = 1_797_640_079_391;
-const PAYLOAD = { timestamp: STAMP };
-const event = (type: string, data: Record<string, unknown> = {}) => JSON.stringify({ type, data });
+const PAYLOAD = { sessionId: "session", timestamp: STAMP };
+const event = (type: string, data: Record<string, unknown> = {}, links: Record<string, unknown> = {}) =>
+  JSON.stringify({ type, data, ...links });
 /** The file as a hook that reads at once finds it: it ends at the final step's turn start. */
 const EARLY = [
   event("user.message", { content: "go" }),
@@ -31,14 +47,23 @@ const EARLY = [
 ]
   .map((line) => `${line}\n`)
   .join("");
-/** The batch Copilot writes about 100 ms later: the final message, the turn end and this stop's hook.start. */
+/**
+ * The batch Copilot writes about 100 ms later: the final message, the turn
+ * end and this stop's hook.start, each linked to the one before it.
+ */
 const BATCH = [
-  event("assistant.message", { content: "final" }),
-  event("assistant.turn_end", { turnId: "1" }),
-  event("hook.start", { hookType: "agentStop", input: { timestamp: STAMP } }),
+  event("assistant.message", { content: "final", turnId: "1" }, { id: "message-1" }),
+  event("assistant.turn_end", { turnId: "1" }, { id: "end-1", parentId: "message-1" }),
+  event(
+    "hook.start",
+    { hookInvocationId: "invocation-1", hookType: "agentStop", input: { sessionId: "session", timestamp: STAMP } },
+    { id: "stop-1", parentId: "end-1" },
+  ),
 ]
   .map((line) => `${line}\n`)
   .join("");
+/** As long as BATCH, and no stop: what a file replaced by one of the same size held before. */
+const FILLER = `${event("session.info", { pad: "" }).replace('""', `"${"x".repeat(BATCH.length - event("session.info", { pad: "" }).length - 1)}"`)}\n`;
 
 const cleanup: string[] = [];
 afterEach(() => {
@@ -55,23 +80,49 @@ function scratch(): string {
  * the time on and runs whatever was due by then, so what the file holds at
  * each look is decided here, not by the host's timers. The files are real.
  */
-function clock(due: { at: number; run: () => void }[] = []) {
+function clock(
+  due: { at: number; run: () => void }[] = [],
+  /** How long a sleep of `asked` takes: a timer that fires late takes longer than it was asked. */
+  slept: (asked: number) => number = (asked) => asked,
+) {
   let time = 0;
   const pending = [...due].sort((a, b) => a.at - b.at);
   const sleeps: number[] = [];
+  /** Move the time on, as a look that takes that long does, and run whatever was due by then. */
+  const pass = (ms: number) => {
+    time += ms;
+    while (pending.length > 0 && pending[0]!.at <= time) pending.shift()!.run();
+  };
   return {
     sleeps,
+    pass,
     options: {
       now: () => time,
       sleep: (ms: number) => {
         sleeps.push(ms);
-        time += ms;
-        while (pending.length > 0 && pending[0]!.at <= time) pending.shift()!.run();
+        pass(slept(ms));
         return Promise.resolve();
       },
     },
   };
 }
+
+/** The reader's own look, with what each was told of the look before it. */
+function watched(before: (look: number) => void = () => {}) {
+  const known: ({ size: number; mtimeMs: number } | undefined)[] = [];
+  const tails: (TranscriptTail | undefined)[] = [];
+  const read: typeof readTranscriptTail = (path, capBytes, seen) => {
+    known.push(seen);
+    before(known.length);
+    const tail = readTranscriptTail(path, capBytes, seen);
+    tails.push(tail);
+    return tail;
+  };
+  return { known, tails, read };
+}
+
+/** The file calls as the platform makes them, with `over` in place of some. */
+const io = (over: Partial<TranscriptIo>): TranscriptIo => ({ openSync, fstatSync, readSync, closeSync, ...over });
 
 describe("the stop transcript's constants", () => {
   it("polls well inside the lag it waits out, and waits well past it", () => {
@@ -91,6 +142,7 @@ describe("readTranscriptTail", () => {
       size: (EARLY + BATCH).length,
       mtimeMs: statSync(path).mtimeMs,
       text: EARLY + BATCH,
+      reusable: true,
     });
   });
 
@@ -118,6 +170,24 @@ describe("readTranscriptTail", () => {
     expect(readTranscriptTail(path, last.length - 1)?.text).toBe("");
   });
 
+  it("drops the line the window begins inside when the window starts at the file's second byte", () => {
+    // A file one byte longer than the cap: the window starts at byte 1, and the
+    // byte read before it is the file's first. The first line begins before
+    // the window, so it is dropped like any other, not kept with the whole file.
+    const path = join(scratch(), "events.jsonl");
+    const first = `${event("first")}\n`;
+    const rest = `${event("second", { pad: "y".repeat(30) })}\n${event("last")}\n`;
+    writeFileSync(path, first + rest);
+    const size = (first + rest).length;
+    expect(readTranscriptTail(path, size - 1)?.text).toBe(rest);
+    // The cap itself, and one more, read the file whole.
+    expect(readTranscriptTail(path, size)?.text).toBe(first + rest);
+    expect(readTranscriptTail(path, size + 1)?.text).toBe(first + rest);
+    // A line that begins at byte 1, after a newline at byte 0, begins where the window does: kept.
+    writeFileSync(path, `\n${rest}`);
+    expect(readTranscriptTail(path, rest.length)?.text).toBe(rest);
+  });
+
   it("starts after a newline, never inside a multi-byte character", () => {
     const path = join(scratch(), "events.jsonl");
     const wide = `${event("wide", { content: "é".repeat(64) })}\n`;
@@ -137,7 +207,11 @@ describe("readTranscriptTail", () => {
     writeFileSync(path, EARLY);
     const first = readTranscriptTail(path, 1_048_576);
     expect(first).toMatchObject({ size: EARLY.length, text: EARLY });
-    expect(readTranscriptTail(path, 1_048_576, first)).toEqual({ size: first!.size, mtimeMs: first!.mtimeMs });
+    expect(readTranscriptTail(path, 1_048_576, first)).toEqual({
+      size: first!.size,
+      mtimeMs: first!.mtimeMs,
+      reusable: true,
+    });
     appendFileSync(path, BATCH);
     expect(readTranscriptTail(path, 1_048_576, first)).toMatchObject({
       size: (EARLY + BATCH).length,
@@ -167,6 +241,53 @@ describe("readTranscriptTail", () => {
     expect(readTranscriptTail(path, 1_048_576, { size: first!.size + 1, mtimeMs: second!.mtimeMs })?.text).toBe(
       rewritten,
     );
+  });
+
+  it("hands on no text for bytes that are not UTF-8, and does not let the look stand for the file", () => {
+    // Buffer.toString would put U+FFFD where the byte is, and the message would be handed on altered.
+    const path = join(scratch(), "events.jsonl");
+    const line = Buffer.from(`${event("assistant.message", { content: "café" })}\n`, "utf8");
+    const at = line.indexOf(0xc3);
+    expect(at).toBeGreaterThan(0);
+    // The two-byte character cut to its first byte, and a byte no UTF-8 text holds.
+    for (const bytes of [
+      Buffer.concat([line.subarray(0, at + 1), line.subarray(at + 2)]),
+      Buffer.from([0x7b, 0xff, 0x7d, 0x0a]),
+    ]) {
+      writeFileSync(path, Buffer.concat([Buffer.from(EARLY), bytes]));
+      expect(bytes.toString("utf8")).toContain("\ufffd");
+      const tail = readTranscriptTail(path, 1_048_576);
+      expect(tail).toEqual({ size: EARLY.length + bytes.length, mtimeMs: statSync(path).mtimeMs, reusable: false });
+    }
+    // The control: the same line whole is text, and a byte order mark stays as it was read.
+    writeFileSync(path, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), line]));
+    expect(readTranscriptTail(path, 1_048_576)).toMatchObject({
+      text: `\ufeff${line.toString("utf8")}`,
+      reusable: true,
+    });
+  });
+
+  it("does not let a read that ended short of the file's size stand for the file", () => {
+    // The size is asked once and the bytes read after: a file cut shorter
+    // between the two ends the read early. What was read is handed on, and the
+    // next look must read again: this size and time are not the file's.
+    const path = join(scratch(), "events.jsonl");
+    writeFileSync(path, EARLY);
+    const longer = io({
+      fstatSync: (descriptor) => {
+        const stat = fstatSync(descriptor);
+        return { isFile: () => stat.isFile(), size: stat.size + 500, mtimeMs: stat.mtimeMs };
+      },
+    });
+    const short = readTranscriptTail(path, 1_048_576, undefined, longer);
+    expect(short).toEqual({ size: EARLY.length + 500, mtimeMs: statSync(path).mtimeMs, text: EARLY, reusable: false });
+    // A read cut short inside a line the window began in: nothing whole, and still not reusable.
+    expect(readTranscriptTail(path, 400, undefined, io({ readSync: () => 0 }))).toMatchObject({
+      text: "",
+      reusable: false,
+    });
+    // The control: the same file read to its size.
+    expect(readTranscriptTail(path, 1_048_576, undefined, io({}))?.reusable).toBe(true);
   });
 
   it("gives nothing for a path that is missing or not a regular file", () => {
@@ -274,6 +395,158 @@ describe("readSettledStopTranscript", () => {
     expect(await readSettledStopTranscript(path, PAYLOAD, after.options)).not.toHaveProperty("text");
   });
 
+  it("counts the bound on the clock, not in looks, when its timers fire late", async () => {
+    const path = join(scratch(), "events.jsonl");
+    writeFileSync(path, EARLY);
+    // Every 20 ms wait takes 50: a look every 50 ms, the last of them at the bound.
+    const slow = clock([], () => 50);
+    expect(await readSettledStopTranscript(path, PAYLOAD, slow.options)).toEqual({ looks: 21, waitedMs: 1_000 });
+    expect(slow.sleeps).toEqual(Array.from({ length: 20 }, () => STOP_TRANSCRIPT_POLL_MS));
+    // A wait that carries the clock past the bound: the look after it is the last, and nothing is waited for after.
+    const late = clock([{ at: 1_100, run: () => appendFileSync(path, BATCH) }], () => 300);
+    expect(await readSettledStopTranscript(path, PAYLOAD, late.options)).toEqual({
+      text: EARLY + BATCH,
+      looks: 5,
+      waitedMs: 1_200,
+    });
+    expect(late.sleeps).toEqual([20, 20, 20, 20]);
+  });
+
+  it("reads the clock after a look is judged, and starts no wait once the bound has passed", async () => {
+    const path = join(scratch(), "events.jsonl");
+    writeFileSync(path, EARLY);
+    // Judging the first read takes 990 ms on the clock: 10 ms are left to wait, not 20.
+    const slow = clock();
+    let judgements = 0;
+    const judged = await readSettledStopTranscript(path, PAYLOAD, {
+      ...slow.options,
+      holds: () => {
+        if ((judgements += 1) === 1) slow.pass(990);
+        return false;
+      },
+    });
+    expect(judged).toEqual({ looks: 2, waitedMs: 1_000 });
+    expect(slow.sleeps).toEqual([10]);
+    // Judging it takes longer than the bound: that look was the last, with no wait after it.
+    const over = clock();
+    const once = await readSettledStopTranscript(path, PAYLOAD, {
+      ...over.options,
+      holds: () => (over.pass(1_200), false),
+    });
+    expect(once).toEqual({ looks: 1, waitedMs: 1_200 });
+    expect(over.sleeps).toEqual([]);
+    // And a look that holds the stop is returned however long judging it took.
+    writeFileSync(path, EARLY + BATCH);
+    const held = clock();
+    expect(
+      await readSettledStopTranscript(path, PAYLOAD, { ...held.options, holds: () => (held.pass(1_500), true) }),
+    ).toEqual({ text: EARLY + BATCH, looks: 1, waitedMs: 1_500 });
+  });
+
+  it("makes a look that ends past the bound its last, unless that look skipped its read", async () => {
+    const path = join(scratch(), "events.jsonl");
+    // Every look takes 400 ms, as on a filesystem that stalls: the third begins at 840 ms and ends at 1,240.
+    writeFileSync(path, EARLY);
+    const changing = clock([{ at: 830, run: () => appendFileSync(path, FILLER) }]);
+    const read = watched(() => changing.pass(400));
+    expect(await readSettledStopTranscript(path, PAYLOAD, { ...changing.options, read: read.read })).toEqual({
+      looks: 3,
+      waitedMs: 1_240,
+    });
+    // It read the file, changed since the look before: nothing is looked at after.
+    expect(read.tails.map((tail) => tail?.text !== undefined)).toEqual([true, false, true]);
+    expect(changing.sleeps).toEqual([20, 20]);
+    // The same looks on a file that never changes: the third skipped its read,
+    // so one more is made, which reads the file whatever the third saw.
+    writeFileSync(path, EARLY);
+    const still = clock();
+    const skipping = watched(() => still.pass(400));
+    expect(await readSettledStopTranscript(path, PAYLOAD, { ...still.options, read: skipping.read })).toEqual({
+      looks: 4,
+      waitedMs: 1_640,
+    });
+    expect(skipping.tails.map((tail) => tail?.text !== undefined)).toEqual([true, false, false, true]);
+    expect(skipping.known.map((seen) => seen !== undefined)).toEqual([false, true, true, false]);
+    expect(still.sleeps).toEqual([20, 20]);
+  });
+
+  it("reads the file at its last look whatever its size and time, and so a file replaced by one of the same size", async () => {
+    // Not a captured case: the log is appended to. On a filesystem that stamps
+    // coarsely, a file replaced by one of the same size inside one tick looks
+    // unchanged to every look that compares; the last one does not compare.
+    const path = join(scratch(), "events.jsonl");
+    const stamp = new Date(1_797_640_079_000);
+    expect(FILLER.length).toBe(BATCH.length);
+    writeFileSync(path, EARLY + FILLER);
+    utimesSync(path, stamp, stamp);
+    const replaced = clock([
+      {
+        at: 500,
+        run: () => {
+          writeFileSync(path, EARLY + BATCH);
+          utimesSync(path, stamp, stamp);
+        },
+      },
+    ]);
+    const read = watched();
+    expect(await readSettledStopTranscript(path, PAYLOAD, { ...replaced.options, read: read.read })).toEqual({
+      text: EARLY + BATCH,
+      looks: 1 + STOP_TRANSCRIPT_WAIT_MS / STOP_TRANSCRIPT_POLL_MS,
+      waitedMs: STOP_TRANSCRIPT_WAIT_MS,
+    });
+    // Every look but the first and the last was told what the one before saw, and read nothing.
+    expect(read.known.map((seen) => seen !== undefined)).toEqual([
+      false,
+      ...Array.from({ length: 49 }, () => true),
+      false,
+    ]);
+    expect(read.tails.slice(1, -1).every((tail) => tail?.text === undefined)).toBe(true);
+  });
+
+  it("looks again in full after a read that ended short, or whose bytes were not text", async () => {
+    const path = join(scratch(), "events.jsonl");
+    writeFileSync(path, EARLY);
+    const stamp = new Date(1_797_640_079_000);
+    utimesSync(path, stamp, stamp);
+    // The first look's read ends short of the size it was told; the file then stays as it is.
+    const short = clock();
+    const known: unknown[] = [];
+    let look = 0;
+    /** The file's first ten bytes, and then its end. */
+    const tenBytes: TranscriptIo["readSync"] = (descriptor, buffer, offset, length, position) =>
+      position >= 10 ? 0 : readSync(descriptor, buffer, offset, Math.min(length, 10 - position), position);
+    const read: typeof readTranscriptTail = (target, capBytes, seen) => {
+      known.push(seen);
+      look += 1;
+      if (look > 1) return readTranscriptTail(target, capBytes, seen);
+      // The size the platform reports for the file as it stands, and a read that ends before it.
+      return readTranscriptTail(target, capBytes, seen, io({ readSync: tenBytes }));
+    };
+    const result = await readSettledStopTranscript(path, PAYLOAD, { ...short.options, read, waitMs: 60 });
+    expect(result).toEqual({ looks: 4, waitedMs: 60 });
+    // The second look was told nothing, though the size and time are the first's; the third was told the second's.
+    expect(known).toEqual([undefined, undefined, { size: EARLY.length, mtimeMs: stamp.getTime() }, undefined]);
+    // Bytes that are not UTF-8, then the same file made whole at the same size and time: read again, and held.
+    const bad = Buffer.from(EARLY + BATCH);
+    bad[bad.indexOf("final")] = 0xff;
+    writeFileSync(path, bad);
+    utimesSync(path, stamp, stamp);
+    const mended = clock([
+      {
+        at: 30,
+        run: () => {
+          writeFileSync(path, EARLY + BATCH);
+          utimesSync(path, stamp, stamp);
+        },
+      },
+    ]);
+    expect(await readSettledStopTranscript(path, PAYLOAD, mended.options)).toEqual({
+      text: EARLY + BATCH,
+      looks: 3,
+      waitedMs: 40,
+    });
+  });
+
   it("shortens its last wait to what the bound leaves", async () => {
     const path = join(scratch(), "events.jsonl");
     const { sleeps, options } = clock();
@@ -302,11 +575,38 @@ describe("readSettledStopTranscript", () => {
     expect((await readSettledStopTranscript(path, PAYLOAD, { ...clock().options, capBytes: cap })).text).toBe(
       EARLY + BATCH,
     );
-    // A cap that cuts the step's turn start off still settles: the decoder then finds no message.
+    // A cap that cuts the step's turn start off still settles: the batch holds every event the links reach.
     const short = await readSettledStopTranscript(path, PAYLOAD, {
       ...clock().options,
       capBytes: Buffer.byteLength(BATCH) + 5,
     });
     expect(short.text).toBe(BATCH);
+    // One that cuts the linked message off settles too: the decoder then finds no message.
+    const marker = BATCH.slice(BATCH.indexOf('{"type":"assistant.turn_end"'));
+    const cut = await readSettledStopTranscript(path, PAYLOAD, {
+      ...clock().options,
+      capBytes: Buffer.byteLength(marker) + 5,
+    });
+    expect(cut.text).toBe(marker);
+  });
+});
+
+describe("declaresStopLastMessage", () => {
+  it("is a turn.stop hook's declaration of the field, and nothing else", () => {
+    expect(declaresStopLastMessage([{ event: "turn.stop", fields: ["turn.stop.lastMessage"] }])).toBe(true);
+    expect(
+      declaresStopLastMessage([{ event: "tool.before" }, { event: "turn.stop", fields: ["turn.stop.lastMessage"] }]),
+    ).toBe(true);
+    for (const hooks of [
+      [],
+      [{ event: "turn.stop" }],
+      [{ event: "turn.stop", fields: [] }],
+      [{ event: "turn.stop", fields: ["agent.stop.lastMessage"] }],
+      [{ event: "agent.stop", fields: ["agent.stop.lastMessage"] }],
+      // A field of another event's id on another event is not a stop's declaration.
+      [{ event: "agent.stop", fields: ["turn.stop.lastMessage"] }],
+    ]) {
+      expect(declaresStopLastMessage(hooks), JSON.stringify(hooks)).toBe(false);
+    }
   });
 });

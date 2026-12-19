@@ -1,7 +1,19 @@
 import { AGENT_PLUGIN_MANIFEST_SCHEMA } from "@hooknostic/agent-plugin";
-import type { AdapterCompileOptions, GeneratedArtifact, PluginIR, RuntimeBundle, TargetSpec } from "@hooknostic/core";
+import type {
+  AdapterCompileOptions,
+  CapabilityProfile,
+  GeneratedArtifact,
+  HookIR,
+  PluginIR,
+  RuntimeBundle,
+  TargetSpec,
+} from "@hooknostic/core";
 import { hooksByNativeEvent, nativeTimeoutSeconds } from "@hooknostic/core";
 import type { HookEventName } from "@hooknostic/sdk";
+
+import { copilotCapabilityProfiles } from "./profile.js";
+import { ratesStopLastMessage } from "./stop-transcript-rating.js";
+import { declaresStopLastMessage, STOP_TRANSCRIPT_WAIT_MS } from "./transcript-read.js";
 
 /**
  * Canonical event → the camelCase native event a hook entry is registered for.
@@ -42,6 +54,25 @@ export function copilotHooksPath(delivery: TargetSpec["delivery"]): string {
 }
 
 /**
+ * How long the dispatcher of `nativeEvent` may wait for the stop transcript
+ * before any handler runs: the reader's bound, when the shim will read. It
+ * reads on `agentStop`, for a reaching hook that declares
+ * `turn.stop.lastMessage`, in a build whose target range rates the field
+ * (shim.ts asks the same three things), and otherwise nothing is added. The
+ * bound is the reader's own constant, so the deadline cannot fall behind it.
+ */
+export function copilotStopTranscriptWaitMs(
+  nativeEvent: string,
+  reaching: readonly HookIR[],
+  range: string | undefined,
+  profiles: CapabilityProfile[] = copilotCapabilityProfiles,
+): number {
+  if (nativeEvent !== COPILOT_NATIVE_EVENT["turn.stop"]) return 0;
+  if (!declaresStopLastMessage(reaching) || !ratesStopLastMessage(range, profiles)) return 0;
+  return STOP_TRANSCRIPT_WAIT_MS;
+}
+
+/**
  * Generate the Copilot CLI hook artifact. One native command-hook entry per
  * lifecycle event, started with `exec`/`args` rather than a shell string so no
  * path is ever interpolated into a shell. The event's camelCase name is passed
@@ -52,12 +83,20 @@ export function copilotHooksPath(delivery: TargetSpec["delivery"]): string {
  * and a hook that matches an MCP tool by its runtime name has no fixed name to
  * enumerate. The dispatcher is started for every tool call and filters there,
  * which is correct for a tool vocabulary the adapter cannot fully name.
+ *
+ * Each entry's `timeoutSec` is its hooks' budgets and the process allowance
+ * (ADR-0039), and on `agentStop` also the wait for the stop transcript where
+ * the shim will make it ({@link copilotStopTranscriptWaitMs}): a second the
+ * handlers and the allowance would otherwise pay for. What Copilot does to an
+ * `agentStop` hook that outlives its `timeoutSec` is not captured. `profiles`
+ * is a parameter so a test can build for a range that does not rate the field.
  */
 export function generateCopilotArtifacts(
   plugin: PluginIR,
   target: TargetSpec,
   bundle: RuntimeBundle,
   options: AdapterCompileOptions,
+  profiles: CapabilityProfile[] = copilotCapabilityProfiles,
 ): GeneratedArtifact[] {
   const byNativeEvent = hooksByNativeEvent(plugin.hooks, target.id, (event) => COPILOT_NATIVE_EVENT[event]);
   const runtimeArg = target.delivery === "package" ? `\${PLUGIN_ROOT}/${RUNTIME_PATH}` : RUNTIME_PATH;
@@ -70,7 +109,9 @@ export function generateCopilotArtifacts(
           type: "command",
           exec: "node",
           args: [runtimeArg, nativeEvent],
-          timeoutSec: nativeTimeoutSeconds(reaching, options.runtime),
+          timeoutSec: nativeTimeoutSeconds(reaching, options.runtime, {
+            gatherMs: copilotStopTranscriptWaitMs(nativeEvent, reaching, target.version, profiles),
+          }),
         },
       ],
     ]),

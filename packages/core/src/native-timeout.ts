@@ -70,6 +70,12 @@ export function handlerBudgetMs(reaching: readonly HookIR[], runtime: Required<R
  * fitting, so nothing is hidden; what remains over the cap is a real overrun,
  * and `assertNativeTimeoutFits` refuses it.
  *
+ * `gatherMs` is a wait an adapter's dispatcher makes before the first handler
+ * runs, for something the payload does not carry (Copilot's read of the stop
+ * transcript, ADR-0027). It is budgeted as a handler is: added to the total,
+ * so it is not taken from the allowance, and under a cap it is part of what
+ * must fit.
+ *
  * Note what this deliberately does *not* do: clamp the result up to
  * `runtime.timeoutMs`. That looks like a harmless zero-guard and is in fact a
  * floor that silently discards every budget smaller than the global — a guard
@@ -80,9 +86,9 @@ export function handlerBudgetMs(reaching: readonly HookIR[], runtime: Required<R
 export function nativeTimeoutSeconds(
   reaching: HookIR[],
   runtime: Required<RuntimePolicy>,
-  options: { ceilingSeconds?: number } = {},
+  options: { ceilingSeconds?: number; gatherMs?: number } = {},
 ): number {
-  const totalMs = handlerBudgetMs(reaching, runtime);
+  const totalMs = handlerBudgetMs(reaching, runtime) + (options.gatherMs ?? 0);
   const allowanceMs =
     options.ceilingSeconds === undefined
       ? runtime.processAllowanceMs

@@ -153,45 +153,96 @@ a field, under decision 7's rules for an in-process adapter:
 - **Beside the envelope.** What the shim reads reaches the decoder beside the
   payload, never inside it. `event.raw` stays the payload as the harness sent
   it, and the decoder stays the one producer of the field.
-- **Bounded, and fail open.** The work has a fixed bound in time and in bytes
-  read. A file that is missing, unreadable, malformed or not yet written costs
-  the field alone: the exit code, the reply and every other field are as they
-  were.
+- **Bounded, and fail open.** The work has a fixed bound on its waits and on
+  the bytes it reads. A file that is missing, unreadable, malformed or not yet
+  written costs the field alone: the exit code, the reply and every other
+  field are as they were. If decoding what was gathered throws, the event
+  decoded from the payload alone is dispatched.
+- **Budgeted.** The build adds the bound to the native deadline of the event
+  that may wait, and only where it may (ADR-0039, 2026-12-19 amendment). The
+  wait is not taken from a handler's budget or from the process allowance.
 
 Copilot's `turn.stop.lastMessage` is rated `emulated` this way, in every
 profile. What the capture showed (`.capture/copilot/README.md`, "Stop
 transcript"; 1.0.101 to 1.0.129, Windows and Linux, a loopback model):
 
-- **The file is written about 100 ms behind the hook.** On Windows, in 604 of
-  the 609 stops whose hook did not delay, the read came too early, 47 to 98 ms
-  after the payload's timestamp: 508 found the file without the turn's final
-  message, and 96 found no file. The stop's own events were readable 101 to
-  130 ms after the timestamp. The other 5, read at 113 to 167 ms, held them.
-  On Linux the hook starts sooner, and a read made at once came from 19 ms.
-  No first read before 100 ms held the stop's events there either: the latest
-  without them came at 98 ms and the earliest with them at 102 ms. They were
-  readable from about 100 ms, and only at 150 to 171 ms in four TUI stops run
-  beside other work.
+- **The file is usually written about 100 ms behind the hook.** On Windows,
+  in 604 of the 609 stops whose hook did not delay, the read came too early,
+  47 to 98 ms after the payload's timestamp: 508 found the file without the
+  turn's final message, and 96 found no file. The stop's own events were
+  readable 101 to 130 ms after the timestamp. The other 5, read at 113 to
+  167 ms, held them. On Linux the hook starts sooner, and a read made at once
+  came from 19 ms: 580 of 601 such reads were too early, and the other 21,
+  read at 102 to 149 ms, held the events. No first read before 100 ms held
+  them on either platform: the latest without them came at 98 ms and the
+  earliest with them at 102 ms. They were readable from about 100 ms, and
+  only at 150 to 171 ms in four Linux TUI stops run beside other work.
 - **An early read is wrong, not merely short.** The last assistant text then
   in the file was an earlier step's, the previous prompt's, the reply a
   blocked stop was blocked on, or a subagent's.
-- **One event marks the stop.** A `hook.start` records each stop, with the
-  payload's timestamp and agent in it. Once a read held it, nothing more was
-  appended while the hook ran, and the last assistant text of the same
-  agent's last finished model step was the turn's final reply in every stop.
+- **One event marks the stop, and its links name the message.** A
+  `hook.start` records each stop, with the payload's timestamp, session and
+  agent in it. Its `parentId` was the id of an `assistant.turn_end` of the
+  same agent, and that event's `parentId` the id of the agent's final
+  `assistant.message`: at all 729 such events on Windows and all 721 on
+  Linux. Once a read held the `hook.start`, nothing more was appended while
+  the hook ran.
+- **A stop's `hook.end` comes after its hooks.** Each `hook.start` had one
+  `hook.end`, tied by `data.hookInvocationId`, written once every entry of the
+  stop had run. No read a hook made held its own stop's (3,707 reads, a
+  second entry's 64 among them), and every earlier stop of the same agent in
+  a read had its `hook.end` there.
+- **A real model changed none of it.** Against `halogen-qwen3.8-flash-next`
+  on an OpenAI-compatible endpoint, completions wire, streaming (32 stops;
+  1.0.101, 1.0.110 and 1.0.129 on Windows, 1.0.129 on Linux), each
+  `assistant.message` was written once, whole, after its stream ended, and
+  the file did not change while a step streamed, for up to 56 s. All 32
+  immediate reads lacked the stop's events, which were readable at 102 to
+  114 ms. The linked message was the reply `-p` printed in every stop, and
+  reasoning stayed in `reasoningText`.
 
-The shim therefore waits for that `hook.start`, looking every 20 ms for at
-most 1 s, and reads at most the file's last mebibyte. The wait is spent from
-the process allowance (ADR-0039), which the shim cannot read, so the bound is
-a constant: within the default 5 s, and less room in a build that lowers the
-allowance. What Copilot does to an `agentStop` hook that outlives its
-`timeoutSec` is not captured.
+**The rule is the links.** The shim waits for that `hook.start`: the last one
+that states the payload's timestamp, session and agent. One whose invocation
+has already ended is an earlier stop's, and the read is not settled. The
+message is then the `content` of the `assistant.message` the `hook.start`
+links to through its `assistant.turn_end`, and nothing the links do not reach
+is read as the message. Any break is no message: a missing id, another kind
+of event, another agent's, a line that does not parse where a linked event
+should be, a linked event before the bytes read. An earlier form of the rule
+scanned back from the `hook.start` to the agent's last finished model step.
+With the final step's `assistant.turn_start` deleted from the captured
+transcripts, that scan walked into the step before and answered with its
+text; the links answer with the stop's own message or with none.
 
-The playback lane, whose lifecycle drive asserts the message against the real
-binary, passed on Windows and on Linux, on 1.0.101 and 1.0.129.
+**The bound.** The shim looks every 20 ms, reads at most the file's last
+mebibyte, and starts no wait once 1 s has passed since its first look. A look
+under way at that moment is finished, a timer that fires late is not cut
+short, and one last look is made, which reads the file whatever its size and
+time say. A filesystem call that stalls is not bounded. The shim cannot read
+`runtime.processAllowanceMs` (ADR-0039), so the bound is a constant, and the
+generator adds that same constant to the `agentStop` entry's `timeoutSec`
+when a reaching hook declares the field and the target's range rates it.
+What Copilot does to an `agentStop` hook that outlives its `timeoutSec` is
+not captured.
 
-The file's format is Copilot's own and undocumented. Not established: macOS; a
-model that streams its reply over seconds; a host under load; an interrupted
-turn; parallel or background subagents; a custom agent; a stop after
-compaction; a session longer than two prompts; and builds after 1.0.129,
-beyond what the scheduled playback verifies. The profile's rationale says so.
+Measured through the generated hook (`.capture/copilot/README.md`, "The
+dispatcher's looks"), the wait was short on a quiet host: the stop was held
+on the first to third look on Windows and the fourth or fifth on Linux, after
+at most 82 ms.
+
+The playback lane, whose lifecycle drive asserts one ordinary final reply
+against the real binary, passed on Windows and on Linux, on 1.0.101 and
+1.0.129.
+
+The file's format is Copilot's own and undocumented. A build that drops the
+`hook.start` costs each stop of a declaring plugin the wait and the field; one
+whose links do not match is declined; one that keeps the links and changes
+what they mean could go undetected. Not established: macOS; a model on
+GitHub's own provider, where issue #422's five stops held the final message
+at an immediate read, which the real-model runs did not reproduce on that
+build (18 of 18 early); a real model on the Responses wire, in the TUI, with
+a subagent or after a blocked stop; any other model or endpoint; a host under
+load; an interrupted turn; parallel or background subagents; a custom agent;
+a stop after compaction; a session longer than two prompts; and builds after
+1.0.129, beyond what the scheduled playback verifies. The profile's rationale
+says so.

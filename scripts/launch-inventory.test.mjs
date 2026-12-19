@@ -719,6 +719,18 @@ const INVENTORY = {
     ],
     ['spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { cwd: toolFolder(),', 1, KILL_TREE],
   ],
+  ".capture/copilot/stop-transcript-provider-probe.mjs": [
+    [
+      'const child = spawn(BIN, args, { cwd: paths.project, env: copilotEnv(paths), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });',
+      1,
+      "checked: a session's headless Copilot against a real model, env: copilotEnv(paths), copilotEnvironment for paths.project in the session's Copilot launch, with the provider's variables passed by name and COPILOT_OFFLINE=true set after them (scripts/copilot-runner-launches.test.mjs)",
+    ],
+    [
+      'spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment(), stdio: "ignore", windowsHide: true });',
+      1,
+      KILL_TREE,
+    ],
+  ],
   ".capture/copilot/surface-probe.mjs": [
     [
       /^result = await runProcess\($/,

@@ -4,32 +4,28 @@
  * Copilot's `agentStop` payload carries no message text. It names the
  * session's event log (`transcriptPath`, or `transcript_path` in the
  * PascalCase format), a JSONL file Copilot writes about 100 ms behind the
- * hook: a read made as the hook starts ends before the turn's final events,
- * or finds no file. So a read is judged first: it is `settled` only when it
- * holds the `hook.start` event that records this very stop. Anything read
- * before that is another turn's, an earlier step's or another agent's text
- * (.capture/copilot/README.md, "Stop transcript").
+ * hook: a read made as the hook starts usually ends before the turn's final
+ * events, or finds no file. So a read is judged first: it is `settled` only
+ * when it holds the `hook.start` event that records this very stop. Anything
+ * read before that is another turn's, an earlier step's or another agent's
+ * text (.capture/copilot/README.md, "Stop transcript").
  */
 export type CopilotStopTranscript =
   /** The read does not hold this stop's own `hook.start` yet. */
   | { settled: false }
-  /** It does; `lastMessage` is absent where the stop's last model step said nothing. */
+  /** It does; `lastMessage` is absent where that event's links do not lead to a message with text. */
   | { settled: true; lastMessage?: string };
+
+/** How much of a read was parsed: a test's counter, since parsing is the cost of a look. */
+export interface CopilotTranscriptCost {
+  /** Lines handed to `JSON.parse`. */
+  parses: number;
+}
 
 type EventRecord = Record<string, unknown>;
 
 function recordOf(value: unknown): EventRecord | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as EventRecord) : undefined;
-}
-
-/** One line of the log as an event, or undefined when it is not a JSON object (a line half written, say). */
-function eventOf(line: string): EventRecord | undefined {
-  if (line === "") return undefined;
-  try {
-    return recordOf(JSON.parse(line));
-  } catch {
-    return undefined;
-  }
 }
 
 /** A date and time that states its zone, `Z` or an offset: the only strings read as an instant. */
@@ -53,26 +49,42 @@ function epochMs(value: unknown): number | undefined {
   return Number.isNaN(parsed) ? undefined : parsed;
 }
 
-/**
- * The instant a stop payload states, by which its `hook.start` is found.
- * Undefined when the payload states none: no read of the log can then settle.
- */
-export function copilotStopStamp(payload: unknown): number | undefined {
-  return epochMs(recordOf(payload)?.["timestamp"]);
-}
-
-/**
- * The agent a stop payload names, under the key either format uses: a
- * subagent's id at its own stop, and none at the top-level agent's. An empty
- * string names none, as for the path below.
- */
-function stopAgent(payload: unknown): string | undefined {
+/** The first of `keys` under which a payload holds a non-empty string. An empty string names nothing. */
+function namedAt(payload: unknown, keys: readonly string[]): string | undefined {
   const record = recordOf(payload);
-  for (const key of ["agentId", "agent_id"]) {
+  for (const key of keys) {
     const value = record?.[key];
     if (typeof value === "string" && value !== "") return value;
   }
   return undefined;
+}
+
+/** The instant a stop payload states. Undefined when it states none. */
+export function copilotStopStamp(payload: unknown): number | undefined {
+  return epochMs(recordOf(payload)?.["timestamp"]);
+}
+
+/** What a stop payload states that its own `hook.start` is found by. */
+export interface CopilotStopIdentity {
+  /** The payload's `timestamp`, as epoch milliseconds. */
+  stamp: number;
+  /** Its `sessionId` (`session_id`): the session's, and at a subagent's stop the subagent's own id. */
+  sessionId: string;
+  /** Its `agentId` (`agent_id`): a subagent's id at its own stop, and none at the top-level agent's. */
+  agentId?: string;
+}
+
+/**
+ * How a stop payload identifies its stop, under the keys either format uses.
+ * Undefined when it states no instant or no session: no read of the log can
+ * then settle, so none is waited for.
+ */
+export function copilotStopIdentity(payload: unknown): CopilotStopIdentity | undefined {
+  const stamp = copilotStopStamp(payload);
+  const sessionId = namedAt(payload, ["sessionId", "session_id"]);
+  if (stamp === undefined || sessionId === undefined) return undefined;
+  const agentId = namedAt(payload, ["agentId", "agent_id"]);
+  return { stamp, sessionId, ...(agentId !== undefined ? { agentId } : {}) };
 }
 
 /**
@@ -80,10 +92,100 @@ function stopAgent(payload: unknown): string | undefined {
  * the same file, and a subagent's stop names its parent session's.
  */
 export function copilotTranscriptPath(payload: unknown): string | undefined {
-  const record = recordOf(payload);
-  for (const key of ["transcriptPath", "transcript_path"]) {
-    const value = record?.[key];
-    if (typeof value === "string" && value !== "") return value;
+  return namedAt(payload, ["transcriptPath", "transcript_path"]);
+}
+
+/** Where one line of the text lies: from `start` up to `end`, its newline excluded. */
+interface Line {
+  start: number;
+  end: number;
+}
+
+/** The line that holds the character at `hit`. */
+function lineAt(text: string, hit: number): Line {
+  const start = hit === 0 ? 0 : text.lastIndexOf("\n", hit - 1) + 1;
+  const end = text.indexOf("\n", hit);
+  return { start, end: end === -1 ? text.length : end };
+}
+
+/** The last line that mentions `needle` and ends before `before`, a line's start or the text's end. */
+function lineBefore(text: string, needle: string, before: number): Line | undefined {
+  // The needle holds no newline, so one that ends before the newline at
+  // `before - 1` starts no later than this.
+  const from = before - 1 - needle.length;
+  if (needle === "" || from < 0) return undefined;
+  const hit = text.lastIndexOf(needle, from);
+  return hit === -1 ? undefined : lineAt(text, hit);
+}
+
+/** The first line that mentions `needle` at or after `from`, a line's start. */
+function lineAfter(text: string, needle: string, from: number): Line | undefined {
+  if (needle === "" || from >= text.length) return undefined;
+  const hit = text.indexOf(needle, from);
+  return hit === -1 ? undefined : lineAt(text, hit);
+}
+
+/** One line as an event, or undefined when it is not a JSON object (a line half written, say). */
+function eventOf(line: string, cost: CopilotTranscriptCost | undefined): EventRecord | undefined {
+  if (cost !== undefined) cost.parses += 1;
+  try {
+    return recordOf(JSON.parse(line));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether `event` is the `hook.start` of the stop `stop` identifies. */
+function recordsStop(event: EventRecord | undefined, stop: CopilotStopIdentity): boolean {
+  if (event?.["type"] !== "hook.start" || event["agentId"] !== stop.agentId) return false;
+  const data = recordOf(event["data"]);
+  if (data?.["hookType"] !== "agentStop") return false;
+  const input = recordOf(data["input"]);
+  return (
+    epochMs(input?.["timestamp"]) === stop.stamp &&
+    input?.["agentId"] === stop.agentId &&
+    input?.["sessionId"] === stop.sessionId
+  );
+}
+
+/**
+ * Whether the text holds, after `from`, the `hook.end` of `invocation`. A line
+ * that names the invocation beside `hook.end` and does not parse is taken as
+ * that event half written: the next look reads it whole.
+ */
+function invocationEnded(
+  text: string,
+  invocation: string,
+  from: number,
+  cost: CopilotTranscriptCost | undefined,
+): boolean {
+  for (let at = lineAfter(text, invocation, from); at !== undefined; at = lineAfter(text, invocation, at.end + 1)) {
+    const line = text.slice(at.start, at.end);
+    if (!line.includes("hook.end")) continue;
+    const event = eventOf(line, cost);
+    if (event === undefined) return true;
+    if (event["type"] === "hook.end" && recordOf(event["data"])?.["hookInvocationId"] === invocation) return true;
+  }
+  return false;
+}
+
+/**
+ * The event whose `id` is `id`, among the lines before `before`. Undefined
+ * when `id` is no id, when no line there holds that event, or when a line
+ * that mentions the id on the way to it does not parse: what such a line was
+ * is not known, so the link is not followed past it.
+ */
+function linkedEvent(
+  text: string,
+  id: unknown,
+  before: number,
+  cost: CopilotTranscriptCost | undefined,
+): { event: EventRecord; start: number } | undefined {
+  if (typeof id !== "string" || id === "") return undefined;
+  for (let at = lineBefore(text, id, before); at !== undefined; at = lineBefore(text, id, at.start)) {
+    const event = eventOf(text.slice(at.start, at.end), cost);
+    if (event === undefined) return undefined;
+    if (event["id"] === id) return { event, start: at.start };
   }
   return undefined;
 }
@@ -91,83 +193,93 @@ export function copilotTranscriptPath(payload: unknown): string | undefined {
 /**
  * The last assistant text of the turn a stop ended, from `text`, the session
  * event log as read (whole, or its tail from a line start), and the stop's
- * payload. The rule, as the capture states it:
+ * payload. The rule is the chain of links every capture shows, and nothing
+ * the links do not reach is ever read as the message:
  *
- * 1. Find the `hook.start` whose `data.hookType` is `agentStop` (a PascalCase
- *    `Stop` entry shares it) and whose `data.input`, Copilot's copy of the
- *    camelCase payload, states the payload's `timestamp`, as milliseconds,
- *    and its agent: `data.input.agentId` and the event's own top-level
- *    `agentId` are both the payload's `agentId` (`agent_id`), and both absent
- *    for the top-level agent's stop. The agent tells apart two stops that
- *    share a millisecond in one file, a subagent's and its parent's; every
- *    captured `hook.start` carried it so, on every build: 41 subagent stops
- *    and 720 top-level ones on Windows, 40 and 713 on Linux. Without that
- *    event the read is not settled.
- * 2. Take the events before it that carry that same top-level `agentId`: a
- *    subagent's events carry its id, in its parent's file, and the top-level
- *    agent's carry none.
- * 3. Among them take the last `assistant.turn_end` and the
- *    `assistant.turn_start` before it: the stop's last finished model step. A
- *    `user.message` after that turn start means the stop's own prompt has no
- *    finished step: absent.
- * 4. The message is the last `assistant.message` between the two whose
- *    `data.content` is a non-empty string. None: absent. So is a step whose
- *    turn start `text` does not hold, as when a bounded read cut it off.
+ * 1. The marker. The last `hook.start` whose `data.hookType` is `agentStop`
+ *    (a PascalCase `Stop` entry shares it) and whose `data.input`, Copilot's
+ *    copy of the camelCase payload, states the payload's `timestamp`, as
+ *    milliseconds, its `sessionId` (`session_id`) and its agent:
+ *    `data.input.agentId` and the event's own top-level `agentId` are both
+ *    the payload's `agentId` (`agent_id`), and both absent for the top-level
+ *    agent's stop. The agent tells apart two stops that share a millisecond
+ *    in one file, a subagent's and its parent's. Every captured `hook.start`
+ *    stated all three so: 1,514 hook calls on Windows and Linux with the
+ *    loopback model, 81 of them a subagent's, and 32 with a real model.
+ *    Without that event the read is not settled.
+ * 2. Not an ended invocation. A `hook.end` after the marker with the marker's
+ *    `data.hookInvocationId` means that hook has finished: the marker is an
+ *    earlier stop's, and the read is not settled, since this stop's own may
+ *    not be written yet. In the captures every `hook.start` had one
+ *    `hook.end`, tied so, written once every entry of the stop had run; no
+ *    read a hook made held its own stop's (3,803 reads, a second entry's 64
+ *    among them), and each earlier stop of the same agent in a read had
+ *    ended there (854 times). A marker that states no invocation id is a
+ *    shape no capture shows: settled, and no message.
+ * 3. The links. The event whose `id` is the marker's `parentId` must be an
+ *    `assistant.turn_end` of the same agent (the same top-level `agentId`,
+ *    which a subagent's events carry and the top-level agent's do not), and
+ *    the event whose `id` is that one's `parentId` must be an
+ *    `assistant.message` of the same agent, of the same `data.turnId` where
+ *    both state one. So it was at all 1,450 captured `hook.start` events on
+ *    Windows and Linux and at all 32 with a real model.
+ * 4. The message is that event's `data.content` when it is a non-empty
+ *    string. An empty one is a final step that said nothing: no message.
  *
- * One shape is declined, stricter than the capture's rule: an
- * `assistant.turn_start` of the agent after its last turn end, a step still
- * open when the stop fired. The capture's rule would answer with the step
- * before it, whose text may be a preamble to a tool call. No capture shows a
- * stop there (in all 761 hook calls on Windows and all 753 on Linux the
- * `hook.start` followed the turn end of the agent's last message), so nothing
- * says which text such a stop ended on, and the message is absent.
+ * Any break in the links is settled, and no message: an id that is missing
+ * or leads to no event the read holds (one before a bounded read's window
+ * among them), an event of another type or another agent, a line that
+ * mentions the id and does not parse. That covers what an earlier scan
+ * decided case by case: a step still open at the stop has no turn end for
+ * the marker to link to, and a stop whose own prompt has no finished step
+ * links to no message of it. It also means a log whose shape changed is
+ * declined, not answered from the nearest text: with the final step's
+ * `assistant.turn_start` deleted from the captures the scan answered with
+ * the preamble before it, and the links still lead to the final message.
  *
- * Read from the end, so only the lines from the step onward are parsed once
- * the `hook.start` is found. Tolerant, and never throws: a line that is not a
- * JSON object is skipped, a trailing partial line among them, and event types
- * the rule does not name are passed over.
+ * Only the lines that could be one of those events are parsed: a line that
+ * mentions `hook.start` and `agentStop`, one that mentions the invocation
+ * beside `hook.end`, one that mentions a linked id. Each is found by
+ * searching the text, so a read costs time in proportion to its bytes and a
+ * handful of parses, whatever its other lines hold; `cost` counts them.
+ * Never throws.
  */
-export function readCopilotStopTranscript(text: string, payload: unknown): CopilotStopTranscript {
-  const stamp = copilotStopStamp(payload);
-  if (stamp === undefined) return { settled: false };
-  const agent = stopAgent(payload);
-  const lines = text.split("\n");
+export function readCopilotStopTranscript(
+  text: string,
+  payload: unknown,
+  cost?: CopilotTranscriptCost,
+): CopilotStopTranscript {
+  const stop = copilotStopIdentity(payload);
+  if (stop === undefined) return { settled: false };
 
-  let index = lines.length - 1;
-  let found = false;
-  for (; index >= 0; index -= 1) {
-    const event = eventOf(lines[index]!);
-    if (event?.["type"] !== "hook.start" || event["agentId"] !== agent) continue;
-    const data = recordOf(event["data"]);
-    if (data?.["hookType"] !== "agentStop") continue;
-    const input = recordOf(data["input"]);
-    if (epochMs(input?.["timestamp"]) !== stamp || input?.["agentId"] !== agent) continue;
-    found = true;
+  let marker: { event: EventRecord; start: number; end: number } | undefined;
+  for (
+    let at = lineBefore(text, "hook.start", text.length + 1);
+    at !== undefined;
+    at = lineBefore(text, "hook.start", at.start)
+  ) {
+    const line = text.slice(at.start, at.end);
+    if (!line.includes("agentStop")) continue;
+    const event = eventOf(line, cost);
+    if (!recordsStop(event, stop)) continue;
+    marker = { event: event!, ...at };
     break;
   }
-  if (!found) return { settled: false };
+  if (marker === undefined) return { settled: false };
 
-  // Backwards from the stop: the first turn end met is the agent's last, and
-  // the first message with text after it is the step's last. A turn start met
-  // before any turn end is a step open at the stop: declined.
-  let ended = false;
-  let lastMessage: string | undefined;
-  for (index -= 1; index >= 0; index -= 1) {
-    const event = eventOf(lines[index]!);
-    if (event === undefined || event["agentId"] !== agent) continue;
-    const type = event["type"];
-    if (type === "user.message") return { settled: true };
-    if (!ended) {
-      if (type === "assistant.turn_start") return { settled: true };
-      if (type === "assistant.turn_end") ended = true;
-      continue;
-    }
-    if (type === "assistant.turn_start")
-      return lastMessage === undefined ? { settled: true } : { settled: true, lastMessage };
-    if (type === "assistant.message" && lastMessage === undefined) {
-      const content = recordOf(event["data"])?.["content"];
-      if (typeof content === "string" && content !== "") lastMessage = content;
-    }
+  const invocation = recordOf(marker.event["data"])?.["hookInvocationId"];
+  if (typeof invocation !== "string" || invocation === "") return { settled: true };
+  if (invocationEnded(text, invocation, marker.end + 1, cost)) return { settled: false };
+
+  const end = linkedEvent(text, marker.event["parentId"], marker.start, cost);
+  if (end?.event["type"] !== "assistant.turn_end" || end.event["agentId"] !== stop.agentId) return { settled: true };
+  const message = linkedEvent(text, end.event["parentId"], end.start, cost);
+  if (message?.event["type"] !== "assistant.message" || message.event["agentId"] !== stop.agentId) {
+    return { settled: true };
   }
-  return { settled: true };
+  const said = recordOf(message.event["data"]);
+  const endTurn = recordOf(end.event["data"])?.["turnId"];
+  if (endTurn !== undefined && said?.["turnId"] !== undefined && endTurn !== said["turnId"]) return { settled: true };
+  const content = said?.["content"];
+  return typeof content === "string" && content !== "" ? { settled: true, lastMessage: content } : { settled: true };
 }

@@ -115,10 +115,10 @@ function toolAt(payload: CopilotPayload, canonical: HookEventName, nativeName: s
  * `enrichment` is what the shim gathered beside the payload. No stop payload
  * carries the turn's text, so `turn.stop.lastMessage` comes from
  * `enrichment.transcript`, a read of the session event log the payload names:
- * the last assistant text of the stopping agent's last finished model step,
- * and only from a read that holds this stop's own `hook.start`. Without such
- * a read the event is a bare `turn.stop`, as it always is for a caller that
- * hands none.
+ * the message this stop's own `hook.start` links to through its
+ * `assistant.turn_end`, and only from a read that holds that `hook.start`
+ * (transcript.ts). Without such a read the event is a bare `turn.stop`, as it
+ * always is for a caller that hands none.
  */
 export function decodeCopilot(
   nativeEvent: unknown,

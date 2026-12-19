@@ -902,8 +902,11 @@ same way (doc-derived, not observed).
 - **The Copilot capture runners** (`.capture/copilot/`, and the Copilot
   clients in `.capture/mcp-header-auth`, `.capture/interrupt` and
   `.capture/reply-surrogates`) do not set it, except `surface-probe.mjs`'s
-  `patch-rewrite` mode and `stop-transcript-probe.mjs`. Some of the rest take
-  a real login through `--pass`. Run the rest locally only under a Windows
+  `patch-rewrite` mode, `stop-transcript-probe.mjs` and
+  `stop-transcript-provider-probe.mjs`. The last passes a BYOK endpoint's
+  `COPILOT_PROVIDER_*` variables on by name and sets offline mode after them,
+  so its model is real and no GitHub authentication is attempted. Some of the
+  rest take a real login through `--pass`. Run the rest locally only under a Windows
   user with no stored login, and check that each process log
   (`<COPILOT_HOME>/logs/process-*.log`) has no `Signed in to` line.
 
