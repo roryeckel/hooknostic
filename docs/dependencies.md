@@ -762,9 +762,9 @@ Correction (2026-12-18): the correction above miscounts. Against the old SDK,
 10 such cases injected: 8 ran a marker command, and 2 redirected output into a
 new file instead. Against that launcher, 5 did: 4 ran a marker command and 1
 wrote a file. The new quoting ran 22,773 times, not about 28,000, a figure
-that also counted the old builds' runs. Among those runs, shims that parse their
-arguments again, which can change them as `docs/writing-hooks-safely.md` says,
-also altered arguments; none ran a command.
+that also counted the old builds' runs. Shims that parse their arguments again
+also altered arguments, as `docs/writing-hooks-safely.md` warns. None of the
+22,773 runs recorded an injection.
 
 Superseded (2026-12-16): neither copy remains. The record "cross-spawn's
 quoting built in" below builds cross-spawn's own quoting into the SDK and has
