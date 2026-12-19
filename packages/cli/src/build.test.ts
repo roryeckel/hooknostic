@@ -3050,7 +3050,7 @@ ${run.stderr}`,
           code: "HN503",
           target: "claude",
           severity: "error",
-          message: expect.stringContaining("1.1.0 is supported for loading only"),
+          message: expect.stringContaining("1.1.0 requires a format target"),
         }),
       );
       expect(existsSync(join(dir, "dist"))).toBe(false);

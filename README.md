@@ -17,15 +17,18 @@ Codex CLI**, **GitHub Copilot CLI**, **OpenCode**, and **Pi**. Adapters handle n
 project discovery, and lifecycle behavior. Before writing output, Hooknostic checks what
 each target can deliver and reports every compatibility shortfall.
 
-## Standards in, native integrations out
+## Native integrations and standard packages
 
 [Agent Plugins 1.0](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.0.0.md) defines portable packages:
 a manifest, Agent Skills, MCP servers, and namespaced client extensions. Hooknostic
 validates that format and projects it into native harness artifacts. The source package
 stays unchanged. Portable TypeScript hooks can accompany it, or be used on their own.
 
-The [loader](packages/agent-plugin/README.md) also reads Agent Plugins 1.1
-packages, including `hooks.json`. Native builds still require 1.0 input.
+To [export Agent Plugins 1.1](docs/design.md#131-standalone-agent-plugins-11-export),
+use a format target. Combine existing `hooks.json` commands with TypeScript
+prompt and session hooks, or use either source alone. This checks the package
+format independently of whether a particular agent runs the hooks.
+Native projections of a source package still require 1.0 input.
 
 ```text
 Agent Plugins 1.0 package ─┐                 ┌─ Claude Code plugin → marketplace
@@ -53,6 +56,7 @@ schemas from `@hooknostic/sdk/schemas` also needs `zod@^4.6.7`.
 
 | Your goal | Workflow | Start here |
 | --- | --- | --- |
+| Export a standard package | Build a `format: "agent-plugins"` target without picking an agent | [Agent Plugins 1.1 export](docs/design.md#131-standalone-agent-plugins-11-export) |
 | Distribute a plugin | Author an Agent Plugins package, `check`, `build`, then install native output through a marketplace or package manager | [Combined package and marketplace tutorial](docs/tutorials/04-packaging-with-agent-plugins.md) |
 | Maintain a repository | Keep portable hooks, skills, and MCP; `init --local`, `sync --dry-run`, `sync`, then `verify` | [Repository integration](docs/project-integration.md) |
 | Write portable hooks | Author one TypeScript entry and choose package or project delivery | [First hook walkthrough](docs/getting-started.md) |

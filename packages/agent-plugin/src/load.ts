@@ -857,6 +857,21 @@ export async function loadAgentPlugin(options: LoadAgentPluginOptions): Promise<
     )
   )
     return { issues };
+  return readPackageInventory(
+    root,
+    inventoried,
+    issues,
+    options.deferredCommandRoots === undefined ? {} : { deferredRoots: options.deferredCommandRoots },
+  );
+}
+
+/** Apply the same document and command checks to discovered files and to final export bytes. */
+export function readPackageInventory(
+  root: string,
+  inventoried: InventoryResult,
+  issues: AgentPluginIssue[],
+  commands: Parameters<typeof validateContainedCommands>[2],
+): LoadAgentPluginResult {
   const manifestFile = inventoried.files.find((file) => file.path === "plugin.json");
   if (manifestFile === undefined) {
     issue(
@@ -892,7 +907,6 @@ export async function loadAgentPlugin(options: LoadAgentPluginOptions): Promise<
     directories: [...inventoried.directories].filter((path) => path !== "").sort(),
     contentDigest: agentPluginContentDigest(files),
   };
-  const commands = options.deferredCommandRoots === undefined ? {} : { deferredRoots: options.deferredCommandRoots };
   const packageMcp = <Schema extends AgentPluginMcpConfig["$schema"]>(schema: Schema) => {
     const mcp = loadMcp(root, inventoried, issues, schema);
     if (!mcp) return {};

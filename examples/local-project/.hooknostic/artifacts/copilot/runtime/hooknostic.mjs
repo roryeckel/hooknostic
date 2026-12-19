@@ -2147,6 +2147,7 @@ function datetime(args) {
 var anyString = /^[\s\S]{0,}$/;
 var integer = /^-?\d+$/;
 var number = /^-?\d+(?:\.\d+)?$/;
+var _undefined = /^undefined$/i;
 var lowercase = /^[^A-Z]*$/;
 var uppercase = /^[^a-z]*$/;
 
@@ -3034,6 +3035,23 @@ var $ZodNumber = /* @__PURE__ */ $constructor("$ZodNumber", (inst, def) => {
 var $ZodNumberFormat = /* @__PURE__ */ $constructor("$ZodNumberFormat", (inst, def) => {
   $ZodCheckNumberFormat.init(inst, def);
   $ZodNumber.init(inst, def);
+});
+var $ZodUndefined = /* @__PURE__ */ $constructor("$ZodUndefined", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = _undefined;
+  inst._zod.values = /* @__PURE__ */ new Set([void 0]);
+  inst._zod.parse = (payload, _ctx) => {
+    const input = payload.value;
+    if (typeof input === "undefined")
+      return payload;
+    payload.issues.push({
+      expected: "undefined",
+      code: "invalid_type",
+      input,
+      inst
+    });
+    return payload;
+  };
 });
 var $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
   $ZodType.init(inst, def);
@@ -4879,6 +4897,13 @@ function _int(Class2, params) {
   });
 }
 // @__NO_SIDE_EFFECTS__
+function _undefined2(Class2, params) {
+  return new Class2({
+    type: "undefined",
+    ...normalizeParams(params)
+  });
+}
+// @__NO_SIDE_EFFECTS__
 function _unknown(Class2) {
   return new Class2({
     type: "unknown"
@@ -5810,6 +5835,9 @@ var numberProcessor = (schema, ctx, _json, params) => {
       json.allOf = [...json.allOf ?? [], ...rest.map((m) => ({ multipleOf: m }))];
   }
 };
+var undefinedProcessor = (schema, ctx, json, params) => {
+  handleUnrepresentable(schema, ctx, json, params, "Undefined cannot be represented in JSON Schema");
+};
 var neverProcessor = (_schema, _ctx, json, _params) => {
   json.not = {};
 };
@@ -6724,6 +6752,14 @@ var ZodNumberFormat = /* @__PURE__ */ $constructor("ZodNumberFormat", (inst, def
 function int(params) {
   return _int(ZodNumberFormat, params);
 }
+var ZodUndefined = /* @__PURE__ */ $constructor("ZodUndefined", (inst, def) => {
+  $ZodUndefined.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => undefinedProcessor(inst, ctx, json, params);
+});
+function _undefined3(params) {
+  return _undefined2(ZodUndefined, params);
+}
 var ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
   $ZodUnknown.init(inst, def);
   ZodType.init(inst, def);
@@ -7243,7 +7279,8 @@ var runtimePolicySchema = object({
   contextCharLimit: number2().int().positive().optional(),
   notifyCharLimit: number2().int().positive().optional()
 }).strict();
-var targetConfigSchema = object({
+var nativeTargetConfigSchema = object({
+  format: _undefined3().optional(),
   adapter: string2().min(1).optional(),
   version: string2().min(1),
   delivery: _enum(["package", "project"]),
@@ -7252,6 +7289,15 @@ var targetConfigSchema = object({
   skillNames: _enum(["qualified", "authored"]).optional(),
   compatibility: compatibilityPolicySchema.optional()
 }).strict();
+var targetConfigSchema = discriminatedUnion("format", [
+  nativeTargetConfigSchema,
+  object({
+    format: literal("agent-plugins"),
+    specVersion: literal("1.1.0"),
+    output: string2().min(1),
+    checkAgainst: array(string2().min(1)).min(1).refine((names) => new Set(names).size === names.length, "checkAgainst must not repeat a package target").optional()
+  }).strict()
+]);
 var PROTOTYPE_KEY_MESSAGE = `"__proto__" cannot be used as a name: JavaScript treats it as an object's prototype, not an ordinary key`;
 var REPLACED_PROTOTYPE_MESSAGE = `${PROTOTYPE_KEY_MESSAGE}; this record's prototype was replaced (for example by an object literal entry written as __proto__: {...}), and a computed ["__proto__"] key is not accepted either, so use a plain object and choose another name`;
 var PRESERVED_REPLACED_PROTOTYPE_MESSAGE = `this record's prototype was replaced, for example by an object literal entry written as __proto__: {...}, which sets the prototype instead of adding an entry; to name a server "__proto__", write the key as a computed ["__proto__"] key`;
@@ -7365,7 +7411,7 @@ var hooknosticConfigSchema = object({
   }
   const projectAdapters = /* @__PURE__ */ new Set();
   for (const [name, target] of Object.entries(config2.targets)) {
-    if (config2.project === void 0 || target.delivery !== "project")
+    if (config2.project === void 0 || target.format || target.delivery !== "project")
       continue;
     const adapter = target.adapter ?? name;
     if (projectAdapters.has(adapter))
@@ -7373,6 +7419,18 @@ var hooknosticConfigSchema = object({
     projectAdapters.add(adapter);
   }
   for (const [name, target] of Object.entries(config2.targets)) {
+    if (target.format === "agent-plugins") {
+      for (const reference of target.checkAgainst ?? []) {
+        const client = config2.targets[reference];
+        if (!Object.hasOwn(config2.targets, reference) || !client || client.format || client.delivery !== "package")
+          context.addIssue({
+            code: "custom",
+            path: ["targets", name, "checkAgainst"],
+            message: `${JSON.stringify(reference)} must name a configured native package target`
+          });
+      }
+      continue;
+    }
     if (target.npmName !== void 0 && target.delivery !== "package") {
       context.addIssue({
         code: "custom",
@@ -7389,7 +7447,7 @@ var hooknosticConfigSchema = object({
     }
   }
   const componentTargets = new Set(config2.components?.targets ?? Object.keys(config2.targets));
-  if (config2.components && !config2.project && Object.entries(config2.targets).some(([name, target]) => componentTargets.has(name) && target.delivery === "project")) {
+  if (config2.components && !config2.project && Object.entries(config2.targets).some(([name, target]) => componentTargets.has(name) && !target.format && target.delivery === "project")) {
     context.addIssue({ code: "custom", message: "project component delivery requires project.root" });
   }
   if (config2.components) {
@@ -7466,7 +7524,7 @@ var hooknosticConfigSchema = object({
           path: ["components", "mcpOverrides", target],
           message: `MCP override target ${JSON.stringify(target)} does not receive components`
         });
-      } else if (config2.targets[target]?.delivery !== "project") {
+      } else if (config2.targets[target]?.format || config2.targets[target]?.delivery !== "project") {
         context.addIssue({
           code: "custom",
           path: ["components", "mcpOverrides", target],
@@ -7481,7 +7539,7 @@ var hooknosticConfigSchema = object({
         message: "components.materialize requires components.root"
       });
     }
-    if (config2.components.materialize !== void 0 && ![...componentTargets].some((target) => config2.targets[target]?.delivery === "package")) {
+    if (config2.components.materialize !== void 0 && ![...componentTargets].some((target) => config2.targets[target]?.format === "agent-plugins" || config2.targets[target]?.delivery === "package")) {
       context.addIssue({
         code: "custom",
         path: ["components", "materialize"],

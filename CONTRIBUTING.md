@@ -10,7 +10,8 @@ for its own sake — they are what keeps the project's central promise affordabl
 ## What Hooknostic is
 
 A compiler with optional project reconciliation. Portable hooks, direct skills/MCP, or an Agent Plugins package go in;
-native per-harness artifacts come out. Projection is a packaging transform, not an
+native per-harness artifacts or a [standard Agent Plugins package](docs/design.md#131-standalone-agent-plugins-11-export)
+come out. Projection is a packaging transform, not an
 implicit dependency installer, marketplace, or runtime service. A package build may
 explicitly run trusted, author-supplied `components.materialize` providers, but core owns
 no ecosystem or package-manager policy ([ADR-0017](docs/decisions/0017-mcp-runtime-dependencies.md)).
@@ -24,7 +25,9 @@ model-visible context, prevent a stop — and Hooknostic's job is to state those
 differences rather than hide them. Every capability on every target resolves to
 `exact`, `emulated`, `approximate`, or `unsupported`, with a rationale you can
 print (see [inspect](#showing-your-work), below). Agent Plugin components use the
-same support levels through their adapter-owned projector profiles.
+same support levels through their adapter-owned projector profiles. A format
+target reports which hooks the wire format can express. Only separate client
+evidence can establish that a particular agent runs them.
 
 A change is in scope if it makes that information more accurate, more complete,
 or easier to act on.

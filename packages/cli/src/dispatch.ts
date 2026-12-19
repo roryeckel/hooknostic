@@ -2,6 +2,7 @@ import { dirname, resolve } from "node:path";
 
 import type {
   AdapterRegistry,
+  CapabilityResolutionResult,
   EvaluateOptions,
   FieldMatrix,
   HarnessAdapter,
@@ -9,6 +10,7 @@ import type {
   RuntimeAdapter,
   SchemaIssue,
   StagedUserModule,
+  TargetSpec,
 } from "@hooknostic/core";
 import {
   analyzeCapabilities,
@@ -29,7 +31,15 @@ import {
   statedMcpEvents,
   targetSpecFromConfig,
 } from "@hooknostic/core";
-import { dispatch, errorMessage, isInstance } from "@hooknostic/runtime";
+import {
+  decodeStandardEvent,
+  dispatch,
+  dispatchStandardEvent,
+  encodeStandardReply,
+  errorMessage,
+  isInstance,
+  standardEvents,
+} from "@hooknostic/runtime";
 import type {
   Effect,
   EventFieldId,
@@ -408,6 +418,43 @@ function completeEvent(
   return { event: event as unknown as HookEvent, ...(dialect === undefined ? {} : { shellDialect: dialect }) };
 }
 
+/** Simulate only data the generated command can receive. Require real
+ * session data in the fixture rather than manufacturing a wire identity. */
+function completeStandardEvent(value: unknown) {
+  if (!isRecord(value) || (value.event !== "prompt.before" && value.event !== "session.start"))
+    throw new Error("Expected an encodable Agent Plugins event: prompt.before or session.start.");
+  const wire = standardEvents[value.event];
+  const fields = ["schemaVersion", "event", "session", "harness", "correlation", "raw"];
+  if (value.event === "prompt.before") fields.push("prompt");
+  const extra = Object.keys(value).find((key) => !fields.includes(key));
+  if (extra) throw new Error(`Agent Plugins cannot supply ${extra} on ${value.event}.`);
+  if (!isRecord(value.session) || Object.keys(value.session).some((key) => key !== "id" && key !== "cwd"))
+    throw new Error("Expected session.id and session.cwd.");
+  if (value.schemaVersion !== undefined && value.schemaVersion !== 1) throw new Error("Expected schemaVersion 1.");
+  if (value.correlation !== undefined && (!isRecord(value.correlation) || Object.keys(value.correlation).length))
+    throw new Error("Agent Plugins supplies no correlation fields on this event.");
+  if (
+    value.harness !== undefined &&
+    (!isRecord(value.harness) ||
+      Object.entries(value.harness).some(
+        ([key, field]) => !(key === "id" && field === "agent-plugins") && !(key === "nativeEvent" && field === wire),
+      ))
+  )
+    throw new Error("Harness fields must agree with the Agent Plugins protocol.");
+  const raw = {
+    hook_event_name: wire,
+    session_id: value.session.id,
+    cwd: value.session.cwd,
+    ...(value.event === "prompt.before" ? { prompt: value.prompt } : {}),
+  };
+  if (value.raw != null) {
+    const provided = value.raw;
+    if (!isRecord(provided) || Object.entries(raw).some(([key, field]) => provided[key] !== field))
+      throw new Error("raw must agree with the Agent Plugins event.");
+  }
+  return decodeStandardEvent(wire, value.raw ?? raw);
+}
+
 /**
  * Dispatch portable events through a configured target's hooks in this
  * process, and report each result with the native reply the target's shim
@@ -435,22 +482,39 @@ export async function dispatchEventsWith(
       errors: [`target ${JSON.stringify(options.target)} is not configured; configured targets: ${configured}.`],
     };
   }
-  const adapterId = targetConfig.adapter ?? options.target;
-  let adapter = registeredAdapter(options.registry, adapterId);
-  if (adapter === undefined)
-    return { ok: false, errors: [`no adapter is registered as ${JSON.stringify(adapterId)}.`] };
-  const spec = targetSpecFromConfig(options.target, targetConfig);
-  const selected = resolveTargetAdapter(adapter, spec);
-  if (!selected.adapter) return { ok: false, errors: selected.diagnostics.map((d) => `${d.code}: ${d.message}`) };
-  adapter = selected.adapter;
-  const resolved = adapter.capabilities(spec);
+  let nativeTarget: { adapter: HarnessAdapter; spec: TargetSpec; resolved: CapabilityResolutionResult } | undefined;
+  if (!targetConfig.format) {
+    const adapterId = targetConfig.adapter ?? options.target;
+    const registered = registeredAdapter(options.registry, adapterId);
+    if (registered === undefined)
+      return { ok: false, errors: [`no adapter is registered as ${JSON.stringify(adapterId)}.`] };
+    const spec = targetSpecFromConfig(options.target, targetConfig);
+    const selected = resolveTargetAdapter(registered, spec);
+    if (!selected.adapter) return { ok: false, errors: selected.diagnostics.map((d) => `${d.code}: ${d.message}`) };
+    nativeTarget = { adapter: selected.adapter, spec, resolved: selected.adapter.capabilities(spec) };
+  }
   if (config.entry === undefined) {
+    if (targetConfig.format)
+      return {
+        ok: false,
+        errors: ["dispatch requires a TypeScript entry; it does not run authored hooks.json commands."],
+      };
     return { ok: false, errors: ["the configuration declares no entry, so there are no hooks to dispatch."] };
   }
 
   const events: { event: HookEvent; shellDialect?: ShellDialect }[] = [];
+  const standard: ReturnType<typeof decodeStandardEvent>[] = [];
   const problems: string[] = [];
   options.events.forEach((value, index) => {
+    if (!nativeTarget) {
+      try {
+        standard.push(completeStandardEvent(value));
+      } catch (error) {
+        problems.push(`event ${index + 1}: ${errorMessage(error)}`);
+      }
+      return;
+    }
+    const { adapter, spec, resolved } = nativeTarget;
     const completed = completeEvent(value, adapter, resolved.fields ?? {}, spec.version);
     if ("event" in completed) events.push(completed);
     else problems.push(`event ${index + 1}: ${completed.problem}`);
@@ -497,6 +561,24 @@ export async function dispatchEventsWith(
       return { ok: false, errors: [formatDiagnostics(analysis.diagnostics.filter((d) => d.severity === "error"))] };
     }
 
+    const results: DispatchResult[] = [];
+    if (!nativeTarget) {
+      const settings = {
+        targetId: options.target,
+        pluginRoot: resolve(configDir, targetConfig.output),
+        policy: effectiveRuntime(config),
+      };
+      for (const [index, event] of standard.entries()) {
+        hooks.onEventStart?.(index, { id: "agent-plugins", execution: "command" });
+        const plugin = (index === 0 ? first : await load()) as PluginSpec;
+        const result = await dispatchStandardEvent(plugin.hooks, event, settings);
+        const body = encodeStandardReply(result);
+        results.push({ ...result, target: options.target, native: { exitCode: 0, ...(body ? { body } : {}) } });
+        await hooks.onEventEnd?.(index);
+      }
+      return { ok: true, results };
+    }
+    const { adapter, spec, resolved } = nativeTarget;
     const pluginRoot = hookPluginRoot(config, configDir, options.target, adapter);
     const common = {
       targetId: options.target,
@@ -507,7 +589,6 @@ export async function dispatchEventsWith(
       ...(adapter.fileCodec === undefined ? {} : { fileCodec: adapter.fileCodec }),
       ...(pluginRoot === undefined ? {} : { plugin: { root: pluginRoot } }),
     };
-    const results: DispatchResult[] = [];
     for (const [index, { event, shellDialect }] of events.entries()) {
       hooks.onEventStart?.(index, { id: adapter.id, execution: adapter.shimExecution });
       // A command harness starts a fresh process for every dispatch, so no

@@ -707,12 +707,12 @@ describe("pi output replacement fidelity", () => {
         ],
       }),
     ).ir!;
-    const config: HooknosticConfig = {
+    const config = {
       entry: "./hooks.ts",
       targets: {
         pi: { version: piHarness.referenceVersion, delivery: "project", output: "./dist/pi" },
       },
-    };
+    } satisfies HooknosticConfig;
     const adapters = { pi: piAdapter() };
     const strict = analyzeCapabilities(plugin, config, adapters);
     expect(strict.ok).toBe(false);

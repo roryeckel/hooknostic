@@ -8,6 +8,7 @@ import { hasFatal } from "./diagnostics.js";
 import type { PluginIR } from "./ir.js";
 import { hookAppliesToTarget } from "./ir.js";
 import { effectiveCompatibility } from "./policy.js";
+import { analyzeStandard, type StandardIdentity } from "./standard.js";
 
 export interface CapabilityResolution {
   hookId: string;
@@ -33,18 +34,18 @@ export interface FieldShortfall {
   rationale?: string;
 }
 
-export interface TargetAnalysis {
+export type TargetIdentity = { adapter: string; requestedVersion: string; format?: never } | StandardIdentity;
+
+export type TargetAnalysis = TargetIdentity & {
   target: string;
   /** No fatal diagnostics for this target. */
   ok: boolean;
-  adapter: string;
-  requestedVersion: string;
   resolutions: CapabilityResolution[];
   counts: Record<SupportLevel, number>;
   /** Declared fields below exact, in hook order (ADR-0027). */
   fields: FieldShortfall[];
   diagnostics: Diagnostic[];
-}
+};
 
 export interface AnalysisResult {
   targets: Record<string, TargetAnalysis>;
@@ -235,6 +236,12 @@ export function analyzeCapabilities(
   for (const targetId of selection) {
     const targetConfig = Object.hasOwn(config.targets, targetId) ? config.targets[targetId] : undefined;
     if (!targetConfig) continue;
+    if (targetConfig.format === "agent-plugins") {
+      const analyzed = analyzeStandard(targetId, targetConfig, ir, config);
+      targets[targetId] = analyzed;
+      diagnostics.push(...analyzed.diagnostics);
+      continue;
+    }
 
     let adapter = Object.hasOwn(adapters, targetConfig.adapter ?? targetId)
       ? adapters[targetConfig.adapter ?? targetId]
@@ -535,6 +542,7 @@ export function analyzeCapabilities(
   if (globalAccept.length > 0) {
     const configuredAdapters = new Map<string, HarnessAdapter>();
     for (const [id, target] of Object.entries(config.targets)) {
+      if (target.format) continue;
       const adapterId = target.adapter ?? id;
       const adapter = Object.hasOwn(adapters, adapterId) ? adapters[adapterId] : undefined;
       if (adapter !== undefined) configuredAdapters.set(adapter.id, adapter);

@@ -7,7 +7,8 @@ import {
   resolveAgentPluginProjection,
   resolveTargetAdapter,
 } from "@hooknostic/core";
-import type { CapabilityId, EventFieldId } from "@hooknostic/sdk";
+import { standardCapabilities, standardEvents } from "@hooknostic/runtime";
+import type { AgentPluginsTargetConfig, CapabilityId, EventFieldId } from "@hooknostic/sdk";
 import { ALL_CAPABILITY_IDS, ALL_EVENT_FIELD_IDS, isCapabilityId, isEventFieldId } from "@hooknostic/sdk";
 
 import type { CommandIO } from "./check.js";
@@ -46,6 +47,73 @@ export function inspectFailure(
   else if (diagnostics) options.io.stderr(formatDiagnostics(diagnostics));
   else for (const message of errors) options.io.stderr(message);
   return 2;
+}
+
+/** Explain what can be encoded without consulting a harness registry. */
+export function inspectStandard(
+  target: string,
+  config: AgentPluginsTargetConfig,
+  flags: Record<string, unknown>,
+  options: { json?: boolean; io: CommandIO },
+): number {
+  if (flags["version"] !== undefined || flags["delivery"] !== undefined || flags["component"] !== undefined)
+    return inspectFailure(options, ["--version, --delivery and native --component ratings require a harness target."]);
+  const capability = flags["capability"];
+  const field = flags["field"];
+  if (field !== undefined && capability !== undefined)
+    return inspectFailure(options, ["--capability and --field are mutually exclusive."]);
+  if (typeof field === "string" && !isEventFieldId(field))
+    return inspectFailure(options, [`Unknown field "${field}".`]);
+  if (typeof capability === "string" && !isCapabilityId(capability))
+    return inspectFailure(options, [`Unknown capability "${capability}".`]);
+  const encodings =
+    typeof field === "string"
+      ? { [field]: "unsupported" }
+      : Object.fromEntries(
+          ALL_CAPABILITY_IDS.filter((id) => capability === undefined || id === capability).map((id) => [
+            id,
+            standardCapabilities[id] ?? "unsupported",
+          ]),
+        );
+  const mappings = [
+    {
+      event: "session.start",
+      wire: standardEvents["session.start"],
+      section: "§7.3.4",
+      boundary: "New root session only; additional_context",
+    },
+    {
+      event: "prompt.before",
+      wire: standardEvents["prompt.before"],
+      section: "§7.3.5",
+      boundary: "External user submission; additional_context or deny with reason",
+    },
+  ];
+  const summary = `Agent Plugins ${config.specVersion}: wire encoding only; agent compatibility: not checked`;
+  if (options.json)
+    options.io.stdout(
+      JSON.stringify(
+        {
+          schemaVersion: 2,
+          command: "inspect",
+          ok: true,
+          target,
+          format: config.format,
+          specVersion: config.specVersion,
+          agentCompatibility: "not checked",
+          mappings,
+          encodings,
+        },
+        null,
+        2,
+      ),
+    );
+  else {
+    options.io.stdout(summary);
+    for (const row of mappings) options.io.stdout(`${row.event} → ${row.wire} (${row.section}): ${row.boundary}`);
+    for (const [id, support] of Object.entries(encodings)) options.io.stdout(`  ${id}: ${support}`);
+  }
+  return 0;
 }
 
 /**

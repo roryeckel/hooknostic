@@ -14,7 +14,6 @@ import {
   type AgentPluginFile,
   type AgentPluginMcpServer,
   type AgentPluginPackage,
-  type AgentPluginPackageV1_0,
   type AgentPluginProjectionSummary,
   classifyStdioCwd,
   excludedByTarget,
@@ -50,7 +49,7 @@ import {
   resolveAgentPluginProjection,
   unsupportedComponentDiagnostic,
 } from "./agent-plugin.js";
-import type { AnalysisResult } from "./analysis.js";
+import type { AnalysisResult, TargetIdentity } from "./analysis.js";
 import { analyzeCapabilities } from "./analysis.js";
 import { validateGeneratedArtifacts } from "./artifacts.js";
 import { bundleHasMainModuleGuard, bundleRuntime, PnpRuntimeRequiredError } from "./bundle.js";
@@ -82,6 +81,7 @@ import {
   sdkReleaseSkew,
 } from "./sdk-resolution.js";
 import { type AuthoredProjectSkill, planProjectSkillPolicies } from "./skill-policy.js";
+import { standardArtifacts, standardEntry, type StandardPlan, standardPlan } from "./standard.js";
 
 export const HOOKNOSTIC_VERSION = "0.16.0";
 
@@ -140,11 +140,11 @@ export interface AgentPluginTargetReport {
   degradations?: AgentPluginDegradation[];
 }
 
-export interface BuildTargetReport {
+export type BuildTargetReport = TargetIdentity & {
   mcpServers?: McpServerCommand[];
   status: "success" | "failed" | "skipped";
-  adapter: string;
-  requestedVersion: string;
+  standard?: StandardPlan & { authorExclusions?: AuthorExclusions; sourceFiles?: string[] };
+  agentCompatibility?: "not checked" | "unverified";
   output: string;
   capabilities: Record<SupportLevel, number>;
   /**
@@ -168,10 +168,10 @@ export interface BuildTargetReport {
     degradations?: AgentPluginTargetReport["degradations"];
     guidance: string[];
   };
-}
+};
 
 export interface BuildReport {
-  schemaVersion: 2;
+  schemaVersion: 2 | 3;
   hooknosticVersion: string;
   source?: string;
   targets: Record<string, BuildTargetReport>;
@@ -179,7 +179,7 @@ export interface BuildReport {
   mcpServers?: McpServerCommand[];
   components?: {
     root: string;
-    specVersion: "1.0.0";
+    specVersion: AgentPluginPackage["specVersion"];
     targets: string[];
     sourceFileCount: number;
     /** Every inventoried package-relative path, sorted: exactly what projection may ship. */
@@ -412,7 +412,7 @@ export function hookPluginRoot(
 ): string | undefined {
   const target = config.targets[targetId];
   const root = config.components?.root;
-  if (target === undefined || root === undefined) return undefined;
+  if (target === undefined || target.format || root === undefined) return undefined;
   if (!(config.components!.targets ?? Object.keys(config.targets)).includes(targetId)) return undefined;
   const runtime = adapter.hookRuntimePath?.(target.delivery);
   const outputDir = resolve(configDir, target.output);
@@ -769,13 +769,14 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
   // whatever the targets.
   const skew = projectSdkReleaseSkew(configDir, options.evaluate);
   if (skew !== undefined) diagnostics.push(skew);
-  const packages = new Map<string, AgentPluginPackageV1_0>();
+  const packages = new Map<string, AgentPluginPackage>();
   const sources = new Map<string, ProjectComponents>();
   const exclusions = new Map<string, AuthorExclusions>();
   const inventories = new Map<string, string[]>();
   const decorateReport = () => {
     for (const [id] of exclusions) {
       const configured = config.targets[id]!;
+      if (configured.format) continue;
       const details = { components: {}, omissions: [] };
       // `??=` would find an inherited member for a target id such as
       // `toString` and decorate it instead (#200).
@@ -791,17 +792,18 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       if (configured.delivery === "package") target.projection ??= { ...details, status: target.status };
       else target.project ??= { ...details, guidance: [] };
     }
-    if (sources.size) {
+    if (sources.size || packages.size) {
       report.mcpServers = [
         ...new Map(
-          [...sources.values()]
-            .flatMap((source) => mcpServerCommands(source.mcp?.config, source.origin))
-            .map((command) => [JSON.stringify(command), command]),
+          (packages.size
+            ? [...packages.values()].flatMap((source) => mcpServerCommands(source.mcp, "package"))
+            : [...sources.values()].flatMap((source) => mcpServerCommands(source.mcp?.config, source.origin))
+          ).map((command) => [JSON.stringify(command), command]),
         ).values(),
       ];
     }
     for (const [id, target] of Object.entries(report.targets)) {
-      const details = target.projection ?? target.project;
+      const details = target.standard ?? target.projection ?? target.project;
       if (details && exclusions.size) details.sourceFiles = inventories.get(id) ?? [];
       if (details && exclusions.has(id)) {
         const record = exclusions.get(id)!;
@@ -851,14 +853,18 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
   const config = configResult.config;
   const adapterFor = (id: string): HarnessAdapter | undefined => {
     const target = config.targets[id];
-    if (!target) return undefined;
+    if (!target || target.format) return undefined;
     const registered = registeredAdapter(options.registry, target.adapter ?? id);
     return registered && (resolveTargetAdapter(registered, targetSpecFromConfig(id, target)).adapter ?? registered);
   };
   const componentTargetIds = new Set(config.components?.targets ?? Object.keys(config.targets));
   const selectedTargetIds = new Set(options.targets ?? Object.keys(config.targets));
+  if ([...selectedTargetIds].some((id) => config.targets[id]?.format)) report.schemaVersion = 3;
   const selectedPackageProjection = Object.entries(config.targets).some(
-    ([id, target]) => selectedTargetIds.has(id) && componentTargetIds.has(id) && target.delivery === "package",
+    ([id, target]) =>
+      selectedTargetIds.has(id) &&
+      componentTargetIds.has(id) &&
+      (target.delivery === "package" || target.format === "agent-plugins"),
   );
   const selectedProjectProjection = Object.entries(config.targets).some(
     ([id, target]) => selectedTargetIds.has(id) && componentTargetIds.has(id) && target.delivery === "project",
@@ -874,7 +880,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
     const patterns = ownEntry(config.components?.excludeFor, id);
     if (patterns !== undefined) exclusions.set(id, { patterns, matches: [] });
   }
-  let components: AgentPluginPackageV1_0 | undefined;
+  let components: AgentPluginPackage | undefined;
   let materializedTrees: MaterializedPackageTree[] = [];
   const targetTrees = (id: string) =>
     materializedTrees
@@ -921,7 +927,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         ...(config.components.executableFiles === undefined
           ? {}
           : { executableFiles: config.components.executableFiles }),
-        ...(materializationRoots.length === 0 || config.targets[id]!.delivery !== "package"
+        ...(materializationRoots.length === 0 || config.targets[id]!.delivery === "project"
           ? {}
           : { deferredCommandRoots: materializationRoots }),
         exclude: await projectionExcludes(
@@ -936,29 +942,35 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
           config.components.exclude ?? [],
         ),
       });
+      const standard = config.targets[id]!.format === "agent-plugins";
       diagnostics.push(
-        ...diagnosticsFromAgentPluginIssues(loaded.issues, {
-          target: id,
-          onInvalid: config.components.onInvalid ?? "error",
-        }),
+        ...diagnosticsFromAgentPluginIssues(
+          loaded.issues.map((issue) =>
+            standard && issue.scope === "hooks" ? { ...issue, severity: "error" as const } : issue,
+          ),
+          {
+            target: id,
+            onInvalid: config.components.onInvalid ?? "error",
+          },
+        ),
       );
       if (!loaded.package) return fail();
       // Even without hooks, a 1.0 projector could pair its generated manifest
       // with a 1.1 mcp.json. Never silently downgrade the package.
-      if (loaded.package.specVersion !== "1.0.0") {
+      if (!standard && loaded.package.specVersion !== "1.0.0") {
         diagnostics.push({
           code: "HN503",
           severity: "error",
           target: id,
           location: { file: "plugin.json" },
-          message: `Agent Plugins ${loaded.package.specVersion} is supported for loading only. Native package and project delivery require a 1.0.0 source.`,
+          message: `Agent Plugins ${loaded.package.specVersion} requires a format target. Native package and project delivery require a 1.0.0 source.`,
         });
         return fail();
       }
       if (hasFatal(diagnostics)) return fail();
       components = loaded.package;
       packages.set(id, components);
-      sources.set(id, packageComponents(components));
+      if (!standard) sources.set(id, packageComponents(components));
       inventories.set(id, components.files.map((file) => file.path).sort());
       for (const path of [config.components.runtimePackage?.manifest, config.components.runtimePackage?.lockfile]) {
         if (path && excludedByTarget(path.replace(/^\.\//, ""), excludeFor))
@@ -1015,7 +1027,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
   }
 
   let componentSource: ProjectComponents | undefined;
-  if (components) componentSource = packageComponents(components);
+  if (components) componentSource = sources.values().next().value;
   else if (config.components && (selectedPackageProjection || selectedProjectProjection)) {
     for (const id of selectedTargetIds) {
       if (!componentTargetIds.has(id) || !config.targets[id]) continue;
@@ -1103,6 +1115,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
   }
 
   let entryPath: string | undefined;
+  let authoredEntry: PluginIR | undefined;
   let ir: PluginIR;
   if (config.entry !== undefined) {
     report.source = config.entry;
@@ -1113,8 +1126,9 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
     const irResult = buildPluginIR(sourceResult.plugin);
     diagnostics.push(...irResult.diagnostics.filter((item) => !diagnostics.includes(item)));
     if (!irResult.ir) return fail();
-    ir = irResult.ir;
-    if (components !== undefined) {
+    authoredEntry = irResult.ir;
+    ir = { ...authoredEntry };
+    if (components !== undefined && sources.size > 0) {
       if (ir.version === undefined && components.manifest.version !== undefined) {
         ir.version = components.manifest.version;
       }
@@ -1160,6 +1174,36 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
   const projectionResolutions = new Map<string, AgentPluginProjectionResolution>();
   for (const [id, target] of Object.entries(analysis.targets)) {
     const components = packages.get(id);
+    if (target.format) {
+      const standard = standardPlan(ir, config, target, components);
+      const row: BuildTargetReport = {
+        format: target.format,
+        specVersion: target.specVersion,
+        standard,
+        agentCompatibility: config.targets[id]!.checkAgainst ? "unverified" : "not checked",
+        capabilities: target.counts,
+        ...(target.fields.length ? { fields: target.fields } : {}),
+        output: config.targets[id]!.output,
+        status: target.ok ? "success" : "failed",
+        ...(components?.mcp ? { mcpServers: mcpServerCommands(components.mcp, "package") } : {}),
+      };
+      report.targets[id] = row;
+      if (target.ok && materializationDeclarations.length > 0) {
+        // Catch identity conflicts, reserved paths and runtime collisions
+        // before running a provider. Check actual bytes again below.
+        const draft = standardArtifacts(
+          standard,
+          components,
+          authoredEntry,
+          standard.groups.length ? "" : undefined,
+          [],
+          materializationRoots,
+        );
+        diagnostics.push(...diagnosticsFromAgentPluginIssues(draft.issues, id));
+        if (draft.issues.length) row.status = "failed";
+      }
+      continue;
+    }
     report.targets[id] = {
       status: target.ok ? "success" : "failed",
       adapter: target.adapter,
@@ -1255,7 +1299,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       for (const problem of result.problems) diagnostics.push({ code: "HN501", severity: "error", message: problem });
       materializedTrees = result.trees;
       for (const [id, source] of packages) {
-        if (config.targets[id]!.delivery !== "package") continue;
+        if (config.targets[id]!.delivery === "project") continue;
         for (const problem of materializedSourceCollisionProblems(targetTrees(id), source.files))
           diagnostics.push({ code: "HN501", severity: "error", target: id, message: problem });
       }
@@ -1291,7 +1335,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
     }
 
     for (const [id, components] of packages) {
-      if (config.targets[id]!.delivery !== "package") continue;
+      if (config.targets[id]!.delivery === "project") continue;
       if (!components.mcp) continue;
       const materializedFiles: AgentPluginFile[] = targetTrees(id).flatMap((tree) =>
         tree.files.map((file) => ({
@@ -1311,6 +1355,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         }),
       );
       report.mcpServers = mcpServerCommands(components.mcp, "package");
+      if (config.targets[id]!.format) report.targets[id]!.mcpServers = report.mcpServers;
       if (hasFatal(diagnostics)) {
         markUnbuilt("failed");
         return finish({ ok: false, report, analysis });
@@ -1410,6 +1455,28 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
 
   const mainGuardTargets: string[] = [];
   const bundleMessages = new Set<string>();
+  const bundleFor = async (id: string, source: string, adapter?: HarnessAdapter) => {
+    // The standard shim and native shims use the same project SDK. bundleRuntime
+    // adds its /schemas sibling and lets those schemas fall back to our Zod.
+    const alias = {
+      ...adapter?.shimAliases?.(),
+      ...(projectSdk === undefined ? {} : { "@hooknostic/sdk": projectSdk }),
+      ...options.evaluate?.alias,
+    };
+    const bundle = await bundleRuntime({
+      source,
+      resolveDir: configDir,
+      ...(Object.keys(alias).length === 0 ? {} : { alias }),
+    });
+    for (const diagnostic of bundle.diagnostics) {
+      if (bundleMessages.has(diagnostic.message)) continue;
+      bundleMessages.add(diagnostic.message);
+      diagnostics.push(diagnostic);
+    }
+    if ((!adapter || adapter.shimExecution === "command") && bundleHasMainModuleGuard(bundle.code))
+      mainGuardTargets.push(id);
+    return bundle;
+  };
   // HN504 has one cause for every target, though each may name another module.
   let pnpRuntimeReported = false;
   try {
@@ -1420,8 +1487,8 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
             componentSource,
             resolve(configDir, config.project?.root ?? "."),
             Object.keys(analysis.targets).flatMap((id) => {
+              if (config.targets[id]!.delivery !== "project") return [];
               const spec = targetSpecFromConfig(id, config.targets[id]!);
-              if (spec.delivery !== "project") return [];
               const adapter = adapterFor(id)!;
               const matrix = resolveAgentPluginProjection(spec, {
                 profiles: adapter.projectComponentProfiles ?? [],
@@ -1449,30 +1516,76 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
           );
     for (const id of Object.keys(analysis.targets)) {
       const components = packages.get(id);
-      const adapter = adapterFor(id)!;
       const targetConfig = config.targets[id]!;
-      const spec: TargetSpec = targetSpecFromConfig(id, targetConfig);
       const target = report.targets[id]!;
       const hookArtifacts: GeneratedArtifact[] = [];
       let phase = "generation";
       const targetDiagnosticStart = diagnostics.length;
       const hasTargetFatal = () => hasFatal(diagnostics.slice(targetDiagnosticStart));
+      const stage = async (
+        artifacts: GeneratedArtifact[],
+        directories: readonly string[],
+        integration?: ProjectIntegration,
+      ) => {
+        const outputDir = outputFor(id)!.outputDir;
+        planned.push({
+          target: id,
+          outputDir,
+          artifacts,
+          directories,
+          ...(integration === undefined ? {} : { integration }),
+        });
+        if (stagingRoot === undefined) return;
+        phase = "staging";
+        const stagingDir = await writeArtifacts(stagingRoot, artifacts, directories);
+        staged.push({ key: id, target: id, stagingDir, outputDir });
+      };
       try {
+        if (targetConfig.format) {
+          const plan = target.standard!;
+          let runtime: string | undefined;
+          if (entryPath && plan.groups.length) {
+            phase = "bundling";
+            runtime = (await bundleFor(id, standardEntry(config, id, entryPath))).code;
+          }
+          phase = "Agent Plugins export";
+          const materialized = components
+            ? targetTrees(id).flatMap((tree) =>
+                tree.files.map((file) => ({ ...file, path: `${tree.into}/${file.path}` })),
+              )
+            : [];
+          const output = standardArtifacts(
+            plan,
+            components,
+            authoredEntry,
+            runtime,
+            materialized,
+            options.executeMaterializers === false && dryRun ? materializationRoots : [],
+          );
+          diagnostics.push(...diagnosticsFromAgentPluginIssues(output.issues, id));
+          diagnostics.push(
+            ...validateGeneratedArtifacts(
+              output.files,
+              { adapterId: targetConfig.format, target: id },
+              output.directories,
+            ),
+          );
+          if (hasTargetFatal()) {
+            target.status = "failed";
+            continue;
+          }
+          target.artifacts = output.files.map((file) => file.path);
+          await stage(output.files, output.directories);
+          continue;
+        }
+        const adapter = adapterFor(id)!;
+        const spec: TargetSpec = targetSpecFromConfig(id, targetConfig);
         if (entryPath !== undefined) {
           if (!adapter.shimEntry)
             throw new Error(`adapter ${JSON.stringify(adapter.id)} does not provide a shim entry`);
           phase = "bundling";
           const resolved = adapter.capabilities(spec);
           const compatibility = effectiveCompatibility(config, id);
-          // bundleRuntime adds the SDK's /schemas sibling to this entry-file
-          // alias, and lets those schemas fall back to Hooknostic's own Zod.
-          // It also serves the runtime's own SDK imports, so it matters even
-          // for an entry that imports none (#258).
-          const alias = {
-            ...adapter.shimAliases?.(),
-            ...(projectSdk === undefined ? {} : { "@hooknostic/sdk": projectSdk }),
-            ...options.evaluate?.alias,
-          };
           const pluginRootOffset =
             components !== undefined &&
             config.components?.root !== undefined &&
@@ -1484,8 +1597,9 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
                   resolve(configDir, config.components.root),
                 )
               : undefined;
-          const bundle = await bundleRuntime({
-            source: adapter.shimEntry({
+          const bundle = await bundleFor(
+            id,
+            adapter.shimEntry({
               targetId: id,
               entryImportPath: entryPath.replaceAll("\\", "/"),
               capabilities: levelsFromMatrix(resolved.matrix ?? {}),
@@ -1496,16 +1610,8 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
               hooks: ir.hooks,
               ...(pluginRootOffset === undefined ? {} : { pluginRootOffset }),
             }),
-            resolveDir: configDir,
-            ...(Object.keys(alias).length === 0 ? {} : { alias }),
-          });
-          // Every target bundles the same SDK, so report a Zod substitution once.
-          for (const diagnostic of bundle.diagnostics) {
-            if (bundleMessages.has(diagnostic.message)) continue;
-            bundleMessages.add(diagnostic.message);
-            diagnostics.push(diagnostic);
-          }
-          if (adapter.shimExecution === "command" && bundleHasMainModuleGuard(bundle.code)) mainGuardTargets.push(id);
+            adapter,
+          );
           phase = "generation";
           const compileWarnings: Diagnostic[] = [];
           hookArtifacts.push(
@@ -2026,17 +2132,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         }
         target.artifacts = artifacts.map((artifact) => artifact.path).filter((path) => generated.has(path));
 
-        planned.push({
-          target: id,
-          outputDir: outputFor(id)!.outputDir,
-          artifacts,
-          directories,
-          ...(integration === undefined ? {} : { integration }),
-        });
-        if (stagingRoot === undefined) continue;
-        phase = "staging";
-        const stagingDir = await writeArtifacts(stagingRoot, artifacts, directories);
-        staged.push({ key: id, target: id, stagingDir, outputDir: outputFor(id)!.outputDir });
+        await stage(artifacts, directories, integration);
       } catch (error) {
         if (error instanceof PnpRuntimeRequiredError) {
           // Report it once per build, like a Zod substitution.

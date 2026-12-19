@@ -32,6 +32,32 @@ import {
   toolInvocationSchema,
 } from "./schemas.js";
 
+it("keeps Agent Plugins exports distinct from native deliveries and checks each named package once", () => {
+  const portable = { format: "agent-plugins", specVersion: "1.1.0", output: "dist" };
+  const editor = { adapter: "example", delivery: "package", version: "1.0.0", output: "editor" };
+  const accepts = (overrides: object) =>
+    hooknosticConfigSchema.safeParse({
+      entry: "entry.ts",
+      targets: { editor, project: { ...editor, delivery: "project" }, portable: { ...portable, ...overrides } },
+    }).success;
+  expect(accepts({ checkAgainst: ["editor"] })).toBe(true);
+  for (const changes of [
+    { specVersion: "^1.1.0" },
+    { adapter: "editor" },
+    { delivery: "package" },
+    { version: "1.0.0" },
+    { npmName: "name" },
+    { skillNames: "qualified" },
+    { compatibility: {} },
+    { checkAgainst: [] },
+    { checkAgainst: ["project"] },
+    { checkAgainst: ["portable"] },
+    { checkAgainst: ["missing"] },
+    { checkAgainst: ["editor", "editor"] },
+  ])
+    expect(accepts(changes), JSON.stringify(changes)).toBe(false);
+});
+
 describe("support levels", () => {
   it("orders exact > emulated > approximate > unsupported", () => {
     expect(meetsMinimum("exact", "emulated")).toBe(true);
@@ -214,8 +240,8 @@ describe("canonical schemas", () => {
       hooknosticConfigSchema.parse({
         ...config,
         targets: { ...config.targets, claude: { ...config.targets.claude, npmName: "@scope/name" } },
-      }).targets.claude!.npmName,
-    ).toBe("@scope/name");
+      }).targets.claude,
+    ).toMatchObject({ npmName: "@scope/name" });
     // Project delivery writes into a live repository: there is no package for a
     // coordinate to name, so accepting it would be accepting a promise.
     expect(() =>

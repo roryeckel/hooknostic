@@ -29,6 +29,7 @@ describe("example configs", () => {
       const loaded = await loadConfig(configPath);
       expect(loaded.diagnostics, `${dir}: config must load cleanly`).toEqual([]);
       for (const [id, target] of Object.entries(loaded.config?.targets ?? {})) {
+        if (target.format) continue;
         const registered = registry[target.adapter ?? id];
         const adapter = registered && resolveTargetAdapter(registered, targetSpecFromConfig(id, target)).adapter;
         expect(adapter, `${dir}: unknown target ${id}`).toBeDefined();
