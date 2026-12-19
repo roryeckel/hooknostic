@@ -1,6 +1,7 @@
 import { minVersion } from "semver";
 import { isMap, parseDocument } from "yaml";
 
+import { assertNativeSource } from "./component-documents.js";
 import type {
   AgentPluginComponentSupport,
   AgentPluginDegradation,
@@ -214,6 +215,8 @@ export function withSkillInvocationPolicy<TTarget extends { delivery: "package" 
   return {
     ...projector,
     async project(source, context) {
+      // All built-in projectors pass here, including calls outside core's build gate.
+      assertNativeSource(source);
       const selection = selectSkillPolicies(source.skills, {
         adapter,
         onUnsupported: context.onUnsupported,
