@@ -40,6 +40,7 @@ const COPILOT_RUNNERS = {
   ".capture/copilot/interactive-approval-run.mjs": 0,
   ".capture/copilot/installed-plugin-probe.mjs": 0,
   ".capture/copilot/stop-prevent-probe.mjs": 0,
+  ".capture/copilot/stop-transcript-probe.mjs": 0,
   ".capture/interrupt/copilot-pty.mjs": 0,
   ".capture/reply-surrogates/drive.mjs": 0,
   // The two runners' own environment builders, held to the same rules.
@@ -251,6 +252,8 @@ const COPILOT_PTY_RUNNERS = [
   ".capture/copilot/interactive-compact-probe.mjs",
   ".capture/copilot/interactive-skill-probe.mjs",
   ".capture/copilot/session-start-notify-pty.mjs",
+  // Its `tui` cases.
+  ".capture/copilot/stop-transcript-probe.mjs",
 ];
 
 describe("the Copilot terminal runners", () => {

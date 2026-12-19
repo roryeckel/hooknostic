@@ -24,6 +24,7 @@ import {
   copilotCapabilityProfiles,
 } from "./index.js";
 import { COPILOT_LEGACY_TOOL_CALL_ID_RANGE, COPILOT_NO_TOOL_CALL_ID_RANGE, COPILOT_RANGE } from "./profile.js";
+import { STOP_TRANSCRIPT_POLL_MS, STOP_TRANSCRIPT_READ_CAP_BYTES, STOP_TRANSCRIPT_WAIT_MS } from "./transcript-read.js";
 
 describeAdapterContract(copilotAdapter(), {
   fixturesDir: resolve(import.meta.dirname, "../../../fixtures/copilot/1.0"),
@@ -70,6 +71,157 @@ describe("Copilot tool call ids", () => {
     expect(entry(COPILOT_TOOL_CALL_ID_RANGE)).toContain("toolCallIds: true");
     expect(entry(copilotHarness.recommendedRange)).not.toContain("toolCallIds");
     expect(entry(copilotHarness.referenceVersion)).not.toContain("toolCallIds");
+  });
+});
+
+describe("Copilot turn.stop.lastMessage", () => {
+  const FIELD = "turn.stop.lastMessage";
+  const adapter = copilotAdapter();
+  const fieldsAt = (version: string) =>
+    adapter.capabilities({ id: "copilot", version, delivery: "package", output: "dist" }).fields ?? {};
+  const cited = (profile: (typeof copilotCapabilityProfiles)[number]) =>
+    (profile.fields?.[FIELD]?.evidence ?? []).map((item) =>
+      "record" in item ? item.record : `scenario:${item.scenario}`,
+    );
+
+  // No stop payload carries the turn's text: the shim reads it from the session
+  // event log the payload names, so the field is emulated, on every build. A
+  // field rated in only some profiles would resolve absent on a range that
+  // spans them, the recommended range among them.
+  it("is rated emulated in every profile, and on every range a target can name", () => {
+    expect(copilotCapabilityProfiles.length).toBe(3);
+    for (const profile of copilotCapabilityProfiles) {
+      expect(profile.fields?.[FIELD]?.level, profile.range).toBe("emulated");
+      expect(fieldsAt(profile.range)[FIELD]?.level, profile.range).toBe("emulated");
+      for (const record of profile.source.validatedOn) {
+        expect(fieldsAt(record.version)[FIELD]?.level, record.version).toBe("emulated");
+      }
+    }
+    for (const range of [
+      copilotHarness.recommendedRange,
+      copilotHarness.referenceVersion,
+      COPILOT_LEGACY_RANGE,
+      COPILOT_TOOL_CALL_ID_RANGE,
+    ]) {
+      expect(fieldsAt(range)[FIELD]?.level, range).toBe("emulated");
+    }
+  });
+
+  it("cites, in each profile, the stop-transcript probes on that profile's own builds", () => {
+    const all = copilotCapabilityProfiles.flatMap((profile) => cited(profile));
+    // One probe per platform and build, each cited once, by the profile whose range holds its build.
+    expect(new Set(all).size).toBe(all.length);
+    expect(all.length).toBeGreaterThanOrEqual(copilotCapabilityProfiles.length * 4);
+    for (const profile of copilotCapabilityProfiles) {
+      const ids = cited(profile);
+      const probes = profile.source.validatedOn.filter((record) => record.id?.startsWith("copilot-stop-transcript-"));
+      // Every probe the profile records is cited, and nothing else.
+      expect(ids, profile.range).toEqual(probes.map((record) => record.id));
+      // The Windows probes, then the Linux ones, on the same builds.
+      const windows = probes.filter((record) => record.id === `copilot-stop-transcript-${record.version}`);
+      const linux = probes.filter((record) => record.id === `copilot-stop-transcript-linux-${record.version}`);
+      expect(windows.length, profile.range).toBeGreaterThanOrEqual(2);
+      expect([...windows, ...linux], profile.range).toEqual(probes);
+      expect(
+        linux.map((record) => record.version),
+        profile.range,
+      ).toEqual(windows.map((record) => record.version));
+      for (const record of probes) {
+        expect(rangeCoversVersion(profile.range, record.version), `${record.id} in ${profile.range}`).toBe(true);
+        expect(record.method).toBe("live-probe");
+        expect(record.artifact).toBe(".capture/copilot/README.md");
+        // The probe's own findings: the lag, the stop's own hook.start, and the offline run.
+        expect(record.what).toMatch(/written about 100 ms behind/);
+        // The count, then "stops", then what the rest of them found: both ranges are those stops'.
+        expect(record.what).toMatch(
+          /With the model answering after 1\.5 s, a hook that read it at once, \d+ to \d+ ms after the payload's timestamp, found it without the turn's final assistant\.message in \d+ of \d+ stops(?: \(the other[^)]* held it\))?, and in those stops the stop's own hook\.start/,
+        );
+        expect(record.what).toMatch(/COPILOT_OFFLINE=true[\s\S]*no Copilot model credit was spent\.$/);
+      }
+      for (const record of windows) {
+        expect(record.what).toMatch(/^Stop transcript over the loopback model \(stop-transcript-probe\.mjs, Windows;/);
+        expect(record.what).toMatch(/hook\.start \(hookType agentStop, data\.input\.timestamp the payload's\)/);
+      }
+      for (const record of linux) {
+        expect(record.what).toMatch(/^Stop transcript on Linux over the loopback model/);
+        expect(record.what).toMatch(/container under --network none/);
+        expect(record.what).toMatch(/event shapes and payload keys matched the Windows runs of this build/);
+        // A Windows-only finding: on Linux, from some builds on, a first read with no latency held the events.
+        expect(record.what).not.toMatch(/12 of 12/);
+      }
+      // The floor of each profile's range is among the builds probed, on both platforms.
+      const floor = /^>=(\d+\.\d+\.\d+)/.exec(profile.range)![1];
+      expect(ids, profile.range).toContain(`copilot-stop-transcript-${floor}`);
+      expect(ids, profile.range).toContain(`copilot-stop-transcript-linux-${floor}`);
+    }
+  });
+
+  it("says where the text comes from, when it is absent and what is not established", () => {
+    const rationales = new Set(copilotCapabilityProfiles.map((profile) => profile.fields?.[FIELD]?.rationale));
+    // One rationale: the behaviour is the adapter's, the same on every build.
+    expect(rationales.size).toBe(1);
+    const [rationale] = [...rationales];
+    for (const part of [
+      /session event log the payload names \(transcriptPath, or transcript_path/,
+      /format no document states/,
+      /about 100 ms behind the hook, on Windows and on Linux/,
+      /On Linux the hook starts sooner, so a read made at once is earlier still/,
+      /from its first read, until it holds the hook\.start event that records this very stop/,
+      /hookType agentStop, its input's timestamp the payload's, and its agent id the payload's agentId \(none for the top-level agent\)/,
+      /last assistant\.message with text in the same agent's last finished model step/,
+      /subagent's agentStop yields the subagent's own reply, read from its parent session's file/,
+      /absent where that last step said nothing, even when an earlier step of the turn had text/,
+      /file is missing or cannot be read/,
+      /does not hold the stop within that time/,
+      /before the last \d+ MiB of the file, the most one read takes/,
+      /only when a turn\.stop hook that applies to the target declares the field/,
+      /runtime\.processAllowanceMs/,
+      /where a model step was still open when the stop fired, which no captured stop shows/,
+      /If a build changes the file's format, the field goes absent and each stop of a declaring plugin waits out that time/,
+      /the scheduled playback asserts the message against the real binary in its lifecycle drive/,
+      /Not established: macOS, the captures being on Windows and Linux; a model that streams its reply[\s\S]*a host under load; an interrupted turn/,
+      // What the capture names as not driven, each of them.
+      /parallel or background subagents; a custom agent; a stop after compaction; a session longer than two prompts/,
+      /and builds after \d+\.\d+\.\d+, beyond what the scheduled playback verifies\.$/,
+    ]) {
+      expect(rationale, String(part)).toMatch(part);
+    }
+    // The numbers it states are the reader's own. The profile spells them out
+    // because harness-watch loads it on its own, without the reader beside it.
+    expect(rationale).toContain(
+      `reads it again every ${STOP_TRANSCRIPT_POLL_MS} ms, for at most ${STOP_TRANSCRIPT_WAIT_MS / 1_000} s from its first read`,
+    );
+    expect(rationale).toContain(`before the last ${STOP_TRANSCRIPT_READ_CAP_BYTES / 1_048_576} MiB of the file`);
+    // Linux is captured: it is not among what is not established.
+    expect(rationale).not.toMatch(/Not established:[^.]*Linux and macOS/);
+    // A plain entry: not a model field, so it names no sources and no range of its own.
+    for (const profile of copilotCapabilityProfiles) {
+      expect(profile.fields?.[FIELD]).not.toHaveProperty("sources");
+      expect(profile.fields?.[FIELD]).not.toHaveProperty("range");
+    }
+  });
+
+  // The gate itself, against a profile set where one range does not rate the
+  // field, is pinned in stop-transcript-rating.test.ts: here every profile
+  // rates it, so only the flag's presence and the missing range can show.
+  it("builds a shim that may read the file for every range the profiles cover, and not without a range", () => {
+    const entry = (targetRange?: string) =>
+      adapter.shimEntry!({
+        entryImportPath: "./hooks.ts",
+        capabilities: {},
+        minimumCapabilityLevel: "exact",
+        policy: { onHookError: "continue", timeoutMs: 10_000, contextCharLimit: 10_000, notifyCharLimit: 1_000 },
+        ...(targetRange === undefined ? {} : { targetRange }),
+      });
+    for (const range of [
+      ...copilotCapabilityProfiles.map((profile) => profile.range),
+      copilotHarness.recommendedRange,
+      copilotHarness.referenceVersion,
+    ]) {
+      expect(entry(range), range).toMatch(/^ {2}stopTranscript: true,$/m);
+    }
+    // Without a range nothing says the target's builds are ones the field is rated on.
+    expect(entry()).not.toContain("stopTranscript");
   });
 });
 

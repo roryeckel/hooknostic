@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { bundleRuntime } from "@hooknostic/core";
 
 import { copilotShimEntrySource } from "./index.js";
+import { STOP_TRANSCRIPT_POLL_MS, STOP_TRANSCRIPT_WAIT_MS } from "./transcript-read.js";
 
 const PACKAGES = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const REPO = resolve(PACKAGES, "..");
@@ -442,6 +443,287 @@ describe("Copilot command shim rewrite forms", () => {
     expect(result.code).toBe(0);
     expect(result.stdout).toBe("");
     expect(result.stderr).toMatch(REFUSED);
+  });
+});
+
+// turn.stop.lastMessage: no stop payload carries the turn's text, so the shim
+// reads the session event log the payload names, and only for a hook that
+// declares the field. Copilot writes that file about 100 ms behind the hook, so
+// the shim waits for the stop's own hook.start, up to a bound
+// (.capture/copilot/README.md, "Stop transcript"). The payloads and transcripts
+// are the captured fixtures'; only the path each payload names is repointed, at
+// a copy of the transcript in a temp folder, since the captured path is the
+// capture host's.
+//
+// Whether the shim looked at the file, how often and for how long is read from
+// its HOOKNOSTIC_DEBUG trace, which says so only when it looked: these tests
+// count looks, and do not time the process.
+describe("Copilot command shim stop transcript", () => {
+  const CAPS = { "turn.stop.observe": "exact", "turn.stop.prevent": "exact" } as const;
+  const READS = { stopTranscript: true };
+  /** The most looks one wait can make: one at the start, and one after each interval of the bound. */
+  const MOST_LOOKS = 1 + STOP_TRANSCRIPT_WAIT_MS / STOP_TRANSCRIPT_POLL_MS;
+
+  /**
+   * A turn.stop hook that answers with what it was handed: the last message
+   * and the payload's own keys. `top` runs as the plugin loads.
+   */
+  const reporting = (
+    declaration: string,
+    top = "",
+  ) => `import { definePlugin, hook, preventStop } from "@hooknostic/sdk";
+    import { appendFileSync, readFileSync } from "node:fs";
+    ${top}
+    export default definePlugin({ name: "stop", hooks: [hook("turn.stop", {
+      id: "stop", ${declaration} capabilities: { "turn.stop.prevent": "required" },
+      async run(event) {
+        return preventStop(JSON.stringify({
+          lastMessage: event.lastMessage ?? null,
+          rawKeys: Object.keys(event.raw).sort(),
+        }));
+      }
+    })] });`;
+  const DECLARED = reporting(`fields: ["lastMessage"],`);
+  const UNDECLARED = reporting("");
+
+  /** How the shim's look at the file went, from its debug trace; undefined when it never looked. */
+  function lookOf(stderr: string): { held: boolean; looks: number; waitedMs: number } | undefined {
+    const lines = stderr.split("\n").filter((line) => line.startsWith("hooknostic debug: stop transcript"));
+    expect(lines.length, stderr).toBeLessThanOrEqual(1);
+    if (lines.length === 0) return undefined;
+    const held = /^hooknostic debug: stop transcript held this stop on look (\d+), after (\d+) ms$/.exec(lines[0]!);
+    const missed =
+      /^hooknostic debug: stop transcript did not hold this stop in (\d+) looks over (\d+) ms: no lastMessage$/.exec(
+        lines[0]!,
+      );
+    const match = held ?? missed;
+    expect(match, lines[0]).not.toBeNull();
+    return { held: held !== null, looks: Number(match![1]), waitedMs: Number(match![2]) };
+  }
+
+  async function stopFixture(stem: string): Promise<{
+    payload: Record<string, unknown>;
+    transcript: string;
+    lastMessage: string | undefined;
+  }> {
+    const enrichment = JSON.parse(await fixture(`${stem}.enrichment.json`)) as { transcript: string };
+    const canonical = JSON.parse(await fixture(`${stem}.canonical.json`)) as { lastMessage?: string };
+    return {
+      payload: JSON.parse(await fixture(`${stem}.input.json`)) as Record<string, unknown>,
+      transcript: enrichment.transcript,
+      lastMessage: canonical.lastMessage,
+    };
+  }
+
+  /** A temp file holding `transcript` (none when undefined), with `batch` beside it for a plugin to append. */
+  async function transcriptFile(transcript: string | undefined, batch?: string): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-copilot-transcript-"));
+    cleanup.push(dir);
+    const path = join(dir, "events.jsonl");
+    if (transcript !== undefined) await writeFile(path, transcript, "utf8");
+    if (batch !== undefined) await writeFile(`${path}.batch`, batch, "utf8");
+    return path;
+  }
+
+  /** The shim on `input` as a stop, traced. */
+  async function shim(
+    source: string,
+    input: Record<string, unknown>,
+    options: { entry?: Partial<Parameters<typeof copilotShimEntrySource>[0]>; args?: string[]; path?: string } = {},
+  ) {
+    const result = await runShim(
+      source,
+      JSON.stringify(input),
+      CAPS,
+      options.args ?? ["agentStop"],
+      5_000,
+      { HOOKNOSTIC_DEBUG: "1", ...(options.path === undefined ? {} : { HKN_TEST_TRANSCRIPT: options.path }) },
+      // Resolve, not reject, if the shim is still running: the assertion below names it.
+      10_000,
+      options.entry ?? READS,
+    );
+    expect(result.killed, result.stderr).toBe(false);
+    expect(result.code, result.stderr).toBe(0);
+    return result;
+  }
+
+  /** Run the shim on `payload`, its transcript path repointed at `transcript` (a file's text, or none). */
+  async function stop(
+    source: string,
+    payload: Record<string, unknown>,
+    transcript: string | undefined,
+    options: { entry?: Partial<Parameters<typeof copilotShimEntrySource>[0]>; args?: string[]; batch?: string } = {},
+  ) {
+    const path = await transcriptFile(transcript, options.batch);
+    const key = "transcript_path" in payload ? "transcript_path" : "transcriptPath";
+    expect(typeof payload[key], `the fixture names a file under ${key}`).toBe("string");
+    const input = { ...payload, [key]: path };
+    const result = await shim(source, input, { ...options, path });
+    const reply = JSON.parse(result.stdout) as { decision: string; reason: string };
+    // The stop's own answer is as ever, whatever became of the file.
+    expect(reply.decision).toBe("block");
+    const seen = JSON.parse(reply.reason) as { lastMessage: string | null; rawKeys: string[] };
+    // What the shim read never enters raw: it is the payload as received.
+    expect(seen.rawKeys).toEqual(Object.keys(input).sort());
+    return { lastMessage: seen.lastMessage, look: lookOf(result.stderr) };
+  }
+
+  it("hands a hook that declares the field the turn's final reply, not the preamble", async () => {
+    const { payload, transcript, lastMessage } = await stopFixture("turn-stop-transcript");
+    expect(lastMessage).toMatch(/final$/);
+    expect(transcript).toContain(lastMessage!.replace(/final$/, "preamble"));
+    const seen = await stop(DECLARED, payload, transcript);
+    expect(seen.lastMessage).toBe(lastMessage);
+    // The file held the stop already: one look, and no wait.
+    expect(seen.look).toMatchObject({ held: true, looks: 1 });
+  });
+
+  it("reads a PascalCase Stop payload's transcript_path, and a subagent's stop from its parent's file", async () => {
+    const pascal = await stopFixture("turn-stop-pascal-transcript");
+    expect(pascal.payload).toHaveProperty("transcript_path");
+    expect(pascal.lastMessage).toBeDefined();
+    expect(await stop(DECLARED, pascal.payload, pascal.transcript, { args: [] })).toMatchObject({
+      lastMessage: pascal.lastMessage,
+      look: { held: true, looks: 1 },
+    });
+    const sub = await stopFixture("turn-stop-subagent-transcript");
+    expect(sub.payload).toHaveProperty("agentId");
+    expect(sub.lastMessage).toMatch(/sub-reply$/);
+    expect(await stop(DECLARED, sub.payload, sub.transcript)).toMatchObject({
+      lastMessage: sub.lastMessage,
+      look: { held: true, looks: 1 },
+    });
+  });
+
+  it("waits for the batch that brings the stop's own events, 150 ms after the hook starts", async () => {
+    const settled = await stopFixture("turn-stop-transcript");
+    const early = await stopFixture("turn-stop-transcript-early");
+    // One stop, read twice: the early read is the settled one's beginning.
+    expect(early.payload).toEqual(settled.payload);
+    expect(settled.transcript.startsWith(early.transcript)).toBe(true);
+    const batch = settled.transcript.slice(early.transcript.length);
+    expect(batch).toContain(settled.lastMessage);
+    // The one race against the clock in these tests. The batch is due 150 ms
+    // after the plugin loads; the shim's wait starts after that load, in the
+    // same process, and lasts 1 s: the append has 850 ms of margin, and only a
+    // process stalled that long loses it. The wait itself, look by look, is
+    // pinned on a clock of its own in transcript-read.test.ts.
+    const appending = reporting(
+      `fields: ["lastMessage"],`,
+      `setTimeout(() => appendFileSync(process.env.HKN_TEST_TRANSCRIPT, readFileSync(process.env.HKN_TEST_TRANSCRIPT + ".batch")), 150);`,
+    );
+    const seen = await stop(appending, settled.payload, early.transcript, { batch });
+    expect(seen.lastMessage).toBe(settled.lastMessage);
+    // Not its first look: the file as it stood was not taken.
+    expect(seen.look?.held).toBe(true);
+    expect(seen.look!.looks).toBeGreaterThan(1);
+    expect(seen.look!.looks).toBeLessThanOrEqual(MOST_LOOKS);
+  });
+
+  it("gives a hook that does not declare the field nothing, and never looks at the file", async () => {
+    const settled = await stopFixture("turn-stop-transcript");
+    const early = await stopFixture("turn-stop-transcript-early");
+    // A file that holds the message is not read; one that would never settle is not waited for.
+    for (const transcript of [settled.transcript, early.transcript, undefined]) {
+      expect(await stop(UNDECLARED, settled.payload, transcript)).toEqual({ lastMessage: null, look: undefined });
+    }
+    // Nor does a declaration scoped to another target ask this one to read:
+    // the hook that does run here declares nothing.
+    const elsewhere = UNDECLARED.replace(
+      "hooks: [",
+      `hooks: [hook("turn.stop", {
+        id: "elsewhere", fields: ["lastMessage"], targets: { exclude: ["copilot"] }, async run() {}
+      }), `,
+    );
+    expect(elsewhere).not.toBe(UNDECLARED);
+    for (const transcript of [settled.transcript, early.transcript]) {
+      expect(await stop(elsewhere, settled.payload, transcript)).toEqual({ lastMessage: null, look: undefined });
+    }
+  });
+
+  it("leaves the field absent, and the stop's answer intact, when the file is missing or never settles", async () => {
+    const { payload } = await stopFixture("turn-stop-transcript");
+    const early = await stopFixture("turn-stop-transcript-early");
+    for (const [name, transcript] of [
+      ["missing", undefined],
+      ["never settles", early.transcript],
+      ["empty", ""],
+      ["not a transcript", "not json\n\u0000\n[]\n"],
+    ] as const) {
+      const seen = await stop(DECLARED, payload, transcript);
+      expect(seen.lastMessage, name).toBeNull();
+      // It waited out the bound: the reader leaves only once the bound has passed.
+      expect(seen.look?.held, name).toBe(false);
+      expect(seen.look!.waitedMs, name).toBeGreaterThanOrEqual(STOP_TRANSCRIPT_WAIT_MS);
+      // And no longer: a look follows each interval, so the looks bound the
+      // waits. A few more than the exact count are allowed for timers that
+      // fire a fraction of a millisecond early.
+      expect(seen.look!.looks, name).toBeGreaterThan(1);
+      expect(seen.look!.looks, name).toBeLessThanOrEqual(MOST_LOOKS + 5);
+    }
+  });
+
+  it("is absent where the last model step said nothing, on the first look", async () => {
+    const empty = await stopFixture("turn-stop-transcript-empty");
+    expect(empty.lastMessage).toBeUndefined();
+    // The transcript does hold earlier text of the same turn.
+    expect(empty.transcript).toMatch(/"content":"HKN-ST-[^"]+-earlier"/);
+    expect(await stop(DECLARED, empty.payload, empty.transcript)).toMatchObject({
+      lastMessage: null,
+      look: { held: true, looks: 1 },
+    });
+  });
+
+  it("does not look for a build whose target range does not rate the field", async () => {
+    const { payload, transcript } = await stopFixture("turn-stop-transcript");
+    const early = await stopFixture("turn-stop-transcript-early");
+    for (const text of [transcript, early.transcript]) {
+      expect(await stop(DECLARED, payload, text, { entry: {} })).toEqual({ lastMessage: null, look: undefined });
+    }
+  });
+
+  it("does not look for a stop payload that names no file or states no usable instant", async () => {
+    const { payload, transcript } = await stopFixture("turn-stop-transcript");
+    const path = await transcriptFile(transcript);
+    const whole: Record<string, unknown> = { ...payload, transcriptPath: path };
+    const { transcriptPath: _path, ...pathless } = whole;
+    const { timestamp: _stamp, ...stampless } = whole;
+    for (const [name, input] of [
+      ["no path", pathless],
+      ["an empty path", { ...whole, transcriptPath: "" }],
+      ["no timestamp", stampless],
+      // Each parses as some instant, and none is one a hook.start states.
+      [
+        "a timestamp without a zone",
+        { ...whole, timestamp: new Date(payload["timestamp"] as number).toISOString().slice(0, -1) },
+      ],
+      ["a bare year", { ...whole, timestamp: "2026" }],
+    ] as const) {
+      const result = await shim(DECLARED, input, { path });
+      const seen = JSON.parse((JSON.parse(result.stdout) as { reason: string }).reason) as {
+        lastMessage: string | null;
+      };
+      expect(seen.lastMessage, name).toBeNull();
+      expect(lookOf(result.stderr), name).toBeUndefined();
+    }
+    // The control: the same payload whole is looked at, and holds the stop.
+    const control = await shim(DECLARED, whole, { path });
+    expect(lookOf(control.stderr)).toMatchObject({ held: true, looks: 1 });
+  });
+
+  it("does not look for a stop payload the decoder declines", async () => {
+    // No cwd: not a payload the adapter decodes. It is ignored before any file
+    // is looked at, as it was before the field existed.
+    const { payload, transcript } = await stopFixture("turn-stop-transcript");
+    const early = await stopFixture("turn-stop-transcript-early");
+    for (const text of [transcript, early.transcript]) {
+      const path = await transcriptFile(text);
+      const { cwd: _cwd, ...declined } = { ...payload, transcriptPath: path } as Record<string, unknown>;
+      const result = await shim(DECLARED, declined, { path });
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toMatch(/^hooknostic debug: ignored payload: agentStop event has no cwd$/m);
+      expect(lookOf(result.stderr)).toBeUndefined();
+    }
   });
 });
 

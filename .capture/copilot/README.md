@@ -78,17 +78,19 @@ account or policy fetch
 The playback lane and the drift drive now start every Copilot process that
 way (`playbackLaunch`, checked by `assertPlaybackLaunch`; `docs/testing.md`,
 "A stored GitHub login"). The runners in this folder do not, apart from
-`patch-rewrite`, so the rule above still holds for them.
+`patch-rewrite` and `stop-transcript-probe.mjs`, so the rule above still holds
+for them.
 
 The runners that drive a terminal (`surface-probe-pty.mjs`,
-`session-start-notify-pty.mjs`, and the interactive approval, compact and
-skill probes) own none themselves. A host process of its own, the shared one
+`session-start-notify-pty.mjs`, the interactive approval, compact and
+skill probes, and `stop-transcript-probe.mjs` for its `tui` cases) own none
+themselves. A host process of its own, the shared one
 (`scripts/pty-host.mjs`, started by `startPtyHost` in
 `scripts/pty-process.mjs`) with the session's checked environment in its
 folder, owns the terminal and talks to the runner over IPC. So node-pty's
 Windows teardown helper, which node-pty forks with no options, inherits
 those, not the runner's. The recorded runs created their terminals in the
-runner. On macOS the host first checks node-pty's `spawn-helper`, which
+runner, except the stop-transcript `tui` runs, which used the host. On macOS the host first checks node-pty's `spawn-helper`, which
 node-pty 1.1.0 ships without the execute bit. If it can't run, the host
 refuses the session and names the fix (`docs/testing.md`, "node-pty on
 macOS").
@@ -206,6 +208,9 @@ node .capture/copilot/make-fixtures.mjs
 node --experimental-strip-types .capture/copilot/surface-probe.mjs <mode>   # 1.0.123 re-probe, loopback model
 node --experimental-strip-types .capture/copilot/surface-probe-pty.mjs <mode>   # its TUI half
 COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilot/stop-prevent-probe.mjs --prefix <npm prefix> --scratch <dir>   # loopback model
+COPILOT_BINARY=<build in prefix> node .capture/copilot/stop-transcript-probe.mjs --prefix <npm prefix> --scratch <dir> [case...]   # loopback model, offline
+node .capture/copilot/compile-stop-transcript.mjs [--replace]
+docker run ... bash /workspace/.capture/copilot/stop-transcript-linux.sh prepare|run|export   # the same probe in a Linux container
 ```
 
 ## Layout
@@ -371,6 +376,18 @@ COPILOT_BINARY=<build in prefix> node --experimental-strip-types .capture/copilo
 - `stop-prevent-probe.mjs` — stop prevention by effect over the loopback model,
   with its logic in `stop-prevent.mjs`
   ([Stop prevention](#stop-prevention-stop-prevent-probemjs)).
+- `stop-transcript-probe.mjs` — what the file a stop hook's payload names
+  holds when the hook starts, headless and in the TUI, in Copilot's offline
+  mode ([Stop transcript](#stop-transcript-stop-transcript-probemjs)). Its
+  hook, cases and rules are in `stop-transcript.mjs`, and its scripted
+  loopback model in `stop-transcript-model.mjs`.
+- `compile-stop-transcript.mjs` — compiles those runs under
+  `captured/stop-transcript/<build>/` into
+  `stop-transcript-observations.json`, redacted, one entry per platform and
+  build.
+- `stop-transcript-linux.sh` — the same probe inside a disposable Debian
+  container: builds installed with the network on, sessions under
+  `--network none`, records copied out ([On Linux](#on-linux)).
 - `captured/` — gitignored raw tees.
 
 ## Hook wire facts
@@ -1478,6 +1495,510 @@ account or policy fetch. Records `copilot-stop-prevent-1.0.111` and `-1.0.123`
 profile's `turn.stop.prevent` cites them at `approximate`, and states this
 count in its own rationale.
 
+### Stop transcript (`stop-transcript-probe.mjs`)
+
+**Run on Windows 11, 2026-12-18, on 1.0.101, 1.0.105, 1.0.106, 1.0.110,
+1.0.111, 1.0.123, 1.0.126 and 1.0.129**, each a native build in its own
+scratch `npm install --prefix`, selected with `COPILOT_BINARY`. The date is
+the capture host's local one; the events' own timestamps are UTC and read
+2026-12-19. The builds cover the three profile ranges: their floors (1.0.101,
+1.0.106, 1.0.111), the last build of the first two (1.0.105, 1.0.110), and
+three later builds. The same eight builds were then run on Linux, in a
+container ([On Linux](#on-linux), at the end of this section). Everything
+before that subsection is the Windows runs', and every count in it is theirs.
+
+Question: `turn.stop.lastMessage` is unrated, because the `agentStop` payload
+carries no message text. Issue #422 reports that on 1.0.129 the file the
+payload's `transcriptPath` names already held the turn's final
+`assistant.message` when the hook started, in 5 of 5 stops. What does that
+file hold when the hook starts, on which builds and in which cases, and which
+of its events are this stop's turn?
+
+```
+COPILOT_BINARY=<build in prefix> node .capture/copilot/stop-transcript-probe.mjs --prefix <npm prefix> --scratch <dir> [--repeat <n>] [--latency <ms>] [--hook-delay <ms>] [case or group...]
+node .capture/copilot/compile-stop-transcript.mjs [--replace] [--from <dir>]
+```
+
+Naming no case runs every headless one. The `tui` cases need a terminal and
+run only when named. The compile writes nothing when it finds no run, or
+would drop a build or case the committed file holds, unless given
+`--replace`.
+
+How the runs were isolated, as the `patch-rewrite` runs were:
+- **Offline mode.** Every Copilot start the probe makes, `--version`
+  included, sets `COPILOT_OFFLINE=true`. These runs were made as the Windows
+  user whose stored login [Account isolation](#account-isolation) describes.
+- **Each session's own launch and `COPILOT_HOME`** (`isolation.mjs`), a fresh
+  run folder under `--scratch`, and a build that `assertScratchInstall`
+  accepts. The model is the loopback server; no Copilot model credit was spent.
+- **The checks.** After each Copilot process, the session's process logs must
+  show no sign-in and no account or policy fetch (`assertNoCopilotAccount`),
+  and must report `Running in offline mode`. Otherwise the session is recorded
+  as discarded and the probe stops with exit 5. No session was discarded: 565
+  sessions, 678 Copilot processes and 678 process logs, each reporting offline
+  mode, `no authenticated GitHub host available` and a policy with
+  `source=none`.
+- **Earlier runs.** 38 sessions in 8 runs came first, while the probe was
+  being written: the runs that found the two settings below, and three whose
+  TUI driver never submitted its prompt. They ran the same way and are not in
+  the file. Read afterwards, their 42 process logs reported offline mode, and
+  none showed an account.
+
+Method. Each case is one session against a scripted loopback model
+(`stop-transcript-model.mjs`): one or two headless `-p` processes, the second
+resuming the first's session with `--resume=<id>`, or for the `tui` cases one
+interactive process with its prompts typed in turn. Every model step says a
+marker of its own, so a read is judged against what the model said. The stop
+hook is a native entry in the generated form (`"type":"command"`,
+`"exec":"node"`, `args`). It reads its payload, then at once reads the file
+the payload names and keeps those exact bytes. For 1.5 s it samples the
+file's size every few milliseconds, records each change and keeps the file at
+the first four, then reads it again. The model's `claude-sonnet-4.5` id runs
+on the completions wire, and `gpt-5.4` on the Responses wire.
+
+Two settings matter, each found by a run that went wrong first:
+- **`--latency <ms>`** holds each model step's answer back. The loopback
+  model answers at once, which no real model does. The recorded runs used
+  1500 ms, and a set with none.
+- **`--hook-delay <ms>`** holds the hook's first read back, to stand for a
+  hook program that starts more slowly than this one.
+
+The compiled runs are in `stop-transcript-observations.json`, with the
+account's name redacted in every path. It has one entry per platform and
+build (`platform`: `win32`, `linux`), from the platform each run's own
+`summary.json` states.
+
+After these runs the probe changed in three places:
+- it builds each start's environment in the call that starts Copilot, where
+  it had built it one call earlier, for the same folder and with the same
+  settings;
+- it imports the terminal host at the top, where it had imported it when a
+  `tui` case began;
+- `readSnapshot` reads an empty file as no line. Before, it read it as one
+  line that did not parse. No kept read was empty.
+
+After those edits, on 2026-12-18, the `baseline` group was run once more on
+1.0.129 (`--latency 1500 --repeat 1 baseline`, Windows, offline; every process
+log reported offline mode, and the probe exited 0). It made five stops. Each
+first read came 67 to 77 ms after the payload's timestamp and lacked the
+stop's events; each read that held them came at 102 to 106 ms; and the rule
+gave the expected reply in all five. Its records were kept outside
+`captured/`, so they are not in the compiled observations, and no count in
+this section includes them. The other groups and builds were not run again.
+
+`scripts/copilot-stop-transcript-probe.test.mjs` tests the hook program, the
+rules and the redaction, on trimmed reads of the 1.0.129 runs.
+
+#### Timing: the transcript is written about 100 ms behind
+
+Copilot writes `events.jsonl` in batches. On every build, a hook that read
+the file as soon as it had its payload read it too early:
+
+| Timing | Stops (first entry), all eight builds | What the first read held |
+| --- | --- | --- |
+| model latency 1500 ms, no hook delay | 489 | 484 lacked the stop's own events, the turn's final `assistant.message` among them; they were readable within 1.5 s. 5 held them: `tui` stops whose first read came 113 to 167 ms after the payload's timestamp |
+| model latency 1500 ms, hook delay 400 ms | 120 | all held them |
+| no model latency, no hook delay | 120 | 96 found no file (`ENOENT`): the first stop of a session. 24 found the file without the stop's events: the stop of a resumed process |
+
+Times are measured from the payload's `timestamp`, over the 609 stops whose
+hook did not delay:
+- the hook process started 30 to 139 ms after it (median 41 to 43 ms per
+  build);
+- in the 604 stops whose first read was too early, that read came at 47 to
+  98 ms, and the stop's own events were readable at 101 to 130 ms (medians
+  104 to 112 ms per build);
+- in the other 5, the first read came at 113 to 167 ms and held them.
+
+Those ranges are over both timings without a hook delay. The profile's
+records (`copilot-stop-transcript-<build>`) quote each build's own ranges
+over its latency-1500 stops only, the ones their counts are of. The two
+timings differ at the edges on two builds:
+- 1.0.105: the earliest too-early read with the model answering at once came
+  at 63 ms, and with latency 1500 at 64 ms (64 to 82 ms);
+- 1.0.126: with latency 1500 the stop's events were readable at 101 to
+  108 ms; one stop with the model answering at once, which had found no
+  file, read them at 113 ms.
+
+In all 604, the first change to the file after that read brought the stop's
+own events, and the file then ended with the final `assistant.message`,
+`assistant.turn_end` and the `hook.start` of this very stop. In 5 of the 96
+stops that found no file, the file was first seen empty, a few milliseconds
+before its content. Once a read held the stop's `hook.start`, nothing more
+was appended while the hook ran, in all 761 hook calls: the last read, 1.5 s
+after the first, was the same size.
+
+These runs did not reproduce the issue's 5 of 5. Its runs used a real model
+and a hook that read at once, and how long after the stop that hook's first
+read came is not known. One reading consistent with both: a hook whose first
+read comes later than about 110 ms after the stop finds the final message, as
+every such read here did, and a faster one, such as this probe's, reads a
+file that ends before it.
+
+A read that came too early is not merely short. The last `assistant.message`
+with text in it was:
+- an earlier step's text (the preamble before a tool call);
+- **the previous prompt's reply**, in a resumed session and in a `tui`
+  session's second prompt;
+- the reply the first stop was blocked on, at the stop after a block;
+- a subagent's reply, at the parent's stop;
+- the parent's preamble, at the subagent's stop.
+
+Restricting the search to events after the last `user.message` does not cure
+it: with no model latency the second prompt's own `user.message` was not in
+the file yet either, and that rule returned the previous prompt's reply.
+
+No read caught a line half written: all 1,878 reads kept (first, each change,
+last) ended with a newline, and every line parsed as JSON.
+All 1,021 `assistant.message` events in the sessions' final transcripts had a
+string `content`.
+
+#### What marks this stop in the transcript
+
+One `hook.start` event records each stop, whichever entries are configured
+(`agentStop`, `Stop`, or both, which share it). Its `data.hookType` is
+`agentStop`, and `data.input` is the camelCase payload whole, `timestamp`
+included:
+
+```json
+{"type":"hook.start","data":{"hookInvocationId":"…","hookType":"agentStop","input":{"sessionId":"<session>","transcriptPath":"<COPILOT_HOME>\\session-state\\<session>\\events.jsonl","stopReason":"end_turn","stop_hook_active":false,"cwd":"<project>","timestamp":1797640667350}},"id":"…","timestamp":"2026-12-19T00:37:47.350Z","parentId":"<the assistant.turn_end's id>"}
+```
+
+In every read that held the `hook.start` whose `data.input.timestamp` is the
+payload's, the events before it were the turn's, whole: the rule below gave
+the model's own text there in every stop. A PascalCase `Stop` payload states
+the same instant as an ISO string (`"timestamp":"2026-12-19T00:37:47.350Z"`),
+and its path under `transcript_path`: the same file. A `Stop` entry beside
+`agentStop` ran after it had finished.
+
+The events of one model step, on every build (1.0.129 shown, ids shortened;
+`agentMode` is there from 1.0.106):
+
+```json
+{"type":"assistant.turn_start","data":{"turnId":"1","interactionId":"<interaction>","agentMode":"interactive"},"id":"…","timestamp":"…","parentId":"…"}
+{"type":"assistant.message","data":{"messageId":"…","originatingMessageId":"<the user.message's messageId>","model":"hooknostic-playback","content":"<the step's text>","toolRequests":[],"interactionId":"<interaction>","turnId":"1","rte":false,"apiCallId":"chatcmpl-hkn-2"},"id":"…","timestamp":"…","parentId":"…"}
+{"type":"assistant.turn_end","data":{"turnId":"1"},"id":"…","timestamp":"…","parentId":"<the assistant.message's id>"}
+```
+
+- **A turn here is one model step**, not one prompt. `turnId` counts the
+  steps of a prompt from `"0"`, and a tool call's step ends before the next
+  begins. `interactionId` names the prompt.
+- **`data.content` was a string in every event**, empty for a step that only
+  calls tools and for an empty reply. A step's text beside its tool calls is
+  in the same event's `content`, with the calls in `toolRequests`.
+- **Reasoning is not in `content`.** It is in `data.reasoningText` on the same
+  event: on the completions wire from the stream's `reasoning_text` (a
+  `reasoning_content` field sent beside it was not recorded), on the
+  Responses wire from a reasoning item's summary, with `reasoningOpaque` and
+  `reasoningBlocks`.
+- **One other event carried a model's text**: the `tool.execution_complete`
+  of a `task` call, whose `data.result.content` is the subagent's reply. It
+  is a tool result in the parent's turn, not a message.
+- **The Responses wire, from 1.0.123**, writes a step that holds a text item
+  and a call item as two `assistant.message` events, with `chunkIndex` and
+  `chunkCount`: the text, then the call with `content` `""`. A step with one
+  message item is one event without them, a reasoning item beside it
+  included. Up to 1.0.111 every step was one event, as on the completions
+  wire.
+- **A subagent's events are in the parent's file**; the subagent has none of
+  its own, and its payload's `transcriptPath` names the parent's. Each of its
+  events carries a top-level `agentId`, the payload's `agentId`, on every
+  build. The top-level agent's events carry none. Its `assistant.turn_start`,
+  `assistant.turn_end` and `hook.start` also carry `data.parentToolCallId`;
+  its `assistant.message` does so only up to 1.0.111. Up to 1.0.111 a
+  subagent's events had an `interactionId` of their own; from 1.0.123 they
+  share the parent's.
+- **A blocked stop's continuation is a `user.message`** whose `content` is
+  the block's reason, with `data.delivery: "queued"` and a new
+  `interactionId`. 1.0.129 marks it with a top-level
+  `__copilotAgentStopContinuation: true`; earlier builds do not.
+- **Links.** In all 761 hook calls the stop's `hook.start` had the
+  `assistant.turn_end` before it as its `parentId`, and that turn end had the
+  step's last `assistant.message` as its `parentId`.
+
+#### The rule the runs support
+
+For a stop's payload and the file it names:
+
+1. Find the `hook.start` whose `data.hookType` is `agentStop` and whose
+   `data.input.timestamp` is the payload's `timestamp` (as milliseconds). If
+   the file does not exist or does not hold it, read again shortly, up to a
+   bound; past the bound the message is absent.
+
+   The probe's rule matched on the timestamp alone, and that is what ran.
+   Read afterwards, the raw runs also show the stop's agent in that event,
+   in all 761 hook calls:
+   - every subagent stop's `hook.start` carried the payload's agent id
+     twice, as its top-level `agentId` and as `data.input.agentId` (41 of
+     41);
+   - every top-level stop's carried neither (720 of 720);
+   - `data.input.sessionId` was the payload's session id in all 761;
+   - no two `hook.start` events shared a timestamp in any read, so the
+     timestamp alone found the right one every time.
+
+   The adapter's reader (`packages/adapter-copilot/src/transcript.ts`)
+   therefore also requires the agent to agree: both ids equal to the
+   payload's `agentId` (`agent_id`), and both absent for a top-level stop.
+   That tells a subagent's stop from its parent's should two share a
+   millisecond in the one file, which no run here produced. Run over every
+   kept read, the reader gave what the probe's rule gave in all 1,878.
+2. Take the events before it that carry the same top-level `agentId` as that
+   `hook.start`: none, for the top-level agent.
+3. Among them, take the last `assistant.turn_end` and the
+   `assistant.turn_start` before it. If a `user.message` follows that turn
+   start, the stop's own prompt has no finished step: absent.
+4. The last `assistant.message` with a non-empty string `content` between
+   that turn start and turn end is the message. If none has text: absent.
+
+No stop fired with a model step open. Read afterwards from the sessions'
+final transcripts, every `hook.start` of a stop had an `assistant.turn_end`
+as its `parentId`, and that turn end had the same agent's last
+`assistant.message` as its own: 729 of 729 such events on Windows (the 761
+hook calls; a `Stop` entry beside `agentStop` shares the event) and 721 of
+721 on Linux (753 hook calls). The nearest step event of the agent before the
+`hook.start` was an `assistant.turn_end` every time, never an
+`assistant.turn_start`. The adapter's reader
+(`packages/adapter-copilot/src/transcript.ts`) is stricter than step 3 for
+that reason: an `assistant.turn_start` of the agent after its last turn end
+is a step still open at the stop, which no capture shows, so it gives absent
+there and does not answer with the step before.
+
+On the first read that held the stop's `hook.start`, this rule matched what
+the model had said in every stop that stated an expectation, on every build.
+What it and the other rules gave, the builds agreeing unless a row says
+otherwise:
+
+| Case | This rule | Last text anywhere in the file | Last text after the last `user.message` |
+| --- | --- | --- | --- |
+| text; tool call then text; preamble and tool call then text | the final reply | the same | the same |
+| resumed session, second prompt; `tui`, second prompt | the second reply | the same | the same |
+| the last step's reply is empty, after a preamble and a tool call | absent | the preamble | the preamble |
+| resumed session whose second prompt ends on an empty reply | absent | **the first prompt's reply** | absent |
+| the stop after a block (text, or tools then text) | the continuation's reply | the same | the same |
+| the stop after a block, the continuation's reply empty | absent | **the blocked reply** | absent |
+| subagent's stop (text, or a tool call then text) | the subagent's reply | the same | the same |
+| parent's stop after a subagent | the parent's final reply | the same | the same |
+| parent's stop after a subagent, the parent's final reply empty | absent | **the subagent's reply** | **the subagent's reply** |
+| Responses wire; reasoning on either wire | the final reply | the same | the same |
+| `Stop` entry, alone or beside `agentStop` | the final reply | the same | the same |
+
+For a turn whose last step said nothing, the turn's earlier text is also
+available: the last text among the same agent's events after its last
+`user.message` gave the preamble in the third row and nothing in the others.
+At the second stop 1.0.123 and later fire after an empty reply (below), this
+rule gave absent again, and the last text anywhere was still the preamble.
+
+Three cases fire stops the rule answers with absent, or fire none:
+- **An empty reply.** `agentStop` fires, on every build. What follows
+  differs:
+  - where the prompt's steps had called no tool, the session ended with
+    `session.error` and `-p` exited 1 (`errorCode: "empty_turn"` from
+    1.0.123);
+  - where an earlier step had called a tool, the process ended without an
+    error up to 1.0.111. From 1.0.123 Copilot added a `user.message` of its
+    own (`Your previous response was empty. Please provide a concise summary
+    of the work you completed and its result.`), asked the model again, and
+    fired `agentStop` a second time; the second empty reply ended with that
+    `session.error`. `-p` then exited 1 on 1.0.123 and 1.0.126, and 0 on
+    1.0.129 (three sessions a build).
+- **A failed model request** (HTTP 400, or 500 after five retries, on the
+  first step, after a tool call, or on a resumed session's prompt): no
+  `agentStop` fired, on any build, and `-p` exited 1. The transcript holds
+  `assistant.turn_start`, `assistant.turn_end` with no `assistant.message`
+  between them, and `session.error`.
+- **An interrupted turn** was not driven here. On 1.0.123 Ctrl+C in the TUI
+  fired no hook (`.capture/interrupt`).
+
+Consequences:
+- The evidence supports reading `turn.stop.lastMessage` from the transcript on
+  all three profile ranges, each with a run on its own builds, as an emulation:
+  the file is Copilot's own session log, whose format no document states.
+- The read must wait for the stop's own `hook.start`, never take the file as
+  it stands. A hook that does not wait reports nothing, or an earlier
+  message, depending on how fast it starts.
+- The search must be bounded by that `hook.start`, the agent and the model
+  step. "The last message with text" reports another turn's or another
+  agent's text in the three cases in bold.
+- A subagent's `agentStop` also decodes to `turn.stop`; the rule gives the
+  subagent's own reply there.
+- The profile now rates `turn.stop.lastMessage` `emulated` on all three
+  ranges, on these runs: one `copilot-stop-transcript-<build>` record per
+  build probed, and one `copilot-stop-transcript-linux-<build>` record for
+  the Linux runs below, each cited by the profile whose range holds its
+  build. The
+  generated hook process reads the file only when a `turn.stop` hook declares
+  the field, looks again every 20 ms for at most 1 s until the read holds the
+  stop's own `hook.start`, and reads at most the file's last mebibyte
+  (`packages/adapter-copilot/src/transcript-read.ts`). Five of these stops
+  are fixtures (`fixtures/copilot/1.0`, the `turn-stop*-transcript` rows).
+
+Not driven: macOS; a real model's streaming, where a step's text arrives over
+seconds; a turn with parallel subagents or a background agent; a custom
+agent; a stop after compaction; a session longer than two prompts; a host
+under heavy load, where the 100 ms may stretch (four Linux stops below were
+readable only at 150 to 171 ms); and builds after 1.0.129.
+
+#### On Linux
+
+**Run on 2026-12-18 (2026-12-19 UTC), on the same eight builds**, in Debian 12
+containers of `node:24.24.0-bookworm`, the playback job's image, on Docker
+Desktop's Linux engine (29.6.2, kernel 5.15 under WSL2), as the image's
+unprivileged user with no capabilities, as the drift job starts its
+containers. `stop-transcript-linux.sh` is the procedure:
+
+```
+IMAGE=node:24.24.0-bookworm
+COMMON="--rm --init --user node --cap-drop ALL --security-opt no-new-privileges
+  --mount type=bind,src=<checkout>,dst=/workspace,readonly
+  --mount type=volume,src=hkn-stop-transcript,dst=/st"
+docker run --rm --user root --mount type=volume,src=hkn-stop-transcript,dst=/st $IMAGE chown node:node /st
+docker run --network bridge $COMMON $IMAGE bash /workspace/.capture/copilot/stop-transcript-linux.sh prepare <version>...
+docker run --network none --dns-option timeout:0 --dns-option attempts:1 \
+  -e HKN_NO_NETWORK_UID=1000 -e HOOKNOSTIC_PLAYBACK_NETWORK=none \
+  $COMMON $IMAGE bash /workspace/.capture/copilot/stop-transcript-linux.sh run <version> [step...]
+docker run --network none $COMMON --mount type=bind,src=<folder>,dst=/out $IMAGE \
+  bash /workspace/.capture/copilot/stop-transcript-linux.sh export
+```
+
+Method, where it differs from the Windows runs:
+- **Nothing Linux in the checkout.** The checkout is mounted read-only. With
+  the network on, `prepare` copies it to a Docker volume, installs its
+  dependencies there (node-pty, for the `tui` cases) and installs each build
+  with `npm install --prefix /st/builds/<version> --ignore-scripts`. The
+  positive network control (`scripts/assert-no-network.mjs --online`) passed
+  first.
+- **Sessions without network.** `run` starts under `--network none`, and
+  `assert-no-network.mjs --offline` must pass before the probe starts: only
+  the loopback interface, every public address unreachable, DNS failing. It
+  passed in every container. The loopback model needed no change.
+- **The container's own filesystem.** The sessions and their transcripts are
+  on the volume, never on a bind mount of the Windows host.
+- **The same probe and steps**: `baseline` five times at latency 1500, three
+  times with the hook delayed 400 ms, three times with no latency; the other
+  groups once at latency 1500; `tui` twice. The terminal host worked in the
+  container.
+- **Offline mode and the checks**, as on Windows, though a container holds no
+  stored login. No session was discarded: 560 sessions, 672 Copilot processes
+  and 672 process logs, each reporting offline mode, `no authenticated GitHub
+  host available` and a policy with `source=none`.
+- **Platform in the records.** Each run's `summary.json` states the platform
+  the probe ran on, `linux` here and `win32` in the Windows runs, as it always
+  did. The compile now makes one entry per platform and build, and never
+  counts the two together. The eight Windows entries are the same after the
+  Linux runs were added as before.
+- **A shared host.** Up to three builds ran side by side, and the host was
+  also running another session's test suite and a playback container at
+  times. Each step's log records the container's load average, 0.18 to 1.95
+  on 32 processors where a step began or ended. Two timing differences below
+  were therefore run again while the host was quiet (4 to 11 % of its
+  processors busy, sampled every five seconds).
+
+Runs not in the file:
+- **A first attempt at 1.0.101, 1.0.110 and 1.0.129 was set aside whole.**
+  The script then removed the unpacked runtimes of every build's sessions
+  after each step, the ones other containers were still running among them.
+  One session's Copilot failed to start (`Failed to load package index …
+  native runtime library not found`) and left no process log, so the probe
+  stopped that run with exit 5. Three resumed processes and one `tui` session
+  on 1.0.110 also failed in that attempt, and none did in the runs that
+  replaced it. The script now keeps each build's
+  sessions in a folder of that build's own and cleans only there. The 172
+  sessions of that attempt are not used. Their other 206 process logs
+  reported offline mode, and none showed an account.
+- A first check of three cases on 1.0.129 (three sessions), before it.
+- The two repeats on a quiet host, below (48 sessions). Their 58 process logs
+  reported offline mode, and none showed an account.
+
+**Results: the file is written behind on Linux too, by the same 100 ms.**
+At latency 1500 with no hook delay, first-entry stops, times from the
+payload's `timestamp`:
+
+| Build | Stops | First read too early | Their first read at | Stop's events readable at | First read held them | Hook process started at |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1.0.101 | 59 | 59 | 19 to 91 ms | 101 to 171 ms | 0 | 3 to 71 ms |
+| 1.0.105 | 59 | 59 | 19 to 81 ms | 102 to 164 ms | 0 | 3 to 61 ms |
+| 1.0.106 | 59 | 59 | 19 to 29 ms | 102 to 111 ms | 0 | 4 to 7 ms |
+| 1.0.110 | 59 | 59 | 20 to 32 ms | 101 to 112 ms | 0 | 4 to 9 ms |
+| 1.0.111 | 59 | 58 | 20 to 28 ms | 100 to 111 ms | 1, read at 112 ms | 5 to 94 ms |
+| 1.0.123 | 62 | 58 | 21 to 97 ms | 101 to 110 ms | 4, read at 109 to 124 ms | 5 to 107 ms |
+| 1.0.126 | 62 | 58 | 20 to 92 ms | 101 to 110 ms | 4, read at 106 to 126 ms | 5 to 109 ms |
+| 1.0.129 | 62 | 60 | 20 to 94 ms | 101 to 109 ms | 2, read at 109 and 112 ms | 5 to 92 ms |
+
+- With the hook delayed 400 ms, every first read held the stop's events (120
+  of 120, read at 420 to 594 ms).
+- With no model latency, 87 of 120 stops found no file, 23 found it without
+  the stop's events, and 10 held them at once, read at 102 to 149 ms (five on
+  1.0.123, three on 1.0.126, two on 1.0.129).
+- Over all three timings, no read before 100 ms held a stop's events: the
+  latest first read without them came at 98 ms, and the earliest first read
+  with them at 102 ms.
+
+What was the same as on Windows, compared build by build:
+- **The write.** In all 580 hook calls whose first read was too early, the
+  first change to the file brought the stop's own events, and the file then
+  ended with the final `assistant.message`, `assistant.turn_end` and the
+  stop's `hook.start`. Two of the 87 stops that found no file saw it empty
+  first. Once a read held the `hook.start`, nothing more was appended while
+  the hook ran, in all 753 hook calls. All 1,829 reads kept ended with a
+  newline, with every line parsing, and all 1,012 `assistant.message` events
+  had a string `content`.
+- **The shapes.** For every case on every build, the session's event sequence
+  is the one the Windows run of that build recorded, and the events the rule
+  reads have the same keys, top-level and in `data`. The four payloads
+  (`agentStop` and `Stop`, top-level and subagent) have the same keys. The
+  path is a POSIX one, `<COPILOT_HOME>/session-state/<session>/events.jsonl`,
+  under `transcriptPath`, and the same file under `transcript_path` in all 24
+  sessions with both entries.
+- **The stop's mark.** `hook.start`'s `data.input.timestamp` was the
+  payload's in all 753 hook calls, and no two shared one. Every subagent
+  stop's carried the payload's agent id twice, top-level and in `data.input`
+  (40 of 40), every top-level stop's neither (713 of 713), and
+  `data.input.sessionId` was the payload's in all 753.
+- **The rule.** It gave what the model had said in all 744 hook calls that
+  stated an expectation, and absent in the same cases as on Windows. Each
+  case's row in the table above reads the same on Linux, build for build.
+- **Failed requests** fired no `agentStop` on any build, and `-p` exited 1.
+- **Build differences** fall on the same builds: the Responses wire's two
+  events from 1.0.123, Copilot's own message after an empty reply from
+  1.0.123, and each case's exit codes.
+
+What differed, all of it timing:
+- **The hook starts sooner.** Where nothing held it back, the hook process
+  started 3 to 9 ms after the payload's timestamp, and its first read came
+  at 19 to 32 ms. On Windows the process never started before 30 ms (median
+  41 to 43 ms a build) and the earliest read came at 47 ms. So on Linux a
+  hook that reads at once is further ahead of the write, about 80 ms.
+- **From 1.0.123, the first stop of a headless process starts its hook
+  late.** Counting hook starts of 30 ms or more, over the stops whose hook
+  did not delay:
+
+  | Build | First stop of a `-p` process | Later stops of a process, subagent stops, `tui` stops |
+  | --- | --- | --- |
+  | 1.0.101 to 1.0.110 | 0 of 228 | 4 of 68: the four `tui` stops below |
+  | 1.0.111 | 1 of 57 (94 ms) | 0 of 17 |
+  | 1.0.123 | 57 of 57 (34 to 132 ms) | 0 of 20 (5 to 7 ms) |
+  | 1.0.126 | 57 of 57 (35 to 109 ms) | 0 of 20 (5 to 8 ms) |
+  | 1.0.129 | 22 of 57 (up to 105 ms) | 1 of 20 (63 ms) |
+
+  It is the build, not the load: 1.0.129 ran beside 1.0.101 and 1.0.110,
+  which showed none. Run again on a quiet host, side by side, `baseline` at
+  latency 1500 gave 24 of 25 stops at 29 to 92 ms on 1.0.126 and none of 25
+  on 1.0.110 (5 to 6 ms). The Windows runs show no such step between builds.
+  Why is not established. It is why some headless first reads held the
+  stop's events on these builds: they came after 100 ms.
+- **Four `tui` stops were readable only at 150 to 171 ms**: the first stop
+  of three sessions on 1.0.101 and one on 1.0.105. Their hook started at 48
+  to 71 ms, and the stop's events landed about 100 ms after that. Two other
+  builds were running beside each. Run again alone on a quiet host, the
+  same eight sessions gave hook starts of 3 to 5 ms and events readable at
+  104 to 109 ms in all twelve stops. So load is the likely cause, not an
+  established one. No Windows stop was readable later than 130 ms.
+
+Consequence: none for the rule. Linux has the same lag and the same shapes,
+so the same wait for the stop's own `hook.start` applies, and the slowest
+stop seen here, 171 ms, is well inside the adapter's 1 s. The profile cites
+these runs beside the Windows ones, one `copilot-stop-transcript-linux-<build>`
+record per build, and its rationale no longer lists Linux as not established.
+
 ### Plugin hooks and the sandbox (`plugin-env`)
 
 Question: the hooks reference says repository, user and plugin command hooks
@@ -1668,3 +2189,12 @@ config, data or state folders.
   Stop prevention there ran on 2026-12-13 and is cited.
 - Whether any `permissionRequest` other than 1.0.123's captured writes
   carries a tool call id.
+- For the stop transcript
+  ([Stop transcript](#stop-transcript-stop-transcript-probemjs)): macOS; a
+  real model, whose text streams over seconds; how far behind the file is
+  written on a heavily loaded host, and why about 100 ms; why, on Linux from
+  1.0.123, the first stop of a headless process starts its hook 30 ms or more
+  after the payload's timestamp (up to 132 ms); a turn with parallel or
+  background subagents, a custom agent, or a
+  stop after compaction; an interrupted turn on any build but 1.0.123; and
+  whether `events.jsonl` keeps this format, which no document states.

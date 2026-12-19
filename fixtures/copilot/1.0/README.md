@@ -14,7 +14,12 @@ for the procedure and the effect probes.
   is not the reference build 1.0.101. Canonical generation and the decode test
   decode each input as its build, so a 1.0.123 fixture's canonical carries
   `harness.version` 1.0.123; the decode test requires that build to have a
-  captured validation record.
+  captured validation record. A stop fixture may also carry `transcript`: the
+  text of the session event log its payload names (`transcriptPath`, or
+  `transcript_path`), as the capture's stop hook read it, but for the one
+  elision below. The shim reads that file beside the payload, and the decoder
+  takes `turn.stop.lastMessage` from it; canonical generation and the decode
+  test hand it to the decoder the same way, and it never enters `raw`.
 - `*.canonical.json` — expected canonical event from `decode()` **minus `raw`**:
   tests assert `decode(input, hint) === { ...canonical, raw: input }`.
 - `declined.json` — captured inputs the adapter declines, with the expected
@@ -23,6 +28,20 @@ for the procedure and the effect probes.
 **One redaction.** The capturing machine's Windows account name is replaced with
 `user` throughout. Drive letters, backslash escaping, the container's `/work`
 path, and every other path shape stay as captured, because the shape is evidence.
+
+**One elision, in the stop transcripts only.** In the `transcript` of the five
+`turn-stop*-transcript` fixtures, the text of Copilot's system message is
+replaced by a marker that says how long it was after the account-name
+redaction, which shortens each path in it:
+`<elided: Copilot's system message, 23400 characters>`. That is the
+`data.content` string of each `system.message` event, and in the one event
+that repeats the text in blocks (the subagent's, on 1.0.129) each
+`data.contentBlocks[].content` string as well. The text is Copilot's own, and
+nothing here reads it: the decoder passes over `system.message` events, and no
+claim about Copilot rests on what the message said. Only those string values
+were replaced, in place. The rest of each `system.message` line, every other
+event and every payload are as captured, byte for byte, the account name
+apart.
 
 ## Provenance
 
@@ -48,6 +67,23 @@ path, and every other path shape stay as captured, because the shape is evidence
 | tool-before-view, tool-after-view | **captured** 1.0.110 (2026-12-09), Windows, `surface-probe.mjs tools` case `call-ids`: the first of two `view` calls in one turn, its `preToolUse` and `postToolUse` both carrying `toolCallId: "call_hkn_first"`, the id the model gave it |
 | tool-before-rg, tool-before-pascal-rg | **captured** 1.0.123 (2026-12-08), Windows, case `rg` (`gpt-5.4`, completions, scripted call): `rg` replaces `grep` under GPT-5 ids with the same `{pattern, paths, output_mode}` input; PascalCase name `Grep`; `file.read`, no file view |
 | tool-before-watch-linux, tool-after-watch-linux, tool-before-pascal-watch-linux, tool-after-pascal-watch-linux | **captured** 1.0.123 (2026-12-09), Debian `node:24.23.0-bookworm` container as the drift job runs it, the session under `--network none`: the drift lane's own session (`drift-session-probe.mjs`, the driver's `rewrite` playback) with PascalCase entries beside its camelCase ones. The `bash` call's `preToolUse` and `postToolUse` carry `toolCallId`, and `PreToolUse` and `PostToolUse` `tool_use_id`, all `call_playback`, the playback model's id; `cwd` is the container's scratch. The camelCase pair is the Linux exchange the drift lane compares, beside its 1.0.101 shapes `tool-before-bash` and `tool-after-bash` |
+| turn-stop-transcript, turn-stop-transcript-early | **captured** 1.0.101 (2026-12-18), Windows, `stop-transcript-probe.mjs` case `preamble-tool-text` (`claude-sonnet-4.5`, completions, headless `-p`) over the loopback model, `COPILOT_OFFLINE=true`: one `agentStop` after a step that said a preamble and called `view`, then a step that said the final reply. The model's texts were scripted markers (`HKN-ST-<nonce>-<case>-<step>`); the payload and both transcripts are captured. `turn-stop-transcript` carries the first read that held the stop's own `hook.start`, and its canonical the final reply, not the preamble. `turn-stop-transcript-early` is the same payload with the read made as the hook started, 2,643 bytes shorter after the account-name redaction: it ends at the final step's `assistant.turn_start`, so its canonical carries no `lastMessage` |
+| turn-stop-transcript-empty | **captured** 1.0.101 (2026-12-18), Windows, the same probe, case `empty-final`: an `agentStop` whose last model step's `content` is `""`, after a step that said a marker and called `view`. The transcript is the first read that held the stop's `hook.start`; the canonical carries no `lastMessage`, though the turn's earlier step had text |
+| turn-stop-pascal-transcript | **captured** 1.0.129 (2026-12-18), Windows, the same probe, case `pascal-preamble-tool-text` (a `Stop` entry beside `agentStop`): the PascalCase `Stop` payload, its path under `transcript_path` and its `timestamp` an ISO string of the instant the stop's `hook.start` states in milliseconds. The `Stop` entry ran after the `agentStop` entry had finished, so its first read held that `hook.start`. Markers scripted, payload and transcript captured |
+| turn-stop-subagent-transcript | **captured** 1.0.129 (2026-12-18), Windows, the same probe, case `subagent`: the `agentStop` of an `explore` subagent, with `agentId`, `agentType` and `parentAgentId`. Its `transcriptPath` names the parent session's file, where the subagent's events carry its `agentId` at the top level, and its own `hook.start` carries it there and in `data.input`. The canonical's `lastMessage` is the subagent's reply, not the parent's preamble before it. Markers scripted, payload and transcript captured |
+
+**The stop transcripts.** Each `transcript` above is Copilot's own session
+event log, `events.jsonl`, as one read of it found it: a JSONL file whose
+format no document states. Besides the events the decoder reads, it holds the
+session's other events. Among them is the `system.message` Copilot sent the
+model, once per agent. After the account-name redaction it is 23,373 to
+23,705 characters for the top-level agent, and 9,158 for the subagent, whose
+event also carries the same text as two blocks of 8,578 and 578; the markers
+state those lengths. Its text is elided, as said above; the event, its
+other fields and its place in the file are as captured. The account name is
+redacted in every path, as in the payloads, and nothing else is changed. Every
+Copilot process of these runs logged offline mode and showed no sign-in and no
+account or policy fetch (`.capture/copilot/README.md`, "Stop transcript").
 
 **The Windows loopback captures and a stored login.** The 1.0.110 and 1.0.123
 Windows fixtures above were captured over the loopback model from scratch

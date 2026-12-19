@@ -25,6 +25,7 @@ import { copilotCapabilityProfiles } from "./profile.js";
 import { projectComponentProfiles, projectComponents, projectIntegration } from "./project.js";
 import { copilotAgentPluginProjector } from "./project-agent-plugin.js";
 import { copilotSkillPolicy } from "./skill-policy.js";
+import { ratesStopLastMessage } from "./stop-transcript-rating.js";
 import {
   classifyCopilotTool,
   COPILOT_FILE_SHAPES,
@@ -47,6 +48,7 @@ export { copilotAgentPluginProjector, nativeCopilotAgentPluginProjector } from "
 export { projectComponents, projectComponentProfiles, projectIntegration } from "./project.js";
 export { applyCopilot } from "./apply.js";
 export { CopilotDecodeError, decodeCopilot } from "./decode.js";
+export type { CopilotEnrichment } from "./decode.js";
 export {
   COPILOT_NATIVE_EVENT,
   copilotHookRuntimePath,
@@ -100,6 +102,7 @@ export function copilotShimEntrySource(options: {
   pluginRootOffset?: string;
   promptContext?: CopilotPromptContextChannel;
   toolCallIds?: boolean;
+  stopTranscript?: boolean;
 }): string {
   return [
     `import { runCopilotCommandShim${options.pluginRootOffset !== undefined ? ", pluginRootFrom" : ""} } from "@hooknostic/adapter-copilot/shim";`,
@@ -117,6 +120,7 @@ export function copilotShimEntrySource(options: {
       : []),
     ...(options.promptContext !== undefined ? [`  promptContext: ${JSON.stringify(options.promptContext)},`] : []),
     ...(options.toolCallIds === true ? [`  toolCallIds: true,`] : []),
+    ...(options.stopTranscript === true ? [`  stopTranscript: true,`] : []),
     `});`,
     "",
   ].join("\n");
@@ -216,6 +220,7 @@ export function copilotAdapter(): HarnessAdapter {
         ...options,
         promptContext: copilotPromptContextChannel(options.capabilities["prompt.before.context.add"]),
         toolCallIds: toolCallIdsFor(options.targetRange),
+        stopTranscript: ratesStopLastMessage(options.targetRange, copilotCapabilityProfiles),
       });
     },
 

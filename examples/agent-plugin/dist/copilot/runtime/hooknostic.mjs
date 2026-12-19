@@ -7576,12 +7576,14 @@ var hookResultSchema = object({
 
 // ../../packages/cli/dist/shims/copilot.mjs
 init_dist();
+init_dist();
 import { Console } from "node:console";
 import { writeSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { Writable } from "node:stream";
 import { dirname as pathDirname, resolve as pathResolve } from "node:path";
 import { fileURLToPath as urlToPath } from "node:url";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 function errorMessage(error2) {
   try {
     if (error2 instanceof Error) {
@@ -8418,6 +8420,82 @@ function classifyCopilotTool(nativeName, input) {
     ...file !== void 0 ? { file } : {}
   };
 }
+function recordOf(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+}
+function eventOf(line) {
+  if (line === "") return void 0;
+  try {
+    return recordOf(JSON.parse(line));
+  } catch {
+    return void 0;
+  }
+}
+var ZONED_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+function epochMs(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : void 0;
+  if (typeof value !== "string" || !ZONED_ISO.test(value)) return void 0;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? void 0 : parsed;
+}
+function copilotStopStamp(payload) {
+  return epochMs(recordOf(payload)?.["timestamp"]);
+}
+function stopAgent(payload) {
+  const record2 = recordOf(payload);
+  for (const key of ["agentId", "agent_id"]) {
+    const value = record2?.[key];
+    if (typeof value === "string" && value !== "") return value;
+  }
+  return void 0;
+}
+function copilotTranscriptPath(payload) {
+  const record2 = recordOf(payload);
+  for (const key of ["transcriptPath", "transcript_path"]) {
+    const value = record2?.[key];
+    if (typeof value === "string" && value !== "") return value;
+  }
+  return void 0;
+}
+function readCopilotStopTranscript(text, payload) {
+  const stamp = copilotStopStamp(payload);
+  if (stamp === void 0) return { settled: false };
+  const agent = stopAgent(payload);
+  const lines = text.split("\n");
+  let index = lines.length - 1;
+  let found = false;
+  for (; index >= 0; index -= 1) {
+    const event = eventOf(lines[index]);
+    if (event?.["type"] !== "hook.start" || event["agentId"] !== agent) continue;
+    const data = recordOf(event["data"]);
+    if (data?.["hookType"] !== "agentStop") continue;
+    const input = recordOf(data["input"]);
+    if (epochMs(input?.["timestamp"]) !== stamp || input?.["agentId"] !== agent) continue;
+    found = true;
+    break;
+  }
+  if (!found) return { settled: false };
+  let ended = false;
+  let lastMessage;
+  for (index -= 1; index >= 0; index -= 1) {
+    const event = eventOf(lines[index]);
+    if (event === void 0 || event["agentId"] !== agent) continue;
+    const type = event["type"];
+    if (type === "user.message") return { settled: true };
+    if (!ended) {
+      if (type === "assistant.turn_start") return { settled: true };
+      if (type === "assistant.turn_end") ended = true;
+      continue;
+    }
+    if (type === "assistant.turn_start")
+      return lastMessage === void 0 ? { settled: true } : { settled: true, lastMessage };
+    if (type === "assistant.message" && lastMessage === void 0) {
+      const content = recordOf(event["data"])?.["content"];
+      if (typeof content === "string" && content !== "") lastMessage = content;
+    }
+  }
+  return { settled: true };
+}
 var CopilotDecodeError = class extends Error {
 };
 var NATIVE_TO_CANONICAL = {
@@ -8472,7 +8550,7 @@ function toolAt(payload, canonical, nativeName) {
   }
   return classifyCopilotTool(nativeTool, inputAt(payload, canonical));
 }
-function decodeCopilot(nativeEvent, invocation, nativeEventName, options = {}) {
+function decodeCopilot(nativeEvent, invocation, nativeEventName, options = {}, enrichment = {}) {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new CopilotDecodeError("native event is not an object");
   }
@@ -8571,10 +8649,72 @@ function decodeCopilot(nativeEvent, invocation, nativeEventName, options = {}) {
         ...lastMessage !== void 0 ? { lastMessage } : {}
       };
     }
-    case "turn.stop":
-      return { ...base, event: "turn.stop" };
+    case "turn.stop": {
+      const read = enrichment.transcript === void 0 ? void 0 : readCopilotStopTranscript(enrichment.transcript, payload);
+      const lastMessage = read?.settled === true ? read.lastMessage : void 0;
+      return { ...base, event: "turn.stop", ...lastMessage !== void 0 ? { lastMessage } : {} };
+    }
     default:
       throw new CopilotDecodeError(`unmapped canonical event "${canonical}"`);
+  }
+}
+var STOP_TRANSCRIPT_POLL_MS = 20;
+var STOP_TRANSCRIPT_WAIT_MS = 1e3;
+var STOP_TRANSCRIPT_READ_CAP_BYTES = 1048576;
+var NEWLINE = 10;
+var OPEN_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
+function readTranscriptTail(path, capBytes, known) {
+  let descriptor;
+  try {
+    descriptor = openSync(path, OPEN_FLAGS);
+    const stat = fstatSync(descriptor);
+    if (!stat.isFile()) return void 0;
+    const { size, mtimeMs } = stat;
+    if (known !== void 0 && size === known.size && mtimeMs === known.mtimeMs) return { size, mtimeMs };
+    const windowStart = Math.max(0, size - capBytes);
+    const from = windowStart === 0 ? 0 : windowStart - 1;
+    const buffer = Buffer.allocUnsafe(size - from);
+    let filled = 0;
+    while (filled < buffer.length) {
+      const read = readSync(descriptor, buffer, filled, buffer.length - filled, from + filled);
+      if (read === 0) break;
+      filled += read;
+    }
+    let begin = 0;
+    if (from > 0) {
+      const newline = buffer.subarray(0, filled).indexOf(NEWLINE);
+      begin = newline === -1 ? filled : newline + 1;
+    }
+    return { size, mtimeMs, text: buffer.toString("utf8", begin, filled) };
+  } catch {
+    return void 0;
+  } finally {
+    if (descriptor !== void 0) {
+      try {
+        closeSync(descriptor);
+      } catch {
+      }
+    }
+  }
+}
+async function readSettledStopTranscript(path, payload, options = {}) {
+  const pollMs = options.pollMs ?? STOP_TRANSCRIPT_POLL_MS;
+  const waitMs = options.waitMs ?? STOP_TRANSCRIPT_WAIT_MS;
+  const capBytes = options.capBytes ?? STOP_TRANSCRIPT_READ_CAP_BYTES;
+  const now = options.now ?? (() => performance.now());
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const startedAt = now();
+  let known;
+  for (let looks = 1; ; looks += 1) {
+    const tail = readTranscriptTail(path, capBytes, known);
+    known = tail;
+    const waitedMs = now() - startedAt;
+    if (tail?.text !== void 0 && readCopilotStopTranscript(tail.text, payload).settled) {
+      return { text: tail.text, looks, waitedMs };
+    }
+    const left = waitMs - waitedMs;
+    if (left <= 0) return { looks, waitedMs };
+    await sleep(Math.min(pollMs, left));
   }
 }
 function isPlainRecord(value) {
@@ -8596,6 +8736,29 @@ function validateCopilotEffect(effect, event) {
   }
   if (inputForm(effect.input) === form) return void 0;
   return form === "text" ? "a rewrite of this call must be patch text (a string), the form of its input: Copilot JSON-encodes anything else into the patch, which then fails to parse, or ignores null" : "a rewrite of this call must be an object of tool arguments, the form of its input: Copilot fails the call on an array, a number, a boolean or a string that is not JSON text of the arguments, or ignores null";
+}
+function readsStopMessage(plugin, targetId) {
+  return plugin.hooks.some(
+    (hook2) => hook2.event === "turn.stop" && hookAppliesToTarget(hook2, targetId) && (hook2.fields ?? []).some((field) => field === "turn.stop.lastMessage")
+  );
+}
+async function gatherStopTranscript(event, nativeEvent, plugin, options, trace) {
+  try {
+    if (options.stopTranscript !== true || event.event !== "turn.stop") return {};
+    if (!readsStopMessage(plugin, options.targetId ?? "copilot")) return {};
+    const path = copilotTranscriptPath(nativeEvent);
+    if (path === void 0 || copilotStopStamp(nativeEvent) === void 0) return {};
+    const read = await readSettledStopTranscript(path, nativeEvent);
+    const waited = `${Math.round(read.waitedMs)} ms`;
+    if (read.text === void 0) {
+      trace?.(() => `stop transcript did not hold this stop in ${read.looks} looks over ${waited}: no lastMessage`);
+      return {};
+    }
+    trace?.(() => `stop transcript held this stop on look ${read.looks}, after ${waited}`);
+    return { transcript: read.text };
+  } catch {
+    return {};
+  }
 }
 async function readStdin() {
   let data = "";
@@ -8628,9 +8791,16 @@ async function runCopilotCommandShim(source, options) {
       targetId: "copilot",
       ...options.harnessVersion !== void 0 ? { harnessVersion: options.harnessVersion } : {}
     };
-    const event = decodeCopilot(nativeEvent, invocation, process.argv[2], {
-      toolCallIds: options.toolCallIds === true
-    });
+    const decode2 = (enrichment2) => decodeCopilot(
+      nativeEvent,
+      invocation,
+      process.argv[2],
+      { toolCallIds: options.toolCallIds === true },
+      enrichment2
+    );
+    let event = decode2();
+    const enrichment = await gatherStopTranscript(event, nativeEvent, plugin, options, trace);
+    if (enrichment.transcript !== void 0) event = decode2(enrichment);
     trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "copilot",
@@ -8673,7 +8843,8 @@ await runCopilotCommandShim(() => Promise.resolve().then(() => (init_hooks(), ho
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
   pluginRoot: pluginRootFrom(import.meta.url, ".."),
-  promptContext: "modifiedPrompt"
+  promptContext: "modifiedPrompt",
+  stopTranscript: true
 });
 /*!
 Bundled package notices

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "copilot",
+    "version": "1.0.129",
+    "nativeEvent": "Stop"
+  },
+  "session": {
+    "id": "9e761b01-df9a-48bb-8ce7-c7a08aa733c8",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\hkn-stop-transcript\\runs\\copilot-stop-transcript-7REjzd\\pascal-preamble-tool-text\\project"
+  },
+  "correlation": {},
+  "event": "turn.stop",
+  "lastMessage": "HKN-ST-995823-pascal-preamble-tool-text-final"
+}

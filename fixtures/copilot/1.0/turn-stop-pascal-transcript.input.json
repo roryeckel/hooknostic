@@ -1,0 +1,9 @@
+{
+  "hook_event_name": "Stop",
+  "session_id": "9e761b01-df9a-48bb-8ce7-c7a08aa733c8",
+  "timestamp": "2026-12-19T00:48:17.424Z",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\hkn-stop-transcript\\runs\\copilot-stop-transcript-7REjzd\\pascal-preamble-tool-text\\project",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\hkn-stop-transcript\\runs\\copilot-stop-transcript-7REjzd\\pascal-preamble-tool-text\\copilot-home\\session-state\\9e761b01-df9a-48bb-8ce7-c7a08aa733c8\\events.jsonl",
+  "stop_reason": "end_turn",
+  "stop_hook_active": false
+}

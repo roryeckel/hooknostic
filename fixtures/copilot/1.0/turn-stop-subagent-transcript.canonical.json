@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "copilot",
+    "version": "1.0.129",
+    "nativeEvent": "agentStop"
+  },
+  "session": {
+    "id": "c7334048-93c3-434f-9335-01ee1fa990fe",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\hkn-stop-transcript\\runs\\copilot-stop-transcript-7REjzd\\subagent\\project"
+  },
+  "correlation": {
+    "agentId": "c7334048-93c3-434f-9335-01ee1fa990fe",
+    "parentAgentId": "c352a0a0-7089-4863-942a-4671c8376a2e"
+  },
+  "event": "turn.stop",
+  "lastMessage": "HKN-ST-995823-subagent-sub-reply"
+}

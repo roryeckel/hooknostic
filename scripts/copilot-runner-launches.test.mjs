@@ -663,12 +663,14 @@ describe("the binary discovery's npm lookup (scratchNpmRoot)", () => {
     expect(canonical(reported)).not.toContain(canonical(planted));
   }, 120_000);
 
-  it("is what binary discovery uses; only the stop-prevent probe asks for the account's real prefix", () => {
+  it("is what binary discovery uses; only the two stop probes ask for the account's real prefix", () => {
     for (const file of [".capture/copilot/probe.mjs", ".capture/copilot/interactive-skill-probe.mjs"]) {
       expect(code(file), file).toContain("roots.push(scratchNpmRoot());");
       expect(code(file), file).not.toMatch(/npmGlobalModules/);
     }
-    expect(code(".capture/copilot/stop-prevent-probe.mjs")).toMatch(/npmGlobalModules\(/);
+    // To refuse a COPILOT_BINARY in the account's global install (assertScratchInstall).
+    for (const file of [".capture/copilot/stop-prevent-probe.mjs", ".capture/copilot/stop-transcript-probe.mjs"])
+      expect(code(file), file).toMatch(/assertScratchInstall\([^;]*npmGlobalModules\(\)\);/);
   });
 });
 
@@ -833,6 +835,17 @@ const RUNNERS = [
     env: /cwd: paths\.project, env: copilotEnv\(playback\.baseUrl, paths, \{/,
   },
   {
+    // A session's headless `-p` processes (spawn) and its `tui` cases'
+    // terminal (startPtyHost); each session's launch is of its own folder in
+    // the fresh run folder (pinned with its builder below).
+    file: ".capture/copilot/stop-transcript-probe.mjs",
+    launch: "const launch = copilotLaunch(root, { home });",
+    root: 'const run = freshRunFolder(scratch, "copilot-stop-transcript");',
+    start: "spawn|startPtyHost",
+    count: 2,
+    env: /cwd: paths\.project, env: copilotEnv\(baseUrl, paths, spec[,)]/,
+  },
+  {
     file: ".capture/interrupt/copilot-pty.mjs",
     launch: "const launch = interruptLaunch({ root, home, captureDir });",
     root: "const root = mkdtempSync(join(tmpdir(), `hkn-interrupt-copilot-${label}-`));",
@@ -879,6 +892,13 @@ describe("the builders the runners' starts name", () => {
     expect(code(".capture/copilot/session-start-notify.mjs")).toContain(
       "return copilotEnvironment(paths.launch, paths.project, {",
     );
+    // The stop-transcript probe's: a session's folder in the run folder, its
+    // launch made of it, and offline mode set after every other setting.
+    const stopTranscript = code(".capture/copilot/stop-transcript-probe.mjs");
+    expect(stopTranscript).toContain("const root = join(run, label);");
+    expect(stopTranscript).toContain("return { root, project, home, records, launch, reason, hooks };");
+    expect(stopTranscript).toContain("return copilotEnvironment(paths.launch, paths.project, {");
+    expect(stopTranscript.replace(/\s+/g, " ")).toMatch(/\.\.\.extra, \.\.\.OFFLINE, \}, \}\); \}/);
     expect(code(".capture/interrupt/copilot-pty.mjs")).toContain(
       "return copilotInterruptEnvironment(scratch, baseUrl);",
     );
