@@ -125,16 +125,28 @@ describe("the releases translated code was reviewed at", () => {
   });
 });
 
-it("builds arborist in through a PR of its own, and holds each npm the check is tested against to its major line", () => {
+it("tracks the reviewed arborist and npm-12 in PRs of their own, and holds each npm the check is tested against to its major line", () => {
   const config = JSON.parse(readFileSync(new URL("../renovate.json", import.meta.url), "utf8"));
   const arborist = config.packageRules.find((rule) => rule.matchPackageNames?.includes("@npmcli/arborist"));
   expect(arborist).toMatchObject({ matchManagers: ["npm"], groupName: null });
+  const arboristHost = config.packageRules.find(
+    (rule) => rule.matchDepNames?.includes("npm-12") && rule.groupName === null,
+  );
+  expect(arboristHost).toMatchObject({ matchManagers: ["npm"], groupName: null });
+  const group = config.packageRules.findIndex((rule) => rule.groupName === "npm dependencies (non-major)");
+  expect(group).toBeGreaterThan(-1);
+  for (const rule of [arborist, arboristHost])
+    expect(config.packageRules.indexOf(rule), "own-PR rule must come after the broad grouping rule").toBeGreaterThan(
+      group,
+    );
   for (const [alias, ceiling] of [
     ["npm-10", "<11"],
     ["npm-11", "<12"],
     ["npm-12", "<13"],
   ]) {
-    const rule = config.packageRules.find((candidate) => candidate.matchDepNames?.includes(alias));
+    const rule = config.packageRules.find(
+      (candidate) => candidate.matchDepNames?.includes(alias) && candidate.allowedVersions !== undefined,
+    );
     expect(rule?.allowedVersions, alias).toBe(ceiling);
   }
   const catalog = parseAllDocuments(readFileSync(new URL("../pnpm-workspace.yaml", import.meta.url), "utf8"))[0].toJS()
@@ -423,6 +435,34 @@ it("resolves no minimatch affected by GHSA-g3hv-75wg-m249", () => {
     .filter(Boolean);
   expect(versions.length).toBeGreaterThan(0);
   for (const version of versions) expect(semver.gte(version, "11.0.1"), `minimatch@${version}`).toBe(true);
+});
+
+it("resolves no tar affected by the 2026-12-19 advisories", () => {
+  // The 22 advisories against tar <8.0.0 (and GHSA-7c32-79xj-j3jp below
+  // 8.0.2) were patched only in tar 8; tar is not a product dependency, but a
+  // devDependency's tree must not resolve an affected release either.
+  const assertNoAffectedTar = (lockfile) => {
+    const keys = parseAllDocuments(lockfile)
+      .flatMap((document) => Object.keys(document.toJS().packages ?? {}))
+      .filter((key) => key.startsWith("tar@"));
+    for (const key of keys) {
+      const version = /^tar@([^(\s]+)(?:\(.*\))?$/.exec(key)?.[1];
+      expect(version, `unparseable tar lockfile key: ${key}`).toBeDefined();
+      expect(semver.valid(version), `tar@${version}`).not.toBeNull();
+      expect(semver.gte(version, "8.0.2"), `tar@${version}`).toBe(true);
+    }
+  };
+  assertNoAffectedTar(readFileSync(new URL("../pnpm-lock.yaml", import.meta.url), "utf8"));
+  // Positive controls keep the check live even while no tar resolves, and pin
+  // the highest patched floor (8.0.2) as well as the peer-suffixed key shape.
+  expect(() => assertNoAffectedTar("packages:\n  tar@7.5.24: {}\n")).toThrow("tar@7.5.24");
+  expect(() => assertNoAffectedTar("packages:\n  tar@7.5.24(peer@1.0.0): {}\n")).toThrow("tar@7.5.24");
+  expect(() => assertNoAffectedTar("packages: {}\n---\npackages:\n  tar@7.5.24: {}\n")).toThrow("tar@7.5.24");
+  expect(() => assertNoAffectedTar("packages:\n  tar@8.0.1: {}\n")).toThrow("tar@8.0.1");
+  expect(() => assertNoAffectedTar("packages:\n  tar@8.0.2(peer@1.0.0): {}\n")).not.toThrow();
+  expect(() => assertNoAffectedTar("packages:\n  tar@8.1.9: {}\n")).not.toThrow();
+  expect(() => assertNoAffectedTar("packages: {}\n")).not.toThrow();
+  expect(() => assertNoAffectedTar("packages:\n  tar@npm:tar@1.0.0: {}\n")).toThrow("tar@npm:tar@1.0.0");
 });
 
 it("inventories workspace members, not the scratch copies build tests keep beside the examples", () => {

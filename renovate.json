@@ -109,12 +109,21 @@
       ]
     },
     {
-      "description": "arborist's dep-valid is built into agent-plugin and decides the runtime package check: it gets PRs of its own, because agent-plugin's build refuses it until the check is reviewed against it",
+      "description": "The @npmcli/arborist catalog pin tracks upstream releases without installing its tree: it gets PRs of its own, and the build refuses a pin the arborist bundled in npm-12 does not satisfy",
       "matchManagers": ["npm"],
       "matchPackageNames": ["@npmcli/arborist"],
       "groupName": null,
       "prBodyNotes": [
-        "Review the runtime package check against this release's lib/dep-valid.js and lib/from-path.js, then land this bump and the new REVIEWED in packages/agent-plugin/scripts/inline-vendored.mjs together in one PR to master: docs/dependencies.md, \"Reviewing an arborist release\" (ADR-0050)."
+        "Review the runtime package check against this release's lib/dep-valid.js and lib/from-path.js, and check @npmcli/arborist security advisories directly: the unreferenced pin is not covered by Dependabot alerts or pnpm audit. agent-plugin can adopt it only once npm-12 bundles that arborist release; if npm-12 does not yet, hold this PR until it does. Then land this catalog pin, the npm-12 bump (if not already on master), the deduplicated lockfile and the new REVIEWED in packages/agent-plugin/scripts/inline-vendored.mjs together in one reviewed PR to master: docs/dependencies.md, \"Reviewing an arborist release\" (ADR-0050)."
+      ]
+    },
+    {
+      "description": "npm-12 bundles the arborist agent-plugin builds in and decides the runtime package check: it gets PRs of its own, because agent-plugin's build refuses a new bundled arborist until the check is reviewed against it",
+      "matchManagers": ["npm"],
+      "matchDepNames": ["npm-12"],
+      "groupName": null,
+      "prBodyNotes": [
+        "Check @npmcli/arborist security advisories directly whenever npm-12 changes: the unreferenced catalog pin is not covered by Dependabot alerts or pnpm audit. If the bundled @npmcli/arborist changed, review the runtime package check against its lib/dep-valid.js and lib/from-path.js, then land this bump, the matching @npmcli/arborist catalog pin (when Renovate proposes one), the deduplicated lockfile and the new REVIEWED in packages/agent-plugin/scripts/inline-vendored.mjs together in one reviewed PR to master: docs/dependencies.md, \"Reviewing an arborist release\" (ADR-0050). If the bundled arborist is unchanged, this is a test-target update only."
       ]
     },
     {

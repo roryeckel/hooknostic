@@ -23,8 +23,9 @@ belong in subsequent reviewed PRs. Contribution scope remains in
 | Locked resolutions | Root `pnpm-lock.yaml` and the standalone runtime's npm lockfile | Package managers after requirement changes; monthly Renovate maintenance | `pnpm dedupe --check` (root pnpm lockfile only); frozen install; lint, build, test; pack and example drift checks |
 | Generated dependency manifests and bundled versions | Build outputs, including both committed example `dist` directories | Compiler regeneration, never direct bot edits | `pnpm build:examples`; existing CI artifact drift gate |
 | Third-party code built into the SDK (cross-spawn's batch quoting) | The default catalog's `cross-spawn`, as the SDK's devDependency, and `REVIEWED` in `packages/sdk/scripts/inline-vendored.mjs` | Renovate npm manager, in a pull request of its own; then the [review below](#reviewing-a-cross-spawn-release), which updates `REVIEWED` | The SDK build refuses an unreviewed release; Windows batch-file tests ([ADR-0050](decisions/0050-third-party-code.md)) |
-| Third-party code built into agent-plugin (arborist's `dep-valid`) | The default catalog's `@npmcli/arborist`, as agent-plugin's devDependency, and `REVIEWED` in `packages/agent-plugin/scripts/inline-vendored.mjs` | Renovate npm manager, in a pull request of its own; then the [review below](#reviewing-an-arborist-release), which updates `REVIEWED` | agent-plugin's build refuses an unreviewed release; the runtime package check against the arborist in npm 10, 11 and 12 ([ADR-0050](decisions/0050-third-party-code.md)) |
-| npm releases the runtime package check is tested against | The default catalog's aliases `npm-10`, `npm-11`, `npm-12` (agent-plugin devDependencies) | Renovate npm manager, each held to its major line | `packages/agent-plugin/src/runtime-package.npm.test.ts` |
+| Third-party code built into agent-plugin (arborist's `dep-valid`) | The `@npmcli/arborist` bundled in the default catalog's `npm-12` alias, as agent-plugin's devDependency, and `REVIEWED` in `packages/agent-plugin/scripts/inline-vendored.mjs` | Renovate npm manager updates `npm-12` in a pull request of its own; then the [review below](#reviewing-an-arborist-release), which updates `REVIEWED` | agent-plugin's build refuses an unreviewed bundled arborist; the runtime package check against the arborist in npm 10, 11 and 12 ([ADR-0050](decisions/0050-third-party-code.md)) |
+| Upstream arborist release tracking | The default catalog's `@npmcli/arborist` pin (no manifest references it, so its tree is not installed or covered by Dependabot alerts or `pnpm audit`) | Renovate npm manager, in a pull request of its own; the [review below](#reviewing-an-arborist-release) keeps it with `REVIEWED` | agent-plugin's build refuses a pin the bundled arborist does not satisfy; check advisories directly |
+| npm releases the runtime package check is tested against (and `npm-12` supplies the built-in arborist) | The default catalog's aliases `npm-10`, `npm-11`, `npm-12` (agent-plugin devDependencies) | Renovate npm manager, each held to its major line | `packages/agent-plugin/src/runtime-package.npm.test.ts` |
 | Code translated from other projects (Codex's patch paths and worktree trust, OpenCode's `Wildcard.match`) | `scripts/translated-origins.json` (each origin's reviewed release, Codex's commit, and the SHA-256 of each upstream file mirrored), and one marker in each translation's provenance comment | Renovate custom regex managers, one grouped weekly pull request; then the [review below](#reviewing-a-translated-origin), which updates the hashes | `check-translated-origins.mjs`: markers offline in `pnpm test`, upstream files (`--fetch`) in the `dependency-policy` job; extraction comparison |
 | Captures, fixtures, historical observations | `.capture/`, `fixtures/`, dated docs and provenance records | Historical evidence; new captures record new observations | Existing fixture replay and provenance checks; never dependency-bot upgrades |
 
@@ -239,8 +240,10 @@ managers do not edit adapter TypeScript metadata or release-version fields.
 Use the free [Mend-hosted Renovate GitHub app](https://docs.renovatebot.com/mend-hosted/).
 `renovate.json` permits routine updates Mondays, 06:00–11:59 America/Chicago.
 The app's own run timing determines when it visits that window. Non-major npm
-updates share one PR; non-major Node, pnpm, Actions, validator image, and LiteLLM
-updates share a CI/tooling PR. Major upgrades get individual PRs only after
+updates share one PR, except cross-spawn, the `@npmcli/arborist` tracking pin
+and `npm-12`, which each get a PR of their own for the review gates described
+below; non-major Node, pnpm, Actions, validator image, and LiteLLM updates
+share a CI/tooling PR. Major upgrades get individual PRs only after
 Dependency Dashboard approval. Named catalog major lines and the Node engine
 floor remain manual. Automerge is disabled, including for security fixes.
 
@@ -249,6 +252,20 @@ Vulnerability-fix PRs can bypass the routine window and dashboard approval;
 enable GitHub dependency graph and vulnerability alerts for this integration.
 See Renovate's [security update behavior](https://docs.renovatebot.com/configuration-options/#vulnerabilityalerts).
 Humans review and merge every update, after all required checks pass.
+
+Any change that adds or replaces a dependency — including a devDependency or
+one used only at build time — is held to the same floor before commit: the
+resulting lockfiles must report no open advisory — `pnpm audit` over
+`pnpm-lock.yaml`, and `npm audit` in `examples/agent-plugin/runtime` when its
+npm lockfile changes — transitive packages included, and
+`pnpm why <package> -r` shows what pulls a package in. When a parent's
+declared range cannot reach a patched release, do not force an incompatible
+major into it; prefer a different dependency or an existing pinned source
+that provides the reviewed code without resolving the affected tree, or scope
+a catalog-backed override only after reviewing every consumer's use of the
+patched major and record the evidence in a dated section below (see the
+2026-11-13 minimatch and 2026-12-19 tar records). The `dependency-upgrades`
+skill carries the checklist.
 
 The CI `dependency-policy` job validates the configuration and performs a real
 Renovate extraction dry run. `scripts/check-dependencies.mjs` compares that
@@ -345,13 +362,23 @@ agent-plugin builds in arborist's `lib/dep-valid.js` and the `lib/from-path.js`
 it requires, and the runtime package check (`validateNpmRuntimePackage`,
 ADR-0012) takes every verdict on whether a lock entry satisfies its spec from
 them. The bundle hands them agent-plugin's own `semver` and `npm-package-arg`,
-so a consumer installs no arborist. When `@npmcli/arborist` publishes a
-release:
+so a consumer installs no arborist. The source is the `@npmcli/arborist` copy
+bundled inside the `npm-12` devDependency (10.0.5 in npm 12.2.3), not a
+separate `@npmcli/arborist` dependency: that package's `pacote` tree resolved a
+vulnerable tar 7.x (2026-12-19 record). The default catalog keeps an
+`@npmcli/arborist` pin that no manifest references, so Renovate still tracks
+upstream arborist releases without installing its tree; the build refuses a
+bundled arborist whose version does not satisfy that pin. The pin is not
+resolved in either lockfile, so GitHub Dependabot alerts and `pnpm audit` do
+not cover arborist itself: check `@npmcli/arborist` security advisories
+directly when this source or `npm-12` changes, and treat an advisory as a
+release review. When `@npmcli/arborist` publishes a release or advisory, or
+`npm-12` bundles a different arborist release:
 
 1. Diff the two files, and arborist's declared `semver` and
    `npm-package-arg` ranges, against the reviewed version (`npm diff
-   --diff=@npmcli/arborist@<reviewed> --diff=@npmcli/arborist@<new>`; never
-   run the tarballs).
+   --diff=@npmcli/arborist@<reviewed> --diff=@npmcli/arborist@<new>`, or against
+   the copy bundled in a candidate `npm-12` tarball; never run the tarballs).
 2. For each change, decide whether the check's own code around it still
    holds: the requestor and lock entry it builds (`arboristAccepts`, including
    how `npm ci` normalizes an entry with `optionalDependencies`), the wording
@@ -364,12 +391,23 @@ release:
    each case with the arborist inside npm 10, 11 and 12, and record the review
    in a dated section below.
 
-As with cross-spawn, Renovate opens arborist's pull request on its own, CI
-fails it until `REVIEWED` changes, and the review lands as one pull request to
-`master` with the bump. The npm releases the check is tested against
-(`npm-10`, `npm-11`, `npm-12`) ride the grouped non-major pull request: if a
-new npm's arborist decides a case differently, that test fails there, and the
-check needs the same review before the bump lands.
+As with cross-spawn, Renovate opens the `@npmcli/arborist` catalog-pin pull
+request and `npm-12`'s pull request on their own, each with its review note in
+the body. A pin update fails until `npm-12` bundles a release that satisfies
+it, and a new bundled arborist fails until `REVIEWED` changes; neither branch
+can take a commit (see the dependency-upgrades skill). The default is one
+reviewed pull request to `master` carrying the catalog pin (when it changed),
+the `npm-12` bump, the deduplicated lockfile and the new `REVIEWED`; Renovate
+then closes its own pull requests. When the existing catalog pin already
+accepts the new bundled release (a minor or patch within its range), landing
+the `npm-12` bump and `REVIEWED` first is also valid; the pin's pull request
+then needs no second `REVIEWED` update. When the new bundled release lies
+outside the existing pin range (a new major), the pin, host bump and `REVIEWED`
+must land together or the pin gate refuses the bundled version. Record the
+review in a dated section below. The `npm-10` and `npm-11` releases the check
+is tested against ride the grouped non-major pull request: if a new npm's
+arborist decides a case differently, `runtime-package.npm.test.ts` fails
+there, and the check needs the same review before the bump lands.
 
 ### Reviewing a translated origin
 
@@ -1319,3 +1357,66 @@ stubbed `git ls-remote`; only the job reaches GitHub.
 
 Superseded in part: the 2026-12-16 record's "Translated code" paragraph,
 for arborist and for agent-plugin's `NOTICE`.
+
+### Tar advisories from arborist's tree, sourced from npm-12: 2026-12-19
+
+[Dependabot alerts #36–#57](https://github.com/roryeckel/hooknostic/security/dependabot/36)
+(22 open alerts, 21 high and one moderate) all flagged `tar@7.5.24` in
+`pnpm-lock.yaml`. `pnpm audit` counted the same 22 advisories, whose patched
+ranges are `>=8.0.0` for 21 of them and `>=8.0.2` for
+[GHSA-7c32-79xj-j3jp](https://github.com/advisories/GHSA-7c32-79xj-j3jp); the
+7.x line has no patched release.
+
+The arborist build-in (#421, commit `53214b9a`, merged 2026-12-19 UTC) added
+`@npmcli/arborist@10.0.5` as agent-plugin's devDependency. That is arborist's
+latest release, but its `pacote@22.0.2` requires `tar ^7.4.3`, so the lockfile
+resolved `tar@7.5.24` (latest 7.x, published 2026-11-26) under both
+`@npmcli/arborist > pacote` and
+`@npmcli/arborist > @npmcli/metavuln-calculator > pacote`; `node-gyp@13.2.0`
+in the same tree resolved `tar@8.1.9`. The PR added a scoped minimatch override for
+GHSA-g3hv-75wg-m249 but did not audit the new dependency's resolved tree.
+tar 8.0.0 (2026-11-28) is an API rewrite: it removes Node streams, callbacks
+and the `sync` option, while pacote 22.0.2 extracts with the stream returned
+by `tar.x()` and packs with `tar.c()`. No newer pacote or arborist release
+exists, so forcing `tar` 8 under pacote would break it; no override was added.
+
+Instead, agent-plugin takes the same arborist files from the copy already
+bundled inside the `npm-12` devDependency: npm 12.2.3 bundles
+`@npmcli/arborist@10.0.5`, whose `lib/dep-valid.js` and `lib/from-path.js`
+SHA-256 values match `REVIEWED` byte for byte. The separate
+`@npmcli/arborist` devDependency and the minimatch override that existed only
+for its dependency tree are gone; the default catalog keeps an
+`@npmcli/arborist` tracking pin that no manifest references, so Renovate still
+tracks upstream arborist releases without installing its tree, and the build
+refuses a pin the bundled copy does not satisfy. The unreferenced pin is not
+resolved in either lockfile, so Dependabot alerts and `pnpm audit` do not
+cover arborist itself; its security advisories are checked directly when the
+source or `npm-12` changes. Renovate gives both the tracking pin and `npm-12`
+PRs of their own because of the review gates.
+`packages/agent-plugin/scripts/inline-vendored.mjs` and
+`src/vendor/arborist/dep-valid.ts` read the nested copy; the built-in bytes,
+hashes, licence and manifest are unchanged, and the published packages still
+install no arborist. The lockfile lost 101 packages, including both tar
+resolutions; `pnpm audit` reports no advisories and
+`pnpm dedupe --check --lockfile-only` passes. A regression test rejects any
+lockfile `tar` below 8.0.2, with synthetic positive controls, and failed on
+`tar@7.5.24` before this change.
+
+The npm tarballs still carry their own bundled tar and minimatch copies, as
+they did before (npm 12.2.3 bundles tar 7.5.22, affected by the same
+advisories); those are inside the npm package, not lockfile entries. The
+published package excludes them and the build reads only the bundled
+arborist's `dep-valid.js` and `from-path.js`. Importing the bundled arborist
+in `runtime-package.npm.test.ts` loads its bundled `tar` and `minimatch`
+modules into the test process, but the suite calls only `loadVirtual` on
+synthetic offline lockfiles and does not exercise their affected extraction
+or matching operations. Other tests install and extract tarballs through the
+system `tar`, unrelated to these copies. The three npm aliases stay held to
+their major lines.
+
+Instruction tuning: `AGENTS.md` and the `dependency-upgrades` skill now
+require `pnpm audit` over the full resolved tree whenever a dependency is
+added or replaced, including devDependencies and build-only packages (and
+`npm audit` for the standalone example runtime lockfile), and say to prefer
+another source or a reviewed scoped override over forcing an incompatible
+major.

@@ -50,7 +50,6 @@
     "yaml": "catalog:"
   },
   "devDependencies": {
-    "@npmcli/arborist": "catalog:",
     "@types/npm-package-arg": "catalog:",
     "@types/semver": "catalog:",
     "@types/validate-npm-package-name": "catalog:",

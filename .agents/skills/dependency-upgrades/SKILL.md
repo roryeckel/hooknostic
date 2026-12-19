@@ -1,6 +1,6 @@
 ---
 name: dependency-upgrades
-description: Work through every open version upgrade mostly autonomously — Renovate PRs (`renovate/` branches, "chore(deps)" titles), the Dependency Dashboard issue (pending-approval majors, awaiting-schedule, lock file maintenance), Dependabot/vulnerability alerts, and harness-watch record PRs and issues (`harness-watch/<harness>` branches, playback-failure and range-extension issues). Use when asked to "handle the upgrades", update or bump dependencies, review or merge Renovate or harness-watch PRs, approve a major on the dashboard, research breaking changes, or when touching `renovate.json`, `pnpm-workspace.yaml` catalogs, cross-spawn or `packages/sdk/scripts/inline-vendored.mjs` (REVIEWED), `@npmcli/arborist` or `packages/agent-plugin/scripts/inline-vendored.mjs`, the `npm-10`/`npm-11`/`npm-12` catalog aliases, the "translated code origins" PR or `scripts/translated-origins.json`, `packageManager`, `.github/node/*/.node-version`, `.github/requirements/*.txt`, or Action `uses:` pins.
+description: Dependency upgrades and admissions — Renovate PRs (`renovate/` branches, "chore(deps)" titles), Dependency Dashboard (pending approvals, schedules, lockfile maintenance), Dependabot/vulnerability alerts, and harness-watch PRs or issues (`harness-watch/<harness>` branches, playback-failure, range-extension). Use when asked to "handle the upgrades", update or bump dependencies, add or replace a dependency or devDependency, audit with `pnpm audit`/`npm audit`, review/merge those PRs, approve a major, research breaking changes, or when touching `renovate.json`, `pnpm-workspace.yaml` catalogs, `pnpm-lock.yaml`, `package-lock.json`, cross-spawn or `packages/sdk/scripts/inline-vendored.mjs` (REVIEWED), `@npmcli/arborist` (bundled in `npm-12`) or `packages/agent-plugin/scripts/inline-vendored.mjs`, the `npm-10`/`npm-11`/`npm-12` catalog aliases, `scripts/translated-origins.json` (translated code origins), `packageManager`, `.github/node/*/.node-version`, `.github/requirements/*.txt`, or Action `uses:` pins.
 ---
 
 # Dependency upgrades
@@ -8,7 +8,8 @@ description: Work through every open version upgrade mostly autonomously — Ren
 Drive every open upgrade to a verdict — merge-ready, needs-fix, hold, or
 decline — with researched evidence, then merge what the owner approves. The
 bots do the mechanical work; this skill supplies the research and judgment
-they cannot.
+they cannot. For adding or replacing a single dependency with no upgrade
+sweep, do section 0 only and stop when its checks pass.
 
 ## Required context
 
@@ -38,6 +39,8 @@ they cannot.
   `master`, then rebase the bot PR (below).
 - **Do not trust the version number.** Risk comes from the package's role in
   this repository, not from semver (next section).
+- **Audit a new dependency before committing** (section 0): an open advisory
+  in any resolved version, transitive or dev-only, blocks the change.
 - **Merging is the owner's call.** Merge only PRs the owner approved in this
   session, at the head SHA you validated. Never merge past a red or missing
   required check, never enable auto-merge, never close a bot PR (Renovate then
@@ -47,11 +50,42 @@ they cannot.
 - No `HOOKNOSTIC_SMOKE` runs and no `force_llm` dispatches unless the owner
   asks. Never name a downstream consumer.
 
+## 0. Adding or replacing a dependency
+
+A manifest change that adds or replaces a package — devDependency, build-only
+or transitive — starts with its resolved tree, not the direct version:
+
+1. Install the change, then run `pnpm audit` on `pnpm-lock.yaml` and
+   `pnpm why <package> -r`. If `examples/agent-plugin/runtime` changes, run
+   `npm audit` against its npm lockfile too. No resolved version may carry an
+   open advisory; GitHub's Dependabot alerts read the same lockfiles, and "the
+   latest 7.x" is still an affected release when the fix is only in 8.x.
+2. If the parent's declared range cannot reach a patched release, do not
+   force an incompatible major into it. Prefer another package, a source that
+   already provides the reviewed code without resolving the affected tree (as
+   the arborist files bundled in `npm-12`), or a scoped catalog override only
+   after reviewing every consumer's API against the patched major (as minimatch
+   11 in the 2026-11-13 record). Record a lasting override or source change in
+   a dated `docs/dependencies.md` section with the compatibility evidence.
+3. Re-run `pnpm install`, `pnpm dedupe --check --lockfile-only` and
+   `pnpm audit`; run `npm audit` in `examples/agent-plugin/runtime` if its
+   npm lockfile changed. When the vulnerable package is tooling that ships no
+   product dependency, add a lockfile regression test at the advisory's
+   patched floor, as `scripts/check-dependencies.test.mjs` does for minimatch
+   and tar.
+4. When adding a build-in source, keep the `REVIEWED` version and file-hash
+   gate and any upstream tracking pin, read the files from a pinned
+   devDependency, and never weaken `minimumReleaseAge`, catalog or override
+   guards.
+
 ## 1. Inventory
 
 Build one ledger (a scratchpad file) with a row per item: source, packages
-and `from → to` (the currently **resolved** version, from `pnpm-lock.yaml`,
-not the manifest range), risk tier, research, validation, verdict.
+and `from → to` (the currently **resolved** version: from `pnpm-lock.yaml`;
+for an unreferenced build-in pin such as arborist, `REVIEWED.version` verified
+against the bundled manifest; for the standalone runtime,
+`examples/agent-plugin/runtime/package-lock.json`; not the manifest range),
+risk tier, research, validation, verdict.
 
 ```bash
 gh pr list --state open --author app/renovate
@@ -99,13 +133,20 @@ A grouped PR is one row per member package.
   to the launcher's accepted range (`LAUNCHER_CROSS_SPAWN_FLOOR` and
   `CEILING` in `packages/core/src/mcp-launcher.ts`); Renovate then closes its own PR. This
   is the one exception to "bot PRs first", shared by the two below.
-- `@npmcli/arborist`, at any version: agent-plugin builds in its
-  `lib/dep-valid.js`, which decides the runtime package check, and refuses a
-  release until `REVIEWED` in `packages/agent-plugin/scripts/inline-vendored.mjs`
-  names it. Same flow as cross-spawn: `docs/dependencies.md` "Reviewing an
-  arborist release". The `npm-10`/`npm-11`/`npm-12` aliases the check is
-  tested against stay in the grouped PR; a failure of
-  `runtime-package.npm.test.ts` there needs that same review.
+- `@npmcli/arborist`, at any version or advisory: its reviewed release is
+  pinned in the default catalog only so Renovate tracks upstream releases (no
+  manifest references it, so its tree is not installed or resolved in a
+  lockfile; Dependabot alerts and `pnpm audit` do not cover it). Check
+  arborist's security advisories directly when this source or `npm-12`
+  changes, and treat an advisory as a release review. agent-plugin builds in
+  `lib/dep-valid.js` and `lib/from-path.js` from the copy bundled by `npm-12`,
+  and its build refuses a bundled release that differs from `REVIEWED` in
+  `packages/agent-plugin/scripts/inline-vendored.mjs` or does not satisfy the
+  catalog pin. Same review as cross-spawn: `docs/dependencies.md` "Reviewing
+  an arborist release". `npm-12` gets its own PR because it supplies the
+  bundled copy; `npm-10` and `npm-11` stay in the grouped PR, and a
+  `runtime-package.npm.test.ts` failure on any of the three needs that same
+  review.
 - The "translated code origins" PR (Renovate custom regex managers on Codex
   and OpenCode releases): its `dependency-policy` job fails while an upstream
   file a translation mirrors has changed. Review the translation, record the
@@ -192,7 +233,7 @@ dependency extraction and the artifact gates.
 | Not viable within the supported range | Recommend decline with evidence; the owner decides. A lasting decision gets a dated record in `docs/dependencies.md`. |
 | Dashboard Pending Approval (majors) | Research first. If viable, tick its checkbox so Renovate opens the PR, then validate that PR. If not, record why and leave it pending. |
 | Awaiting Schedule / lock file maintenance | Leave scheduled unless it carries a security fix or the owner asks. |
-| Vulnerability alert with no PR | Check the dashboard for a security branch first; if Renovate cannot fix it (no patched release in range), follow the override pattern in the 2026-11-13 minimatch record. |
+| Vulnerability alert with no PR | Check the dashboard for a security branch first; if Renovate cannot fix it (no patched release in range), work through §0: prefer an unpolluted source, add a scoped catalog override only after compatibility review, and record the decision in `docs/dependencies.md` (2026-11-13 minimatch, 2026-12-19 tar). |
 | harness-watch record PR | Diff must touch only that lane's profile record and `docs/harness-support.md`; checks green → merge-ready. |
 | harness-watch failure issue | Classify the outcome from the run log (`gh run view <id> --log-failed`) via the runbook, and read the drift report (`gh run download <id> -n drift-verdict-<harness>`). Infrastructure or registry flake → re-dispatch `gh workflow run harness-watch.yml -f harness=<h> -f version=<v>`. Real drift is adapter work, not an upgrade: reproduce locally per the runbook and hand it to the `harness-capture` skill as its own task. |
 | harness-watch range-extension issue | A human decision backed by captures; prepare the evidence, do not extend the range. |

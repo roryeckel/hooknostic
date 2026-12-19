@@ -99,3 +99,9 @@ the check to decide each edge as they do, those rules aside
 places where the port had not: a peer that a dependency of the same name
 replaces, a peer locked inside the package that needs it, a `*` or empty
 override, and `acceptDependencies` (`docs/dependencies.md`, 2026-12-18).
+Since 2026-12-19 those reviewed files are taken from the arborist bundled in
+the `npm-12` devDependency rather than a separate `@npmcli/arborist`
+devDependency; an `@npmcli/arborist` catalog pin with no manifest reference
+lets Renovate track upstream arborist releases without installing its tree
+(arborist advisories are checked directly, not through lockfile alerts;
+`docs/dependencies.md`, 2026-12-19).

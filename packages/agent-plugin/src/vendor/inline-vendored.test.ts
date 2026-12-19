@@ -22,13 +22,13 @@ import inlineVendored, { REVIEWED } from "../../scripts/inline-vendored.mjs";
 
 const agentPlugin = fileURLToPath(new URL("../..", import.meta.url));
 const resolveHere = createRequire(join(agentPlugin, "package.json"));
-const installed = dirname(resolveHere.resolve("@npmcli/arborist/package.json"));
+const installed = join(dirname(resolveHere.resolve("npm-12/package.json")), "node_modules", "@npmcli", "arborist");
 const FILES = Object.keys(REVIEWED.files as Record<string, string>);
 // A release other than the reviewed one, whichever that is.
 const UNREVIEWED = `${REVIEWED.version}-unreviewed.0`;
 // What tsc leaves in dist/ for src/vendor/arborist/dep-valid.ts, in short.
 const TSC_OUTPUT =
-  'import validate from "../../../node_modules/@npmcli/arborist/lib/dep-valid.js";\n' +
+  'import validate from "../../../node_modules/npm-12/node_modules/@npmcli/arborist/lib/dep-valid.js";\n' +
   "export function depValid(child, requested, accept, requestor) { return Boolean(validate(child, requested, accept, requestor)); }\n";
 
 const dirs: string[] = [];
@@ -38,6 +38,7 @@ afterEach(() => {
 
 interface Fixture {
   packageDir: string;
+  workspace: string;
   staging: string;
   arborist: string;
 }
@@ -48,11 +49,17 @@ interface Fixture {
  * inline into.
  */
 function fixture(staged = "staged"): Fixture {
-  const packageDir = mkdtempSync(join(tmpdir(), "hooknostic-inline-arborist-"));
-  dirs.push(packageDir);
+  const root = mkdtempSync(join(tmpdir(), "hooknostic-inline-arborist-"));
+  dirs.push(root);
+  const workspace = join(root, "pnpm-workspace.yaml");
+  writeFileSync(workspace, `catalog:\n  "@npmcli/arborist": "^${REVIEWED.version}"\n`);
+  const packageDir = join(root, "packages", "agent-plugin");
+  mkdirSync(packageDir, { recursive: true });
   writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "@hooknostic/agent-plugin", type: "module" }));
-  const arborist = join(packageDir, "node_modules", "@npmcli", "arborist");
+  const host = join(packageDir, "node_modules", "npm-12");
+  const arborist = join(host, "node_modules", "@npmcli", "arborist");
   mkdirSync(join(arborist, "lib"), { recursive: true });
+  writeFileSync(join(host, "package.json"), JSON.stringify({ name: "npm", version: "12.2.3" }));
   for (const file of ["package.json", "LICENSE.md", ...FILES]) cpSync(join(installed, file), join(arborist, file));
   for (const name of ["semver", "npm-package-arg"]) {
     symlinkSync(
@@ -64,7 +71,7 @@ function fixture(staged = "staged"): Fixture {
   const staging = join(packageDir, staged);
   mkdirSync(join(staging, "vendor", "arborist"), { recursive: true });
   writeFileSync(join(staging, "vendor", "arborist", "dep-valid.js"), TSC_OUTPUT);
-  return { packageDir, staging, arborist };
+  return { packageDir, workspace, staging, arborist };
 }
 
 const fileIn = (f: Fixture, file: string) => join(f.arborist, ...file.split("/"));
@@ -170,6 +177,22 @@ describe("building arborist's dep-valid into agent-plugin", () => {
       `@npmcli/arborist@${REVIEWED.version} requires semver ^99.0.0, but agent-plugin gives it semver@`,
     );
   });
+
+  it("refuses a catalog pin for an arborist release npm-12 does not bundle yet", async () => {
+    const f = fixture();
+    writeFileSync(f.workspace, 'catalog:\n  "@npmcli/arborist": "^99.0.0"\n');
+    await expect(inlineVendored(f.staging, f.packageDir)).rejects.toThrow(
+      `@npmcli/arborist@${REVIEWED.version} is bundled by npm-12, but the pnpm-workspace.yaml catalog pin is ^99.0.0`,
+    );
+  });
+
+  for (const pin of ["", " ", "*"]) {
+    it(`refuses an unconstrained arborist catalog pin (${JSON.stringify(pin)})`, async () => {
+      const f = fixture();
+      writeFileSync(f.workspace, `catalog:\n  "@npmcli/arborist": ${JSON.stringify(pin)}\n`);
+      await expect(inlineVendored(f.staging, f.packageDir)).rejects.toThrow("must be a constrained semver range");
+    });
+  }
 
   // Past the reviewed-bytes gate (a reviewer updated REVIEWED), the contract
   // check is what catches a change the review missed.

@@ -5,9 +5,12 @@
  * --after), as the SDK's step does for cross-spawn.
  *
  * tsc leaves dist/vendor/arborist/dep-valid.js importing `lib/dep-valid.js`
- * of @npmcli/arborist, a devDependency no consumer installs. This step
- * bundles that file and the `lib/from-path.js` it requires into it, so the
- * published package installs no arborist, and fails the build loudly when:
+ * of @npmcli/arborist, taken from the copy bundled in the devDependency
+ * `npm-12` that no consumer installs (a separate @npmcli/arborist dependency
+ * resolved a vulnerable tar 7.x tree; docs/dependencies.md, 2026-12-19). This
+ * step bundles that file and the `lib/from-path.js` it requires into it, so
+ * the published package installs no arborist, and fails the build loudly
+ * when:
  *
  * - the resolved arborist is not the version reviewed below, or any file it
  *   takes differs from the reviewed bytes. A new arborist, even a patch,
@@ -36,6 +39,7 @@ import { pathToFileURL } from "node:url";
 
 import { build } from "esbuild";
 import semver from "semver";
+import { parse } from "yaml";
 
 /**
  * The arborist release the runtime package check was last reviewed against,
@@ -118,9 +122,21 @@ function resolvePackage(packageDir, name) {
   return { root, manifest: JSON.parse(readFileSync(join(root, "package.json"), "utf8")) };
 }
 
+/** The devDependency whose bundled arborist is the origin; the lockfile pins its version. */
+const ORIGIN_HOST = "npm-12";
+
 /** The installed arborist: its root, manifest and the text of each reviewed file. */
 function resolveOrigin(packageDir, reviewed) {
-  const { root, manifest } = resolvePackage(packageDir, reviewed.name);
+  const host = resolvePackage(packageDir, ORIGIN_HOST);
+  const root = join(host.root, "node_modules", ...reviewed.name.split("/"));
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  } catch (error) {
+    fail(
+      `${ORIGIN_HOST}@${host.manifest.version} does not bundle ${reviewed.name} (${error.code ?? error.message}); install agent-plugin's devDependencies`,
+    );
+  }
   const texts = {};
   for (const file of Object.keys(reviewed.files)) {
     try {
@@ -132,6 +148,32 @@ function resolveOrigin(packageDir, reviewed) {
     }
   }
   return { root, manifest, texts };
+}
+
+/**
+ * The catalog pin lets Renovate track upstream @npmcli/arborist releases
+ * without installing its dependency tree; the bundled copy agent-plugin
+ * actually builds in must satisfy it.
+ */
+function checkCatalogPin(packageDir, manifest) {
+  const workspace = join(packageDir, "..", "..", "pnpm-workspace.yaml");
+  let pin;
+  try {
+    pin = parse(readFileSync(workspace, "utf8"))?.catalog?.["@npmcli/arborist"];
+  } catch (error) {
+    fail(`cannot read the arborist tracking pin from ${workspace} (${error.code ?? error.message})`);
+  }
+  if (typeof pin !== "string")
+    fail(`pnpm-workspace.yaml has no @npmcli/arborist catalog pin for the reviewed arborist`);
+  const range = semver.validRange(pin);
+  if (range === null || range === "*") {
+    fail(`pnpm-workspace.yaml's @npmcli/arborist pin ${JSON.stringify(pin)} must be a constrained semver range`);
+  }
+  if (!semver.satisfies(manifest.version, pin)) {
+    fail(
+      `${manifest.name}@${manifest.version} is bundled by ${ORIGIN_HOST}, but the pnpm-workspace.yaml catalog pin is ${pin}; review the new arborist release and update REVIEWED once npm-12 bundles it (docs/dependencies.md, "Reviewing an arborist release")`,
+    );
+  }
 }
 
 /** An arborist `Node` pair for one vector: the locked `x`, and the root that depends on it. */
@@ -209,6 +251,7 @@ export default async function inlineVendored(staging, packageDir, reviewed = REV
         'Review the check against the new release, then update REVIEWED in packages/agent-plugin/scripts/inline-vendored.mjs (docs/dependencies.md, "Reviewing an arborist release")',
     );
   }
+  checkCatalogPin(packageDir, origin.manifest);
   // The bundle hands arborist this package's own semver and npm-package-arg:
   // each must be one arborist accepts.
   for (const name of SHARED.filter((name) => !name.startsWith("node:"))) {

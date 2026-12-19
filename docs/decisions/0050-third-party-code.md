@@ -11,7 +11,10 @@ Amended before it merged, 2026-12-17: the owner chose to build in cross-spawn
 to build in arborist's own `dep-valid` instead of the port, and to have
 Renovate track the origin of every remaining copy, with a check that fails
 until a changed origin is reviewed (point 3 and "Applied, 2026-12-18",
-below).
+below). Amended 2026-12-19: arborist's files are taken from the copy bundled
+in the `npm-12` devDependency rather than a separate `@npmcli/arborist`
+devDependency, whose `pacote` tree resolved a vulnerable tar 7.x ("Amended,
+2026-12-19", below).
 
 Builds on ADR-0006 (a generated artifact is dependency-free), ADR-0040 (the
 SDK's root needs nothing installed beside it) and ADR-0041 (Yarn
@@ -174,6 +177,22 @@ installed package.
   matcher, name the origin without a release, so a bump changes no generated
   artifact.
 
+### Amended, 2026-12-19
+
+- **arborist source.** The reviewed `lib/dep-valid.js` and `lib/from-path.js`
+  now come from the `@npmcli/arborist` 10.0.5 bundled inside the `npm-12`
+  devDependency, not a separate `@npmcli/arborist` devDependency. The latter
+  resolved `pacote` 22.0.2's `tar` 7.5.24, under 22 advisories patched only in
+  tar 8, whose API is incompatible with pacote's stream use; removing the
+  separate dependency clears the lockfile and leaves the built-in bytes,
+  hashes and licence unchanged. A catalog tracking pin no manifest references
+  keeps Renovate tracking upstream arborist releases without installing its
+  tree, and the build refuses a pin the bundled copy does not satisfy;
+  because the pin is not resolved in a lockfile, arborist advisories require
+  direct review rather than Dependabot alerts. Renovate gives the pin and
+  `npm-12` their own pull requests for the review gates
+  (`docs/dependencies.md`, 2026-12-19).
+
 ## Consequences
 
 - A cross-spawn fix reaches `runProcess` only with a Hooknostic release; one
@@ -198,11 +217,14 @@ installed package.
   environment's `Scripts\python.exe`, does.
 - The CLI's code-splitting bundle drops chunks nothing imports, because
   esbuild makes one of every `import()` target, `runProcess`'s included.
-- An arborist release, even a patch, fails agent-plugin's build until the
-  check is reviewed against it, as cross-spawn's fail the SDK's. arborist's
-  `dep-valid` takes arborist's own node objects, which semver does not
-  protect: the check builds the fields it reads, and the npm 10/11/12 test is
-  what shows they are still the ones `npm ci` hands it.
+- A new arborist version bundled by the resolved `npm-12`, even a patch,
+  fails agent-plugin's build until the check is reviewed against it, as
+  cross-spawn's fail the SDK's; an upstream arborist release fails the
+  catalog-pin check until `npm-12` bundles a version that satisfies it, even
+  though the release's own tree is not installed. arborist's `dep-valid` takes
+  arborist's own node objects, which semver does not protect: the check builds
+  the fields it reads, and the npm 10/11/12 test is what shows they are still
+  the ones `npm ci` hands it.
 - A Codex or OpenCode release that changes a mirrored file fails the weekly
   pull request's `dependency-policy` job until someone reviews it; one that
   does not passes, and merging it is the record that the copy still matches.
