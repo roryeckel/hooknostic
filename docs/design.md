@@ -18,7 +18,7 @@
 | Baseline date | August 20, 2026 |
 | Primary implementation | Node.js 22.22.2+ (22.x), 24.15.0+ (24.x), or 26+ / TypeScript / ESM |
 | Initial harness targets | Claude Code, OpenAI Codex, OpenCode |
-| Companion standard | Agent Plugins 1.0 (native projection) and 1.1 (loading only) |
+| Companion standard | Agent Plugins 1.0 (native projection) and 1.1 (loading and standalone export) |
 
 ## 1. Executive summary
 
@@ -457,6 +457,10 @@ Intentional scoping is not a portability failure and emits no warnings.
 ## 8. Build system and target selection
 
 ### 8.1 Configuration
+
+Choose a harness and version range for a native target, or a
+[format and exact spec version](#131-standalone-agent-plugins-11-export) for a
+standard package. A build may select both.
 
 ```ts
 // hooknostic.config.ts
@@ -1374,6 +1378,104 @@ adapter-owned facts; this document is not normative truth for any cell.
 
 ## 13. Agent Plugins projection
 
+### 13.1 Standalone Agent Plugins 1.1 export
+
+`format` selects the [published wire contract](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md).
+For an entry-only export, `definePlugin` supplies the name and optional version
+and description. Use a valid portable name; the compiler does not rename it.
+
+```ts
+// hooknostic.config.ts
+import { defineConfig } from "@hooknostic/sdk";
+
+export default defineConfig({
+  entry: "./src/hooks.ts",
+  targets: {
+    portable: { format: "agent-plugins", specVersion: "1.1.0", output: "./dist/portable" },
+  },
+});
+```
+
+```ts
+// src/hooks.ts
+import { addContext, block, definePlugin, hook } from "@hooknostic/sdk";
+
+export default definePlugin({
+  name: "review",
+  hooks: [
+    hook("session.start", {
+      id: "welcome",
+      capabilities: { "context.add": "required" },
+      run: () => addContext("Review the changelog before proposing a release."),
+    }),
+    hook("prompt.before", {
+      id: "release-gate",
+      capabilities: { block: "required" },
+      run: ({ prompt }) => prompt === "Release now" ? block("Request a review first.") : undefined,
+    }),
+  ],
+});
+```
+
+```sh
+hooknostic inspect portable --config hooknostic.config.ts
+hooknostic check --target portable
+hooknostic build --target portable
+```
+
+Distribute the output directory. It contains `plugin.json`, a single
+`hooks.json` and, for generated hooks, `runtime/hooknostic.mjs`. The host needs
+`node` on its executable search path (the build reports the supported range).
+The command loads bundled code from the moved package. `ctx.plugin.root` is
+its current directory root, `harness.id` is `agent-plugins`, and there is
+no harness version. The received standard input survives as `event.raw`.
+
+- `session.start` maps to `SessionStart` (a new root session) and can add
+  context. `prompt.before` maps to `UserPromptSubmit` (an external submission)
+  and can add context or deny with a nonempty reason. No opinion emits zero
+  bytes. `dispatch` simulates the TypeScript group only: supply `session.id`,
+  absolute `session.cwd` and, for a prompt, `prompt`.
+- Hooks apply by default. Scope a native-only hook with `targets.exclude:
+  ["portable"]` or include only the named native targets. A missing event,
+  required effect or declared field fails export even with a warning policy.
+  An entry alone must have at least one applicable hook. Unsupported optional
+  effects follow `optionalUnavailable`; check `ctx.capabilities.has` at runtime.
+- Add `components: { root: "./plugin" }` to include a package, or use it
+  instead of `entry` to re-export without generating a runtime. With both
+  sources the names must match and declared versions cannot conflict.
+  The manifest wins; missing version and description come from the entry.
+  A 1.0 source is revalidated as 1.1. Migrate or explicitly exclude its
+  opaque root `hooks.json` first. Direct project skills/MCP, `runtimePackage`,
+  `mcpEnvironment`, native skill tokens and invocation policies cannot be
+  projected into a standalone standard package.
+- All five authored event arrays are supported. Commands, repeated entries
+  and extensions retain their order and contents. One generated command per
+  applicable event follows the authored ones. Only the TypeScript chain
+  within that command runs in declaration order. A client can run the
+  independent commands in any order. Re-import treats a bundled command as
+  opaque; adding another entry that needs the same runtime path is an error.
+- Exclude `hooks.json` via `components.excludeFor` to omit the authored file
+  for one target. An invalid selected handler always fails the build. For a
+  `./` command, declare its path in `components.executableFiles` or provide
+  it as a materialized executable. Bare commands are host requirements.
+  `check` and `build` never run authored handlers to test availability.
+
+Without `checkAgainst`, the report says `agent compatibility: not checked`.
+`checkAgainst: ["editor"]` requires direct-consumption evidence for the
+entire range of a configured native package target, without selecting it
+for output. This increment rejects all such requests with HN205: no direct
+client profile is enabled yet. A native build checks its own distinct artifact.
+Format targets use neither `adapter`, `version`, `delivery` nor native
+packaging options and have no `sync` or `verify` placement.
+
+Selecting a format target produces build report schema 3 (`check --json`:
+schema 2). Its `format` and `specVersion` replace `adapter` and
+`requestedVersion`. `standard` records command pointers, ordered hook ids,
+requirements, external commands and requested clients. Native-only selections
+keep build schema 2 and check schema 1. All selected outputs commit together.
+
+### 13.2 Native projection
+
 Hooknostic treats Agent Plugins as a peer and read-only source format
 ([ADR-0011](decisions/0011-agent-plugin-native-projection.md)). The public
 `@hooknostic/agent-plugin` package validates Agent Plugins 1.0 and 1.1, inventories the
@@ -1471,7 +1573,7 @@ hooknostic/
 | Package | Public? | Purpose |
 | --- | --- | --- |
 | `@hooknostic/sdk` | Yes | Authoring API and public types; Zod runtime schemas at `@hooknostic/sdk/schemas`. |
-| `@hooknostic/agent-plugin` | Yes | Agent Plugins 1.0 and 1.1 loader and schemas; 1.0 projection contracts. |
+| `@hooknostic/agent-plugin` | Yes | Agent Plugins 1.0 and 1.1 loader and schemas; 1.1 writer and 1.0 native projection contracts. |
 | `hooknostic` | Yes | CLI binary. |
 | `@hooknostic/core` | Not initially | Compiler/IR/capability analysis. |
 | `@hooknostic/runtime` | Not initially | Dispatcher/runtime. |

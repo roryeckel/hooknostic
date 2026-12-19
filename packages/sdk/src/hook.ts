@@ -41,9 +41,9 @@ export interface HookContext<K extends string = CapabilityId> {
   /** Aborted when the configured hook timeout elapses. */
   signal: AbortSignal;
   /**
-   * Present exactly when the build projected an Agent Plugin package
-   * (`components.root`) for the executing target; absent for a hooks-only
-   * build and for direct component sources, which have no package root.
+   * Present for an Agent Plugins format export, including an entry-only
+   * export, and for native targets projecting a package (`components.root`).
+   * Native hooks alone and direct component sources have no package root.
    */
   plugin?: PluginContext;
 }

@@ -8,6 +8,7 @@ import type {
   Diagnostic,
   EvaluateOptions,
   McpServerCommand,
+  TargetIdentity,
 } from "@hooknostic/core";
 import { buildProject, formatDiagnostics, hasFatal } from "@hooknostic/core";
 
@@ -31,28 +32,35 @@ export interface CheckOptions {
 }
 
 interface CheckReport {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   command: "check";
   ok: boolean;
   targets: Record<
     string,
-    Pick<AnalysisResult["targets"][string], "ok" | "adapter" | "requestedVersion" | "counts" | "resolutions"> & {
-      /** Paths `build` would generate for this target (no target artifacts are written by `check`). */
-      artifacts?: string[];
-      projection?: AgentPluginTargetReport;
-      project?: BuildTargetReport["project"];
-      mcpServers?: McpServerCommand[];
-    }
+    TargetIdentity &
+      Pick<AnalysisResult["targets"][string], "ok" | "counts" | "resolutions"> & {
+        standard?: BuildTargetReport["standard"];
+        agentCompatibility?: BuildTargetReport["agentCompatibility"];
+        /** Paths `build` would generate for this target (no target artifacts are written by `check`). */
+        artifacts?: string[];
+        projection?: AgentPluginTargetReport;
+        project?: BuildTargetReport["project"];
+        mcpServers?: McpServerCommand[];
+      }
   >;
   /** How each stdio server's declared command is resolved. */
   mcpServers?: McpServerCommand[];
   diagnostics: Diagnostic[];
 }
 
-function emitFailure(options: CheckOptions, diagnostics: Diagnostic[]): number {
+function emitFailure(
+  options: CheckOptions,
+  diagnostics: Diagnostic[],
+  schemaVersion: CheckReport["schemaVersion"],
+): number {
   if (options.json) {
     const report: CheckReport = {
-      schemaVersion: 1,
+      schemaVersion,
       command: "check",
       ok: false,
       targets: {},
@@ -83,11 +91,12 @@ export async function runCheck(options: CheckOptions): Promise<number> {
     dryRun: true,
   });
   const analysis = result.analysis;
-  if (analysis === undefined) return emitFailure(options, result.report.diagnostics);
+  const schemaVersion = result.report.schemaVersion === 3 ? 2 : 1;
+  if (analysis === undefined) return emitFailure(options, result.report.diagnostics, schemaVersion);
 
   if (options.json) {
     const report: CheckReport = {
-      schemaVersion: 1,
+      schemaVersion,
       command: "check",
       ok: result.ok,
       targets: Object.fromEntries(
@@ -97,8 +106,14 @@ export async function runCheck(options: CheckOptions): Promise<number> {
             id,
             {
               ok: built?.status === "success",
-              adapter: t.adapter,
-              requestedVersion: t.requestedVersion,
+              ...(t.format
+                ? {
+                    format: t.format,
+                    specVersion: t.specVersion,
+                    standard: built?.standard,
+                    agentCompatibility: built?.agentCompatibility,
+                  }
+                : { adapter: t.adapter, requestedVersion: t.requestedVersion }),
               counts: t.counts,
               resolutions: t.resolutions,
               ...(built?.artifacts === undefined ? {} : { artifacts: built.artifacts }),
@@ -124,7 +139,9 @@ export async function runCheck(options: CheckOptions): Promise<number> {
     const ok = result.report.targets[id]?.status === "success";
     const summary = `${target.counts.exact} exact, ${target.counts.emulated} emulated, ${target.counts.approximate} approximate, ${target.counts.unsupported} unsupported`;
     options.io.stdout(
-      `${ok ? "PASS" : "FAIL"}  ${id}  (${target.adapter}, harness ${target.requestedVersion}) — ${summary}`,
+      target.format
+        ? `${ok ? "PASS" : "FAIL"}  ${id}  (Agent Plugins ${target.specVersion}) — agent compatibility: ${result.report.targets[id]?.agentCompatibility}`
+        : `${ok ? "PASS" : "FAIL"}  ${id}  (${target.adapter}, harness ${target.requestedVersion}) — ${summary}`,
     );
     const projection = result.report.targets[id]?.projection;
     if (projection !== undefined) options.io.stdout(`      ${describeProjection(projection)}`);

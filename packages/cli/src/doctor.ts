@@ -223,6 +223,7 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
     printDiagnostics(options.io.stdout, diagnostics);
   }
   const entries: DoctorEntry[] = [];
+  const formats: { target: string; format: string; specVersion: string }[] = [];
 
   let adapters = Object.values(options.registry);
   const loaded = options.config
@@ -240,6 +241,10 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
       const { components, targets } = loaded.config;
       const componentTargets = components === undefined ? [] : (components.targets ?? Object.keys(targets));
       const selected = Object.entries(targets).flatMap(([name, target]) => {
+        if (target.format) {
+          formats.push({ target: name, format: target.format, specVersion: target.specVersion });
+          return [];
+        }
         const registered = registeredAdapter(options.registry, target.adapter ?? name);
         if (!registered) return [];
         const adapter = resolveTargetAdapter(registered, targetSpecFromConfig(name, target)).adapter;
@@ -409,7 +414,7 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
       });
       commands = mergeMcpCommands(commands, project.mcpServers);
       const packageTargets = Object.entries(loaded.config.targets)
-        .filter(([, target]) => target.delivery === "package")
+        .filter(([, target]) => target.delivery === "package" || target.format)
         .map(([name]) => name);
       if (packageTargets.length > 0) {
         const checked = await buildProject({
@@ -476,6 +481,7 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
           command: "doctor",
           ok,
           harnesses: entries,
+          ...(formats.length ? { formats } : {}),
           configurationErrors,
           mcpCommands,
           // Doctor's own; `project.diagnostics` keeps verify's, which may
@@ -496,6 +502,8 @@ export async function runDoctor(options: DoctorCommandOptions): Promise<number> 
     return ok ? 0 : 2;
   }
 
+  for (const { target, specVersion } of formats)
+    options.io.stdout(`FORMAT  ${target} — Agent Plugins ${specVersion} (no harness detection)`);
   for (const entry of entries) {
     const version = entry.version ?? (entry.installed ? "unknown version" : "not installed");
     const marker = entry.status === "ok" ? "OK  " : entry.status === "not-detected" ? "MISS" : "WARN";

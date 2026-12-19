@@ -168,6 +168,7 @@ export interface TargetSpec {
 }
 
 export function targetSpecFromConfig(id: string, target: TargetConfig): TargetSpec {
+  if (target.format) throw new Error(`Target "${id}" is a package format, not a native adapter.`);
   return {
     id,
     version: target.version,

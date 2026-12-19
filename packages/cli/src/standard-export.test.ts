@@ -1,0 +1,381 @@
+import { spawnSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { loadAgentPlugin } from "@hooknostic/agent-plugin";
+import { buildProject } from "@hooknostic/core";
+import { makeFakeAdapter, syntheticSource } from "@hooknostic/testkit";
+
+const cli = fileURLToPath(new URL("../bin/hooknostic.mjs", import.meta.url));
+const sdk = fileURLToPath(new URL("../../sdk/", import.meta.url));
+const schema = "https://agent-plugins.org/schemas/1.1.0/";
+const manifest = { $schema: `${schema}plugin.schema.json`, name: "review", displayName: "Review" };
+const portable = { format: "agent-plugins", specVersion: "1.1.0", output: "./dist" };
+const declaration = {
+  command: "node",
+  args: ["${PLUGIN_ROOT}/review.mjs", "${PLUGIN_DATA}"],
+  extensions: { "org.example": { opaque: true } },
+};
+const config = "hooknostic.config.ts";
+const fake = makeFakeAdapter({
+  id: "fake",
+  shimEntry: "export {};",
+  profiles: [
+    {
+      range: "1.0.0",
+      source: syntheticSource(),
+      matrix: {
+        "session.start.observe": { level: "exact" },
+        "session.start.notify": { level: "exact" },
+        "prompt.before.observe": { level: "exact" },
+        "prompt.before.context.add": { level: "exact" },
+        "prompt.before.block": { level: "exact" },
+        "session.start.context.add": { level: "exact" },
+        "tool.before.observe": { level: "exact" },
+        "tool.before.block": { level: "exact" },
+        "tool.before.input.replace": { level: "exact" },
+      },
+      fields: { "prompt.before.model.id": { level: "exact" } },
+    },
+  ],
+});
+const entry = `
+import { definePlugin, hook, block, addContext } from "@hooknostic/sdk";
+export default definePlugin({ name: "review", version: "2", hooks: [
+  hook("prompt.before", { id: "first", targets: {include: ["portable"]}, capabilities: {"context.add":"required"},
+    run: ({prompt},ctx) => prompt ? addContext("first " + ctx.plugin.root) : undefined }),
+  hook("prompt.before", { id: "gate", capabilities: {block:"required"},
+    run: ({prompt}) => prompt === "reject" ? block("denied") : undefined }),
+  hook("prompt.before", { id: "last", capabilities: {"context.add":"required"},
+    run: ({prompt, harness}) => prompt ? addContext("last " + harness.id) : undefined }),
+  hook("session.start", { id: "startup", capabilities: {"context.add":"required"},
+    run: () => addContext("new session") }),
+] });`;
+
+const roots: string[] = [];
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 5 })));
+});
+
+async function project(settings: object) {
+  const root = await mkdtemp(join(tmpdir(), "standard export "));
+  roots.push(root);
+  await writeFile(join(root, config), `export default ${JSON.stringify(settings)};`);
+  return root;
+}
+
+async function source(root: string, code = entry) {
+  const installed = join(root, "node_modules/@hooknostic/sdk");
+  await mkdir(installed, { recursive: true });
+  await cp(join(sdk, "dist"), join(installed, "dist"), { recursive: true });
+  await cp(join(sdk, "package.json"), join(installed, "package.json"));
+  await cp(join(sdk, "LICENSE"), join(installed, "LICENSE"));
+  await writeFile(join(root, "entry.ts"), code);
+}
+
+function command(root: string, ...args: string[]) {
+  const run = spawnSync(process.execPath, [cli, ...args, "--config", config], {
+    cwd: root,
+    timeout: 30_000,
+    encoding: "utf8",
+  });
+  expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+  return run.stdout;
+}
+
+async function plugin(root: string, handlers: unknown[], version = "1.1.0") {
+  const dir = join(root, "plugin");
+  await mkdir(dir);
+  await writeFile(
+    join(dir, "plugin.json"),
+    JSON.stringify({ ...manifest, $schema: manifest.$schema.replace("1.1.0", version) }),
+  );
+  await writeFile(
+    join(dir, "hooks.json"),
+    JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks: { UserPromptSubmit: handlers } }),
+  );
+  await writeFile(join(dir, "review.mjs"), `throw new Error("never evaluate authored commands in the compiler");`);
+  return dir;
+}
+
+function run(root: string, event: string, prompt?: string) {
+  const result = spawnSync(process.execPath, ["runtime/hooknostic.mjs", event], {
+    cwd: root,
+    input: JSON.stringify({ hook_event_name: event, session_id: "s", cwd: root, prompt }),
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  expect(result.status, result.stderr).toBe(0);
+  return result.stdout === "" ? "" : JSON.parse(result.stdout);
+}
+
+describe("Agent Plugins 1.1 export", () => {
+  it("inspects, diagnoses and simulates a format target without probing a same-named adapter", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    await source(root);
+    expect(command(root, "inspect", "portable")).toContain("UserPromptSubmit");
+    expect(JSON.parse(command(root, "doctor", "--json"))).toMatchObject({
+      harnesses: [],
+      formats: [{ target: "portable", specVersion: "1.1.0" }],
+    });
+    await writeFile(
+      join(root, "event.jsonl"),
+      JSON.stringify({ event: "prompt.before", session: { id: "s", cwd: root }, prompt: "reject" }),
+    );
+    expect(JSON.parse(command(root, "dispatch", "--target", "portable", "--events", "event.jsonl"))).toMatchObject({
+      native: { body: { decision: "deny", reason: "denied" } },
+    });
+  }, 30_000);
+  it("builds a mixed package, relocates, reloads without entry and re-exports the opaque commands exactly once", async () => {
+    const root = await project({ entry: "entry.ts", components: { root: "plugin" }, targets: { portable } });
+    await source(root);
+    await plugin(root, [declaration, declaration]);
+    const check = command(root, "check");
+    expect(check).toContain("agent compatibility: not checked");
+    await expect(readFile(join(root, "dist/plugin.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    const report = JSON.parse(command(root, "build", "--json"));
+    expect(report).toMatchObject({
+      schemaVersion: 3,
+      targets: {
+        portable: {
+          format: "agent-plugins",
+          specVersion: "1.1.0",
+          agentCompatibility: "not checked",
+          status: "success",
+        },
+      },
+    });
+    expect(report.targets.portable).not.toHaveProperty("adapter");
+    expect(report.targets.portable.standard).toMatchObject({
+      groups: [
+        {
+          event: "UserPromptSubmit",
+          hookIds: ["first", "gate", "last"],
+          pointer: "hooks.json#/hooks/UserPromptSubmit/2",
+        },
+        { event: "SessionStart", hookIds: ["startup"], pointer: "hooks.json#/hooks/SessionStart/0" },
+      ],
+      authored: [
+        { pointer: "hooks.json#/hooks/UserPromptSubmit/0" },
+        { pointer: "hooks.json#/hooks/UserPromptSubmit/1" },
+      ],
+      externalCommands: ["node"],
+    });
+    const other = await project({ components: { root: "moved" }, targets: { second: portable } });
+    const moved = join(other, "moved");
+    await rename(join(root, "dist"), moved);
+    const first = await loadAgentPlugin({ root: moved });
+    expect(first.issues).toEqual([]);
+    expect(first.package?.manifest).toEqual({ ...manifest, version: "2" });
+    const generated = (event: string) => ({ command: "node", args: ["${PLUGIN_ROOT}/runtime/hooknostic.mjs", event] });
+    const hooks = JSON.parse(await readFile(join(moved, "hooks.json"), "utf8"));
+    expect(hooks).toEqual({
+      $schema: `${schema}hooks.schema.json`,
+      hooks: {
+        UserPromptSubmit: [declaration, declaration, generated("UserPromptSubmit")],
+        SessionStart: [generated("SessionStart")],
+      },
+    });
+    expect(command(other, "build")).toContain("agent compatibility: not checked");
+    const second = join(other, "dist");
+    const reloaded = await loadAgentPlugin({ root: second });
+    expect(reloaded.issues).toEqual([]);
+    expect(reloaded.package?.contentDigest).toEqual(first.package!.contentDigest);
+    for (const dir of [moved, second]) {
+      expect(run(dir, "UserPromptSubmit", "hello")).toEqual({ additional_context: `first ${dir}\nlast agent-plugins` });
+      expect(run(dir, "UserPromptSubmit", "")).toBe("");
+      expect(run(dir, "UserPromptSubmit", "reject")).toEqual({ decision: "deny", reason: "denied" });
+      expect(run(dir, "SessionStart")).toEqual({ additional_context: "new session" });
+    }
+    await source(other);
+    await writeFile(
+      join(other, config),
+      `export default ${JSON.stringify({ entry: "entry.ts", components: { root: "moved" }, targets: { portable } })};`,
+    );
+    const collision = await buildProject({ configPath: join(other, config), registry: {} });
+    expect(collision.ok).toBe(false);
+    expect(collision.report.diagnostics).toContainEqual(
+      expect.objectContaining({ severity: "error", message: expect.stringContaining("runtime/hooknostic.mjs") }),
+    );
+  }, 60_000);
+
+  it("derives an entry-only package, obeys target scoping and exposes the same command under the source API", async () => {
+    const root = await project({
+      entry: "entry.ts",
+      targets: { portable, native: { adapter: "fake", version: "1.0.0", delivery: "package", output: "editor" } },
+    });
+    await source(
+      root,
+      entry.replace(
+        "hooks: [",
+        `hooks: [hook("tool.before",{id:"rewrite",targets:{include:["native"]},capabilities:{"input.replace":"required"},run:()=>undefined}),`,
+      ),
+    );
+    const result = await buildProject({ configPath: join(root, config), registry: { fake } });
+    expect(result.ok, JSON.stringify(result.report.diagnostics)).toBe(true);
+    expect(await readFile(join(root, "editor/fake-plugin.json"), "utf8")).toContain("review");
+    expect(JSON.parse(await readFile(join(root, "dist/plugin.json"), "utf8"))).toEqual({
+      $schema: manifest.$schema,
+      name: "review",
+      version: "2",
+    });
+    const registration = JSON.parse(await readFile(join(root, "dist/hooks.json"), "utf8"));
+    expect(Object.keys(registration.hooks).sort()).toEqual(["SessionStart", "UserPromptSubmit"]);
+    expect(run(join(root, "dist"), "UserPromptSubmit", "reject")).toEqual({ decision: "deny", reason: "denied" });
+  });
+
+  it("upgrades compatible 1.0 MCP only after exclusion of an ambiguous root hook file", async () => {
+    const root = await project({ components: { root: "plugin", onInvalid: "warn" }, targets: { portable } });
+    const dir = await plugin(root, [declaration], "1.0.0");
+    await writeFile(
+      join(dir, "mcp.json"),
+      JSON.stringify({
+        $schema: `${schema.replace("1.1.0", "1.0.0")}mcp.schema.json`,
+        mcpServers: { x: { type: "stdio", command: "node" } },
+      }),
+    );
+    const build = () => buildProject({ configPath: join(root, config), registry: {} });
+    expect((await build()).report.diagnostics).toContainEqual(
+      expect.objectContaining({ severity: "error", message: expect.stringContaining("hooks.json") }),
+    );
+    await writeFile(
+      join(root, config),
+      `export default ${JSON.stringify({ components: { root: "plugin", excludeFor: { portable: ["hooks.json"] } }, targets: { portable } })};`,
+    );
+    expect((await build()).ok).toBe(true);
+    const result = await loadAgentPlugin({ root: join(root, "dist") });
+    expect(result.issues).toEqual([]);
+    expect(result.package?.mcp?.$schema).toBe(`${schema}mcp.schema.json`);
+    expect(result.package).not.toHaveProperty("hooks");
+  });
+
+  it("fails both check and build on a skipped guard, even under warn policies", async () => {
+    const root = await project({
+      components: { root: "plugin", onInvalid: "warn", onUnsupported: "warn" },
+      targets: { portable },
+    });
+    await plugin(root, [declaration, { command: "./missing" }]);
+    for (const dryRun of [true, false]) {
+      const result = await buildProject({ configPath: join(root, config), registry: {}, dryRun });
+      expect(result.ok).toBe(false);
+      expect(result.report.diagnostics).toContainEqual(
+        expect.objectContaining({ severity: "error", location: { file: "hooks.json#/hooks/UserPromptSubmit/1" } }),
+      );
+    }
+  });
+
+  it("checks final executable modes after materialization and retains a previous export on failure", async () => {
+    const root = await project({});
+    await plugin(root, [{ command: "./tools/guard" }]);
+    const generate = async (mode: number) => {
+      await writeFile(
+        join(root, config),
+        `
+        const provider = {
+          id: "fixture",
+          plan({outputDir}) {
+            return { command: process.execPath, args: ["-e", "require('fs').writeFileSync(require('path').join(process.argv[1], 'guard'), 'guard')",outputDir] };
+          },
+          postprocess(files) { return { files: files.map(file=>({...file,mode:${mode}})), problems:[] }; }
+        };
+        export default {
+          components: {root:"plugin",onInvalid:"warn",materialize:[{provider,inputs:{},into:"tools"}]},
+          targets: {portable:${JSON.stringify(portable)}}
+        }`,
+      );
+      return buildProject({ configPath: join(root, config), registry: {} });
+    };
+    const good = await generate(0o755);
+    expect(good.ok, JSON.stringify(good.report.diagnostics)).toBe(true);
+    const checked = await buildProject({ configPath: join(root, config), registry: {}, dryRun: true });
+    expect(checked.plan?.[0]?.artifacts.find((file) => file.path === "tools/guard")?.mode).toBe(0o755);
+    await writeFile(join(root, "dist/previous"), "keep");
+    const bad = await generate(0o644);
+    expect(bad.ok).toBe(false);
+    expect(bad.report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        severity: "error",
+        location: { file: "hooks.json#/hooks/UserPromptSubmit/0" },
+        message: expect.stringContaining("materializer postprocess"),
+      }),
+    );
+    expect(await readFile(join(root, "dist/previous"), "utf8")).toBe("keep");
+  });
+
+  it("does not turn a skill's required invocation gate into inert metadata", async () => {
+    const root = await project({ components: { root: "plugin", onUnsupported: "warn" }, targets: { portable } });
+    const dir = await plugin(root, [declaration]);
+    await mkdir(join(dir, "skills/review"), { recursive: true });
+    await writeFile(
+      join(dir, "skills/review/SKILL.md"),
+      `---\nname: review\ndescription: Review\nmetadata:\n  hooknostic/allow-implicit-invocation: "false"\n---\n`,
+    );
+    const result = await buildProject({ configPath: join(root, config), registry: {} });
+    expect(result.report.diagnostics).toContainEqual(
+      expect.objectContaining({ severity: "error", message: expect.stringContaining("allow-implicit-invocation") }),
+    );
+  });
+
+  it("rejects a case alias that would enable an unchecked skill on a different filesystem", async () => {
+    const root = await project({ components: { root: "plugin" }, targets: { portable } });
+    const dir = await plugin(root, [declaration]);
+    await mkdir(join(dir, "skills/review"), { recursive: true });
+    await writeFile(join(dir, "skills/review/skill.md"), "---\nname: review\ndescription: Review\n---\n");
+    const result = await buildProject({ configPath: join(root, config), registry: {} });
+    expect(result.report.diagnostics).toContainEqual(
+      expect.objectContaining({ severity: "error", location: { file: "skills/review/skill.md" } }),
+    );
+  });
+
+  it("declines a native-only client without building or re-scoping the checked artifact", async () => {
+    const root = await project({
+      entry: "entry.ts",
+      targets: {
+        portable: { ...portable, checkAgainst: ["editor"] },
+        editor: { adapter: "fake", version: "1.0.0", delivery: "package", output: "editor" },
+      },
+    });
+    await source(root);
+    const result = await buildProject({ configPath: join(root, config), registry: { fake }, targets: ["portable"] });
+    expect(result.ok).toBe(false);
+    expect(Object.keys(result.report.targets)).toEqual(["portable"]);
+    expect(result.report.targets.portable?.standard?.groups[0]?.hookIds).toEqual(["first", "gate", "last"]);
+    expect(result.report.targets.portable).toMatchObject({
+      agentCompatibility: "unverified",
+      standard: { clients: [{ target: "editor", adapter: "fake", requestedVersion: "1.0.0", route: "unavailable" }] },
+    });
+    await expect(readFile(join(root, "editor/fake-plugin.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it.each([
+    ["tool.before", 'match:{kind:"shell"}, capabilities:{block:"required"}', "tool.before"],
+    ["session.start", 'capabilities:{notify:"required"}', "session.start.notify"],
+    ["prompt.before", 'fields:["model.id"]', "model.id"],
+    ["prompt.before", 'targets:{exclude:["portable"]}', "no applicable"],
+  ])(
+    "rejects an unrepresentable group (%s %s) before replacing either selected output",
+    async (event, spec, expected) => {
+      const root = await project({
+        entry: "entry.ts",
+        compatibility: { onBelowMinimum: "warn" },
+        targets: { native: { adapter: "fake", version: "1.0.0", delivery: "package", output: "native" }, portable },
+      });
+      await source(
+        root,
+        `import {hook,definePlugin} from "@hooknostic/sdk";export default definePlugin({name:"test",hooks:[hook("${event}",{id:"guard",${spec},run:()=>undefined})]});`,
+      );
+      await mkdir(join(root, "native"));
+      await writeFile(join(root, "native/previous"), "keep");
+      const result = await buildProject({ configPath: join(root, config), registry: { fake } });
+      expect(result.ok).toBe(false);
+      expect(result.report.diagnostics).toContainEqual(
+        expect.objectContaining({ target: "portable", severity: "error", message: expect.stringContaining(expected) }),
+      );
+      expect(await readFile(join(root, "native/previous"), "utf8")).toBe("keep");
+    },
+  );
+});

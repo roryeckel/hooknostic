@@ -33,7 +33,7 @@ import { runCheck } from "./check.js";
 import { runDispatchWith } from "./dispatch.js";
 import { runDoctor } from "./doctor.js";
 import { runInit } from "./init.js";
-import { inspectFailure, runInspect } from "./inspect.js";
+import { inspectFailure, inspectStandard, runInspect } from "./inspect.js";
 import { defaultAdapterRegistry } from "./registry.js";
 
 export const CLI_USAGE = `hooknostic — portable hooks, skills, and MCP for coding agents
@@ -701,6 +701,7 @@ async function runCommand(argv: string[], options: RunCliOptions | undefined, ow
             return inspectFailure(report, [
               `target ${JSON.stringify(target)} is not configured; configured targets: ${Object.keys(loaded.config.targets).join(", ") || "none"}.`,
             ]);
+          if (configured.format) return inspectStandard(target, configured, parsed.values, report);
           parsed.values["version"] ??= configured.version;
           parsed.values["delivery"] ??= configured.delivery;
           target = configured.adapter ?? target;

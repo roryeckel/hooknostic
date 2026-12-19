@@ -1,7 +1,7 @@
 # @hooknostic/agent-plugin
 
 Load and validate Agent Plugins 1.0 and 1.1 packages offline, inventory their
-files, and consume native projection contracts for 1.0. Requires Node.js
+files, serialize 1.1 packages and consume native projection contracts for 1.0. Requires Node.js
 `^22.22.2 || ^24.15.0 || >=26.0.0`.
 
 ```sh
@@ -39,10 +39,16 @@ Individual errors identify the original JSON pointer and preserve valid
 siblings. `./` commands must name included, declared executables. Bare
 commands and arguments are kept literally. Loading never executes a handler.
 
-The `hooknostic` CLI and its native projectors currently require **1.0.0**
-input. A 1.0 package's root `hooks.json` is an ordinary file, not a portable
-registration. A 1.1 package is for inspection only; native builds reject it
-with HN503 rather than dropping hooks or mixing schema versions.
+The CLI's `format: "agent-plugins"` target writes **1.1.0** packages.
+`serializeAgentPlugin` assembles their files in memory. Check the loader's
+issues before passing a `source`: a recovered package alone cannot tell you
+whether a guard was skipped. The CLI fails on every skipped hook. The writer
+appends the supplied commands, revalidates all documents and `./` commands
+against the final inventory, and returns `files`, `directories` and `issues`.
+Do not emit a result with issues.
+
+Native projectors require **1.0.0** input. A 1.0 package's root `hooks.json`
+is an ordinary file, so migrate or exclude it before exporting to 1.1.
 See the [packaging tutorial](https://github.com/roryeckel/hooknostic/blob/master/docs/tutorials/04-packaging-with-agent-plugins.md)
 and [project documentation](https://github.com/roryeckel/hooknostic#readme).
 Licensed under Apache-2.0.

@@ -69,8 +69,14 @@ export async function runBuild(options: BuildCommandOptions): Promise<number> {
   for (const [id, target] of Object.entries(result.report.targets)) {
     const counts = target.capabilities;
     options.io.stdout(
-      `${target.status === "success" ? "BUILT" : "FAIL "}  ${id} → ${target.output}  (${target.adapter}, harness ${target.requestedVersion}) — ${counts.exact} exact, ${counts.emulated} emulated, ${counts.approximate} approximate, ${counts.unsupported} unsupported`,
+      target.format
+        ? `${target.status === "success" ? "BUILT" : "FAIL "}  ${id} → ${target.output}  (Agent Plugins ${target.specVersion}) — agent compatibility: ${target.agentCompatibility}`
+        : `${target.status === "success" ? "BUILT" : "FAIL "}  ${id} → ${target.output}  (${target.adapter}, harness ${target.requestedVersion}) — ${counts.exact} exact, ${counts.emulated} emulated, ${counts.approximate} approximate, ${counts.unsupported} unsupported`,
     );
+    if (target.standard?.externalCommands.length)
+      options.io.stdout(
+        `         external commands: ${target.standard.externalCommands.join(", ")}${target.standard.node ? ` (generated runtime: Node ${target.standard.node})` : ""}`,
+      );
     if (target.projection !== undefined) options.io.stdout(`         ${describeProjection(target.projection)}`);
     if (target.project?.authorExclusions)
       options.io.stdout(

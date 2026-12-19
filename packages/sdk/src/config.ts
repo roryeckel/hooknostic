@@ -98,7 +98,10 @@ export const DEFAULT_RUNTIME: Required<RuntimePolicy> = {
   notifyCharLimit: 2_000,
 };
 
-export interface TargetConfig {
+export interface NativeTargetConfig {
+  format?: never;
+  specVersion?: never;
+  checkAgainst?: never;
   /** Adapter id; defaults to the target name. */
   adapter?: string;
   /** Requested harness version range (semver range). Builds use this, never the locally installed version. */
@@ -139,6 +142,23 @@ export interface TargetConfig {
   skillNames?: "qualified" | "authored";
   compatibility?: CompatibilityPolicy;
 }
+
+/** A standalone package format. No agent or installed version is implied. */
+export interface AgentPluginsTargetConfig {
+  format: "agent-plugins";
+  specVersion: "1.1.0";
+  output: string;
+  /** Check these configured package targets against the exact exported tree. */
+  checkAgainst?: string[];
+  adapter?: never;
+  version?: never;
+  delivery?: never;
+  npmName?: never;
+  skillNames?: never;
+  compatibility?: never;
+}
+
+export type TargetConfig = NativeTargetConfig | AgentPluginsTargetConfig;
 
 export interface PackageMaterializerFile {
   path: string;

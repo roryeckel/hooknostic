@@ -2,7 +2,13 @@ import * as z from "zod/v4";
 
 import type { CapabilityId } from "./capabilities.js";
 import { ALL_CAPABILITY_IDS } from "./capabilities.js";
-import type { CompatibilityPolicy, PackageMaterializer, RuntimePolicy, TargetConfig } from "./config.js";
+import type {
+  AgentPluginsTargetConfig,
+  CompatibilityPolicy,
+  NativeTargetConfig,
+  PackageMaterializer,
+  RuntimePolicy,
+} from "./config.js";
 import type { Effect } from "./effects.js";
 import { EFFECT_KINDS } from "./effects.js";
 import type { HookEventName } from "./events.js";
@@ -182,8 +188,9 @@ export const runtimePolicySchema = z
   })
   .strict();
 
-export const targetConfigSchema = z
+const nativeTargetConfigSchema = z
   .object({
+    format: z.undefined().optional(),
     adapter: z.string().min(1).optional(),
     version: z.string().min(1),
     delivery: z.enum(["package", "project"]),
@@ -193,6 +200,22 @@ export const targetConfigSchema = z
     compatibility: compatibilityPolicySchema.optional(),
   })
   .strict();
+
+export const targetConfigSchema = z.discriminatedUnion("format", [
+  nativeTargetConfigSchema,
+  z
+    .object({
+      format: z.literal("agent-plugins"),
+      specVersion: z.literal("1.1.0"),
+      output: z.string().min(1),
+      checkAgainst: z
+        .array(z.string().min(1))
+        .min(1)
+        .refine((names) => new Set(names).size === names.length, "checkAgainst must not repeat a package target")
+        .optional(),
+    })
+    .strict(),
+]);
 
 const PROTOTYPE_KEY_MESSAGE = `"__proto__" cannot be used as a name: JavaScript treats it as an object's prototype, not an ordinary key`;
 // Judgement call: say what happened without assuming how (Object.create({...})
@@ -404,13 +427,25 @@ export const hooknosticConfigSchema = z
     }
     const projectAdapters = new Set<string>();
     for (const [name, target] of Object.entries(config.targets)) {
-      if (config.project === undefined || target.delivery !== "project") continue;
+      if (config.project === undefined || target.format || target.delivery !== "project") continue;
       const adapter = target.adapter ?? name;
       if (projectAdapters.has(adapter))
         context.addIssue({ code: "custom", message: `duplicate project delivery for adapter ${adapter}` });
       projectAdapters.add(adapter);
     }
     for (const [name, target] of Object.entries(config.targets)) {
+      if (target.format === "agent-plugins") {
+        for (const reference of target.checkAgainst ?? []) {
+          const client = config.targets[reference];
+          if (!Object.hasOwn(config.targets, reference) || !client || client.format || client.delivery !== "package")
+            context.addIssue({
+              code: "custom",
+              path: ["targets", name, "checkAgainst"],
+              message: `${JSON.stringify(reference)} must name a configured native package target`,
+            });
+        }
+        continue;
+      }
       // Project delivery writes into a live repository; there is no package for
       // a coordinate to name, so the setting could only read as a promise.
       if (target.npmName !== undefined && target.delivery !== "package") {
@@ -435,7 +470,7 @@ export const hooknosticConfigSchema = z
       config.components &&
       !config.project &&
       Object.entries(config.targets).some(
-        ([name, target]) => componentTargets.has(name) && target.delivery === "project",
+        ([name, target]) => componentTargets.has(name) && !target.format && target.delivery === "project",
       )
     ) {
       context.addIssue({ code: "custom", message: "project component delivery requires project.root" });
@@ -532,7 +567,7 @@ export const hooknosticConfigSchema = z
             path: ["components", "mcpOverrides", target],
             message: `MCP override target ${JSON.stringify(target)} does not receive components`,
           });
-        } else if (config.targets[target]?.delivery !== "project") {
+        } else if (config.targets[target]?.format || config.targets[target]?.delivery !== "project") {
           context.addIssue({
             code: "custom",
             path: ["components", "mcpOverrides", target],
@@ -549,7 +584,10 @@ export const hooknosticConfigSchema = z
       }
       if (
         config.components.materialize !== undefined &&
-        ![...componentTargets].some((target) => config.targets[target]?.delivery === "package")
+        ![...componentTargets].some(
+          (target) =>
+            config.targets[target]?.format === "agent-plugins" || config.targets[target]?.delivery === "package",
+        )
       ) {
         context.addIssue({
           code: "custom",
@@ -700,7 +738,11 @@ type SchemaHookResult = Omit<HookResult, "effects"> & {
 };
 /** The schema's `accept`: any string, refined at runtime. */
 type SchemaCompatibilityPolicy = Omit<CompatibilityPolicy, "accept"> & { accept?: string[] };
-type SchemaTargetConfig = Omit<TargetConfig, "compatibility"> & { compatibility?: SchemaCompatibilityPolicy };
+type SchemaTargetConfig =
+  | (Omit<NativeTargetConfig, "compatibility" | "specVersion" | "checkAgainst"> & {
+      compatibility?: SchemaCompatibilityPolicy;
+    })
+  | Pick<AgentPluginsTargetConfig, "format" | "specVersion" | "output" | "checkAgainst">;
 /** Each readonly array in a property's type, as the mutable array a schema outputs. */
 type MutableArrays<T> = {
   [K in keyof T]: T[K] extends infer V ? (V extends readonly (infer E)[] ? E[] : V) : never;
