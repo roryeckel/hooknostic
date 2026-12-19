@@ -14,7 +14,7 @@ import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo, Socket } from "node:net";
-import { tmpdir, userInfo } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -42,6 +42,7 @@ import { CREDENTIALS, npmCache, PACKAGE_TOOL_SETTINGS } from "../../../scripts/i
 import { accountProfile, profileReadLimit as sharedProfileReadLimit } from "../../../scripts/isolated-launch.mjs";
 // @ts-expect-error The shared launch builders are plain JavaScript.
 import { toolEnvironment as sharedToolEnv, toolFolder as sharedToolDir } from "../../../scripts/isolated-launch.mjs";
+import { redactor } from "./probe-observation.js";
 
 /**
  * The working folder and environment for a lookup or process-control tool a
@@ -685,7 +686,7 @@ function runNode(
  * as is). A name with a path separator is taken as a path. Undefined when
  * nothing matches. cross-spawn 8 offers no lookup of its own.
  */
-function windowsCommandFile(command: string, env: NodeJS.ProcessEnv, cwd: string): string | undefined {
+export function windowsCommandFile(command: string, env: NodeJS.ProcessEnv, cwd: string): string | undefined {
   // The spelling written last wins, as runProcess's windowsEnvironment keeps it.
   const value = (name: string) =>
     Object.entries(env)
@@ -736,6 +737,113 @@ export async function resolveNativeExecutable(
   return resolve(dirname(found), native[0]!);
 }
 
+/**
+ * Pi 1.3.0's answer to its `powershell` tool when it finds no PowerShell
+ * (`getPowerShellConfig` in `dist/utils/shell.js` of the published package,
+ * read without running it).
+ */
+export const PI_NO_POWERSHELL = "No PowerShell executable found";
+
+/**
+ * A short PATH for a Pi drive whose `powershell` tool must start: Windows
+ * PowerShell's folder first, then Pi's own folder, Node's and System32
+ * (`where.exe`, `cmd.exe`), each named by its full path. Pi 1.3.0 finds
+ * PowerShell only by running `where pwsh.exe`, then `where powershell.exe`,
+ * each under a 5 s timeout, and gives {@link PI_NO_POWERSHELL} alike for a
+ * timeout, a failed or empty `where`, or a path that does not exist. `where`
+ * reads the working directory and every PATH entry, so this leaves it the
+ * drive's fresh scratch folder and four folders rather than a hosted runner's
+ * whole PATH.
+ *
+ * On CI, Pi gave that answer twice on master, though the same tree had passed
+ * on the pull request; those runs took about 10 s longer than the pass, which
+ * suggests both lookups timed out, but the cause was not established. In this
+ * scripted print-mode drive Pi starts no other program by name.
+ *
+ * Pi looks for `pwsh.exe` in every entry before `powershell.exe`, so its answer
+ * is Windows PowerShell only while no other entry holds a `pwsh.exe`
+ * (PowerShell 7 installs in a folder of its own, left out here). A host where
+ * one does, or where Windows PowerShell is missing, throws as a problem of the
+ * environment rather than letting Pi take another answer. Undefined off
+ * Windows, or when Pi is not found on `env`'s PATH.
+ */
+export function piPowerShellPath(env: NodeJS.ProcessEnv, cwd: string): string | undefined {
+  if (process.platform !== "win32") return undefined;
+  const pi = windowsCommandFile("pi", env, cwd);
+  if (pi === undefined) return undefined;
+  const systemRoot = process.env["SystemRoot"] ?? "C:\\Windows";
+  const system32 = join(systemRoot, "System32");
+  const [powershell, ...rest] = [
+    join(system32, "WindowsPowerShell", "v1.0"),
+    dirname(pi),
+    dirname(process.execPath),
+    system32,
+  ];
+  const problem = !existsSync(join(powershell!, "powershell.exe"))
+    ? `${join(powershell!, "powershell.exe")} is missing`
+    : [powershell!, ...rest]
+        .filter((folder) => existsSync(join(folder, "pwsh.exe")))
+        .map((folder) => `${join(folder, "pwsh.exe")} would be Pi's answer before Windows PowerShell`)[0];
+  if (problem !== undefined) {
+    throw new Error(`environment problem, not the extension: ${withAccountRedacted(problem)}`);
+  }
+  return [powershell, ...rest].join(";");
+}
+
+/** This account's names, as probe-observation finds them: one without an account entry is left out. */
+function accountNames(): string[] {
+  const names = [basename(homedir())];
+  try {
+    names.push(userInfo().username);
+  } catch {
+    // No account entry: the environment's and the home folder's names remain.
+  }
+  for (const key of ["USERNAME", "USER", "LOGNAME"]) {
+    const value = process.env[key];
+    if (value !== undefined && value !== "") names.push(value);
+  }
+  return names;
+}
+
+/** Text with this account's home and temp folders, and its name, replaced by labels (probe-observation's redactor). */
+function withAccountRedacted(text: string): string {
+  return redactor({
+    roots: [
+      [homedir(), "<home>"],
+      [tmpdir(), "<tmp>"],
+    ],
+    names: accountNames(),
+  })(text);
+}
+/**
+ * Why a Pi drive's `powershell` tool never ran its command, when Pi answered
+ * it with {@link PI_NO_POWERSHELL}: a problem of the host, not of the
+ * extension or the probe, so it is reported as one rather than as a missing
+ * probe file. Undefined when no tool result in the requests the loopback
+ * received says so.
+ */
+export function piPowerShellMissing(
+  requests: readonly unknown[] | undefined,
+  path: string | undefined,
+): string | undefined {
+  const said = (requests ?? []).some((request) => {
+    const messages = (request as { messages?: unknown } | null)?.messages;
+    return (
+      Array.isArray(messages) &&
+      messages.some(
+        (message) =>
+          (message as { role?: unknown } | null)?.role === "tool" &&
+          JSON.stringify((message as { content?: unknown }).content ?? "").includes(PI_NO_POWERSHELL),
+      )
+    );
+  });
+  if (!said) return undefined;
+  return (
+    `environment problem, not the extension: Pi answered the powershell tool "${PI_NO_POWERSHELL}", so the ` +
+    "probe never ran. Pi 1.3.0 finds PowerShell only by `where pwsh.exe`, then `where powershell.exe`, each " +
+    `under a 5 s timeout, and neither gave it one on this host; the PATH Pi was given: ${path === undefined ? "the inherited one" : withAccountRedacted(path)}`
+  );
+}
 /**
  * Spawn without a shell splitting arguments: cross-spawn's own `spawn`. On
  * Windows a harness CLI is usually an npm `.cmd` shim, which cross-spawn runs

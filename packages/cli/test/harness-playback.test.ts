@@ -87,6 +87,9 @@ import {
   packageToolSettings,
   parseProcessListing,
   passedSettings,
+  PI_NO_POWERSHELL,
+  piPowerShellMissing,
+  piPowerShellPath,
   playbackHomesRoot,
   type PlaybackLaunch,
   playbackLaunch,
@@ -786,6 +789,99 @@ describe("describeTimeout", () => {
   });
 });
 
+describe("Pi's PowerShell lookup in a drive", () => {
+  /** A chat request carrying one tool result, as the loopback receives it. */
+  const toolResult = (content: unknown) => ({
+    messages: [
+      { role: "user", content: `Use the powershell tool. ${PI_NO_POWERSHELL} is what it says when it finds none.` },
+      { role: "tool", tool_call_id: "call_playback", content },
+    ],
+  });
+
+  it("reports Pi's own answer that it found no PowerShell as a problem of the host", () => {
+    // Pi 1.3.0's words, as its tool result carried them on CI.
+    const text = "No PowerShell executable found. Install PowerShell or add powershell.exe/pwsh.exe to PATH.";
+    for (const content of [text, [{ type: "text", text }]]) {
+      const said = piPowerShellMissing([{ messages: [] }, toolResult(content)], "C:\\ps;C:\\pi");
+      expect(said).toContain("environment problem, not the extension");
+      expect(said).toContain("`where pwsh.exe`, then `where powershell.exe`");
+      expect(said).toContain("the PATH Pi was given: C:\\ps;C:\\pi");
+    }
+    // The PATH it reports names no account folder.
+    const own = join(homedir(), "AppData", "npm");
+    const said = piPowerShellMissing([toolResult(text)], `C:\\ps;${own}`);
+    expect(said).toContain("the PATH Pi was given: C:\\ps;<home>");
+    expect(said).not.toContain(homedir());
+  });
+
+  it("says nothing when no tool result carries that answer, whatever else the requests hold", () => {
+    expect(piPowerShellMissing(undefined, undefined)).toBeUndefined();
+    expect(piPowerShellMissing([toolResult("hooknostic-shell-finished")], "C:\\ps")).toBeUndefined();
+    // The words in a user message are not Pi's answer.
+    expect(piPowerShellMissing([{ messages: [toolResult("").messages[0]] }, null, "x"], "C:\\ps")).toBeUndefined();
+  });
+
+  it.runIf(process.platform === "win32")(
+    "gives Pi Windows PowerShell's folder first, then only Pi's, Node's and System32",
+    async () => {
+      const bin = await mkdtemp(join(tmpdir(), "hooknostic-pi-path-"));
+      tempDirs.push(bin);
+      await writeFile(join(bin, "pi.cmd"), "@echo off\r\n");
+      const system32 = join(process.env["SystemRoot"]!, "System32");
+      const path = piPowerShellPath({ PATH: `${join(bin, "missing")};${bin}` }, bin);
+      expect(path?.split(";").map((entry) => entry.toLowerCase())).toEqual(
+        [join(system32, "WindowsPowerShell", "v1.0"), bin, dirname(process.execPath), system32].map((entry) =>
+          entry.toLowerCase(),
+        ),
+      );
+      expect(existsSync(join(path!.split(";")[0]!, "powershell.exe"))).toBe(true);
+      expect(existsSync(join(system32, "where.exe"))).toBe(true);
+      expect(piPowerShellPath({ PATH: join(bin, "missing") }, bin)).toBeUndefined();
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "refuses, as a problem of the host, a pwsh.exe beside Pi that Pi would take before Windows PowerShell",
+    async () => {
+      const bin = await mkdtemp(join(tmpdir(), "hooknostic-pi-path-"));
+      tempDirs.push(bin);
+      await writeFile(join(bin, "pi.cmd"), "@echo off\r\n");
+      await writeFile(join(bin, "pwsh.exe"), "");
+      expect(() => piPowerShellPath({ PATH: bin }, bin)).toThrow(
+        /^environment problem, not the extension: .*pwsh\.exe would be Pi's answer before Windows PowerShell$/,
+      );
+      expect(() => piPowerShellPath({ PATH: bin }, bin)).toThrow(/<tmp>/);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "refuses, as a problem of the host, a Windows without Windows PowerShell",
+    async () => {
+      const bin = await mkdtemp(join(tmpdir(), "hooknostic-pi-path-"));
+      tempDirs.push(bin);
+      await writeFile(join(bin, "pi.cmd"), "@echo off\r\n");
+      const systemRoot = process.env["SystemRoot"];
+      process.env["SystemRoot"] = join(bin, "no-windows");
+      try {
+        expect(() => piPowerShellPath({ PATH: bin }, bin)).toThrow(
+          /^environment problem, not the extension: .*powershell\.exe is missing$/,
+        );
+        // A pwsh.exe beside Windows PowerShell itself would be Pi's answer too.
+        const powershell = join(bin, "no-windows", "System32", "WindowsPowerShell", "v1.0");
+        await mkdir(powershell, { recursive: true });
+        await writeFile(join(powershell, "powershell.exe"), "");
+        expect(piPowerShellPath({ PATH: bin }, bin)?.split(";")[0]).toBe(powershell);
+        await writeFile(join(powershell, "pwsh.exe"), "");
+        expect(() => piPowerShellPath({ PATH: bin }, bin)).toThrow(
+          /pwsh\.exe would be Pi's answer before Windows PowerShell$/,
+        );
+      } finally {
+        process.env["SystemRoot"] = systemRoot;
+      }
+    },
+  );
+});
+
 // #151: the OpenCode v2 drive must run the build PATH selects, not the npm
 // global one. Shim texts are the forms npm and pnpm wrote on this machine.
 describe.skipIf(process.platform !== "win32")("resolveNativeExecutable", () => {
@@ -1078,6 +1174,8 @@ interface DriveOptions {
   requireAgentRequest?: boolean;
   /** Extra CLI args appended to the harness invocation (e.g. stream-json output). */
   extraArgs?: readonly string[];
+  /** Pi only: variables set for Pi on top of its launch's, such as a PATH ({@link piPowerShellPath}). */
+  piEnv?: Record<string, string>;
   /** Run the harness from a nested project directory while retaining root ownership. */
   harnessCwd?: string;
   /**
@@ -1887,6 +1985,7 @@ async function runPiPlayback(
           extra: {
             HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath,
             ...(options.effects ? { HOOKNOSTIC_PLAYBACK_EFFECTS: options.effects.join(",") } : {}),
+            ...options.piEnv,
           },
         },
       );
@@ -4099,8 +4198,12 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       const build = await buildPlaybackArtifact(adapter!, dir);
       await writeFile(join(dir, "interpreter.cjs"), await readFile(PiInterpreterProbePath));
       const recorder = probeDriveRecorder();
+      // Pi's own PowerShell lookup, given an answer it reaches at once.
+      const path = piPowerShellPath(process.env, dir);
+      expect(path, "pi is not on PATH").toBeDefined();
       await runPiPlayback(build, "rewrite", {
         extraArgs: ["--tools", "powershell"],
+        piEnv: { PATH: path! },
         script: [
           {
             kind: "tool",
@@ -4112,6 +4215,8 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
         capture: recorder.capture,
         verify: recorder.verify,
       });
+      const missing = piPowerShellMissing(recorder.drive.requests, path);
+      if (missing !== undefined) throw new Error(missing);
       const observation = readProbeObservation<{ ancestry: { path: string }[] }>({
         dir,
         file: "interpreter.json",
@@ -4119,7 +4224,11 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
         tracePath: build.tracePath,
         drive: recorder.drive,
       });
-      expect(observation.ancestry[1]!.path).toMatch(/(?:pwsh|powershell)\.exe$/i);
+      // The PowerShell family, and the one PowerShell the drive's PATH offers:
+      // Pi took its answer from that PATH, not the host's.
+      expect(observation.ancestry[1]!.path.toLowerCase()).toBe(
+        join(path!.split(";")[0]!, "powershell.exe").toLowerCase(),
+      );
       const calls = (await readFile(build.tracePath, "utf8"))
         .trim()
         .split("\n")
