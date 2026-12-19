@@ -36,13 +36,17 @@ const context = {
   "inputs.target_ref": "master",
   "inputs.draft": "true",
   "inputs.previous_tag": "",
+  "steps.meta.outputs.version": "0.2.0",
+  "steps.meta.outputs.draft": "true",
 };
 const dirs = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function runStep(name, overrides = {}) {
+// `prelude` runs before the step body, so shell functions defined there stand
+// in for commands the step would otherwise call (`gh`, `git`).
+function runStep(name, overrides = {}, prelude = "") {
   const values = { ...context, ...overrides };
   const interpolate = (text) =>
     text.replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_match, key) => {
@@ -59,7 +63,7 @@ function runStep(name, overrides = {}) {
   const bash =
     process.platform === "win32" ? join(process.env.ProgramFiles ?? "C:/Program Files", "Git/bin/bash.exe") : "bash";
   const result = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail"], {
-    input: interpolate(runBody(step)),
+    input: `${prelude}\n${interpolate(runBody(step))}`,
     cwd: root,
     encoding: "utf8",
     timeout: 10_000,
@@ -139,6 +143,25 @@ it("passes a previous tag through literally instead of executing its contents", 
   expect(result.status, result.stderr).toBe(0);
   expect(result.marker).toBe(false);
   expect(result.output).toBe(`tag=${tag}\n`);
+});
+
+// Records the arguments `gh release create` is given, one per line.
+const recordRelease = ["git() { echo deadbeef; }", `gh() { printf '%s\\n' "$@" > outputs.txt; }`].join("\n");
+
+it.each([
+  ["0.16.0-next.1", true],
+  ["1.0.0-rc.1", true],
+  ["2.3.4-anything", true],
+  ["1.0.0-0", true],
+  ["0.2.0", false],
+  ["10.20.30", false],
+])("marks %s as a GitHub prerelease: %s", (version, prerelease) => {
+  const result = runStep("Create draft release", { "steps.meta.outputs.version": version }, recordRelease);
+  expect(result.status, result.stderr).toBe(0);
+  const args = result.output.split("\n");
+  expect(args.slice(0, 3)).toEqual(["release", "create", `v${version}`]);
+  expect(args).toContain("--draft");
+  expect(args.includes("--prerelease")).toBe(prerelease);
 });
 
 it("limits automatic releases and branch deletion to this repository's release branches", () => {

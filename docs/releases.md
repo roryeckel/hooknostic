@@ -170,8 +170,8 @@ fails the duplicate-branch guard.
 
 - SemVer, lockstep across the workspace, chosen by the human running
   prepare — no conventional-commit inference.
-- Prerelease suffixes (`-rc.N`, `-beta.N`, …) set the GitHub prerelease flag
-  and the npm `next` dist-tag automatically.
+- Any SemVer prerelease suffix (`-rc.N`, `-next.N`, `-anything`) sets the
+  GitHub prerelease flag and the npm `next` dist-tag automatically.
 - Carriers beyond the manifests are the inlined source literals listed in
   `sourceCarriers` in `scripts/set-versions.mjs`, the one authoritative list.
   That script rewrites them, and `packages/cli/src/versions.test.ts` pins

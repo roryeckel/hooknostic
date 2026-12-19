@@ -4,6 +4,7 @@ import type { RuntimePolicy } from "@hooknostic/sdk";
 import { hookAppliesToTarget } from "@hooknostic/sdk";
 
 import type { HookIR } from "./ir.js";
+import { covers, profileSpans, readingOf, targetSpans } from "./version-spans.js";
 
 /**
  * Group a plugin's hooks by the native event that will dispatch them.
@@ -133,7 +134,18 @@ export function assertNativeTimeoutFits(
  * target range that merely OVERLAPS the supported one still admits versions
  * outside it, and the build would then emit an artifact for a version nobody has
  * watched work. Subset is the honest question.
+ *
+ * It is asked of builds as capability resolution reads them (ADR-0043,
+ * amendment of 2026-12-15), not by node-semver's `subset`: a target that names
+ * a prerelease holds every build in its bounds, and is within wherever
+ * `supported` holds those builds, so `1.2.0-beta.1` is within `>=1.0.0`. A
+ * prerelease of the build `supported` starts at comes before it, outside the
+ * evidence, and is not. A target that holds no build is not within anything:
+ * there is nothing for the evidence to establish.
  */
 export function rangeWithin(target: string, supported: string): boolean {
-  return semver.validRange(target) !== null && semver.subset(target, supported);
+  if (semver.validRange(target) === null || semver.validRange(supported) === null) return false;
+  const reading = readingOf(target);
+  const builds = targetSpans(target, reading);
+  return builds.length > 0 && covers(builds, profileSpans([supported], reading).flat());
 }

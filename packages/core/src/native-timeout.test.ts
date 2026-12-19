@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { RuntimePolicy } from "@hooknostic/sdk";
 
 import type { HookIR } from "./ir.js";
-import { assertNativeTimeoutFits, hooksByNativeEvent, nativeTimeoutSeconds } from "./native-timeout.js";
+import { assertNativeTimeoutFits, hooksByNativeEvent, nativeTimeoutSeconds, rangeWithin } from "./native-timeout.js";
 
 const RUNTIME: Required<RuntimePolicy> = {
   onHookError: "continue",
@@ -164,5 +164,56 @@ describe("assertNativeTimeoutFits", () => {
   it("allows a budget at the ceiling, and any event without one", () => {
     expect(() => assertNativeTimeoutFits("SessionEnd", 3, CEILINGS, "codex-cli")).not.toThrow();
     expect(() => assertNativeTimeoutFits("PreToolUse", 901, CEILINGS, "codex-cli")).not.toThrow();
+  });
+});
+
+// Ranges read as capability resolution reads them (ADR-0043, amendment of
+// 2026-12-15). Fake versions: no harness is meant.
+describe("rangeWithin", () => {
+  it("holds a prerelease target whose builds the range holds", () => {
+    // node-semver's subset refuses these: the supported range names no
+    // prerelease on the target's MAJOR.MINOR.PATCH.
+    expect(rangeWithin("1.2.0-beta.1", ">=1.0.0")).toBe(true);
+    expect(rangeWithin(">=1.2.0-beta.1 <1.3.0", ">=1.0.0 <2")).toBe(true);
+    expect(rangeWithin("1.4.0-next.3", ">=1.2 <1.5")).toBe(true);
+  });
+
+  it("refuses a prerelease of the build the range starts at, or of one above it", () => {
+    // A prerelease comes before its release, and the evidence starts on the release.
+    expect(rangeWithin("1.0.0-beta", ">=1.0.0")).toBe(false);
+    expect(rangeWithin("1.2.0-rc.1", ">=1.2")).toBe(false);
+    expect(rangeWithin("2.0.0-beta.1", ">=1.0.0 <2")).toBe(false);
+    expect(rangeWithin(">=1.2.0-beta.1", ">=1.0.0 <2")).toBe(false);
+  });
+
+  it("keeps the subset reading for stable targets", () => {
+    expect(rangeWithin(">=1.2", ">=1.0.0")).toBe(true);
+    expect(rangeWithin("<2", "<2.0.0-0")).toBe(true);
+    expect(rangeWithin(">=0.9", ">=1.0.0")).toBe(false);
+    expect(rangeWithin(">=1.2", ">=1.0.0 <2")).toBe(false);
+  });
+
+  it("reads a stable upper bound as its stable builds, as resolution does", () => {
+    // node-semver's subset refuses this: `<2.0.0` admits 2.0.0's prereleases
+    // under its reading of `<2` as `<2.0.0-0`. Neither range names one.
+    expect(rangeWithin(">=1.2.0 <2.0.0", ">=1 <2")).toBe(true);
+  });
+
+  it("holds a prerelease across adjacent arms, and refuses one in a gap", () => {
+    // Needs both arms, and the 1.2.0 prereleases where they meet.
+    expect(rangeWithin(">=1.1.0-beta.1 <1.3", ">=1.0 <1.2 || >=1.2 <2")).toBe(true);
+    expect(rangeWithin("1.2.5-beta.1", ">=1.0 <1.2 || >=1.3 <2")).toBe(false);
+  });
+
+  it("refuses a target that is not a range, or holds no build, and any target of a supported range that is not one", () => {
+    expect(rangeWithin("not a range", ">=1.0.0")).toBe(false);
+    expect(rangeWithin(">1.2.0 <1.2.1", ">=1.0.0")).toBe(false);
+    expect(rangeWithin("1.2.3", "not a range")).toBe(false);
+  });
+
+  it("answers for a valid range whose prerelease-inclusive parse node-semver refuses", () => {
+    // With prereleases included, node-semver writes this hyphen range's upper
+    // bound as the next patch, past the largest one it accepts.
+    expect(rangeWithin("1.2.3", "1.2.3 - 1.2.9007199254740991")).toBe(true);
   });
 });
