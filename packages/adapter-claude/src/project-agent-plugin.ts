@@ -25,6 +25,12 @@ import type { TargetSpec } from "@hooknostic/core";
 import { bundleMcpLauncher, MCP_LAUNCHER_FILE } from "@hooknostic/core";
 
 import {
+  claudeShadowedEnvKeys,
+  declaresEnvironmentNameCase,
+  ENVIRONMENT_NAME_CASE_DEVIATION,
+  environmentNameCaseReason,
+} from "./mcp-env-name-case.js";
+import {
   claudeExpandedReferences,
   declaresEnvironmentExpansion,
   ENVIRONMENT_EXPANSION_DEVIATION,
@@ -475,6 +481,19 @@ export async function projectAgentPluginToClaude(
           reason: environmentExpansionReason(name, references),
         });
       }
+      // Claude applies this server's env itself under package delivery, so its
+      // merge of spellings decides what arrives; the launcher only sees the
+      // result. Project delivery hands Claude only the launcher.
+      const shadowed = claudeShadowedEnvKeys(server);
+      if (shadowed.length > 0 && declaresEnvironmentNameCase(context.support[component])) {
+        deviations.push({
+          id: ENVIRONMENT_NAME_CASE_DEVIATION,
+          component,
+          name,
+          path: `mcp.json#${name}`,
+          reason: environmentNameCaseReason(name, shadowed),
+        });
+      }
       if (entry["type"] === "stdio") emittedStdio += 1;
       Object.defineProperty(translated, name, {
         value: entry,
@@ -583,7 +602,9 @@ const nativeClaudeAgentPluginProjector: AgentPluginProjector<TargetSpec> = {
   // package IS the hook channel here and both share the target's output.
   profiles: [
     {
-      range: ">=2.1 <3",
+      // The capability profile's floor: below 2.1.139 the plugin's hooks never
+      // run (profile.ts, the 2.1.139 record), so the package is not projected there.
+      range: ">=2.1.139 <3",
       components: {
         "agent-plugin.manifest": {
           level: "exact",
@@ -611,6 +632,12 @@ const nativeClaudeAgentPluginProjector: AgentPluginProjector<TargetSpec> = {
               summary:
                 "Claude substitutes set variables from its own environment (never from the server's env block) into stdio command, args, env values and cwd, where Agent Plugins 1.0 expands only ${PLUGIN_ROOT} and ${PLUGIN_DATA} and never the command.",
               evidence: ".capture/agent-plugin-mcp-placeholders",
+            },
+            {
+              id: ENVIRONMENT_NAME_CASE_DEVIATION,
+              summary:
+                "On Windows, when Claude's own environment and a stdio server's env block hold spellings of one name that toUpperCase() merges, Claude starts the server with one of them, and in every collision captured it was the all-uppercase spelling. A declared key that is not all-uppercase then loses its value, where Agent Plugins 1.0 requires the declared entry to replace same-name entries.",
+              evidence: ".capture/claude-mcp-env-spelling",
             },
           ],
         },
@@ -642,6 +669,20 @@ const nativeClaudeAgentPluginProjector: AgentPluginProjector<TargetSpec> = {
       source: {
         date: "2026-09-04",
         validatedOn: [
+          {
+            version: "2.1.341",
+            date: "2026-12-09",
+            method: "live-probe",
+            artifact: ".capture/claude-mcp-env-spelling",
+            what: "On Windows, with CLAUDE_CONFIG_DIR, HOME, USERPROFILE, HOMEDRIVE, HOMEPATH, APPDATA, LOCALAPPDATA, TEMP, TMP and TMPDIR requested in a scratch folder, claude mcp list health checks of a --plugin-dir plugin started each stdio server with one spelling wherever Claude's environment and the server's env block held two that toUpperCase() merges, and in each the all-uppercase one, whatever the declaration order: a declared plugin_root lost to Claude's PLUGIN_ROOT, a declared Hkn_Case_Probe to an ambient HKN_CASE_PROBE, a declared Hkn_Case_é to an ambient HKN_CASE_É, and a declared HKN_CASE_ı was dropped beside an ambient HKN_CASE_I, which Windows treats as another name; a declared HKN_CASE_UPPER replaced an ambient hkn_case_upper, and that ambient hkn_case_upper, where nothing else spelled its name, arrived as spelled.",
+          },
+          {
+            version: "2.1.340",
+            date: "2026-12-09",
+            method: "live-probe",
+            artifact: ".capture/claude-mcp-env-spelling",
+            what: "On Windows, with CLAUDE_CONFIG_DIR, HOME, USERPROFILE, APPDATA and LOCALAPPDATA in a scratch folder but HOMEDRIVE, HOMEPATH, TEMP and TMP left to the capturing account, claude mcp list health checks of a --plugin-dir plugin started each stdio server with one spelling wherever Claude's environment and the server's env block held two that toUpperCase() merges, and in each the all-uppercase one, whatever the declaration order: a declared plugin_root beside PLUGIN_ROOT, as the projection wrote it before the loader refused it, was lost to Claude's plugin root, and a declared Hkn_Case_Probe lost to an ambient HKN_CASE_PROBE, while a declared HKN_CASE_UPPER replaced an ambient hkn_case_upper.",
+          },
           {
             version: "2.1.238",
             date: "2026-11-06",

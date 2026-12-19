@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "pre-tool-use.command.output",
+  "type": "object",
+  "properties": {
+    "continue": { "default": true, "type": "boolean" },
+    "hookSpecificOutput": {
+      "default": null,
+      "anyOf": [{ "$ref": "#/definitions/PreToolUseHookSpecificOutputWire" }, { "type": "null" }]
+    },
+    "systemMessage": { "default": null, "type": ["string", "null"] }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "PreToolUseHookSpecificOutputWire": {
+      "type": "object",
+      "required": ["hookEventName"],
+      "properties": {
+        "hookEventName": { "type": "string", "const": "PreToolUse" },
+        "permissionDecision": { "default": null, "allOf": [{ "$ref": "#/definitions/PermissionDecision" }] },
+        "updatedInput": { "default": null }
+      },
+      "additionalProperties": false
+    },
+    "PermissionDecision": { "type": "string", "enum": ["allow", "deny", "ask"] }
+  }
+}

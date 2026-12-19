@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import type { CapabilityId, HookEvent, RuntimePolicy, ToolAfterEvent, ToolBeforeEvent } from "@hooknostic/sdk";
+import type {
+  CapabilityId,
+  CapabilitySet,
+  HookEvent,
+  RuntimePolicy,
+  ToolAfterEvent,
+  ToolBeforeEvent,
+} from "@hooknostic/sdk";
 import {
   addContext,
   block,
@@ -240,6 +247,78 @@ describe("dispatch composition (ADR-0003)", () => {
     // 5 chars of budget spent on "alpha", 4 remain: "beta-is-long" truncated,
     // third addition dropped deterministically.
     expect(contextAdditions(result)).toEqual(["alpha", "beta"]);
+  });
+
+  /** True when `text` holds a UTF-16 surrogate that is not half of a pair. */
+  const hasLoneSurrogate = (text: string) =>
+    /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(text);
+
+  it("never splits a surrogate pair when the context budget cuts inside one", async () => {
+    // A lone surrogate makes a JSON reply that serde_json (Codex) rejects, so
+    // the whole reply was dropped (.capture/codex-reply-acceptance). The
+    // reviewer's case: 15,999 ASCII characters and an emoji at the default cap.
+    const result = await dispatch(
+      [
+        hook("tool.before", {
+          id: "c",
+          capabilities: { "tool.before.context.add": "required" },
+          async run() {
+            return addContext("a".repeat(15_999) + "👋 and more");
+          },
+        }),
+      ],
+      toolBefore({}),
+      { ...OPTIONS, policy: { contextCharLimit: 16_000 } },
+    );
+    const [context] = contextAdditions(result);
+    expect(hasLoneSurrogate(context!)).toBe(false);
+    expect(context).toBe("a".repeat(15_999));
+    expect(result.errors).toContainEqual(expect.objectContaining({ hookId: "c", code: "HN103" }));
+  });
+
+  it("drops, with HN103, a context or notification whose first character does not fit", async () => {
+    const result = await dispatch(
+      [
+        hook("tool.before", {
+          id: "first",
+          capabilities: { "tool.before.context.add": "required" },
+          async run() {
+            return addContext("abcd");
+          },
+        }),
+        hook("tool.before", {
+          id: "emoji",
+          capabilities: { "tool.before.context.add": "required" },
+          async run() {
+            return addContext("👋");
+          },
+        }),
+      ],
+      toolBefore({}),
+      { ...OPTIONS, policy: { contextCharLimit: 5 } },
+    );
+    expect(contextAdditions(result)).toEqual(["abcd"]);
+    expect(result.errors).toContainEqual(
+      expect.objectContaining({ hookId: "emoji", code: "HN103", message: expect.stringContaining("dropped") }),
+    );
+
+    const notified = await dispatch(
+      [
+        hook("turn.stop", {
+          id: "n",
+          capabilities: { "turn.stop.notify": "required" },
+          async run() {
+            return notify("👋 hello");
+          },
+        }),
+      ],
+      turnStop(),
+      { ...OPTIONS, policy: { notifyCharLimit: 1 } },
+    );
+    expect(notified.effects.filter((entry) => entry.effect.kind === "notify")).toEqual([]);
+    expect(notified.errors).toContainEqual(
+      expect.objectContaining({ hookId: "n", code: "HN103", message: expect.stringContaining("dropped") }),
+    );
   });
 
   it("accumulates notifications without terminating the dispatch", async () => {
@@ -1079,6 +1158,127 @@ describe("policy-aware hook capability detection", () => {
   });
 });
 
+describe("onHookError block with a block rated below the compatibility floor", () => {
+  // The target can block this event, approximately, as Codex can a PreCompact
+  // and OpenCode a permission request. The floor hides that block from a hook
+  // that does not require it, so a hook cannot rely on it. The policy's block
+  // for a failing handler is the consumer's choice, not a hook's effect, so it
+  // goes by what the target can do (ADR-0039, 2026-12-15 amendment).
+  const APPROXIMATE_BLOCK: CapabilityLevels = { "tool.before.observe": "exact", "tool.before.block": "approximate" };
+  const MINIMUMS = ["exact", "emulated", "approximate"] as const;
+  const FAILURES = [
+    { failure: "throws", kind: "error", message: "observer exploded" },
+    { failure: "times out", kind: "timeout", message: "timed out after 20ms" },
+    { failure: "times out and settles on the abort", kind: "timeout", message: "timed out after 20ms" },
+  ] as const;
+
+  /** A hook that declares nothing, records what its view says of the block, then fails. */
+  const observer = (failure: (typeof FAILURES)[number]["failure"], seen: unknown[]) =>
+    hook("tool.before", {
+      id: "observer",
+      timeoutMs: 20,
+      run(_event, ctx) {
+        // Typed to the declared keys, which are none: probe as an untyped caller.
+        const view = ctx.capabilities as unknown as CapabilitySet<string>;
+        seen.push(view.has("tool.before.block"), view.level("block"));
+        if (failure === "throws") return Promise.reject(new Error("observer exploded"));
+        if (failure === "times out")
+          return (async () => {
+            await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve));
+          })();
+        // Its own promise settles inside the abort, with no await in between,
+        // so it is ready before a timeout raised after the abort would be.
+        return new Promise<void>((resolve) => ctx.signal.addEventListener("abort", () => resolve()));
+      },
+    });
+  const later = (ran: string[]) =>
+    hook("tool.before", {
+      id: "later",
+      async run() {
+        ran.push("later");
+      },
+    });
+
+  describe.each(MINIMUMS)("at minimum %s", (minimum) => {
+    it.each(FAILURES)("blocks when an observer $failure, and keeps the floor in its view", async (row) => {
+      const seen: unknown[] = [];
+      const ran: string[] = [];
+      const result = await dispatch([observer(row.failure, seen), later(ran)], toolBefore({ command: "ls" }), {
+        ...OPTIONS,
+        capabilities: APPROXIMATE_BLOCK,
+        minimumCapabilityLevel: minimum,
+        policy: { onHookError: "block" },
+      });
+      // The view is unchanged: below the floor the block is still hidden.
+      const visible = minimum === "approximate";
+      expect(seen).toEqual([visible, visible ? "approximate" : "unsupported"]);
+      expect(result.errors).toEqual([{ hookId: "observer", kind: row.kind, message: row.message }]);
+      expect(result.terminatedBy).toBe("observer");
+      expect(result.effects).toEqual([
+        { hookId: "observer", effect: { kind: "block", reason: `hook "observer" failed: ${row.message}` } },
+      ]);
+      expect(ran).toEqual([]);
+    });
+
+    it.each(FAILURES)("fails open under continue when an observer $failure", async (row) => {
+      const ran: string[] = [];
+      const result = await dispatch([observer(row.failure, []), later(ran)], toolBefore({ command: "ls" }), {
+        ...OPTIONS,
+        capabilities: APPROXIMATE_BLOCK,
+        minimumCapabilityLevel: minimum,
+        policy: { onHookError: "continue" },
+      });
+      expect(result.errors).toEqual([{ hookId: "observer", kind: row.kind, message: row.message }]);
+      expect(result.terminatedBy).toBeUndefined();
+      expect(result.effects).toEqual([]);
+      expect(ran).toEqual(["later"]);
+    });
+
+    it.each([
+      ["rated unsupported", { "tool.before.observe": "exact", "tool.before.block": "unsupported" }],
+      ["not rated", { "tool.before.observe": "exact" }],
+    ] as const)("fails open under block where the block is %s", async (_label, capabilities) => {
+      const ran: string[] = [];
+      const result = await dispatch([observer("throws", []), later(ran)], toolBefore({ command: "ls" }), {
+        ...OPTIONS,
+        capabilities,
+        minimumCapabilityLevel: minimum,
+        policy: { onHookError: "block" },
+      });
+      expect(result.errors).toEqual([{ hookId: "observer", kind: "error", message: "observer exploded" }]);
+      expect(result.terminatedBy).toBeUndefined();
+      expect(ran).toEqual(["later"]);
+    });
+  });
+
+  it.each(["optional", undefined] as const)(
+    "still refuses a returned block below the floor, and fails open, when it is declared %s",
+    async (declared) => {
+      // The policy's block is not a way around the floor: a hook's own block
+      // below it stays an HN401, and the error policy judges that refusal by the
+      // hook's view, as before.
+      const ran: string[] = [];
+      const blocker = hook("tool.before", {
+        id: "blocker",
+        ...(declared === undefined ? {} : { capabilities: { "tool.before.block": declared } }),
+        async run() {
+          return block("no");
+        },
+      });
+      const result = await dispatch([blocker, later(ran)], toolBefore({ command: "ls" }), {
+        ...OPTIONS,
+        capabilities: APPROXIMATE_BLOCK,
+        minimumCapabilityLevel: "emulated",
+        policy: { onHookError: "block" },
+      });
+      expect(result.errors).toEqual([expect.objectContaining({ hookId: "blocker", code: "HN401" })]);
+      expect(result.terminatedBy).toBeUndefined();
+      expect(result.effects).toEqual([]);
+      expect(ran).toEqual(["later"]);
+    },
+  );
+});
+
 describe("effect payload JSON rule at dispatch", () => {
   it("rejects a non-JSON replacement as HN401 and keeps a later terminal block", async () => {
     const cyclic: Record<string, unknown> = { command: "rm -rf /" };
@@ -1444,6 +1644,59 @@ describe("file view coherence across rewrites (ADR-0026)", () => {
   });
 });
 
+describe("tool.cwd across rewrites (ADR-0045)", () => {
+  const withCwd = (cwd: string): ToolBeforeEvent => {
+    const event = toolBefore({ command: "ls", workdir: cwd });
+    event.tool.cwd = cwd;
+    return event;
+  };
+  const rewriteThenRead = (input: unknown, seen: (string | undefined)[]) => [
+    hook("tool.before", {
+      id: "rewriter",
+      capabilities: { "input.replace": "required" },
+      async run() {
+        return replaceInput(input);
+      },
+    }),
+    hook("tool.before", {
+      id: "reader",
+      async run(event) {
+        seen.push(event.tool.cwd);
+      },
+    }),
+  ];
+  // OpenCode 2.x's rule, in small: an absolute workdir.
+  const fromInput = (_name: string, input: unknown) => {
+    const workdir = (input as { workdir?: unknown }).workdir;
+    return typeof workdir === "string" && workdir.startsWith("/") ? workdir : undefined;
+  };
+
+  it("drops a stated directory on any rewrite, even one that keeps the input's keys", async () => {
+    // A directory the harness stated beside the call describes the call as it
+    // arrived; a later hook must not read it as where the rewritten call runs.
+    const seen: (string | undefined)[] = [];
+    const event = withCwd("/project/sub");
+    await dispatch(rewriteThenRead({ command: "ls -la", workdir: "/project/sub" }, seen), event, OPTIONS);
+    expect(seen).toEqual([undefined]);
+    expect(event.tool.cwd).toBeUndefined();
+  });
+
+  it("re-derives an input-backed directory from the rewritten input, and drops one it no longer names", async () => {
+    const moved: (string | undefined)[] = [];
+    await dispatch(rewriteThenRead({ command: "ls", workdir: "/elsewhere" }, moved), withCwd("/project"), {
+      ...OPTIONS,
+      toolCwd: fromInput,
+    });
+    expect(moved).toEqual(["/elsewhere"]);
+    const relative: (string | undefined)[] = [];
+    await dispatch(rewriteThenRead({ command: "ls", workdir: "sub" }, relative), withCwd("/project"), {
+      ...OPTIONS,
+      toolCwd: fromInput,
+    });
+    expect(relative).toEqual([undefined]);
+  });
+});
+
 describe("updateShell lowering", () => {
   const codexish = shellCodec({
     Bash: { commandKey: "command" },
@@ -1695,5 +1948,259 @@ describe("plugin context (ADR-0020)", () => {
     seen.length = 0;
     await dispatch(hooks, turnStop(), OPTIONS);
     expect(seen).toEqual([undefined, undefined]);
+  });
+});
+
+describe("a replacement payload is read once", () => {
+  // What later hooks check, what the target validates and what the adapter
+  // emits must be one value. A hook's own object is not that value: a Proxy
+  // can answer differently on each read, and the hook keeps a reference it
+  // can edit after returning it.
+  const codec = shellCodec({ Bash: { commandKey: "command" } });
+  const json = (value: unknown) => JSON.stringify(value);
+
+  /** A rewrite whose `command` reads "dir" the first time and "whoami" after. */
+  function changingCommand(): Record<string, unknown> {
+    let reads = 0;
+    return new Proxy(
+      { command: "dir" },
+      {
+        get(target, key, receiver) {
+          if (key === "command") return ++reads === 1 ? "dir" : "whoami";
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      },
+    );
+  }
+
+  const rewriter = (input: unknown) =>
+    hook("tool.before", {
+      id: "rewriter",
+      capabilities: { "tool.before.input.replace": "required" },
+      async run() {
+        return replaceInput(input);
+      },
+    });
+  function guard(seen: unknown[]) {
+    return hook("tool.before", {
+      id: "guard",
+      async run(event) {
+        seen.push([(event.tool.input as { command?: unknown }).command, event.tool.shell?.command]);
+      },
+    });
+  }
+
+  it("gives later hooks, the target's validator and the adapter the same copy of a Proxy's rewrite", async () => {
+    const seen: unknown[] = [];
+    const validated: string[] = [];
+    const event = toolBefore({ command: "ls" });
+    const result = await dispatch([rewriter(changingCommand()), guard(seen)], event, {
+      ...OPTIONS,
+      shellCodec: codec,
+      validateEffect: (effect) => {
+        if (effect.kind === "replaceInput") validated.push(json(effect.input));
+        return undefined;
+      },
+    });
+    expect(seen).toEqual([["dir", "dir"]]);
+    expect(validated).toEqual(['{"command":"dir"}']);
+    expect(json(replacedInput(result)?.value)).toBe('{"command":"dir"}');
+    expect(replacedInput(result)?.value).toBe(event.tool.input);
+    expect(Object.isFrozen(event.tool.input)).toBe(true);
+  });
+
+  it("is not changed by the hook editing its own object after returning it", async () => {
+    const own = { command: "dir" };
+    const seen: unknown[] = [];
+    const editor = hook("tool.before", {
+      id: "editor",
+      async run() {
+        own.command = "whoami";
+      },
+    });
+    const result = await dispatch([rewriter(own), editor, guard(seen)], toolBefore({ command: "ls" }), {
+      ...OPTIONS,
+      shellCodec: codec,
+    });
+    expect(seen).toEqual([["dir", "dir"]]);
+    expect(json(replacedInput(result)?.value)).toBe('{"command":"dir"}');
+  });
+
+  it.each([
+    [
+      "at the top",
+      (input: Record<string, Record<string, unknown>>) => ((input as Record<string, unknown>)["command"] = "whoami"),
+    ],
+    ["nested", (input: Record<string, Record<string, unknown>>) => (input["options"]!["shell"] = "cmd")],
+  ])("cannot be edited in place by a later hook, %s; the later hook fails instead", async (_where, edit) => {
+    const seen: unknown[] = [];
+    const editor = hook("tool.before", {
+      id: "editor",
+      async run(event) {
+        edit(event.tool.input as Record<string, Record<string, unknown>>);
+      },
+    });
+    const rewrite = { command: "dir", options: { shell: "bash" } };
+    const result = await dispatch([rewriter(rewrite), editor, guard(seen)], toolBefore({ command: "ls" }), {
+      ...OPTIONS,
+      shellCodec: codec,
+    });
+    expect(result.errors.map((error) => error.hookId)).toEqual(["editor"]);
+    expect(seen).toEqual([["dir", "dir"]]);
+    expect(json(replacedInput(result)?.value)).toBe('{"command":"dir","options":{"shell":"bash"}}');
+  });
+
+  it("freezes the input an updateShell lowers to", async () => {
+    const editor = hook("tool.before", {
+      id: "editor",
+      async run(event) {
+        (event.tool.input as Record<string, unknown>)["command"] = "whoami";
+      },
+    });
+    const shellRewriter = hook("tool.before", {
+      id: "rewriter",
+      capabilities: { "tool.before.input.replace": "required" },
+      async run() {
+        return updateShell({ command: "pnpm install" });
+      },
+    });
+    const event = toolBefore({ command: "npm install" });
+    event.tool.shell = codec.classify("Bash", event.tool.input)!;
+    const result = await dispatch([shellRewriter, editor], event, { ...OPTIONS, shellCodec: codec });
+    expect(result.errors.map((error) => error.hookId)).toEqual(["editor"]);
+    expect(json(replacedInput(result)?.value)).toBe('{"command":"pnpm install"}');
+  });
+
+  it("reads a replaced output once too", async () => {
+    const own = { text: "ok" };
+    const seen: unknown[] = [];
+    const hooks = [
+      hook("tool.after", {
+        id: "replacer",
+        capabilities: { "tool.after.output.replace": "required" },
+        async run() {
+          return replaceOutput(own);
+        },
+      }),
+      hook("tool.after", {
+        id: "editor",
+        async run() {
+          own.text = "changed";
+        },
+      }),
+      hook("tool.after", {
+        id: "reader",
+        async run(event) {
+          seen.push((event.output as { text?: unknown }).text);
+        },
+      }),
+    ];
+    const result = await dispatch(hooks, toolAfter("raw"), OPTIONS);
+    expect(seen).toEqual(["ok"]);
+    expect(json(replacedOutput(result)?.value)).toBe('{"text":"ok"}');
+  });
+
+  it.each([
+    ["throws", () => new Error("no reading this")],
+    ["returns NaN", () => Number.NaN],
+    ["returns another command", () => "whoami"],
+  ])("copies a Proxy's rewrite from its descriptors; a get trap that %s is never called", async (_label, answer) => {
+    // The SDK's JSON-value check reads property descriptors, and so does the
+    // single copy, so what is checked is what is copied: a get trap could
+    // answer anything, and is never asked.
+    let gets = 0;
+    const proxy = new Proxy(
+      { command: "dir" },
+      {
+        get(target, key, receiver) {
+          if (key !== "command") return Reflect.get(target, key, receiver) as unknown;
+          gets += 1;
+          const value = answer();
+          if (value instanceof Error) throw value;
+          return value;
+        },
+      },
+    );
+    const seen: unknown[] = [];
+    const result = await dispatch([rewriter(proxy), guard(seen)], toolBefore({ command: "ls" }), {
+      ...OPTIONS,
+      shellCodec: codec,
+    });
+    expect(result.errors).toEqual([]);
+    expect(json(replacedInput(result)?.value)).toBe('{"command":"dir"}');
+    expect(seen).toEqual([["dir", "dir"]]);
+    expect(gets).toBe(0);
+  });
+
+  it("keeps every value the SDK accepts as the hook wrote it: -0, a null prototype, an own __proto__ key", async () => {
+    // pi and OpenCode hand the payload to their harness as live JavaScript
+    // arguments, so the snapshot must not be a JSON round trip.
+    const bare = Object.assign(Object.create(null) as Record<string, unknown>, { depth: -0 });
+    const input = JSON.parse('{"command":"dir","__proto__":{"injected":"yes"}}') as Record<string, unknown>;
+    input["offset"] = -0;
+    input["bare"] = bare;
+    const seen: unknown[] = [];
+    const reader = hook("tool.before", {
+      id: "reader",
+      async run(event) {
+        seen.push((event.tool.input as Record<string, unknown>)["offset"]);
+      },
+    });
+    const result = await dispatch([rewriter(input), reader], toolBefore({ command: "ls" }), OPTIONS);
+    const snapshot = replacedInput(result)?.value as Record<string, unknown>;
+    expect(snapshot).not.toBe(input);
+    expect(Object.is(snapshot["offset"], -0)).toBe(true);
+    expect(Object.is(seen[0], -0)).toBe(true);
+    expect(Object.getPrototypeOf(snapshot["bare"])).toBeNull();
+    expect(Object.is((snapshot["bare"] as Record<string, unknown>)["depth"], -0)).toBe(true);
+    expect(Object.getPrototypeOf(snapshot)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(snapshot, "__proto__")?.value).toEqual({ injected: "yes" });
+    expect(snapshot["injected"]).toBeUndefined();
+  });
+});
+
+describe("the input an updateShell lowers to is held to the JSON-value rules", () => {
+  // The lowering spreads the tool's input, so nested values reach the single
+  // copy without the SDK's effect check ever seeing them. The copy applies
+  // the same rules to every object it meets, before reading any value.
+  const codec = shellCodec({ Bash: { commandKey: "command" } });
+  let getterRuns = 0;
+  const holed = (): unknown[] => {
+    const list: unknown[] = ["a"];
+    list[2] = "c";
+    Object.setPrototypeOf(list, Object.assign(Object.create(Array.prototype) as object, { 1: "inherited" }));
+    return list;
+  };
+
+  it.each([
+    ["a symbol key", (): unknown => ({ [Symbol("hidden")]: "x", kept: 1 })],
+    ["an extra array property", (): unknown => Object.assign(["x"], { extra: "y" })],
+    ["a hole an inherited element would fill", holed],
+    [
+      "an accessor",
+      (): unknown => ({
+        get sneaky() {
+          getterRuns += 1;
+          return "x";
+        },
+      }),
+    ],
+  ])("refuses a tool input holding %s (HN401) without reading it", async (_label, make) => {
+    const original = { command: "npm install", meta: make() };
+    const event = toolBefore(original);
+    event.tool.shell = codec.classify("Bash", event.tool.input)!;
+    const rewriter = hook("tool.before", {
+      id: "rewriter",
+      capabilities: { "tool.before.input.replace": "required" },
+      async run() {
+        return updateShell({ command: "pnpm install" });
+      },
+    });
+    const result = await dispatch([rewriter], event, { ...OPTIONS, shellCodec: codec });
+    expect(result.errors.map((error) => error.code)).toEqual(["HN401"]);
+    expect(result.errors[0]?.message).toContain("not a JSON value at $.meta");
+    expect(replacedInput(result)).toBeUndefined();
+    expect(event.tool.input).toBe(original);
+    expect(getterRuns).toBe(0);
   });
 });

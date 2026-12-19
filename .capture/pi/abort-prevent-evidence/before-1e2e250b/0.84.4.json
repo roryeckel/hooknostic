@@ -1,0 +1,499 @@
+{
+  "probe": "probe-abort-prevent",
+  "phase": "before",
+  "revision": "1e2e250b",
+  "version": "0.84.4",
+  "platform": "win32",
+  "date": "2026-12-09",
+  "extensionSha256": "85849b3fc898556ef3424ffe4ddb307990282800796a1092063ea1567974dd9f",
+  "cases": {
+    "control": {
+      "agentRequests": 2,
+      "turnStopDispatches": 2,
+      "beforeAgentStart": [
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "stop",
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:stop",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:stop",
+        "agent_end [user, assistant:stop]",
+        "agent_settled aborted=undefined idle=true tip=assistant:stop",
+        "+6 agent_start",
+        "+8 message_end custom",
+        "+19 message_end assistant:stop",
+        "+22 agent_end [custom, assistant:stop]",
+        "+23 agent_settled aborted=undefined idle=true tip=assistant:stop"
+      ],
+      "rpcRetryStarts": 0,
+      "rpcSettled": [
+        {},
+        {}
+      ],
+      "continuationAfterMs": 0
+    },
+    "rpc-abort": {
+      "agentRequests": 2,
+      "turnStopDispatches": 2,
+      "beforeAgentStart": [
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "aborted",
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:aborted",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:aborted",
+        "agent_end [user, assistant:aborted]",
+        "agent_settled aborted=undefined idle=true tip=assistant:aborted",
+        "+4 agent_start",
+        "+6 message_end custom",
+        "+23 message_end assistant:stop",
+        "+25 agent_end [custom, assistant:stop]",
+        "+27 agent_settled aborted=undefined idle=true tip=assistant:stop"
+      ],
+      "rpcRetryStarts": 0,
+      "rpcSettled": [
+        {},
+        {}
+      ],
+      "continuationAfterMs": 0
+    },
+    "rpc-abort-tool": {
+      "agentRequests": 2,
+      "turnStopDispatches": 2,
+      "beforeAgentStart": [
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "toolUse",
+        "error",
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:toolUse",
+        "toolResult:error",
+        "assistant:error",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:toolUse",
+        "message_end toolResult:error",
+        "message_end assistant:error",
+        "agent_end [user, assistant:toolUse, toolResult:error, assistant:error]",
+        "agent_settled aborted=undefined idle=true tip=assistant:error",
+        "+3 agent_start",
+        "+5 message_end custom",
+        "+15 message_end assistant:stop",
+        "+17 agent_end [custom, assistant:stop]",
+        "+17 agent_settled aborted=undefined idle=true tip=assistant:stop"
+      ],
+      "rpcRetryStarts": 0,
+      "rpcSettled": [
+        {},
+        {}
+      ],
+      "continuationAfterMs": 0
+    },
+    "rpc-error": {
+      "agentRequests": 2,
+      "turnStopDispatches": 2,
+      "beforeAgentStart": [
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "error",
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:error",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:error",
+        "agent_end [user, assistant:error]",
+        "agent_settled aborted=undefined idle=true tip=assistant:error",
+        "+5 agent_start",
+        "+7 message_end custom",
+        "+17 message_end assistant:stop",
+        "+21 agent_end [custom, assistant:stop]",
+        "+22 agent_settled aborted=undefined idle=true tip=assistant:stop"
+      ],
+      "rpcRetryStarts": 0,
+      "rpcSettled": [
+        {},
+        {}
+      ],
+      "continuationAfterMs": 0
+    },
+    "rpc-retry-abort": {
+      "agentRequests": 2,
+      "turnStopDispatches": 2,
+      "beforeAgentStart": [
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "error",
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:error",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:error",
+        "agent_end [user, assistant:error]",
+        "agent_settled aborted=undefined idle=true tip=assistant:error",
+        "+3 agent_start",
+        "+4 message_end custom",
+        "+12 message_end assistant:stop",
+        "+13 agent_end [custom, assistant:stop]",
+        "+13 agent_settled aborted=undefined idle=true tip=assistant:stop"
+      ],
+      "rpcRetryStarts": 1,
+      "rpcSettled": [
+        {},
+        {}
+      ],
+      "continuationAfterMs": 0
+    },
+    "rpc-retry-exhausted": {
+      "agentRequests": 3,
+      "turnStopDispatches": 2,
+      "beforeAgentStart": [
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "error",
+        "error",
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:error",
+        "assistant:error",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:error",
+        "agent_end [user, assistant:error]",
+        "agent_start",
+        "message_end assistant:error",
+        "agent_end [assistant:error]",
+        "agent_settled aborted=undefined idle=true tip=assistant:error",
+        "+5 agent_start",
+        "+7 message_end custom",
+        "+19 message_end assistant:stop",
+        "+21 agent_end [custom, assistant:stop]",
+        "+22 agent_settled aborted=undefined idle=true tip=assistant:stop"
+      ],
+      "rpcRetryStarts": 1,
+      "rpcSettled": [
+        {},
+        {}
+      ],
+      "continuationAfterMs": 0
+    },
+    "queued-bash-abort": {
+      "agentRequests": 2,
+      "turnStopDispatches": 2,
+      "beforeAgentStart": [
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "aborted",
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:aborted",
+        "bashExecution",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:aborted",
+        "agent_end [user, assistant:aborted]",
+        "agent_settled aborted=undefined idle=true tip=bashExecution",
+        "+4 agent_start",
+        "+5 message_end custom",
+        "+21 message_end assistant:stop",
+        "+23 agent_end [custom, assistant:stop]",
+        "+25 agent_settled aborted=undefined idle=true tip=assistant:stop"
+      ],
+      "rpcRetryStarts": 0,
+      "rpcSettled": [
+        {},
+        {}
+      ],
+      "continuationAfterMs": 0,
+      "action": "{\"bash\":true}"
+    },
+    "queued-bash-error": {
+      "agentRequests": 2,
+      "turnStopDispatches": 2,
+      "beforeAgentStart": [
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "error",
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:error",
+        "bashExecution",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:error",
+        "agent_end [user, assistant:error]",
+        "agent_settled aborted=undefined idle=true tip=bashExecution",
+        "+5 agent_start",
+        "+7 message_end custom",
+        "+17 message_end assistant:stop",
+        "+20 agent_end [custom, assistant:stop]",
+        "+22 agent_settled aborted=undefined idle=true tip=assistant:stop"
+      ],
+      "rpcRetryStarts": 0,
+      "rpcSettled": [
+        {},
+        {}
+      ],
+      "continuationAfterMs": 0,
+      "action": "{\"bash\":true}"
+    },
+    "stale-prompt": {
+      "agentRequests": 3,
+      "turnStopDispatches": 3,
+      "beforeAgentStart": [
+        "(none)",
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "stop",
+        "stop",
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:stop",
+        "user",
+        "assistant:stop",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:stop",
+        "agent_end [user, assistant:stop]",
+        "agent_settled aborted=undefined idle=true tip=assistant:stop",
+        "+20 agent_start",
+        "+23 message_end user",
+        "+33 message_end assistant:stop",
+        "+35 agent_end [user, assistant:stop]",
+        "+37 agent_settled aborted=undefined idle=true tip=assistant:stop",
+        "+2001 stop hook resumed",
+        "+2006 agent_start",
+        "+2008 message_end custom",
+        "+2038 stop hook resumed",
+        "+2043 message_end assistant:stop",
+        "+2045 agent_end [custom, assistant:stop]",
+        "+2046 agent_settled aborted=undefined idle=true tip=assistant:stop",
+        "+4047 stop hook resumed"
+      ],
+      "rpcRetryStarts": 0,
+      "rpcSettled": [
+        {},
+        {},
+        {}
+      ],
+      "continuationAfterMs": 0,
+      "action": "{\"success\":true,\"hookStillRunning\":true}"
+    },
+    "stale-error": {
+      "agentRequests": 3,
+      "turnStopDispatches": 3,
+      "beforeAgentStart": [
+        "(none)",
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "error",
+        "stop",
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:error",
+        "user",
+        "assistant:stop",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:error",
+        "agent_end [user, assistant:error]",
+        "agent_settled aborted=undefined idle=true tip=assistant:error",
+        "+13 agent_start",
+        "+14 message_end user",
+        "+23 message_end assistant:stop",
+        "+25 agent_end [user, assistant:stop]",
+        "+26 agent_settled aborted=undefined idle=true tip=assistant:stop",
+        "+2003 stop hook resumed",
+        "+2006 agent_start",
+        "+2008 message_end custom",
+        "+2027 stop hook resumed",
+        "+2030 message_end assistant:stop",
+        "+2031 agent_end [custom, assistant:stop]",
+        "+2031 agent_settled aborted=undefined idle=true tip=assistant:stop",
+        "+4033 stop hook resumed"
+      ],
+      "rpcRetryStarts": 0,
+      "rpcSettled": [
+        {},
+        {},
+        {}
+      ],
+      "continuationAfterMs": 0,
+      "action": "{\"success\":true,\"hookStillRunning\":true}"
+    },
+    "stale-tree": {
+      "agentRequests": 2,
+      "turnStopDispatches": 2,
+      "beforeAgentStart": [
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "stop",
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:stop",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:stop",
+        "agent_end [user, assistant:stop]",
+        "agent_settled aborted=undefined idle=true tip=assistant:stop",
+        "+20 navigated cancelled=false",
+        "+2000 stop hook resumed",
+        "+2004 agent_start",
+        "+2006 message_end custom",
+        "+3006 message_end assistant:stop",
+        "+3009 agent_end [custom, assistant:stop]",
+        "+3010 agent_settled aborted=undefined idle=true tip=assistant:stop",
+        "+5011 stop hook resumed"
+      ],
+      "rpcRetryStarts": 0,
+      "rpcSettled": [
+        {},
+        {}
+      ],
+      "continuationAfterMs": 0,
+      "action": "{\"success\":true,\"hookStillRunning\":true}"
+    },
+    "stale-session": {
+      "agentRequests": 1,
+      "turnStopDispatches": 1,
+      "beforeAgentStart": [
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:stop",
+        "agent_end [user, assistant:stop]",
+        "agent_settled aborted=undefined idle=true tip=assistant:stop",
+        "+172 session_start new",
+        "+173 session_start new",
+        "+2001 stop hook resumed"
+      ],
+      "rpcRetryStarts": 0,
+      "rpcSettled": [],
+      "action": "{\"success\":true,\"hookStillRunning\":true}"
+    },
+    "tui-esc": {
+      "agentRequests": 2,
+      "turnStopDispatches": 2,
+      "beforeAgentStart": [
+        "(none)"
+      ],
+      "assistantStopReasons": [
+        "aborted",
+        "stop"
+      ],
+      "messages": [
+        "user",
+        "assistant:aborted",
+        "assistant:stop"
+      ],
+      "observed": [
+        "session_start startup",
+        "agent_start",
+        "message_end user",
+        "message_end assistant:aborted",
+        "agent_end [user, assistant:aborted]",
+        "agent_settled aborted=undefined idle=true tip=assistant:aborted",
+        "+3 agent_start",
+        "+5 message_end custom",
+        "+21 message_end assistant:stop",
+        "+23 agent_end [custom, assistant:stop]",
+        "+24 agent_settled aborted=undefined idle=true tip=assistant:stop"
+      ]
+    }
+  }
+}

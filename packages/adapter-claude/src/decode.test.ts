@@ -14,19 +14,28 @@ const CASES = [
   "session-end",
   "prompt-submit",
   "pre-tool-bash",
+  "pre-tool-bash-model",
   "pre-tool-powershell",
   "pre-tool-read",
   "pre-tool-write",
   "pre-tool-edit",
   "pre-tool-notebookedit",
+  "pre-tool-monitor",
+  "pre-tool-monitor-ws",
+  "pre-tool-mcp",
   "post-tool-bash",
+  "post-tool-bash-model",
+  "post-tool-mcp",
+  "post-tool-read",
   "post-tool-failure",
   "permission-request",
+  "permission-request-mcp",
   "pre-compact",
   "post-compact",
   "subagent-start",
   "subagent-stop",
   "stop",
+  "stop-model",
 ] as const;
 
 describe("decodeClaude fixtures", () => {
@@ -57,6 +66,40 @@ describe("decodeClaude fixtures", () => {
     expect((decoded.raw as Record<string, unknown>)["brand_new_field"]).toEqual({
       future: true,
     });
+  });
+
+  it("keeps the mcp_server object in raw and reads tool.mcp from the tool name", () => {
+    // Captured on 2.1.337 (.capture/claude-hook-surface). Normalizing it would
+    // be a semantic-model decision (ADR-0032), so it stays raw for now.
+    for (const name of ["pre-tool-mcp", "permission-request-mcp"]) {
+      const input = loadFixture<Record<string, unknown>>("claude", "2.1", `${name}.input.json`);
+      const decoded = decodeClaude(input, INVOCATION);
+      expect((decoded.raw as Record<string, unknown>)["mcp_server"], name).toEqual({
+        name: "hooknostic_fixture",
+        source: "dynamic",
+      });
+      expect((decoded as { tool?: { mcp?: unknown } }).tool?.mcp, name).toEqual({
+        server: "hooknostic_fixture",
+        tool: "hooknostic_echo",
+      });
+    }
+  });
+
+  it("keeps model and context_window in raw and decodes the event as before", () => {
+    // Captured on 2.1.347 (harness-watch run 49413878041; Claude added both in
+    // 2.1.345). The vocabulary has no slot for either, so adopting one would be
+    // a semantic-model decision; until then they stay raw, and the decoded
+    // event is the same as for a payload without them.
+    for (const name of ["pre-tool-bash-model", "post-tool-bash-model", "stop-model"]) {
+      const input = loadFixture<Record<string, unknown>>("claude", "2.1", `${name}.input.json`);
+      const decoded = decodeClaude(input, INVOCATION);
+      expect((decoded.raw as Record<string, unknown>)["model"], name).toBe("hooknostic-drift");
+      expect((decoded.raw as Record<string, unknown>)["context_window"], name).toEqual({
+        context_window_size: 1000000,
+      });
+      const { model: _model, context_window: _window, ...without } = input;
+      expect({ ...decoded, raw: undefined }, name).toEqual({ ...decodeClaude(without, INVOCATION), raw: undefined });
+    }
   });
 
   it("does not invent missing correlation identifiers", () => {

@@ -9,7 +9,8 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const CAPTURED = join(dirname(fileURLToPath(import.meta.url)), "captured");
+// HKN_CAPTURE_DIR replaces the record folder (.capture/README.md).
+const CAPTURED = process.env.HKN_CAPTURE_DIR ?? join(dirname(fileURLToPath(import.meta.url)), "captured");
 const VARIANT = process.env.HOOKNOSTIC_PROBE ?? "A-exit2";
 
 const REASON = "HKN-R-7c4f1";

@@ -373,6 +373,21 @@ describe("compile-time config contracts", () => {
       direct.components?.mcpOverrides?.codex?.startupTimeoutMs,
     ]).toEqual(["./src/hooks.ts", undefined, ["claude", "codex"], 60_000]);
 
+    defineConfig({
+      project: { root: "." },
+      components: { mcp: "./mcp.json", mcpOverrides: { codex: { servers: { remote: { oauth: false } } } } },
+      targets: { codex },
+    });
+    defineConfig({
+      project: { root: "." },
+      components: {
+        mcp: "./mcp.json",
+        // @ts-expect-error the override only turns OAuth auto-detection off
+        mcpOverrides: { codex: { servers: { remote: { oauth: true } } } },
+      },
+      targets: { codex },
+    });
+
     // @ts-expect-error at least one of entry or components is required
     defineConfig({ targets: { claude } });
     defineConfig({

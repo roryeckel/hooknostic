@@ -1,5 +1,6 @@
 import type { InvocationContext, ReportedToolFacts } from "@hooknostic/core";
-import type { HookEvent } from "@hooknostic/sdk";
+import type { HookEvent, ModelSources } from "@hooknostic/sdk";
+import { withReportedModel } from "@hooknostic/sdk";
 
 import { classifyPiTool } from "./toolmap.js";
 
@@ -118,6 +119,11 @@ export interface PiDecodeOptions {
    * build time from the target range; absent, the reference build's line.
    */
   nativeMcp?: boolean;
+  /**
+   * The native sources of each model field the target's range rates
+   * (ADR-0049), settled at build time from the target range. Absent: no model.
+   */
+  model?: ModelSources;
 }
 
 export function decodePi(
@@ -125,6 +131,30 @@ export function decodePi(
   invocation: InvocationContext,
   enrichment: PiEnrichment = {},
   options: PiDecodeOptions = {},
+): HookEvent {
+  const event = decodePiEvent(nativeEvent, invocation, enrichment, options);
+  // ADR-0049: before_agent_start's own systemPromptOptions.model, its id and
+  // provider verbatim, where the target's range names the event a source. Its
+  // display name stays in raw, and nothing is read from ctx.
+  // The live event is read only once it is eligible.
+  const stated = () =>
+    objectAt(objectAt(objectAt((nativeEvent as PiNativeEvent).event)["systemPromptOptions"])["model"]);
+  return withReportedModel(event, options.model, {
+    id: () => stated()["id"],
+    provider: () => stated()["provider"],
+  });
+}
+
+/** `value` as a record, or an empty one when it is not an object. */
+function objectAt(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+function decodePiEvent(
+  nativeEvent: unknown,
+  invocation: InvocationContext,
+  enrichment: PiEnrichment,
+  options: PiDecodeOptions,
 ): HookEvent {
   const nativeMcp = options.nativeMcp ?? true;
   if (typeof nativeEvent !== "object" || nativeEvent === null) {

@@ -14,13 +14,40 @@
 // The API endpoint is unreachable on purpose, so no credential or spend is
 // involved; servers start before the first model request.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { launchedEnvironment } from "../../scripts/isolated-launch.mjs";
+import { ANTHROPIC_FAMILY, claudeLaunch, claudeQuery } from "../claude-launch.mjs";
+
 const CLAUDE = process.argv[2] ?? (process.platform === "win32" ? "claude.exe" : "claude");
-const ROOT = join(tmpdir(), "hooknostic-claude-mcp-fence");
-rmSync(ROOT, { recursive: true, force: true });
+// A new folder for each run, left for inspection: two runs never share or clear one.
+const ROOT = mkdtempSync(join(tmpdir(), "hooknostic-claude-mcp-fence-"));
+// Claude runs in a launch of ROOT (claudeLaunch): its own home, application
+// data, temp, git and XDG folders and CLAUDE_CONFIG_DIR, none of the host's
+// credentials or an enclosing session's variables (the Git Bash locator kept),
+// and its config prepared as the loopback runners' are. Until 2026-12 it ran
+// with the account's own Claude config. As the probe always did, every
+// inherited name starting ANTHROPIC goes, with or without an underscore
+// (ANTHROPIC_FAMILY), from the session and the version read alike.
+const CONFIG_DIR = join(ROOT, "claude-config");
+const LAUNCH = claudeLaunch(ROOT, CONFIG_DIR, { drop: [ANTHROPIC_FAMILY] });
+mkdirSync(CONFIG_DIR, { recursive: true });
+writeFileSync(
+  join(CONFIG_DIR, ".claude.json"),
+  JSON.stringify({ hasCompletedOnboarding: true, customApiKeyResponses: { approved: ["hooknostic-capture"], rejected: [] } }),
+);
+/** The unreachable endpoint and a placeholder key: no credential, no spend. */
+const UNREACHABLE = { ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_API_KEY: "hooknostic-capture" };
+/** Claude's --version, in a run folder and launch of its own, or undefined if it cannot be read. */
+const readVersion = () => {
+  try {
+    return claudeQuery(CLAUDE, ["--version"], { parent: ROOT, prefix: "version-", drop: [ANTHROPIC_FAMILY] }).trim();
+  } catch {
+    return undefined;
+  }
+};
 const PROJECT = join(ROOT, "project");
 mkdirSync(join(PROJECT, "sub"), { recursive: true });
 mkdirSync(join(PROJECT, ".claude"), { recursive: true });
@@ -59,17 +86,16 @@ writeFileSync(
   join(PROJECT, ".github", "copilot", "settings.json"),
   `${JSON.stringify({ disabledMcpServers: ["copilot-fenced"] }, null, 2)}\n`,
 );
-spawnSync("git", ["init", "-q"], { cwd: PROJECT });
+spawnSync("git", ["init", "-q"], { cwd: PROJECT, env: launchedEnvironment(LAUNCH, PROJECT) });
 
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CLAUDE|ANTHROPIC)/.test(key)));
 const run = spawnSync(CLAUDE, ["-p", "Reply OK.", "--max-turns", "1"], {
   cwd: PROJECT,
   encoding: "utf8",
   timeout: 90_000,
-  env: { ...env, ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_API_KEY: "hooknostic-capture" },
+  env: launchedEnvironment(LAUNCH, PROJECT, UNREACHABLE),
 });
 const launched = existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : [];
-const version = spawnSync(CLAUDE, ["--version"], { encoding: "utf8" }).stdout?.trim();
+const version = readVersion();
 console.log(
   JSON.stringify(
     {

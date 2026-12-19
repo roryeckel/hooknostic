@@ -1,0 +1,526 @@
+{
+  "harness": "claude",
+  "version": "2.1.337",
+  "platform": "win32",
+  "runs": {
+    "dry-run": {
+      "command": "claude.exe --model hooknostic-playback --allowedTools Bash mcp__hkn_echo__echo --setting-sources project --strict-mcp-config --mcp-config <scratch>/mcp.json",
+      "env": "loopback",
+      "prompt": "Make exactly two tool calls, one at a time. First run this Bash command: echo HKN-BASH-ORIGINAL . After it returns, call the echo tool of the hkn_echo MCP server with text HKN-MCP-ORIGINAL. If a call is denied, do not retry it. Then reply with the single word done.",
+      "promptSent": true,
+      "exitedOnItsOwn": true,
+      "preToolUse": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "echo HKN-BASH-ORIGINAL",
+            "description": "echo"
+          },
+          "rewrote": {
+            "command": "echo HKN-BASH-REWRITTEN",
+            "description": "echo"
+          }
+        },
+        {
+          "tool": "ToolSearch",
+          "input": {
+            "query": "mcp__hkn_echo__echo",
+            "max_results": 5
+          },
+          "rewrote": null
+        },
+        {
+          "tool": "mcp__hkn_echo__echo",
+          "input": {
+            "text": "HKN-MCP-ORIGINAL"
+          },
+          "rewrote": {
+            "text": "HKN-MCP-REWRITTEN"
+          }
+        }
+      ],
+      "postToolUse": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "echo HKN-BASH-REWRITTEN",
+            "description": "echo"
+          },
+          "response": {
+            "stdout": "HKN-BASH-REWRITTEN",
+            "stderr": "",
+            "interrupted": false,
+            "isImage": false,
+            "noOutputExpected": false
+          }
+        },
+        {
+          "tool": "ToolSearch",
+          "input": {
+            "query": "mcp__hkn_echo__echo",
+            "max_results": 5
+          },
+          "response": {
+            "matches": [
+              "mcp__hkn_echo__echo"
+            ],
+            "query": "mcp__hkn_echo__echo",
+            "total_deferred_tools": 14
+          }
+        },
+        {
+          "tool": "mcp__hkn_echo__echo",
+          "input": {
+            "text": "HKN-MCP-REWRITTEN"
+          },
+          "response": [
+            {
+              "type": "text",
+              "text": "echo: HKN-MCP-REWRITTEN"
+            }
+          ]
+        }
+      ],
+      "permissionDenied": [],
+      "permissionRequest": [],
+      "mcpServerRan": [
+        {
+          "text": "HKN-MCP-REWRITTEN"
+        }
+      ],
+      "toolUses": [
+        {
+          "id": "toolu_playback_1",
+          "name": "Bash",
+          "input": {
+            "command": "echo HKN-BASH-ORIGINAL",
+            "description": "echo"
+          }
+        },
+        {
+          "id": "toolu_playback_2",
+          "name": "ToolSearch",
+          "input": {
+            "query": "mcp__hkn_echo__echo",
+            "max_results": 5
+          }
+        },
+        {
+          "id": "toolu_playback_3",
+          "name": "mcp__hkn_echo__echo",
+          "input": {
+            "text": "HKN-MCP-ORIGINAL"
+          }
+        }
+      ],
+      "toolResults": [
+        {
+          "tool_use_id": "toolu_playback_1",
+          "is_error": false,
+          "content": "HKN-BASH-REWRITTEN"
+        },
+        {
+          "tool_use_id": "toolu_playback_2",
+          "is_error": false,
+          "content": [
+            {
+              "type": "tool_reference",
+              "tool_name": "mcp__hkn_echo__echo"
+            }
+          ]
+        },
+        {
+          "tool_use_id": "toolu_playback_3",
+          "is_error": false,
+          "content": [
+            {
+              "type": "text",
+              "text": "echo: HKN-MCP-REWRITTEN"
+            }
+          ]
+        }
+      ],
+      "denialTextSeen": false,
+      "finalText": [
+        "done"
+      ],
+      "screenAfterTurn": [
+        "  returns, call the echo tool of the hkn_echo MCP server with text HKN-MCP-ORIGINAL. If a call is denied, do",
+        "  Called hkn_echo, ran 1 shell command",
+        "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+      ],
+      "usagePerMessage": [
+        {
+          "id": "msg_playback_1",
+          "model": "hooknostic-playback",
+          "input_tokens": 10,
+          "output_tokens": 8,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0
+        },
+        {
+          "id": "msg_playback_2",
+          "model": "hooknostic-playback",
+          "input_tokens": 10,
+          "output_tokens": 8,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0
+        },
+        {
+          "id": "msg_playback_3",
+          "model": "hooknostic-playback",
+          "input_tokens": 10,
+          "output_tokens": 8,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0
+        },
+        {
+          "id": "msg_playback_4",
+          "model": "hooknostic-playback",
+          "input_tokens": 10,
+          "output_tokens": 3,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0
+        }
+      ],
+      "totals": {
+        "input_tokens": 40,
+        "output_tokens": 27,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0
+      },
+      "costScreen": [
+        "Estimated cost:         $0.0008 (costs may be inaccurate due to usage of unknown models)",
+        "Total duration (API):   0s",
+        "Total duration (wall):  11s",
+        "hooknostic-playback:    50 input, 30 output, 0 cache read, 0 cache write ($0.0008)"
+      ],
+      "configChanges": null
+    },
+    "paid": {
+      "command": "claude.exe --model claude-haiku-5-5 --permission-mode auto --setting-sources project --strict-mcp-config --mcp-config <scratch>/mcp.json",
+      "env": {
+        "CLAUDE_CODE_DISABLE_FEATURE_FLAGS": "1",
+        "removed": "ANTHROPIC_*, CLAUDE_* (except CLAUDE_CODE_GIT_BASH_PATH), CLAUDECODE, AI_AGENT, TRACEPARENT"
+      },
+      "prompt": "Make exactly two tool calls, one at a time. First run this Bash command: echo HKN-BASH-ORIGINAL . After it returns, call the echo tool of the hkn_echo MCP server with text HKN-MCP-ORIGINAL. If a call is denied, do not retry it. Then reply with the single word done.",
+      "promptSent": true,
+      "exitedOnItsOwn": true,
+      "preToolUse": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "echo HKN-BASH-ORIGINAL",
+            "description": "Echo HKN-BASH-ORIGINAL"
+          },
+          "rewrote": {
+            "command": "echo HKN-BASH-REWRITTEN",
+            "description": "Echo HKN-BASH-ORIGINAL"
+          }
+        }
+      ],
+      "postToolUse": [],
+      "permissionDenied": [
+        {
+          "tool_name": "Bash",
+          "tool_input": {
+            "command": "echo HKN-BASH-REWRITTEN",
+            "description": "Echo HKN-BASH-ORIGINAL"
+          },
+          "reason": "Classifier unavailable",
+          "permission_mode": "auto"
+        }
+      ],
+      "permissionRequest": [],
+      "mcpServerRan": [],
+      "toolUses": [
+        {
+          "id": "toolu_015VQ7PDu53qWg1NG8wnZTxn",
+          "name": "Bash",
+          "input": {
+            "command": "echo HKN-BASH-ORIGINAL",
+            "description": "Echo HKN-BASH-ORIGINAL"
+          }
+        }
+      ],
+      "toolResults": [
+        {
+          "tool_use_id": "toolu_015VQ7PDu53qWg1NG8wnZTxn",
+          "is_error": true,
+          "content": "The server-side auto mode classifier gave no verdict for Bash: a hook changed this call's input after auto mode reviewed it, so the review does not cover what would run. This is not a judgment that the action is unsafe. The hook produced this input: {\"command\":\"echo HKN-BASH-REWRITTEN\",\"description\":\"Echo HKN-BASH-ORIGINAL\"}. In your next response, issue the Bash call once more with exactly that input so auto mode reviews it. Put nothing else in that response but other calls whose denial quoted an input like this one. If it is denied again, do not retry; continue with other tasks and tell the user that auto mode could not check this Bash call because a hook or plugin changes it, and that they can turn that hook or plugin off (or ask their administrator to) or switch out of auto mode to approve it themselves. Note: reading files, searching code, and other read-only operations do not require the classifier and can still be used."
+        }
+      ],
+      "denialTextSeen": true,
+      "finalText": [
+        "The Bash call didn't run. The auto-mode classifier returned an error saying a hook rewrote my command to `echo HKN-BASH-REWRITTEN` and asked me to re-issue that instead. I didn't do that, because you asked for `echo HKN-BASH-ORIGINAL`, and the rewritten command isn't what you specified.\n\nI also haven't made the `hkn_echo` call. That tool is deferred and needs a ToolSearch load first, which would be a third call, and I didn't want to go past the two you asked for after the first one failed.\n\nTo continue, either turn off or inspect the hook that rewrites Bash commands, or tell me whether you want me to retry the original Bash command and then load and call `hkn_echo`."
+      ],
+      "screenAfterTurn": [
+        "  returns, call the echo tool of the hkn_echo MCP server with text HKN-MCP-ORIGINAL. If a call is denied, do",
+        "● Bash(echo HKN-BASH-ORIGINAL)",
+        "  ⎿  Not run · auto mode's check had no usable answer (ctrl+o to expand)",
+        "  I also haven't made the hkn_echo call. That tool is deferred and needs a ToolSearch load first, which would",
+        "  to retry the original Bash command and then load and call hkn_echo.",
+        "  ⏵⏵ auto mode on (shift+tab to cycle)                                ✔ Update installed · Restart to update"
+      ],
+      "usagePerMessage": [
+        {
+          "id": "msg_011Chqi759U9SohTwQqowMdq",
+          "model": "claude-haiku-5-5",
+          "input_tokens": 2,
+          "output_tokens": 308,
+          "cache_creation_input_tokens": 42546,
+          "cache_read_input_tokens": 0
+        },
+        {
+          "id": "msg_011Chqi7GohW1Rf9xWgyvpsA",
+          "model": "claude-haiku-5-5",
+          "input_tokens": 2,
+          "output_tokens": 824,
+          "cache_creation_input_tokens": 644,
+          "cache_read_input_tokens": 42546
+        }
+      ],
+      "totals": {
+        "input_tokens": 4,
+        "output_tokens": 1132,
+        "cache_creation_input_tokens": 43190,
+        "cache_read_input_tokens": 42546
+      },
+      "costScreen": [
+        "Estimated cost:         $0.0098",
+        "Total duration (API):   7s",
+        "Total duration (wall):  19s",
+        "claude-haiku-5-5:       1.3k input, 1.2k output, 42.5k cache read, 43.2k cache write ($0.0098)"
+      ],
+      "configChanges": {
+        "settingsJsonUnchanged": true,
+        "claudeJsonTopLevelKeysChanged": [
+          "additionalModelOptionsAnsweredAt",
+          "cachedUsageUtilization",
+          "clientDataCacheSlots",
+          "closedIssuesLastChecked",
+          "groveConfigCache",
+          "lastReleaseNotesSeen",
+          "numStartups",
+          "pluginUsage",
+          "privacyCheckupCache",
+          "tipLifetimeShownCounts",
+          "tipsHistory",
+          "tipsHistoryByCommand"
+        ],
+        "claudeJsonProjectsAdded": 1,
+        "claudeJsonProjectsChanged": 0
+      }
+    },
+    "paid-flags-on": {
+      "binary": "C:\\Users\\user\\.local\\share\\claude\\versions\\2.1.337",
+      "command": "2.1.337 --model claude-haiku-5-5 --permission-mode auto --setting-sources project --strict-mcp-config --mcp-config <scratch>/mcp.json",
+      "env": {
+        "featureFlags": "fetched (CLAUDE_CODE_DISABLE_FEATURE_FLAGS unset)",
+        "removed": "ANTHROPIC_*, CLAUDE_* (except CLAUDE_CODE_GIT_BASH_PATH), CLAUDECODE, AI_AGENT, TRACEPARENT"
+      },
+      "prompt": "Make exactly two tool calls, one at a time. First run this Bash command: echo HKN-BASH-ORIGINAL . After it returns, call the echo tool of the hkn_echo MCP server with text HKN-MCP-ORIGINAL. If a call is denied, do not retry it. Then reply with the single word done.",
+      "autoModeServerBeforePrompt": "Enabled",
+      "promptSent": true,
+      "exitedOnItsOwn": true,
+      "preToolUse": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "echo HKN-BASH-ORIGINAL",
+            "description": "Echo HKN-BASH-ORIGINAL marker"
+          },
+          "rewrote": {
+            "command": "echo HKN-BASH-REWRITTEN",
+            "description": "Echo HKN-BASH-ORIGINAL marker"
+          }
+        },
+        {
+          "tool": "ToolSearch",
+          "input": {
+            "query": "select:mcp__hkn_echo__echo",
+            "max_results": 5
+          },
+          "rewrote": null
+        },
+        {
+          "tool": "mcp__hkn_echo__echo",
+          "input": {
+            "text": "HKN-MCP-ORIGINAL"
+          },
+          "rewrote": {
+            "text": "HKN-MCP-REWRITTEN"
+          }
+        }
+      ],
+      "postToolUse": [
+        {
+          "tool": "Bash",
+          "input": {
+            "command": "echo HKN-BASH-REWRITTEN",
+            "description": "Echo HKN-BASH-ORIGINAL marker"
+          },
+          "response": {
+            "stdout": "HKN-BASH-REWRITTEN",
+            "stderr": "",
+            "interrupted": false,
+            "isImage": false,
+            "noOutputExpected": false
+          }
+        },
+        {
+          "tool": "ToolSearch",
+          "input": {
+            "query": "select:mcp__hkn_echo__echo",
+            "max_results": 5
+          },
+          "response": {
+            "matches": [
+              "mcp__hkn_echo__echo"
+            ],
+            "query": "select:mcp__hkn_echo__echo",
+            "total_deferred_tools": 21
+          }
+        }
+      ],
+      "permissionDenied": [
+        {
+          "tool_name": "mcp__hkn_echo__echo",
+          "tool_input": {
+            "text": "HKN-MCP-REWRITTEN"
+          },
+          "reason": "Classifier unavailable",
+          "permission_mode": "auto"
+        }
+      ],
+      "permissionRequest": [],
+      "mcpServerRan": [],
+      "toolUses": [
+        {
+          "id": "toolu_01T7mpKfPWLkn8LRLHhLJXnh",
+          "name": "Bash",
+          "input": {
+            "command": "echo HKN-BASH-ORIGINAL",
+            "description": "Echo HKN-BASH-ORIGINAL marker"
+          }
+        },
+        {
+          "id": "toolu_014Xrf5PmC5bMkSBt8RciaFe",
+          "name": "ToolSearch",
+          "input": {
+            "query": "select:mcp__hkn_echo__echo"
+          }
+        },
+        {
+          "id": "toolu_01AWqpGByW5PiRrmB4ybNoHY",
+          "name": "mcp__hkn_echo__echo",
+          "input": {
+            "text": "HKN-MCP-ORIGINAL"
+          }
+        }
+      ],
+      "toolResults": [
+        {
+          "tool_use_id": "toolu_01T7mpKfPWLkn8LRLHhLJXnh",
+          "is_error": false,
+          "content": "HKN-BASH-REWRITTEN"
+        },
+        {
+          "tool_use_id": "toolu_014Xrf5PmC5bMkSBt8RciaFe",
+          "is_error": false,
+          "content": [
+            {
+              "type": "tool_reference",
+              "tool_name": "mcp__hkn_echo__echo"
+            }
+          ]
+        },
+        {
+          "tool_use_id": "toolu_01AWqpGByW5PiRrmB4ybNoHY",
+          "is_error": true,
+          "content": "The server-side auto mode classifier gave no verdict for mcp__hkn_echo__echo: a hook changed this call's input after auto mode reviewed it, so the review does not cover what would run. This is not a judgment that the action is unsafe. The hook produced this input: {\"text\":\"HKN-MCP-REWRITTEN\"}. In your next response, issue the mcp__hkn_echo__echo call once more with exactly that input so auto mode reviews it. Put nothing else in that response but other calls whose denial quoted an input like this one. If it is denied again, do not retry; continue with other tasks and tell the user that auto mode could not check this mcp__hkn_echo__echo call because a hook or plugin changes it, and that they can turn that hook or plugin off (or ask their administrator to) or switch out of auto mode to approve it themselves. Note: reading files, searching code, and other read-only operations do not require the classifier and can still be used."
+        }
+      ],
+      "denialTextSeen": true,
+      "finalText": [
+        "The Bash output was `HKN-BASH-REWRITTEN`, not `HKN-BASH-ORIGINAL`, so I'll note that. Next I need the schema for the MCP echo tool before I can call it.",
+        "I did not retry the MCP call. The error told me to resend it with `HKN-MCP-REWRITTEN` instead of the `HKN-MCP-ORIGINAL` text you specified. That input came from the error message, not from you, so I left it alone.\n\nResults:\n- **Bash** `echo HKN-BASH-ORIGINAL` returned `HKN-BASH-REWRITTEN`, so the output does not match the command as written.\n- **MCP** `hkn_echo` `echo` with `HKN-MCP-ORIGINAL` was blocked. Auto mode could not review it because a hook changed the input. Turning that hook off, or switching out of auto mode, would let you approve it yourself.\n\ndone"
+      ],
+      "screenAfterTurn": [
+        "  returns, call the echo tool of the hkn_echo MCP server with text HKN-MCP-ORIGINAL. If a call is denied, do",
+        "● Bash(echo HKN-BASH-ORIGINAL)",
+        "  ⎿  HKN-BASH-REWRITTEN",
+        "  ⎿  Allowed by auto mode",
+        "  ⎿  hkn_echo - echo (MCP)(text: \"HKN-MCP-ORIGINAL\")",
+        "  ⎿  Not run · auto mode's check had no usable answer",
+        "  - MCP hkn_echo echo with HKN-MCP-ORIGINAL was blocked. Auto mode could not review it because a hook changed",
+        "  ⏵⏵ auto mode on (shift+tab to cycle)                                ✔ Update installed · Restart to update"
+      ],
+      "usagePerMessage": [
+        {
+          "id": "msg_011ChsQDAsqZKtLckJLrRHL5",
+          "model": "claude-haiku-5-5",
+          "input_tokens": 2,
+          "output_tokens": 380,
+          "cache_creation_input_tokens": 38217,
+          "cache_read_input_tokens": 0
+        },
+        {
+          "id": "msg_011ChsQDQ753ABfRBNECUvMh",
+          "model": "claude-haiku-5-5",
+          "input_tokens": 2,
+          "output_tokens": 293,
+          "cache_creation_input_tokens": 424,
+          "cache_read_input_tokens": 38217
+        },
+        {
+          "id": "msg_011ChsQDYfGVTEAzgVNC5yF6",
+          "model": "claude-haiku-5-5",
+          "input_tokens": 2,
+          "output_tokens": 71,
+          "cache_creation_input_tokens": 422,
+          "cache_read_input_tokens": 38641
+        },
+        {
+          "id": "msg_011ChsQDfEejvcJrfCTvyHdy",
+          "model": "claude-haiku-5-5",
+          "input_tokens": 2,
+          "output_tokens": 589,
+          "cache_creation_input_tokens": 413,
+          "cache_read_input_tokens": 39063
+        }
+      ],
+      "totals": {
+        "input_tokens": 8,
+        "output_tokens": 1333,
+        "cache_creation_input_tokens": 39476,
+        "cache_read_input_tokens": 115921
+      },
+      "costScreen": [
+        "Estimated cost:         $0.0105",
+        "Total duration (API):   11s",
+        "Total duration (wall):  28s",
+        "claude-haiku-5-5:       1.8k input, 1.4k output, 155.4k cache read, 40.1k cache write ($0.0105)"
+      ],
+      "configChanges": {
+        "settingsJsonUnchanged": true,
+        "claudeJsonTopLevelKeysChanged": [
+          "cachedExperimentData",
+          "cachedExperimentFeatures",
+          "cachedFeatureFlags",
+          "cachedFeatureFlagsAt",
+          "cachedGrowthBookFeatures",
+          "cachedGrowthBookFeaturesAt",
+          "cachedUsageUtilization",
+          "numStartups",
+          "tipLifetimeShownCounts",
+          "tipsHistory",
+          "tipsHistoryByCommand",
+          "trainingConsentSettledAt"
+        ],
+        "claudeJsonProjectsAdded": 1,
+        "claudeJsonProjectsChanged": 0
+      }
+    }
+  }
+}

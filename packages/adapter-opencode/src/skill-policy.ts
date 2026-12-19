@@ -47,7 +47,56 @@ export const opencodeNumericPermissionValidation: SkillPolicyValidation = {
 export const OPENCODE_SKILL_POLICY_RATIONALE =
   "A generated config callback sets a named permission.skill deny/allow rule. Deny withholds automatic selection and forced skill-tool loading; explicit slash invocation still loads the skill body.";
 
-/** Merge named rules without losing native shorthand or unrelated permissions. */
+/**
+ * The notice the copied matcher carries into every generated module that
+ * holds it, as OpenCode's MIT licence asks of a copy (packages/adapter-opencode/NOTICE
+ * holds the same text).
+ */
+export const OPENCODE_WILDCARD_NOTICE = `    /*
+     * The pattern match below is OpenCode's Wildcard.match (https://github.com/anomalyco/opencode,
+     * packages/core/src/util/wildcard.ts), copied under this licence:
+     *
+     * MIT License
+     *
+     * Copyright (c) 2025 opencode
+     *
+     * Permission is hereby granted, free of charge, to any person obtaining a copy
+     * of this software and associated documentation files (the "Software"), to deal
+     * in the Software without restriction, including without limitation the rights
+     * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+     * copies of the Software, and to permit persons to whom the Software is
+     * furnished to do so, subject to the following conditions:
+     *
+     * The above copyright notice and this permission notice shall be included in all
+     * copies or substantial portions of the Software.
+     *
+     * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+     * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+     * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+     * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+     * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+     * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+     * SOFTWARE.
+     */`;
+
+/**
+ * Merge named rules without losing native shorthand or unrelated permissions.
+ *
+ * The tool-pattern match in the emitted code is OpenCode's own `Wildcard.match`
+ * (anomalyco/opencode `packages/core/src/util/wildcard.ts` at v1.19.6, as
+ * `packages/opencode/src/permission/index.ts` applies it there), copied
+ * with light changes: inlined into the emitted
+ * source, matched against the one tool name `skill`, and `{}` moved within
+ * the escaped set so the template holds no `${`. MIT, Copyright (c) 2025
+ * opencode; the emitted code carries its full notice
+ * ({@link OPENCODE_WILDCARD_NOTICE}), and this package's NOTICE, which the
+ * CLI's bundled notices carry, holds the same. Copied because OpenCode
+ * publishes its matcher in no package a generated plugin could import, and
+ * the rule order must match OpenCode's exactly (ADR-0050,
+ * .capture/skill-invocation). Renovate moves the release above along
+ * OpenCode's 1.x line; the dependency-policy job fails until the files it
+ * names are reviewed again (scripts/translated-origins.json).
+ */
 export function skillPermissionSource(policies: Readonly<Record<string, boolean>>): string {
   if (Object.keys(policies).length === 0) return "";
   // Replay all rules matching the skill tool before moving its block last.
@@ -65,6 +114,7 @@ export function skillPermissionSource(policies: Readonly<Record<string, boolean>
     Object.defineProperty(skillRules, pattern, { value: action, enumerable: true, configurable: true, writable: true });
   };
   for (const [tool, value] of Object.entries(permission)) {
+${OPENCODE_WILDCARD_NOTICE}
     let pattern = tool.replaceAll("\\", "/").replace(/[.+^$()|[\]{}\\]/g, "\\$&").replaceAll("*", ".*").replaceAll("?", ".");
     if (pattern.endsWith(" .*")) pattern = pattern.slice(0, -3) + "( .*)?";
     if (!new RegExp("^" + pattern + "$", process.platform === "win32" ? "si" : "s").test("skill")) continue;

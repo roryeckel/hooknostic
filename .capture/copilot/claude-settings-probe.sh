@@ -9,6 +9,9 @@
 # sessionStart fires before any model call, so the model endpoint is
 # unreachable on purpose. A case that leaves no line was not run.
 set -uo pipefail
+# An enclosing agent session's markers (scripts/environment-names.mjs,
+# SESSION_MARKERS) reach no harness this script starts.
+unset AI_AGENT TRACEPARENT
 root=/tmp/claude-settings-probe
 rm -rf "$root"
 mkdir -p "$root"

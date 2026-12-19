@@ -129,20 +129,22 @@ function isToolScopedEvent(event) {
 }
 
 // ../../packages/sdk/dist/fields.js
+var MODEL_FIELDS = ["model.id", "model.provider"];
 var OPTIONAL_EVENT_FIELDS = {
-  "session.start": ["how"],
-  "session.end": ["reason"],
-  "prompt.before": [],
-  "model.request.before": [],
-  "tool.before": [],
-  "tool.after": [],
-  "tool.error": ["error.message"],
-  "permission.request": [],
-  "context.compact.before": ["trigger"],
-  "context.compact.after": [],
-  "agent.start": ["agent.id", "agent.type"],
-  "agent.stop": ["agent.id", "agent.type", "lastMessage"],
-  "turn.stop": ["lastMessage"]
+  "session.start": ["how", ...MODEL_FIELDS],
+  "session.end": ["reason", ...MODEL_FIELDS],
+  "prompt.before": [...MODEL_FIELDS],
+  "model.request.before": [...MODEL_FIELDS],
+  // tool.cwd: the call's working directory, where established (ADR-0045).
+  "tool.before": ["tool.cwd", ...MODEL_FIELDS],
+  "tool.after": ["tool.cwd", ...MODEL_FIELDS],
+  "tool.error": ["error.message", "tool.cwd", ...MODEL_FIELDS],
+  "permission.request": ["tool.cwd", ...MODEL_FIELDS],
+  "context.compact.before": ["trigger", ...MODEL_FIELDS],
+  "context.compact.after": [...MODEL_FIELDS],
+  "agent.start": ["agent.id", "agent.type", ...MODEL_FIELDS],
+  "agent.stop": ["agent.id", "agent.type", "lastMessage", ...MODEL_FIELDS],
+  "turn.stop": ["lastMessage", ...MODEL_FIELDS]
 };
 var CORRELATION_FIELDS = ["correlation.turnId", "correlation.agentId", "correlation.parentAgentId"];
 var TOOL_CORRELATION_FIELD = "correlation.toolCallId";
@@ -214,98 +216,370 @@ function hook(event, spec) {
   return def;
 }
 
+// ../../packages/sdk/dist/slots.js
+import * as util from "node:util";
+var UTIL_SLOT_PREDICATES = [
+  "isAnyArrayBuffer",
+  "isBoxedPrimitive",
+  "isDate",
+  "isRegExp",
+  "isMap",
+  "isSet",
+  "isWeakMap",
+  "isWeakSet",
+  "isMapIterator",
+  "isSetIterator",
+  "isGeneratorObject",
+  "isPromise",
+  "isNativeError",
+  "isModuleNamespaceObject"
+];
+var REFUSED_ENGINE_CLASSES_BY_BUN = Object.freeze({
+  "1.3.14": Object.freeze([
+    "AbortController",
+    "AbortSignal",
+    "ArrayIterator",
+    "BigInt",
+    "Blob",
+    "BroadcastChannel",
+    "DOMException",
+    "EventTarget",
+    "FinalizationRegistry",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessagePort",
+    "ReadableStream",
+    "Request",
+    "Response",
+    "String Iterator",
+    "Symbol",
+    "TextDecoder",
+    "TextEncoder",
+    "TransformStream",
+    "URL",
+    "URLSearchParams",
+    "WeakRef",
+    "WebAssembly.Global",
+    "WebAssembly.Instance",
+    "WebAssembly.Memory",
+    "WebAssembly.Module",
+    "WebAssembly.Table",
+    "WritableStream"
+  ]),
+  "1.4.2": Object.freeze([
+    "AbortController",
+    "AbortSignal",
+    "ArrayIterator",
+    "Blob",
+    "BroadcastChannel",
+    "DOMException",
+    "EventTarget",
+    "FinalizationRegistry",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessagePort",
+    "ReadableStream",
+    "Request",
+    "Response",
+    "String Iterator",
+    "TextDecoder",
+    "TextEncoder",
+    "TransformStream",
+    "URL",
+    "URLSearchParams",
+    "WeakRef",
+    "WebAssembly.Global",
+    "WebAssembly.Instance",
+    "WebAssembly.Memory",
+    "WebAssembly.Module",
+    "WebAssembly.Table",
+    "WritableStream"
+  ]),
+  "1.4.4": Object.freeze([
+    "AbortController",
+    "AbortSignal",
+    "ArrayIterator",
+    "Blob",
+    "BroadcastChannel",
+    "DOMException",
+    "EventTarget",
+    "FinalizationRegistry",
+    "FormData",
+    "Headers",
+    "MessageChannel",
+    "MessagePort",
+    "ReadableStream",
+    "Request",
+    "Response",
+    "String Iterator",
+    "TextDecoder",
+    "TextEncoder",
+    "TransformStream",
+    "URL",
+    "URLSearchParams",
+    "WeakRef",
+    "WebAssembly.Global",
+    "WebAssembly.Instance",
+    "WebAssembly.Memory",
+    "WebAssembly.Module",
+    "WebAssembly.Table",
+    "WritableStream"
+  ])
+});
+var ORDINARY_ENGINE_CLASS_NAMES = Object.freeze(["Object", "ProxyObject", "Array"]);
+var REFUSED_ENGINE_CLASSES = Object.freeze([...new Set(Object.values(REFUSED_ENGINE_CLASSES_BY_BUN).flat())].sort());
+var refusedName = /* @__PURE__ */ Object.create(null);
+for (const name of REFUSED_ENGINE_CLASSES)
+  refusedName[name] = true;
+var regExpExec = RegExp.prototype.exec;
+var { call } = Function.prototype;
+var JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([^,\]]+),/;
+var ORDINARY_CONTROLS = [
+  [() => ({ command: "x" }), "Object"],
+  [() => Object.assign(/* @__PURE__ */ Object.create(null), { command: "x" }), "Object"],
+  [() => JSON.parse('{"command":"x"}'), "Object"],
+  [() => Object.freeze({ command: "x" }), "Object"],
+  [() => new Proxy({}, {}), "ProxyObject"]
+];
+function engineClassCheck(runtime) {
+  try {
+    const { jsc, Blob } = runtime;
+    const setPrototypeOf = runtime.setPrototypeOf ?? Object.setPrototypeOf;
+    const describe2 = jsc?.jscDescribe;
+    if (typeof describe2 !== "function" || typeof Blob !== "function")
+      return void 0;
+    const strictClassOf = (value) => {
+      const line = call.call(describe2, jsc, value);
+      if (typeof line !== "string")
+        return void 0;
+      return call.call(regExpExec, JSC_CLASS, line)?.[1];
+    };
+    for (const [make, expected] of ORDINARY_CONTROLS)
+      if (strictClassOf(make()) !== expected)
+        return void 0;
+    const special = [
+      () => Object(1n),
+      () => Object(/* @__PURE__ */ Symbol("slot")),
+      () => new Blob(["x"])
+    ];
+    for (const make of special)
+      for (const prototype of [Object.prototype, null]) {
+        const name = strictClassOf(setPrototypeOf(make(), prototype));
+        if (name === void 0 || refusedName[name] !== true)
+          return void 0;
+      }
+    return (value) => {
+      try {
+        const name = strictClassOf(value);
+        return name !== void 0 && refusedName[name] === true;
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    return void 0;
+  }
+}
+function slotChecksFor(runtime) {
+  const { isView: isView2 } = runtime;
+  const checks = [(value) => isView2(value)];
+  try {
+    for (const name of UTIL_SLOT_PREDICATES) {
+      const predicate = runtime.types?.[name];
+      if (typeof predicate === "function")
+        checks.push(predicate);
+    }
+  } catch {
+  }
+  const engine = engineClassCheck(runtime);
+  if (engine !== void 0)
+    checks.push(engine);
+  return checks;
+}
+function loadJsc() {
+  try {
+    const host = globalThis;
+    const getBuiltinModule = host.process?.getBuiltinModule;
+    if (typeof getBuiltinModule !== "function")
+      return void 0;
+    return call.call(getBuiltinModule, host.process, "bun:jsc");
+  } catch {
+    return void 0;
+  }
+}
+var RUNTIME_SLOT_CHECKS = Object.freeze(slotChecksFor({
+  isView: ArrayBuffer.isView,
+  types: util.types,
+  jsc: loadJsc(),
+  Blob: globalThis.Blob
+}));
+
 // ../../packages/sdk/dist/json.js
-function isPlainObject(value) {
-  const prototype = Object.getPrototypeOf(value);
+var STOP = new Error("not a canonical JSON value");
+function hasSlot(current, checks) {
+  for (let index = 0; index < checks.length; index += 1)
+    if (checks[index](current))
+      return true;
+  return false;
+}
+function isPlainPrototype(prototype) {
   return prototype === Object.prototype || prototype === null;
 }
-function hasToJson(value) {
-  let prototype = value;
-  while (prototype !== null) {
-    if (Object.getOwnPropertyDescriptor(prototype, "toJSON") !== void 0)
+function inheritsToJson(prototype, origin) {
+  const seen = /* @__PURE__ */ new Set([origin]);
+  for (let link = prototype; link !== null; link = Object.getPrototypeOf(link)) {
+    if (seen.has(link))
       return true;
-    prototype = Object.getPrototypeOf(prototype);
+    seen.add(link);
+    if (Object.getOwnPropertyDescriptor(link, "toJSON") !== void 0)
+      return true;
   }
   return false;
 }
-function dataProperty(value, key) {
-  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+function dataValue(descriptor) {
   return descriptor !== void 0 && "value" in descriptor ? { value: descriptor.value } : void 0;
 }
-function hasIgnoredOwnProperties(value) {
-  if (Array.isArray(value)) {
-    const keys = Reflect.ownKeys(value);
-    if (keys.length !== value.length + 1)
-      return true;
-    return keys.some((key) => {
+function inspect(current, path, stop, checks) {
+  const keys = Reflect.ownKeys(current);
+  const prototype = Object.getPrototypeOf(current);
+  const array2 = Array.isArray(current);
+  if (array2 ? prototype !== Array.prototype : !isPlainPrototype(prototype))
+    return stop(path);
+  if (!array2 && hasSlot(current, checks))
+    return stop(path);
+  if (inheritsToJson(prototype, current))
+    return stop(path);
+  if (array2) {
+    const length = dataValue(Object.getOwnPropertyDescriptor(current, "length"))?.value;
+    if (typeof length !== "number" || keys.length !== length + 1)
+      return stop(path);
+    for (const key of keys) {
       if (key === "length")
-        return false;
+        continue;
       if (typeof key !== "string")
-        return true;
+        return stop(path);
       const index = Number(key);
-      return !Number.isInteger(index) || index < 0 || index >= value.length || String(index) !== key;
-    });
+      if (!Number.isInteger(index) || index < 0 || index >= length || String(index) !== key)
+        return stop(path);
+    }
+    const children2 = [];
+    for (let index = 0; index < length; index += 1) {
+      const item = dataValue(Object.getOwnPropertyDescriptor(current, String(index)));
+      if (item === void 0)
+        return stop(`${path}[${index}]`);
+      children2.push([String(index), item.value]);
+    }
+    return { array: true, prototype, children: children2 };
   }
-  return Reflect.ownKeys(value).some((key) => {
-    if (typeof key !== "string")
-      return true;
-    return Object.getOwnPropertyDescriptor(value, key)?.enumerable !== true;
-  });
+  const descriptors = [];
+  for (const key of keys) {
+    if (typeof key !== "string" || key === "toJSON")
+      return stop(path);
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+    if (descriptor?.enumerable !== true)
+      return stop(path);
+    descriptors.push([key, descriptor]);
+  }
+  const children = [];
+  for (const [key, descriptor] of descriptors) {
+    const property = dataValue(descriptor);
+    if (property === void 0)
+      return stop(`${path}.${key}`);
+    children.push([key, property.value]);
+  }
+  return { array: false, prototype, children };
 }
-function findNonJsonPath(value) {
+function walk(value, copy, state, checks) {
+  const stop = (path) => {
+    state.stoppedAt = path;
+    throw STOP;
+  };
   const ancestors = /* @__PURE__ */ new Set();
   const visit = (current, path) => {
+    switch (typeof current) {
+      case "string":
+      case "boolean":
+        return current;
+      case "number":
+        return Number.isFinite(current) ? current : stop(path);
+      case "object":
+        break;
+      default:
+        return stop(path);
+    }
+    if (current === null)
+      return null;
+    if (ancestors.has(current))
+      return stop(path);
     try {
-      switch (typeof current) {
-        case "string":
-        case "boolean":
-          return void 0;
-        case "number":
-          return Number.isFinite(current) ? void 0 : path;
-        case "object":
-          break;
-        default:
-          return path;
-      }
-      if (current === null)
-        return void 0;
-      if (ancestors.has(current))
-        return path;
-      if (hasToJson(current))
-        return path;
-      if (hasIgnoredOwnProperties(current))
-        return path;
-      if (Array.isArray(current)) {
-        ancestors.add(current);
-        for (let index = 0; index < current.length; index += 1) {
-          const item = dataProperty(current, String(index));
-          if (item === void 0)
-            return `${path}[${index}]`;
-          const found = visit(item.value, `${path}[${index}]`);
-          if (found !== void 0)
-            return found;
-        }
-        ancestors.delete(current);
-        return void 0;
-      }
-      if (!isPlainObject(current))
-        return path;
+      const inspected = inspect(current, path, stop, checks);
       ancestors.add(current);
-      for (const key of Object.keys(current)) {
-        const property = dataProperty(current, key);
-        if (property === void 0)
-          return `${path}.${key}`;
-        const found = visit(property.value, `${path}.${key}`);
-        if (found !== void 0)
-          return found;
+      const childPath = (key) => inspected.array ? `${path}[${key}]` : `${path}.${key}`;
+      let result;
+      if (copy === void 0) {
+        for (const [key, child] of inspected.children)
+          visit(child, childPath(key));
+      } else if (inspected.array) {
+        result = inspected.children.map(([key, child]) => visit(child, childPath(key)));
+      } else {
+        const record3 = Object.create(inspected.prototype);
+        for (const [key, child] of inspected.children) {
+          Object.defineProperty(record3, key, {
+            value: visit(child, childPath(key)),
+            writable: true,
+            enumerable: true,
+            configurable: true
+          });
+        }
+        result = record3;
       }
       ancestors.delete(current);
-      return void 0;
-    } catch {
-      return path;
+      return copy?.freeze === true ? Object.freeze(result) : result;
+    } catch (error2) {
+      if (error2 === STOP)
+        throw STOP;
+      return stop(path);
     }
   };
   return visit(value, "$");
+}
+function findNonJsonPath(value) {
+  return findNonJsonPathWithSlotChecks(value, RUNTIME_SLOT_CHECKS);
+}
+function findNonJsonPathWithSlotChecks(value, checks) {
+  const state = {};
+  try {
+    walk(value, void 0, state, checks);
+    return void 0;
+  } catch {
+    return state.stoppedAt ?? "$";
+  }
+}
+function copyJsonValue(value, options) {
+  const state = {};
+  try {
+    return walk(value, options, state, RUNTIME_SLOT_CHECKS);
+  } catch {
+    throw new TypeError(`not a JSON value at ${state.stoppedAt ?? "$"}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
+  }
+}
+
+// ../../packages/sdk/dist/model.js
+function withReportedModel(event, sources, read) {
+  if (sources === void 0)
+    return event;
+  const filledFrom = (path) => sources[`${event.event}.${path}`]?.includes(event.harness.nativeEvent) === true;
+  if (!filledFrom("model.id"))
+    return event;
+  const id = read.id();
+  if (typeof id !== "string")
+    return event;
+  const provider = read.provider !== void 0 && filledFrom("model.provider") ? read.provider() : void 0;
+  const model = { id, ...typeof provider === "string" ? { provider } : {} };
+  const { raw, ...rest } = event;
+  return { ...rest, model, raw };
 }
 
 // ../../packages/sdk/dist/plugin.js
@@ -341,7 +615,7 @@ var TOOL_KINDS = [
   "other"
 ];
 var SHELL_DIALECTS = ["posix", "powershell", "cmd"];
-function isPlainObject2(value) {
+function isPlainObject(value) {
   if (typeof value !== "object" || value === null)
     return false;
   const proto = Object.getPrototypeOf(value);
@@ -355,7 +629,7 @@ function shellCodec(shapes, options) {
   return {
     classify(nativeName, input) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       const command = input[shape.commandKey];
       if (typeof command !== "string")
@@ -371,7 +645,7 @@ function shellCodec(shapes, options) {
     },
     encode(nativeName, input, patch) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       if (typeof input[shape.commandKey] !== "string")
         return void 0;
@@ -429,7 +703,7 @@ function fileCodec(shapes, options) {
   return {
     classify(nativeName, input) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       if ("pathKey" in shape) {
         const path = input[shape.pathKey];
@@ -523,7 +797,7 @@ __export(util_exports, {
   hide: () => hide,
   installLazyProp: () => installLazyProp,
   isObject: () => isObject,
-  isPlainObject: () => isPlainObject3,
+  isPlainObject: () => isPlainObject2,
   issue: () => issue,
   joinValues: () => joinValues,
   jsonStringifyReplacer: () => jsonStringifyReplacer,
@@ -765,7 +1039,7 @@ var allowsEval = /* @__PURE__ */ cached(() => {
     return false;
   }
 });
-function isPlainObject3(o) {
+function isPlainObject2(o) {
   if (isObject(o) === false)
     return false;
   const ctor = o.constructor;
@@ -782,7 +1056,7 @@ function isPlainObject3(o) {
   return true;
 }
 function shallowClone(o) {
-  if (isPlainObject3(o))
+  if (isPlainObject2(o))
     return { ...o };
   if (Array.isArray(o))
     return [...o];
@@ -971,7 +1245,7 @@ function omit(schema, mask) {
   return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
 }
 function extend(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to extend: expected a plain object");
   }
   const checks = schema._zod.def.checks;
@@ -993,7 +1267,7 @@ function extended(schema, shape) {
   return newShape;
 }
 function safeExtend(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to safeExtend: expected a plain object");
   }
   return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
@@ -3217,7 +3491,7 @@ function mergeValues(a, b) {
   if (a instanceof Date && b instanceof Date && +a === +b) {
     return { valid: true, data: a };
   }
-  if (isPlainObject3(a) && isPlainObject3(b)) {
+  if (isPlainObject2(a) && isPlainObject2(b)) {
     const bKeys = Object.keys(b);
     const sharedKeys = Object.keys(a).filter((key) => bKeys.indexOf(key) !== -1);
     const newObj = { ...a, ...b };
@@ -3315,7 +3589,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
   memo2?.attach(inst);
   inst._zod.parse = (payload, ctx) => {
     const input = payload.value;
-    if (!isPlainObject3(input)) {
+    if (!isPlainObject2(input)) {
       payload.issues.push({
         expected: "record",
         code: "invalid_type",
@@ -4927,7 +5201,7 @@ function compactTypeUnion(schema) {
   const options = schema.anyOf;
   if (!Array.isArray(options) || options.length === 0 || schema.type !== void 0)
     return;
-  const types = [];
+  const types2 = [];
   for (const option of options) {
     if (!option || typeof option !== "object")
       return;
@@ -4939,12 +5213,12 @@ function compactTypeUnion(schema) {
     for (const member of Array.isArray(type) ? type : [type]) {
       if (typeof member !== "string")
         return;
-      if (!types.includes(member))
-        types.push(member);
+      if (!types2.includes(member))
+        types2.push(member);
     }
   }
   delete schema.anyOf;
-  schema.type = types.length === 1 ? types[0] : types;
+  schema.type = types2.length === 1 ? types2[0] : types2;
 }
 var FOLDABLE_KEYS = /* @__PURE__ */ new Set(["type", "properties", "required", "additionalProperties"]);
 var UNION_KEYS = ["oneOf", "anyOf"];
@@ -5608,8 +5882,8 @@ function stringifyKeyNames(bySchema, json, visited) {
     if (mapped.some((branch, i) => branch !== branches[i]))
       json = { ...json, [keyword]: mapped };
   }
-  const types = Array.isArray(json.type) ? json.type : [json.type];
-  const numericType = !types.includes("string") && types.some((t) => t === "number" || t === "integer");
+  const types2 = Array.isArray(json.type) ? json.type : [json.type];
+  const numericType = !types2.includes("string") && types2.some((t) => t === "number" || t === "integer");
   const values = json.enum ?? (json.const !== void 0 ? [json.const] : void 0);
   if (!numericType && !values?.some((v) => typeof v === "number"))
     return json;
@@ -5622,7 +5896,7 @@ function stringifyKeyNames(bySchema, json, visited) {
     return rest;
   rest.type = "string";
   if (!values)
-    rest.pattern = (types.includes("number") ? number : integer).source;
+    rest.pattern = (types2.includes("number") ? number : integer).source;
   return rest;
 }
 var pendingRecords = /* @__PURE__ */ new WeakMap();
@@ -6794,7 +7068,8 @@ var toolInvocationSchema = object({
     paths: array(string2()),
     pathKey: string2().optional(),
     patchKey: string2().optional()
-  }).strict().optional()
+  }).strict().optional(),
+  cwd: string2().optional()
 }).strict();
 var baseHookEventSchema = object({
   schemaVersion: literal(1),
@@ -6814,6 +7089,11 @@ var baseHookEventSchema = object({
     agentId: string2().optional(),
     parentAgentId: string2().optional()
   }).strict(),
+  // ADR-0049: an id is required whenever a model is stated.
+  model: object({
+    id: string2(),
+    provider: string2().optional()
+  }).strict().optional(),
   raw: unknown()
 }).passthrough();
 var jsonValueSchema = unknown().superRefine((value, ctx) => {
@@ -6922,7 +7202,10 @@ function prototypeKeyShape(input, rejectedAsRecord) {
 var projectMcpServerOverrideSchema = object({
   args: array(string2()).optional(),
   cwd: string2().min(1).optional(),
-  startupTimeoutMs: number2().int().positive().max(MAX_TIMER_DELAY_MS).optional()
+  startupTimeoutMs: number2().int().positive().max(MAX_TIMER_DELAY_MS).optional(),
+  // `false` only: the setting turns OAuth auto-detection off. `true` and an
+  // OAuth configuration object are not vocabulary.
+  oauth: literal(false).optional()
 }).strict();
 var projectMcpTargetOverrideSchema = object({
   startupTimeoutMs: number2().int().positive().max(MAX_TIMER_DELAY_MS).optional(),
@@ -7212,7 +7495,7 @@ function createCapabilitySet(levels) {
 function toolOf(event) {
   return "tool" in event ? event.tool : void 0;
 }
-function setToolInput(tool, input, options, established) {
+function setToolInput(tool, input, options, established, eventDirectory) {
   tool.input = input;
   const shell = options.shellCodec?.classify(tool.nativeName, input);
   if (shell !== void 0)
@@ -7221,12 +7504,29 @@ function setToolInput(tool, input, options, established) {
   const file = options.fileCodec?.classify(tool.nativeName, input);
   if (file !== void 0) tool.file = file;
   else delete tool.file;
+  const cwd = options.toolCwd?.(tool.nativeName, input, eventDirectory);
+  if (cwd !== void 0) tool.cwd = cwd;
+  else delete tool.cwd;
 }
-function truncateNotification(message, limit) {
-  if (message.length <= limit) return message;
-  const code = message.charCodeAt(limit - 1);
+function clipText(text, limit) {
+  const units = Math.max(0, Math.floor(limit));
+  if (text.length <= units) return text;
+  const code = units > 0 ? text.charCodeAt(units - 1) : 0;
   const splitsPair = code >= 55296 && code <= 56319;
-  return message.slice(0, splitsPair ? limit - 1 : limit);
+  return text.slice(0, splitsPair ? units - 1 : units);
+}
+function detachPayload(value) {
+  return copyJsonValue(value, { freeze: true });
+}
+function readOnce(effect) {
+  try {
+    if (effect.kind === "replaceInput") return { effect: { kind: "replaceInput", input: detachPayload(effect.input) } };
+    if (effect.kind === "replaceOutput")
+      return { effect: { kind: "replaceOutput", output: detachPayload(effect.output) } };
+    return { effect };
+  } catch (error2) {
+    return { error: errorMessage(error2) };
+  }
 }
 async function dispatch(hooks, event, options) {
   const policy = { ...DEFAULT_RUNTIME, ...options.policy };
@@ -7289,8 +7589,8 @@ async function dispatch(hooks, event, options) {
     }
     return { effect: parsed.data };
   };
-  const applyEffect = (hook2, capabilities, effect) => {
-    const capability = capabilityForEffect(event.event, effect.kind);
+  const applyEffect = (hook2, capabilities, returned) => {
+    const capability = capabilityForEffect(event.event, returned.kind);
     if (capability === void 0) {
       return failDispatch(
         hook2.id,
@@ -7298,7 +7598,7 @@ async function dispatch(hooks, event, options) {
           hookId: hook2.id,
           kind: "unsupported-effect",
           code: "HN401",
-          message: `effect "${effect.kind}" is not defined for event "${event.event}".`
+          message: `effect "${returned.kind}" is not defined for event "${event.event}".`
         },
         capabilities
       );
@@ -7310,7 +7610,7 @@ async function dispatch(hooks, event, options) {
           hookId: hook2.id,
           kind: "unsupported-effect",
           code: "HN401",
-          message: `hook "${hook2.id}" returned "${effect.kind}" without declaring capability "${capability}".`
+          message: `hook "${hook2.id}" returned "${returned.kind}" without declaring capability "${capability}".`
         },
         capabilities
       );
@@ -7327,6 +7627,20 @@ async function dispatch(hooks, event, options) {
         capabilities
       );
     }
+    const read = readOnce(returned);
+    if ("error" in read) {
+      return failDispatch(
+        hook2.id,
+        {
+          hookId: hook2.id,
+          kind: "unsupported-effect",
+          code: "HN401",
+          message: `hook "${hook2.id}" returned "${returned.kind}" with a payload that could not be read as a JSON value: ${read.error}`
+        },
+        capabilities
+      );
+    }
+    const effect = read.effect;
     let loweredShellInput;
     if (effect.kind === "updateShell") {
       const tool = toolOf(event);
@@ -7339,6 +7653,20 @@ async function dispatch(hooks, event, options) {
             kind: "unsupported-effect",
             code: "HN401",
             message: `hook "${hook2.id}" returned "updateShell" for tool "${toolOf(event)?.nativeName ?? "<none>"}", whose argument shape this target has not captured; guard with event.tool.shell !== undefined, and use replaceInput for uncaptured shapes.`
+          },
+          capabilities
+        );
+      }
+      try {
+        loweredShellInput = detachPayload(loweredShellInput);
+      } catch (error2) {
+        return failDispatch(
+          hook2.id,
+          {
+            hookId: hook2.id,
+            kind: "unsupported-effect",
+            code: "HN401",
+            message: `hook "${hook2.id}" returned "updateShell", and the input it lowers to could not be read as a JSON value: ${errorMessage(error2)}`
           },
           capabilities
         );
@@ -7368,14 +7696,14 @@ async function dispatch(hooks, event, options) {
     switch (effect.kind) {
       case "replaceInput": {
         const tool = toolOf(event);
-        if (tool) setToolInput(tool, effect.input, options, establishedDialect);
+        if (tool) setToolInput(tool, effect.input, options, establishedDialect, event.session.cwd);
         result.effects.push({ hookId: hook2.id, effect });
         break;
       }
       case "updateShell": {
         const tool = toolOf(event);
         if (tool === void 0) break;
-        setToolInput(tool, loweredShellInput, options, establishedDialect);
+        setToolInput(tool, loweredShellInput, options, establishedDialect, event.session.cwd);
         result.effects.push({ hookId: hook2.id, effect });
         result.effects.push({
           hookId: hook2.id,
@@ -7399,7 +7727,16 @@ async function dispatch(hooks, event, options) {
           });
           break;
         }
-        const context = effect.context.length > contextBudget ? effect.context.slice(0, contextBudget) : effect.context;
+        const context = clipText(effect.context, contextBudget);
+        if (context.length === 0 && effect.context.length > 0) {
+          result.errors.push({
+            hookId: hook2.id,
+            kind: "budget-exceeded",
+            code: "HN103",
+            message: `context addition dropped; the ${contextBudget} characters of context budget left cannot hold its first character.`
+          });
+          break;
+        }
         if (context.length < effect.context.length) {
           result.errors.push({
             hookId: hook2.id,
@@ -7423,7 +7760,16 @@ async function dispatch(hooks, event, options) {
           });
           break;
         }
-        const message = truncateNotification(effect.message, remaining);
+        const message = clipText(effect.message, remaining);
+        if (message.length === 0) {
+          result.errors.push({
+            hookId: hook2.id,
+            kind: "budget-exceeded",
+            code: "HN103",
+            message: `notification dropped; the ${remaining} characters of notification budget left cannot hold its first character.`
+          });
+          break;
+        }
         if (message.length < effect.message.length) {
           result.errors.push({
             hookId: hook2.id,
@@ -7480,8 +7826,8 @@ async function dispatch(hooks, event, options) {
         new Promise((_, reject) => {
           timer = setTimeout(() => {
             timedOut = true;
-            controller.abort();
             reject(new Error(`timed out after ${budgetMs}ms`));
+            controller.abort();
           }, budgetMs);
         })
       ]);
@@ -7493,7 +7839,7 @@ async function dispatch(hooks, event, options) {
           kind: timedOut ? "timeout" : "error",
           message: errorMessage(error2)
         },
-        capabilities
+        targetCapabilities
       );
       if (terminal) break;
       continue;
@@ -7709,18 +8055,77 @@ function classifyOpenCodeTool(nativeName, input, reported) {
   }
   return { kind: "other", nativeName, input };
 }
+var { create, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, hasOwn, isExtensible } = Object;
+var objectPrototype = Object.prototype;
+var { ownKeys } = Reflect;
+var { isArray } = Array;
+var { isView } = ArrayBuffer;
+var clone2 = structuredClone.bind(globalThis);
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || isArray(value) || isView(value)) return false;
+  const prototype = getPrototypeOf(value);
+  return prototype === objectPrototype || prototype === null;
+}
+function validateOpenCodeEffect(effect) {
+  if (effect.kind === "replaceInput" && !isPlainRecord(effect.input)) {
+    return "OpenCode cannot apply a replacement that is not a plain object";
+  }
+  return void 0;
+}
+function validateOpenCodeRewrite(effect, input) {
+  if (effect.kind !== "replaceInput") return void 0;
+  if (!isPlainRecord(input)) {
+    return "OpenCode cannot apply a rewrite because the live tool input is not a plain object";
+  }
+  return validateOpenCodeEffect(effect);
+}
+function writeRewrite(entry, readSlot, replacement, readHooksInput, copy) {
+  const unwritable = (why) => new Error(`the tool input cannot be rewritten in place: ${why}`);
+  const snapshot = copy(replacement);
+  const current = readSlot();
+  const held = readHooksInput();
+  if (!isPlainRecord(snapshot)) throw new Error("the rewritten tool input could not be written in place");
+  const names = ownKeys(snapshot);
+  const descriptors = create(null);
+  for (let index = 0; index < names.length; index += 1) {
+    const own2 = getOwnPropertyDescriptor(snapshot, names[index]);
+    if (own2 === void 0 || !hasOwn(own2, "value"))
+      throw new Error("the rewritten tool input could not be written in place");
+    const descriptor = create(null);
+    descriptor.value = own2.value;
+    descriptor.writable = true;
+    descriptor.enumerable = true;
+    descriptor.configurable = true;
+    descriptors[names[index]] = descriptor;
+  }
+  if (current !== entry) throw new Error("the tool input was replaced after the hooks were given it");
+  if (held !== replacement) throw new Error("the hooks' tool input was replaced after the rewrite was accepted");
+  if (!isPlainRecord(entry)) throw new Error("the rewritten tool input could not be written in place");
+  if (!isExtensible(entry)) throw unwritable("it takes no new keys, or a key cannot be removed");
+  const old = ownKeys(entry);
+  for (let index = 0; index < old.length; index += 1) {
+    const own2 = getOwnPropertyDescriptor(entry, old[index]);
+    if (own2 === void 0 || own2.configurable !== true)
+      throw unwritable("it takes no new keys, or a key cannot be removed");
+    if (!hasOwn(own2, "value")) throw unwritable("a key is not a data property");
+  }
+  for (let index = 0; index < old.length; index += 1) delete entry[old[index]];
+  for (let index = 0; index < names.length; index += 1)
+    defineProperty(entry, names[index], descriptors[names[index]]);
+}
+var { isArray: isArray2 } = Array;
 var OpenCodeDecodeError = class extends Error {
 };
 function snapshotOpenCodeArgs(args) {
   try {
-    return structuredClone(args);
+    return clone2(args);
   } catch {
     throw new OpenCodeDecodeError("tool.execute.before arguments cannot be cloned");
   }
 }
-var record2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+var record2 = (value) => value !== null && typeof value === "object" && !isArray2(value) ? value : {};
 function turnFields(messages) {
-  if (!Array.isArray(messages)) return {};
+  if (!isArray2(messages)) return {};
   let lastMessage;
   let turnId;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -7729,7 +8134,7 @@ function turnFields(messages) {
     if (info["role"] !== "assistant") break;
     if (turnId === void 0 && typeof info["parentID"] === "string") turnId = info["parentID"];
     if (lastMessage === void 0) {
-      const parts = Array.isArray(entry["parts"]) ? entry["parts"] : [];
+      const parts = isArray2(entry["parts"]) ? entry["parts"] : [];
       const text = parts.map(record2).filter((part) => part["type"] === "text" && part["synthetic"] !== true && part["ignored"] !== true).map((part) => part["text"]).filter((value) => typeof value === "string" && value !== "").join("\n");
       if (text !== "") lastMessage = text;
     }
@@ -7740,7 +8145,15 @@ function turnFields(messages) {
     ...turnId !== void 0 ? { turnId } : {}
   };
 }
-function decodeOpenCode(nativeEvent, invocation, enrichment = {}) {
+function decodeOpenCode(nativeEvent, invocation, enrichment = {}, options = {}) {
+  const event = decodeOpenCodeEvent(nativeEvent, invocation, enrichment);
+  const model = () => record2(record2(nativeEvent.input)["model"]);
+  return withReportedModel(event, options.model, {
+    id: () => model()["modelID"],
+    provider: () => model()["providerID"]
+  });
+}
+function decodeOpenCodeEvent(nativeEvent, invocation, enrichment) {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new OpenCodeDecodeError("native event is not an object");
   }
@@ -7776,7 +8189,11 @@ function decodeOpenCode(nativeEvent, invocation, enrichment = {}) {
       return {
         ...base,
         event: "tool.before",
-        tool: classifyOpenCodeTool(input.tool, snapshotOpenCodeArgs(output["args"]), reported)
+        tool: classifyOpenCodeTool(
+          input.tool,
+          snapshotOpenCodeArgs(enrichment.toolInput !== void 0 ? enrichment.toolInput.value : output["args"]),
+          reported
+        )
       };
     }
     case "tool.execute.after": {
@@ -7806,7 +8223,7 @@ function decodeOpenCode(nativeEvent, invocation, enrichment = {}) {
       };
     }
     case "chat.message": {
-      const parts = Array.isArray(output["parts"]) ? output["parts"] : [];
+      const parts = isArray2(output["parts"]) ? output["parts"] : [];
       const prompt = parts.map((p) => typeof p.text === "string" ? p.text : "").filter(Boolean).join("\n");
       const messageId = record2(output["message"])["id"];
       return {
@@ -7871,6 +8288,13 @@ function decodeOpenCode(nativeEvent, invocation, enrichment = {}) {
       throw new OpenCodeDecodeError(`unmapped native callback "${native.hook}"`);
   }
 }
+function reportHandlerErrors(result) {
+  try {
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics !== void 0) console.error(diagnostics);
+  } catch {
+  }
+}
 var OPENCODE_V2_SHELL_SHAPES = { shell: { commandKey: "command", cwdKey: "workdir" } };
 var opencodeV2ShellCodec = shellCodec(OPENCODE_V2_SHELL_SHAPES);
 var OPENCODE_V2_FILE_SHAPES = {
@@ -7880,6 +8304,7 @@ var OPENCODE_V2_FILE_SHAPES = {
   patch: { patchKey: "patchText" }
 };
 var opencodeV2FileCodec = fileCodec(OPENCODE_V2_FILE_SHAPES);
+var { isArray: isArray3 } = Array;
 var TOAST_DURATION_MS = 15e3;
 var DISPOSE_CAP_MS = 15e3;
 function createHooknosticHooks(plugin, options, pluginInput) {
@@ -7916,18 +8341,27 @@ function createHooknosticHooks(plugin, options, pluginInput) {
   class HooknosticBlock2 extends Error {
   }
   const run = async (native) => {
+    const toolCall = native.hook === "tool.execute.before";
+    const handedArgs = toolCall ? native.output?.["args"] : void 0;
     const enrichment = {
       ...await enrich(native),
-      ...statedShell !== void 0 ? { shell: statedShell } : {}
+      ...statedShell !== void 0 ? { shell: statedShell } : {},
+      ...toolCall ? { toolInput: { value: handedArgs } } : {}
     };
     const shellDialect = dialectOfStatedShell(enrichment.shell);
     let event;
     try {
-      event = decodeOpenCode(native, invocation, enrichment);
+      event = decodeOpenCode(
+        native,
+        invocation,
+        enrichment,
+        options.model === void 0 ? {} : { model: options.model }
+      );
     } catch (error2) {
       if (isInstance(error2, OpenCodeDecodeError)) return;
       throw error2;
     }
+    const output = native.output ?? {};
     const result = await dispatch(plugin.hooks, event, {
       targetId,
       harness: event.harness,
@@ -7937,22 +8371,25 @@ function createHooknosticHooks(plugin, options, pluginInput) {
       shellCodec: opencodeShellCodec,
       ...shellDialect !== void 0 ? { shellDialect } : {},
       fileCodec: opencodeFileCodec,
+      // A rewrite is written into the host's args object in place, below. One
+      // that cannot be is refused here, as HN401 under onHookError, before it
+      // changes the event: later hooks then see the input that will run.
+      validateEffect: (effect) => validateOpenCodeRewrite(effect, handedArgs),
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
     const application = planOpenCodeApplication(result);
-    const output = native.output ?? {};
+    reportHandlerErrors(result);
     if (application.mutations?.args !== void 0) {
-      const existing = output["args"];
-      const replacement = application.mutations.args;
-      if (existing !== null && typeof existing === "object" && replacement !== null && typeof replacement === "object" && !Array.isArray(existing)) {
-        const replacementSnapshot = { ...replacement };
-        for (const key of Object.keys(existing)) {
-          delete existing[key];
-        }
-        Object.defineProperties(existing, Object.getOwnPropertyDescriptors(replacementSnapshot));
-      } else {
-        output["args"] = replacement;
-      }
+      writeRewrite(
+        handedArgs,
+        () => output["args"],
+        application.mutations.args,
+        () => event.tool?.input,
+        // A deep copy that keeps every value as the hook wrote it (-0, null
+        // prototypes): dispatch's copy is frozen all the way down, and OpenCode
+        // may write into the live JavaScript arguments it runs.
+        (value) => copyJsonValue(value, { freeze: false })
+      );
     }
     if (application.mutations?.output !== void 0) {
       output["output"] = application.mutations.output;
@@ -7967,8 +8404,6 @@ function createHooknosticHooks(plugin, options, pluginInput) {
       if (Array.isArray(system)) system.push(...application.mutations.system);
       else output["system"] = [...application.mutations.system];
     }
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== void 0) console.error(diagnostics);
     await postPrompts(event, application);
     await showToast(application);
     await replyPermission(event, native, application);
@@ -8126,7 +8561,8 @@ var HooknosticPlugin = async (input) => createHooknosticHooks(hooks_default, {
   targetId: "opencode",
   capabilities: { "session.start.observe": "emulated", "session.start.notify": "approximate", "session.end.observe": "approximate", "prompt.before.observe": "emulated", "model.request.before.observe": "exact", "model.request.before.context.add": "exact", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.input.replace": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "approximate", "permission.request.observe": "emulated", "permission.request.block": "approximate", "context.compact.before.observe": "exact", "context.compact.before.context.add": "exact", "context.compact.after.observe": "emulated", "turn.stop.observe": "approximate", "turn.stop.prevent": "approximate", "turn.stop.notify": "approximate" },
   minimumCapabilityLevel: "emulated",
-  policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 }
+  policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
+  model: { "prompt.before.model.id": ["chat.message"], "prompt.before.model.provider": ["chat.message"] }
 }, input);
 var hooknostic_shim_entry_default = HooknosticPlugin;
 export {
@@ -8136,8 +8572,8 @@ export {
 /*!
 Bundled package notices
 
-@hooknostic/adapter-opencode@0.14.2
-@hooknostic/runtime@0.14.2
+@hooknostic/adapter-opencode@0.16.0
+@hooknostic/runtime@0.16.0
 LICENSE
 Apache License
                            Version 2.0, January 2004
@@ -8345,8 +8781,22 @@ Apache License
 /*!
 Bundled package notices
 
-@hooknostic/sdk@0.14.2
-hooknostic@0.14.2
+@hooknostic/sdk@0.16.0
+NOTICE
+@hooknostic/sdk is licensed under the Apache License 2.0 (LICENSE).
+
+src/tools.ts (parsePatchPaths) is translated from OpenAI Codex
+(https://github.com/openai/codex, codex-rs/apply-patch),
+licensed under the Apache License 2.0. Codex's NOTICE reads, in the part that
+concerns that code:
+
+OpenAI Codex
+Copyright 2025 OpenAI
+
+---
+
+@hooknostic/sdk@0.16.0
+hooknostic@0.16.0
 LICENSE
 Apache License
                            Version 2.0, January 2004

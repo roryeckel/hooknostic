@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "HookType": {
+      "type": "string",
+      "enum": ["preToolUse", "postToolUse", "sessionStart"],
+      "description": "Hook event name. Discovery emits the file-configurable subset; SDK callbacks additionally support callback-only events.",
+      "title": "HookType"
+    },
+    "HookOrigin": { "type": "string", "enum": ["user", "repository"] }
+  }
+}

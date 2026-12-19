@@ -1,0 +1,966 @@
+{
+  "0.148.0": {
+    "exec-ask": {
+      "codex": "0.148.0",
+      "surface": "exec",
+      "variant": "ask",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-ask-iXp8wa\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": "HKN-ASK-7a00c6f1"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Failed",
+        "hook: PostToolUse",
+        "hook: PostToolUse Completed",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "exec-deny": {
+      "codex": "0.148.0",
+      "surface": "exec",
+      "variant": "deny",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": null
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "HKN-ASK-7a00c6f1"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": true,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Blocked",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "exec-none": {
+      "codex": "0.148.0",
+      "surface": "exec",
+      "variant": "none",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-2f7Ev7\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        null
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Completed",
+        "hook: PostToolUse",
+        "hook: PostToolUse Completed",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "tui-ask": {
+      "codex": "0.148.0",
+      "surface": "tui",
+      "variant": "ask",
+      "approvalPolicy": "on-request",
+      "sandboxMode": "danger-full-access",
+      "approvalPromptSeen": false,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-tui-ask-Zw2AlT\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": "HKN-ASK-f2e11517"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "reasonOnScreen": false,
+      "hookLinesOnScreen": [
+        "⚠ `--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+        "│ model:     hooknostic-playback   /model to change        │",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-ask-Zw2AlT\\project",
+        "⚠ Model metadata for `hooknostic-playback` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.",
+        "• Running UserPromptSubmit hook",
+        "• PreToolUse hook (failed)",
+        "error: PreToolUse hook returned unsupported permissionDecision:ask"
+      ]
+    },
+    "tui-deny": {
+      "codex": "0.148.0",
+      "surface": "tui",
+      "variant": "deny",
+      "approvalPolicy": "on-request",
+      "sandboxMode": "danger-full-access",
+      "approvalPromptSeen": false,
+      "marker": {
+        "project": null,
+        "sub": null
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "HKN-ASK-f2e11517"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": true,
+      "reasonOnScreen": true,
+      "hookLinesOnScreen": [
+        "⚠ `--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+        "│ model:     hooknostic-playback   /model to change    │",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-deny-wVv4aa\\project",
+        "⚠ Model metadata for `hooknostic-playback` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.",
+        "• Running UserPromptSubmit hook",
+        "• PreToolUse hook (blocked)"
+      ]
+    },
+    "tui-native": {
+      "codex": "0.148.0",
+      "surface": "tui",
+      "variant": "native",
+      "approvalPolicy": "on-request",
+      "sandboxMode": "workspace-write",
+      "approvalPromptSeen": true,
+      "marker": {
+        "project": null,
+        "sub": null
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PermissionRequest"
+      ],
+      "preToolUseEmitted": [
+        null
+      ],
+      "permissionRequests": 1,
+      "agentRequests": 1,
+      "reasonInRequests": false,
+      "reasonOnScreen": false,
+      "hookLinesOnScreen": [
+        "⚠ `--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+        "│ model:     hooknostic-playback   /model to change      │",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-native-F9ruFX\\project",
+        "⚠ Model metadata for `hooknostic-playback` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.",
+        "Would you like to run the following command?",
+        "› 1. Yes, proceed (y)",
+        "2. Yes, and don't ask again for commands that start with `node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"` (p)"
+      ]
+    },
+    "tui-none": {
+      "codex": "0.148.0",
+      "surface": "tui",
+      "variant": "none",
+      "approvalPolicy": "on-request",
+      "sandboxMode": "danger-full-access",
+      "approvalPromptSeen": false,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-tui-none-D1KM5Y\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        null
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "reasonOnScreen": false,
+      "hookLinesOnScreen": [
+        "⚠ `--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+        "│ model:     hooknostic-playback   /model to change    │",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-none-D1KM5Y\\project",
+        "⚠ Model metadata for `hooknostic-playback` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.",
+        "• Running SessionStart hook",
+        "• Running UserPromptSubmit hook"
+      ]
+    }
+  },
+  "0.165.0": {
+    "exec-ask": {
+      "codex": "0.165.0",
+      "surface": "exec",
+      "variant": "ask",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-ask-3PAAvD\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": "HKN-ASK-2817619c"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Failed",
+        "hook: PostToolUse",
+        "hook: PostToolUse Completed",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "exec-deny": {
+      "codex": "0.165.0",
+      "surface": "exec",
+      "variant": "deny",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": null
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "HKN-ASK-2817619c"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": true,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Blocked",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "exec-none": {
+      "codex": "0.165.0",
+      "surface": "exec",
+      "variant": "none",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-0fU633\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        null
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Completed",
+        "hook: PostToolUse",
+        "hook: PostToolUse Completed",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    }
+  },
+  "0.166.0": {
+    "exec-ask": {
+      "codex": "0.166.0",
+      "surface": "exec",
+      "variant": "ask",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-ask-Fa5olG\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": "HKN-ASK-2b7273a0"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Failed",
+        "hook: PostToolUse",
+        "hook: PostToolUse Completed",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "exec-deny": {
+      "codex": "0.166.0",
+      "surface": "exec",
+      "variant": "deny",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": null
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "HKN-ASK-2b7273a0"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": true,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Blocked",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "exec-none": {
+      "codex": "0.166.0",
+      "surface": "exec",
+      "variant": "none",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-obmpIT\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        null
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Completed",
+        "hook: PostToolUse",
+        "hook: PostToolUse Completed",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    }
+  },
+  "0.174.0": {
+    "exec-ask": {
+      "codex": "0.174.0",
+      "surface": "exec",
+      "variant": "ask",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-ask-tcrzxm\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": "HKN-ASK-777fcaf2"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Failed",
+        "hook: PostToolUse",
+        "hook: PostToolUse Completed",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "exec-deny": {
+      "codex": "0.174.0",
+      "surface": "exec",
+      "variant": "deny",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": null
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "HKN-ASK-777fcaf2"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": true,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Blocked",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "exec-none": {
+      "codex": "0.174.0",
+      "surface": "exec",
+      "variant": "none",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-IoO3XR\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        null
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Completed",
+        "hook: PostToolUse",
+        "hook: PostToolUse Completed",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "tui-ask": {
+      "codex": "0.174.0",
+      "surface": "tui",
+      "variant": "ask",
+      "approvalPolicy": "on-request",
+      "sandboxMode": "danger-full-access",
+      "approvalPromptSeen": false,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-tui-ask-dgzaDN\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": "HKN-ASK-a4c65691"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "reasonOnScreen": false,
+      "hookLinesOnScreen": [
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-ask-dgzaDN\\project",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-ask-dgzaDN\\project · Use the shell tool once to write the marker file, then stop.",
+        "• Hook failed",
+        "└ PreToolUse hook returned unsupported permissionDecision:ask"
+      ]
+    },
+    "tui-deny": {
+      "codex": "0.174.0",
+      "surface": "tui",
+      "variant": "deny",
+      "approvalPolicy": "on-request",
+      "sandboxMode": "danger-full-access",
+      "approvalPromptSeen": false,
+      "marker": {
+        "project": null,
+        "sub": null
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "HKN-ASK-a4c65691"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": true,
+      "reasonOnScreen": true,
+      "hookLinesOnScreen": [
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-deny-60sL40\\project",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-deny-60sL40\\project · Use the shell tool once to write the marker file, then stop.",
+        "• Blocked by hook"
+      ]
+    },
+    "tui-native": {
+      "codex": "0.174.0",
+      "surface": "tui",
+      "variant": "native",
+      "approvalPolicy": "on-request",
+      "sandboxMode": "workspace-write",
+      "approvalPromptSeen": true,
+      "marker": {
+        "project": null,
+        "sub": null
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PermissionRequest"
+      ],
+      "preToolUseEmitted": [
+        null
+      ],
+      "permissionRequests": 1,
+      "agentRequests": 1,
+      "reasonInRequests": false,
+      "reasonOnScreen": false,
+      "hookLinesOnScreen": [
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-native-79hgJO\\project",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-native-79hgJO\\project · Use the shell tool once to write the marker file, then stop.",
+        "Would you like to run the following command?",
+        "› 1. Yes, proceed (y)",
+        "2. Yes, and don't ask again for commands that start with `node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"` (p)"
+      ]
+    },
+    "tui-none": {
+      "codex": "0.174.0",
+      "surface": "tui",
+      "variant": "none",
+      "approvalPolicy": "on-request",
+      "sandboxMode": "danger-full-access",
+      "approvalPromptSeen": false,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-tui-none-mFGWrC\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        null
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "reasonOnScreen": false,
+      "hookLinesOnScreen": [
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-none-mFGWrC\\project",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-none-mFGWrC\\project · Use the shell tool once to write the marker file, then stop."
+      ]
+    }
+  },
+  "0.175.0": {
+    "exec-ask": {
+      "codex": "0.175.0",
+      "surface": "exec",
+      "variant": "ask",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-ask-bYN8q7\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": "HKN-ASK-beec7a32"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Failed",
+        "hook: PostToolUse",
+        "hook: PostToolUse Completed",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "exec-deny": {
+      "codex": "0.175.0",
+      "surface": "exec",
+      "variant": "deny",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": null
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "HKN-ASK-beec7a32"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": true,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Blocked",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "exec-none": {
+      "codex": "0.175.0",
+      "surface": "exec",
+      "variant": "none",
+      "approvalPolicy": "never",
+      "exit": 0,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-L5Bi9O\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        null
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "hookLines": [
+        "hook: SessionStart",
+        "hook: SessionStart Completed",
+        "hook: UserPromptSubmit",
+        "hook: UserPromptSubmit Completed",
+        "hook: PreToolUse",
+        "hook: PreToolUse Completed",
+        "hook: PostToolUse",
+        "hook: PostToolUse Completed",
+        "hook: Stop",
+        "hook: Stop Completed"
+      ],
+      "reasonInOutput": false
+    },
+    "tui-ask": {
+      "codex": "0.175.0",
+      "surface": "tui",
+      "variant": "ask",
+      "approvalPolicy": "on-request",
+      "sandboxMode": "danger-full-access",
+      "approvalPromptSeen": false,
+      "marker": {
+        "project": null,
+        "sub": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-tui-ask-CP9Hz7\\project\\sub"
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop"
+      ],
+      "preToolUseEmitted": [
+        {
+          "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "ask",
+            "permissionDecisionReason": "HKN-ASK-13f0d3e0"
+          }
+        }
+      ],
+      "permissionRequests": 0,
+      "agentRequests": 2,
+      "reasonInRequests": false,
+      "reasonOnScreen": false,
+      "hookLinesOnScreen": [
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-ask-CP9Hz7\\project",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-ask-CP9Hz7\\project · Use the shell tool once to write the marker file, then stop.",
+        "• Hook failed",
+        "└ PreToolUse hook returned unsupported permissionDecision:ask"
+      ]
+    },
+    "tui-native": {
+      "codex": "0.175.0",
+      "surface": "tui",
+      "variant": "native",
+      "approvalPolicy": "on-request",
+      "sandboxMode": "workspace-write",
+      "approvalPromptSeen": true,
+      "marker": {
+        "project": null,
+        "sub": null
+      },
+      "events": [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PermissionRequest"
+      ],
+      "preToolUseEmitted": [
+        null
+      ],
+      "permissionRequests": 1,
+      "agentRequests": 1,
+      "reasonInRequests": false,
+      "reasonOnScreen": false,
+      "hookLinesOnScreen": [
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-native-GPXcx8\\project",
+        "hooknostic-playback default · ~\\AppData\\Local\\Temp\\hkn-codex-ask-tui-native-GPXcx8\\project · Use the shell tool once to write the marker file, then stop.",
+        "Would you like to run the following command?",
+        "› 1. Yes, proceed (y)",
+        "2. Yes, and don't ask again for commands that start with `node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"` (p)"
+      ]
+    }
+  }
+}

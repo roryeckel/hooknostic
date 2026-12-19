@@ -1,0 +1,958 @@
+{
+  "lane": "opencode-v1",
+  "sources": [
+    {
+      "files": [
+        "dist/index.d.ts"
+      ],
+      "note": "with @opencode-ai/sdk@1.19.6 for the Event union",
+      "package": "@opencode-ai/plugin@1.19.6",
+      "provenance": "type-derived"
+    }
+  ],
+  "surface": {
+    "events": {
+      "command.executed": {
+        "fields": {
+          "arguments": {
+            "type": "string"
+          },
+          "messageID": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sessionID": {
+            "type": "string"
+          }
+        }
+      },
+      "file.edited": {
+        "fields": {
+          "file": {
+            "type": "string"
+          }
+        }
+      },
+      "file.watcher.updated": {
+        "fields": {
+          "event": {
+            "type": "\"add\" | \"change\" | \"unlink\""
+          },
+          "file": {
+            "type": "string"
+          }
+        }
+      },
+      "installation.update-available": {
+        "fields": {
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "installation.updated": {
+        "fields": {
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "lsp.client.diagnostics": {
+        "fields": {
+          "path": {
+            "type": "string"
+          },
+          "serverID": {
+            "type": "string"
+          }
+        }
+      },
+      "lsp.updated": "{ [key: string]: unknown }",
+      "message.part.removed": {
+        "fields": {
+          "messageID": {
+            "type": "string"
+          },
+          "partID": {
+            "type": "string"
+          },
+          "sessionID": {
+            "type": "string"
+          }
+        }
+      },
+      "message.part.updated": {
+        "fields": {
+          "delta": {
+            "optional": true,
+            "type": "string"
+          },
+          "part": {
+            "type": {
+              "anyOf": [
+                "AgentPart",
+                "CompactionPart",
+                "FilePart",
+                "PatchPart",
+                "ReasoningPart",
+                "RetryPart",
+                "SnapshotPart",
+                "StepFinishPart",
+                "StepStartPart",
+                "TextPart",
+                "ToolPart",
+                {
+                  "fields": {
+                    "agent": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "messageID": {
+                      "type": "string"
+                    },
+                    "prompt": {
+                      "type": "string"
+                    },
+                    "sessionID": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "\"subtask\""
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "message.removed": {
+        "fields": {
+          "messageID": {
+            "type": "string"
+          },
+          "sessionID": {
+            "type": "string"
+          }
+        }
+      },
+      "message.updated": {
+        "fields": {
+          "info": {
+            "type": "AssistantMessage | UserMessage"
+          }
+        }
+      },
+      "permission.replied": {
+        "fields": {
+          "permissionID": {
+            "type": "string"
+          },
+          "response": {
+            "type": "string"
+          },
+          "sessionID": {
+            "type": "string"
+          }
+        }
+      },
+      "permission.updated": {
+        "fields": {
+          "callID": {
+            "optional": true,
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "messageID": {
+            "type": "string"
+          },
+          "metadata": {
+            "type": "{ [key: string]: unknown }"
+          },
+          "pattern": {
+            "optional": true,
+            "type": "string | string[]"
+          },
+          "sessionID": {
+            "type": "string"
+          },
+          "time": {
+            "type": {
+              "fields": {
+                "created": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          }
+        }
+      },
+      "pty.created": {
+        "fields": {
+          "info": {
+            "type": "Pty"
+          }
+        }
+      },
+      "pty.deleted": {
+        "fields": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "pty.exited": {
+        "fields": {
+          "exitCode": {
+            "type": "number"
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "pty.updated": {
+        "fields": {
+          "info": {
+            "type": "Pty"
+          }
+        }
+      },
+      "server.connected": "{ [key: string]: unknown }",
+      "server.instance.disposed": {
+        "fields": {
+          "directory": {
+            "type": "string"
+          }
+        }
+      },
+      "session.compacted": {
+        "fields": {
+          "sessionID": {
+            "type": "string"
+          }
+        }
+      },
+      "session.created": {
+        "fields": {
+          "info": {
+            "type": "Session"
+          }
+        }
+      },
+      "session.deleted": {
+        "fields": {
+          "info": {
+            "type": "Session"
+          }
+        }
+      },
+      "session.diff": {
+        "fields": {
+          "diff": {
+            "type": "FileDiff[]"
+          },
+          "sessionID": {
+            "type": "string"
+          }
+        }
+      },
+      "session.error": {
+        "fields": {
+          "error": {
+            "optional": true,
+            "type": "ApiError | MessageAbortedError | MessageOutputLengthError | ProviderAuthError | UnknownError"
+          },
+          "sessionID": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      },
+      "session.idle": {
+        "fields": {
+          "sessionID": {
+            "type": "string"
+          }
+        }
+      },
+      "session.status": {
+        "fields": {
+          "sessionID": {
+            "type": "string"
+          },
+          "status": {
+            "type": {
+              "anyOf": [
+                {
+                  "fields": {
+                    "attempt": {
+                      "type": "number"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "next": {
+                      "type": "number"
+                    },
+                    "type": {
+                      "type": "\"retry\""
+                    }
+                  }
+                },
+                {
+                  "fields": {
+                    "type": {
+                      "type": "\"busy\""
+                    }
+                  }
+                },
+                {
+                  "fields": {
+                    "type": {
+                      "type": "\"idle\""
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "session.updated": {
+        "fields": {
+          "info": {
+            "type": "Session"
+          }
+        }
+      },
+      "todo.updated": {
+        "fields": {
+          "sessionID": {
+            "type": "string"
+          },
+          "todos": {
+            "type": "Todo[]"
+          }
+        }
+      },
+      "tui.command.execute": {
+        "fields": {
+          "command": {
+            "type": "string"
+          }
+        }
+      },
+      "tui.prompt.append": {
+        "fields": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "tui.toast.show": {
+        "fields": {
+          "duration": {
+            "optional": true,
+            "type": "number"
+          },
+          "message": {
+            "type": "string"
+          },
+          "title": {
+            "optional": true,
+            "type": "string"
+          },
+          "variant": {
+            "type": "\"error\" | \"info\" | \"success\" | \"warning\""
+          }
+        }
+      },
+      "vcs.branch.updated": {
+        "fields": {
+          "branch": {
+            "optional": true,
+            "type": "string"
+          }
+        }
+      }
+    },
+    "hooks": {
+      "auth": {
+        "type": "AuthHook"
+      },
+      "chat.headers": {
+        "input": {
+          "fields": {
+            "agent": {
+              "type": "string"
+            },
+            "message": {
+              "type": "UserMessage"
+            },
+            "model": {
+              "type": "Model"
+            },
+            "provider": {
+              "type": "ProviderContext"
+            },
+            "sessionID": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "headers": {
+              "type": "Record<string, string>"
+            }
+          }
+        }
+      },
+      "chat.message": {
+        "input": {
+          "fields": {
+            "agent": {
+              "optional": true,
+              "type": "string"
+            },
+            "messageID": {
+              "optional": true,
+              "type": "string"
+            },
+            "model": {
+              "optional": true,
+              "type": {
+                "fields": {
+                  "modelID": {
+                    "type": "string"
+                  },
+                  "providerID": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "sessionID": {
+              "type": "string"
+            },
+            "variant": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "message": {
+              "type": "UserMessage"
+            },
+            "parts": {
+              "type": {
+                "array": {
+                  "anyOf": [
+                    "AgentPart",
+                    "CompactionPart",
+                    "FilePart",
+                    "PatchPart",
+                    "ReasoningPart",
+                    "RetryPart",
+                    "SnapshotPart",
+                    "StepFinishPart",
+                    "StepStartPart",
+                    "TextPart",
+                    "ToolPart",
+                    {
+                      "fields": {
+                        "agent": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "messageID": {
+                          "type": "string"
+                        },
+                        "prompt": {
+                          "type": "string"
+                        },
+                        "sessionID": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "\"subtask\""
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "chat.params": {
+        "input": {
+          "fields": {
+            "agent": {
+              "type": "string"
+            },
+            "message": {
+              "type": "UserMessage"
+            },
+            "model": {
+              "type": "Model"
+            },
+            "provider": {
+              "type": "ProviderContext"
+            },
+            "sessionID": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "maxOutputTokens": {
+              "type": "number | undefined"
+            },
+            "options": {
+              "type": "Record<string, any>"
+            },
+            "temperature": {
+              "type": "number"
+            },
+            "topK": {
+              "type": "number"
+            },
+            "topP": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      "command.execute.before": {
+        "input": {
+          "fields": {
+            "arguments": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "sessionID": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "parts": {
+              "type": {
+                "array": {
+                  "anyOf": [
+                    "AgentPart",
+                    "CompactionPart",
+                    "FilePart",
+                    "PatchPart",
+                    "ReasoningPart",
+                    "RetryPart",
+                    "SnapshotPart",
+                    "StepFinishPart",
+                    "StepStartPart",
+                    "TextPart",
+                    "ToolPart",
+                    {
+                      "fields": {
+                        "agent": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "messageID": {
+                          "type": "string"
+                        },
+                        "prompt": {
+                          "type": "string"
+                        },
+                        "sessionID": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "\"subtask\""
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "config": {
+        "input": "Config",
+        "output": null
+      },
+      "dispose": {
+        "input": null,
+        "output": null
+      },
+      "event": {
+        "input": {
+          "fields": {
+            "event": {
+              "type": "EventCommandExecuted | EventFileEdited | EventFileWatcherUpdated | EventInstallationUpdateAvailable | EventInstallationUpdated | EventLspClientDiagnostics | EventLspUpdated | EventMessagePartRemoved | EventMessagePartUpdated | EventMessageRemoved | EventMessageUpdated | EventPermissionReplied | EventPermissionUpdated | EventPtyCreated | EventPtyDeleted | EventPtyExited | EventPtyUpdated | EventServerConnected | EventServerInstanceDisposed | EventSessionCompacted | EventSessionCreated | EventSessionDeleted | EventSessionDiff | EventSessionError | EventSessionIdle | EventSessionStatus | EventSessionUpdated | EventTodoUpdated | EventTuiCommandExecute | EventTuiPromptAppend | EventTuiToastShow | EventVcsBranchUpdated"
+            }
+          }
+        },
+        "output": null
+      },
+      "experimental.chat.messages.transform": {
+        "input": {
+          "fields": {}
+        },
+        "output": {
+          "fields": {
+            "messages": {
+              "type": {
+                "array": {
+                  "fields": {
+                    "info": {
+                      "type": "AssistantMessage | UserMessage"
+                    },
+                    "parts": {
+                      "type": "(AgentPart | CompactionPart | FilePart | PatchPart | ReasoningPart | RetryPart | SnapshotPart | StepFinishPart | StepStartPart | TextPart | ToolPart | object)[]"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "experimental.chat.system.transform": {
+        "input": {
+          "fields": {
+            "model": {
+              "type": "Model"
+            },
+            "sessionID": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "system": {
+              "type": "string[]"
+            }
+          }
+        }
+      },
+      "experimental.compaction.autocontinue": {
+        "input": {
+          "fields": {
+            "agent": {
+              "type": "string"
+            },
+            "message": {
+              "type": "UserMessage"
+            },
+            "model": {
+              "type": "Model"
+            },
+            "overflow": {
+              "type": "boolean"
+            },
+            "provider": {
+              "type": "ProviderContext"
+            },
+            "sessionID": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "experimental.provider.small_model": {
+        "input": {
+          "fields": {
+            "provider": {
+              "type": "Provider"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "model": {
+              "optional": true,
+              "type": "Model"
+            }
+          }
+        }
+      },
+      "experimental.session.compacting": {
+        "input": {
+          "fields": {
+            "sessionID": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "context": {
+              "type": "string[]"
+            },
+            "prompt": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        }
+      },
+      "experimental.text.complete": {
+        "input": {
+          "fields": {
+            "messageID": {
+              "type": "string"
+            },
+            "partID": {
+              "type": "string"
+            },
+            "sessionID": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "text": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "permission.ask": {
+        "input": {
+          "fields": {
+            "callID": {
+              "optional": true,
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "messageID": {
+              "type": "string"
+            },
+            "metadata": {
+              "type": "{ [key: string]: unknown }"
+            },
+            "pattern": {
+              "optional": true,
+              "type": "string | string[]"
+            },
+            "sessionID": {
+              "type": "string"
+            },
+            "time": {
+              "type": {
+                "fields": {
+                  "created": {
+                    "type": "number"
+                  }
+                }
+              }
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "status": {
+              "type": "\"allow\" | \"ask\" | \"deny\""
+            }
+          }
+        }
+      },
+      "provider": {
+        "type": "ProviderHook"
+      },
+      "shell.env": {
+        "input": {
+          "fields": {
+            "callID": {
+              "optional": true,
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "sessionID": {
+              "optional": true,
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "env": {
+              "type": "Record<string, string>"
+            }
+          }
+        }
+      },
+      "tool": {
+        "type": "{ [key: string]: object }"
+      },
+      "tool.definition": {
+        "input": {
+          "fields": {
+            "toolID": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "description": {
+              "type": "string"
+            },
+            "parameters": {
+              "type": "any"
+            }
+          }
+        }
+      },
+      "tool.execute.after": {
+        "input": {
+          "fields": {
+            "args": {
+              "type": "any"
+            },
+            "callID": {
+              "type": "string"
+            },
+            "sessionID": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "metadata": {
+              "type": "any"
+            },
+            "output": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "tool.execute.before": {
+        "input": {
+          "fields": {
+            "callID": {
+              "type": "string"
+            },
+            "sessionID": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          }
+        },
+        "output": {
+          "fields": {
+            "args": {
+              "type": "any"
+            }
+          }
+        }
+      }
+    },
+    "pluginInput": {
+      "fields": {
+        "$": {
+          "type": "BunShell"
+        },
+        "client": {
+          "type": "OpencodeClient"
+        },
+        "directory": {
+          "type": "string"
+        },
+        "experimental_workspace": {
+          "type": {
+            "fields": {
+              "register": {
+                "type": "function"
+              }
+            }
+          }
+        },
+        "project": {
+          "type": "Project"
+        },
+        "serverUrl": {
+          "type": "URL"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "toolchain": {
+    "declarationPackages": {
+      "@opencode-ai/plugin": "1.19.6",
+      "@opencode-ai/sdk": "1.19.6",
+      "zod": "4.1.8"
+    },
+    "typescript": "6.0.3"
+  },
+  "version": "1.19.6"
+}

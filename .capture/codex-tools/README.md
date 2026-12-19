@@ -89,6 +89,11 @@ Three findings:
    untrusted directory the same run executes tools with no hook fired and no
    error (verified with a scratch project first).
 
+Later builds (2026-12-08): from 0.166.0 the call's `workdir` reaches the hook
+after all, as the payload's top-level `cwd`, while `tool_input` still has no
+`workdir` key (`.capture/codex-tool-cwd`). Finding 2 holds for `tool_input` on
+every build, and for the whole payload only before 0.166.0.
+
 Consequence for the tables in this repo: `exec_command`'s `cmd`/`workdir`
 shape is real at the *router*, but on 0.151.0 no hook ever receives it — the
 hook-visible shell shape is `Bash`/`command`. The `exec_command` mapping stays

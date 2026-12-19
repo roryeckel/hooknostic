@@ -34,13 +34,18 @@ export default defineConfig({
     },
   },
   targets: {
-    claude: { version: ">=2.1 <3", delivery: "project", output: ".hooknostic/artifacts/claude" },
+    claude: { version: ">=2.1.139 <3", delivery: "project", output: ".hooknostic/artifacts/claude" },
     codex: { version: ">=0.148 <1", delivery: "project", output: ".hooknostic/artifacts/codex" },
     copilot: { version: ">=1.0.101 <2", delivery: "project", output: ".hooknostic/artifacts/copilot" },
     opencode: { version: ">=1.18 <2", delivery: "project", output: ".hooknostic/artifacts/opencode" },
   },
 });
 ```
+
+The Claude range starts at 2.1.139, the first Claude Code build that runs the generated
+hook entries. If an existing project's range starts lower, change it, upgrade Claude
+Code where needed, and rerun `sync`; see
+[Claude Code before 2.1.139](getting-started.md#claude-code-before-21139).
 
 `entry` is optional when components are present. Direct components accept skill
 collection directories and an MCP declaration file (`mcp: "./mcp.json"`).
@@ -152,6 +157,11 @@ worktree. A session there runs the root checkout's file instead
 write the file into the worktree, since it takes effect once it reaches the root
 checkout, but they warn HN107 and name the root checkout. Launch Claude MCP sessions from the project root; restart
 harnesses after changing registrations and review their trust prompts.
+Copilot runs the project's hooks only in a trusted folder, and an enterprise's
+`strictPluginOnlyCustomization` or `allowManagedHooksOnly` managed setting
+refuses project hooks (the first also project skills and MCP servers) whatever
+the trust; under such a policy only package delivery through an allowed plugin
+reaches Copilot ([installing artifacts](installing-artifacts.md#github-copilot-cli)).
 
 Claude skills use `.claude/skills`; Codex and OpenCode use `.agents/skills`;
 Pi uses `.pi/skills`. Sources already in their destination are discovered directly.
@@ -172,7 +182,12 @@ runtime. Direct project sources resolve `${NAME}` and `${NAME:-default}` from th
 launch environment, by the rules Claude applies to its own declarations: a defined
 variable wins even when it is empty, and only an undefined one takes the default.
 A stdio server whose `${NAME}` has neither a value nor a default does not start;
-the launcher names the missing variable. OpenCode disables only a remote
+the launcher names the missing variable. A declared `env` value replaces the
+launch environment's value of that name. On Windows, where names are
+case-insensitive, it replaces every spelling of the name and keeps its own
+spelling, except that a name Node's spawn writes itself by exact key
+(`NODE_V8_COVERAGE`, and `NODE_OPTIONS` under Node's permission model) is passed
+in that spelling when Node would write it. OpenCode disables only a remote
 declaration whose required variable is unset and warns with the server name and
 missing variables; other servers remain available.
 Agent Plugin package inputs retain unrecognized references literally under the
@@ -216,6 +231,44 @@ or servers, non-positive timeouts, unrepresentable adapter options, and unsafe c
 values fail validation. Each target receives a clone; the canonical declaration
 is unchanged and stays standards-compliant.
 
+A server override can also say that a remote server authenticates with its
+declared headers only:
+
+```ts
+mcpOverrides: {
+  opencode: { servers: { tracker: { oauth: false } } },
+},
+```
+
+OpenCode keeps OAuth auto-detection on for every remote server, declared headers
+or not. When the server rejects its header, OpenCode reports `needs_auth`
+instead of failing the server. 1.18.18 and 2.0.17 first ask the server for OAuth
+metadata it may not have; 2.5.1 does not. On 2.x the status API also lists an
+OAuth sign-in for the server, which nobody can complete in an unattended run.
+
+With the override the generated module writes OpenCode's own `oauth: false`.
+1.18.18 and 2.0.17 then make no OAuth request and report the server `failed`.
+2.5.1 still reports `needs_auth`, with an error that names the 401. Neither 2.x
+build lists a sign-in. The setting is never inferred from the headers, because a
+server may send a header and still sign in with OAuth. It is `false` or absent,
+remote servers only, and a package source has no equivalent.
+
+OpenCode is the only target whose documentation names a per-server switch, so
+the override fails the build on every other target instead of being dropped.
+What the others did with a rejected header, in the builds probed:
+
+- Claude Code and pi reported the server failed and made no OAuth request when
+  the declared header was `Authorization`. With an `x-api-key` header, or none,
+  they looked for a sign-in.
+- Codex made no OAuth request for a declared `Authorization` header, from
+  `codex mcp list` or from a session. Its session still said to sign in where
+  the server's 401 carried a `WWW-Authenticate` challenge. With an `x-api-key`
+  header, or none, `codex mcp list` requested OAuth metadata and the session
+  did not.
+- GitHub Copilot CLI requested OAuth metadata whichever header was declared.
+
+Evidence, builds and limits:
+[`.capture/mcp-header-auth`](../.capture/mcp-header-auth/README.md).
 Codex must trust the project before it reads project MCP configuration. Same-named
 servers merge across home, project, nested, and command-line configuration;
 Hooknostic refuses local unowned collisions but does not read or change personal

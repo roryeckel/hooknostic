@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "opencode",
+    "nativeEvent": "execute.before",
+    "version": "2.0.17"
+  },
+  "session": {
+    "id": "ses_da78b8177ffeZXUyUPh15ZqEto",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\oc2\\runs\\2.4.5\\alias\\hooknostic-v2-1DrNcW\\project"
+  },
+  "correlation": {
+    "toolCallId": "call_probe_3"
+  },
+  "event": "tool.before",
+  "tool": {
+    "nativeName": "shell",
+    "input": {
+      "command": "node -e \"require('node:fs').writeFileSync('cwd-probe.txt',process.cwd())\"",
+      "workdir": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\oc2\\runs\\2.4.5\\alias\\hooknostic-v2-1DrNcW\\project\\working directory"
+    },
+    "kind": "shell",
+    "shell": {
+      "command": "node -e \"require('node:fs').writeFileSync('cwd-probe.txt',process.cwd())\"",
+      "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\oc2\\runs\\2.4.5\\alias\\hooknostic-v2-1DrNcW\\project\\working directory",
+      "commandKey": "command",
+      "cwdKey": "workdir"
+    }
+  }
+}

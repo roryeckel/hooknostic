@@ -1,26 +1,26 @@
 {
   "schemaVersion": 1,
-  "event": "permission.request",
   "harness": {
     "id": "claude",
     "nativeEvent": "PermissionRequest"
   },
   "session": {
-    "id": "1d998646-7c2a-4a64-befa-c1b0e23e53cf",
-    "cwd": "C:\\Users\\user\\source\\repos\\hooknostic\\.capture\\claude"
+    "id": "89681c66-2a3a-4c22-8036-728bd89c8634",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\final-runs\\pty-context-only-niUtP9\\project"
   },
   "correlation": {
-    "turnId": "9a47dbaa-3d67-45b9-9d8e-946a1d8fcc82",
-    "toolCallId": "toolu_01PermFixture0000000000"
+    "turnId": "4dc83f0c-c848-4be3-ac5a-ed69a50f3d81"
   },
+  "event": "permission.request",
   "tool": {
     "kind": "shell",
     "nativeName": "Bash",
     "input": {
-      "command": "mkdir hooknostic-permission-test"
+      "command": "node -e \"require('node:fs').writeFileSync('hkn-pty-marker.txt','hooknostic-original')\"",
+      "description": "Playback probe command"
     },
     "shell": {
-      "command": "mkdir hooknostic-permission-test",
+      "command": "node -e \"require('node:fs').writeFileSync('hkn-pty-marker.txt','hooknostic-original')\"",
       "commandKey": "command",
       "dialect": "posix"
     }

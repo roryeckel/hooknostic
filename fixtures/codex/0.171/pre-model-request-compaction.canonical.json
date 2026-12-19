@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "event": "model.request.before",
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "PreModelRequest"
+  },
+  "session": {
+    "id": "01a25960-edc6-75b3-831e-c42ccd01bfb7",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-model-request-compact-ReyOTn\\project"
+  },
+  "correlation": {
+    "turnId": "01a25960-ee43-73c2-a102-40ef4b22b035"
+  }
+}

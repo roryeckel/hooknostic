@@ -452,6 +452,28 @@ describe("build pipeline hardening", () => {
   });
 });
 
+describe("the shim entry's build-time inputs", () => {
+  it("hands the shim entry the hooks of the plugin the build compiles", async () => {
+    // An adapter whose entry and whose generated artifacts must agree on a
+    // decision about the plugin's hooks settles it from these in both places
+    // (ShimEntryOptions.hooks): the build must hand them over, beside the range.
+    const dir = await project();
+    const seen: unknown[] = [];
+    const adapter = fake({
+      shimEntry: (options) => {
+        seen.push({
+          range: options.targetRange,
+          hooks: options.hooks?.map((each) => ({ id: each.id, event: each.event })),
+        });
+        return "export {};";
+      },
+    });
+    const result = await build(dir, adapter);
+    expect(result.ok, JSON.stringify(result.report.diagnostics)).toBe(true);
+    expect(seen).toEqual([{ range: ">=1.0 <2", hooks: [{ id: "s", event: "session.start" }] }]);
+  });
+});
+
 describe("an entry-less build that selects no component target (#207)", () => {
   async function packageOnly(): Promise<string> {
     const dir = await mkdtemp(join(tmpdir(), "hooknostic-pipeline-207-"));

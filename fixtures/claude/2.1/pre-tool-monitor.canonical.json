@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "claude",
+    "nativeEvent": "PreToolUse"
+  },
+  "session": {
+    "id": "6f19ace8-6ccb-4a26-a472-12fbec96852e",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\final-runs\\monitor-observe-monitor-matcher-MbwriG\\project"
+  },
+  "correlation": {
+    "turnId": "e784d28b-0457-4d2f-8f70-417c9b2b3cd0",
+    "toolCallId": "toolu_playback_2"
+  },
+  "event": "tool.before",
+  "tool": {
+    "kind": "shell",
+    "nativeName": "Monitor",
+    "input": {
+      "description": "Playback marker watch",
+      "timeout_ms": 60000,
+      "command": "node -e \"require('node:fs').writeFileSync('hkn-monitor-marker.txt','hooknostic-original')\""
+    },
+    "shell": {
+      "command": "node -e \"require('node:fs').writeFileSync('hkn-monitor-marker.txt','hooknostic-original')\"",
+      "commandKey": "command"
+    }
+  }
+}

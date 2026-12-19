@@ -10,9 +10,9 @@ import type {
   RuntimeBundle,
   TargetSpec,
 } from "@hooknostic/core";
-import { detectCommandVersion, resolveCapabilityMatrix } from "@hooknostic/core";
+import { detectCommandVersion, modelSourcesOf, resolveCapabilityMatrix } from "@hooknostic/core";
 import type { CapabilityLevels } from "@hooknostic/runtime";
-import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
+import type { ModelSources, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyCodex } from "./apply.js";
 import { decodeCodex } from "./decode.js";
@@ -29,6 +29,7 @@ import {
   codexFileCodec,
   codexShellCodec,
 } from "./toolmap.js";
+import { validateCodexEffect } from "./validate.js";
 export { codexHarness } from "./harness.js";
 
 export { applyCodex } from "./apply.js";
@@ -41,7 +42,14 @@ export {
   CODEX_PLUGIN_RUNTIME_PATH,
   generateCodexArtifacts,
 } from "./generate.js";
-export { codexCapabilityProfiles } from "./profile.js";
+export {
+  CODEX_LEGACY_RANGE,
+  CODEX_MODEL_REQUEST_NO_TOOL_CWD_RANGE,
+  CODEX_MODEL_REQUEST_RANGE,
+  CODEX_MODEL_0175_RANGE,
+  CODEX_TOOL_CWD_RANGE,
+  codexCapabilityProfiles,
+} from "./profile.js";
 export { codexAgentPluginProjector } from "./project-agent-plugin.js";
 export { runCodexCommandShim } from "./shim.js";
 export type { CodexShimOptions } from "./shim.js";
@@ -70,6 +78,8 @@ export function codexShimEntrySource(options: {
   minimumCapabilityLevel?: SupportLevel;
   harnessVersion?: string;
   pluginRootOffset?: string;
+  toolCwd?: boolean;
+  model?: ModelSources;
 }): string {
   return [
     `import { runCodexCommandShim${options.pluginRootOffset !== undefined ? ", pluginRootFrom" : ""} } from "@hooknostic/adapter-codex/shim";`,
@@ -87,15 +97,43 @@ export function codexShimEntrySource(options: {
     ...(options.pluginRootOffset !== undefined
       ? [`  pluginRoot: pluginRootFrom(import.meta.url, ${JSON.stringify(options.pluginRootOffset)}),`]
       : []),
+    ...(options.toolCwd === true ? [`  toolCwd: true,`] : []),
+    ...(options.model !== undefined && Object.keys(options.model).length > 0
+      ? [`  model: ${JSON.stringify(options.model)},`]
+      : []),
     `});`,
     "",
   ].join("\n");
 }
 
+/**
+ * Whether the decoder sets `tool.cwd` for a target range: where the range's
+ * resolved ratings claim it on both tool events, through the same resolution a
+ * build uses (ADR-0045). A range reaching any build outside CODEX_TOOL_CWD_RANGE
+ * (0.175.0 and 0.177.4) resolves it absent, and a decoder that set it there
+ * would hand that target a field its build refuses. Without a range (the
+ * reference build), no.
+ */
+function toolCwdFor(range: string | undefined): boolean {
+  if (range === undefined) return false;
+  const fields = resolveCapabilityMatrix("codex", codexCapabilityProfiles, range).fields ?? {};
+  return (["tool.before.tool.cwd", "tool.after.tool.cwd"] as const).every((id) => fields[id]?.level === "exact");
+}
+
+/**
+ * The native sources of each model field a target range rates (ADR-0049),
+ * through the same resolution a build uses: what the decoder fills `model`
+ * from. Without a range, none, as for `tool.cwd`.
+ */
+function modelFor(range: string | undefined): ModelSources | undefined {
+  if (range === undefined) return undefined;
+  return modelSourcesOf(resolveCapabilityMatrix("codex", codexCapabilityProfiles, range).fields);
+}
+
 export function codexAdapter(): HarnessAdapter {
   return {
     id: "codex",
-    adapterVersion: "0.14.2", // kept equal to package.json by versions.test.ts
+    adapterVersion: "0.16.0", // kept equal to package.json by versions.test.ts
     harness: codexHarness,
     projectPaths: [".codex/hooks.json", ".codex/config.toml", ".agents/skills"],
     // Live-probed on 0.156.1 (.capture/codex-worktree-hooks). config.toml's
@@ -122,7 +160,29 @@ export function codexAdapter(): HarnessAdapter {
     shellShapes: CODEX_SHELL_SHAPES,
     fileCodec: codexFileCodec,
     fileShapes: CODEX_FILE_SHAPES,
-    classifyTool: classifyCodexTool,
+    // For the target's range, as its shim decodes: a stated directory applies
+    // only where the range rates tool.cwd (ADR-0045).
+    classifyTool: (nativeName, input, reported, range) =>
+      classifyCodexTool(
+        nativeName,
+        input,
+        reported?.cwd === undefined ? undefined : { cwd: reported.cwd },
+        toolCwdFor(range),
+      ),
+    toolCwd: {
+      source: "envelope",
+      // Both come from stdin's cwd.
+      sameAsSessionCwd: true,
+      rationale:
+        "On 0.175.0 and 0.177.4 only: stdin's cwd on a Bash (exec_command) PreToolUse or PostToolUse not marked " +
+        "tool_target_is_remote or review_only, and on an intercepted apply_patch's marked local (parent_tool_use_id with " +
+        "tool_target_is_remote: false). Never on other tools, on PermissionRequest, on other builds (0.176.x and 0.177.0 to " +
+        "0.177.3 included), or after an input rewrite. That an unmarked Bash event is local is source-read at each rated " +
+        "build's tag, by ADR-0045's exception to ADR-0043 and its 2026-12-14 standing rule; a target gets it only with a " +
+        "range within those builds (such as 0.177.4 itself). Assumes no codex app-server client registers a dynamic tool " +
+        "whose flattened name is Bash: one would get the hook host's directory as tool.cwd, and the event cannot show it.",
+      evidence: ".capture/codex-tool-cwd",
+    },
     shellDialect: {
       source: "none",
       rationale:
@@ -141,7 +201,12 @@ export function codexAdapter(): HarnessAdapter {
     },
 
     shimEntry(options) {
-      return codexShimEntrySource(options);
+      const model = modelFor(options.targetRange);
+      return codexShimEntrySource({
+        ...options,
+        toolCwd: toolCwdFor(options.targetRange),
+        ...(model === undefined ? {} : { model }),
+      });
     },
 
     shimAliases() {
@@ -195,9 +260,14 @@ export function codexAdapter(): HarnessAdapter {
 
     runtime: {
       async decode(nativeEvent, invocation) {
-        return decodeCodex(nativeEvent, invocation);
+        const model = modelFor(invocation.targetRange);
+        return decodeCodex(nativeEvent, invocation, {
+          toolCwd: toolCwdFor(invocation.targetRange),
+          ...(model === undefined ? {} : { model }),
+        });
       },
       apply: applyCodex,
+      validateEffect: validateCodexEffect,
     },
   };
 }

@@ -1,0 +1,253 @@
+[
+  {
+    "version": "2.0.0",
+    "route": "project",
+    "pluginDirFlag": false,
+    "exec": {
+      "SessionStart": false,
+      "UserPromptSubmit": false,
+      "PreToolUse": false
+    },
+    "shell": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "execArgs": null,
+    "payloadAsScript": false
+  },
+  {
+    "version": "2.1.100",
+    "route": "project",
+    "pluginDirFlag": true,
+    "exec": {
+      "SessionStart": false,
+      "UserPromptSubmit": false,
+      "PreToolUse": false
+    },
+    "shell": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "execArgs": null,
+    "payloadAsScript": true
+  },
+  {
+    "version": "2.1.100",
+    "route": "plugin",
+    "pluginDirFlag": true,
+    "exec": {
+      "SessionStart": false,
+      "UserPromptSubmit": false,
+      "PreToolUse": false
+    },
+    "shell": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "execArgs": null,
+    "payloadAsScript": true
+  },
+  {
+    "version": "2.1.138",
+    "route": "project",
+    "pluginDirFlag": true,
+    "exec": {
+      "SessionStart": false,
+      "UserPromptSubmit": false,
+      "PreToolUse": false
+    },
+    "shell": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "execArgs": null,
+    "payloadAsScript": true
+  },
+  {
+    "version": "2.1.138",
+    "route": "plugin",
+    "pluginDirFlag": true,
+    "exec": {
+      "SessionStart": false,
+      "UserPromptSubmit": false,
+      "PreToolUse": false
+    },
+    "shell": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "execArgs": null,
+    "payloadAsScript": true
+  },
+  {
+    "version": "2.1.138",
+    "entries": "generated",
+    "route": "project",
+    "pluginDirFlag": true,
+    "generated": {
+      "SessionStart": false,
+      "PreToolUse": false
+    },
+    "scripts": [],
+    "payloadAsScript": true
+  },
+  {
+    "version": "2.1.138",
+    "entries": "generated",
+    "route": "plugin",
+    "pluginDirFlag": true,
+    "generated": {
+      "SessionStart": false,
+      "PreToolUse": false
+    },
+    "scripts": [],
+    "payloadAsScript": true
+  },
+  {
+    "version": "2.1.139",
+    "route": "project",
+    "pluginDirFlag": true,
+    "exec": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "shell": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "execArgs": [
+      "exec"
+    ],
+    "payloadAsScript": false
+  },
+  {
+    "version": "2.1.139",
+    "route": "plugin",
+    "pluginDirFlag": true,
+    "exec": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "shell": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "execArgs": [
+      "exec"
+    ],
+    "payloadAsScript": false
+  },
+  {
+    "version": "2.1.139",
+    "entries": "generated",
+    "route": "project",
+    "pluginDirFlag": true,
+    "generated": {
+      "SessionStart": true,
+      "PreToolUse": true
+    },
+    "scripts": [
+      "<scratch>\\project\\.hooknostic\\artifacts\\claude\\runtime\\hooknostic.mjs"
+    ],
+    "payloadAsScript": false
+  },
+  {
+    "version": "2.1.139",
+    "entries": "generated",
+    "route": "plugin",
+    "pluginDirFlag": true,
+    "generated": {
+      "SessionStart": true,
+      "PreToolUse": true
+    },
+    "scripts": [
+      "<scratch>\\plugin\\runtime\\hooknostic.mjs"
+    ],
+    "payloadAsScript": false
+  },
+  {
+    "version": "2.1.200",
+    "route": "project",
+    "pluginDirFlag": true,
+    "exec": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "shell": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "execArgs": [
+      "exec"
+    ],
+    "payloadAsScript": false
+  },
+  {
+    "version": "2.1.200",
+    "route": "plugin",
+    "pluginDirFlag": true,
+    "exec": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "shell": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "execArgs": [
+      "exec"
+    ],
+    "payloadAsScript": false
+  },
+  {
+    "version": "2.1.238",
+    "route": "project",
+    "pluginDirFlag": true,
+    "exec": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "shell": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "execArgs": [
+      "exec"
+    ],
+    "payloadAsScript": false
+  },
+  {
+    "version": "2.1.238",
+    "route": "plugin",
+    "pluginDirFlag": true,
+    "exec": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "shell": {
+      "SessionStart": true,
+      "UserPromptSubmit": true,
+      "PreToolUse": true
+    },
+    "execArgs": [
+      "exec"
+    ],
+    "payloadAsScript": false
+  }
+]

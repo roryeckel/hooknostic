@@ -158,6 +158,34 @@ describe("applyCopilot", () => {
     expect(native).toEqual({ exitCode: 0, body: { modifiedPrompt: "deploy now\n\nfirst\n\nsecond" } });
   });
 
+  it("lowers prompt.before context to native additionalContext for a 1.0.111+ target, leaving the prompt", async () => {
+    const effects: HookResult["effects"] = [
+      { hookId: "context", effect: { kind: "addContext", context: "first" } },
+      { hookId: "context2", effect: { kind: "addContext", context: "second" } },
+    ];
+    const native = await applyCopilot(
+      result({ event: "prompt.before", effects }),
+      { prompt: "deploy now" },
+      INVOCATION,
+      {
+        promptContext: "additionalContext",
+      },
+    );
+    expect(native).toEqual({ exitCode: 0, body: { additionalContext: "first\n\nsecond" } });
+    // A block still wins on that line, as on the older one.
+    const blocked = await applyCopilot(
+      result({
+        event: "prompt.before",
+        effects: [...effects, { hookId: "guard", effect: { kind: "block", reason: "no" } }],
+        terminatedBy: "guard",
+      }),
+      { prompt: "deploy now" },
+      INVOCATION,
+      { promptContext: "additionalContext" },
+    );
+    expect(blocked).toEqual({ exitCode: 0, body: { decision: "block", reason: "no" } });
+  });
+
   it("leaves the prompt alone when the payload carries no prompt text", async () => {
     const native = await applyCopilot(
       result({

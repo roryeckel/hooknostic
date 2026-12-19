@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
+import { launchedEnvironment, reportProfileLimit, toolEnvironment, toolFolder } from "../../scripts/isolated-launch.mjs";
+import { pluginProbeLaunch, PROBE_SETTINGS } from "./environment.mjs";
 const scratch = mkdtempSync(join(tmpdir(), "hooknostic plugin mcp env "));
 const project = join(scratch, "project");
 const home = join(scratch, "home");
@@ -15,10 +17,12 @@ mkdirSync(join(market, ".agents", "plugins"), { recursive: true });
 mkdirSync(join(plugin, ".codex-plugin"), { recursive: true });
 // The marker is set in Codex's own environment. Nothing here reads a real
 // credential: the probe asks only whether a named variable crosses the boundary.
-const env = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => !/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME/i.test(key)),
-);
-Object.assign(env, { CODEX_HOME: home, SYNTHETIC_MARKER: "synthetic-marker" });
+// Every start (Codex, its plugin commands, git) runs in the project, in the
+// probe's launch (scripts/isolated-launch.mjs), its environment built and
+// checked for that start (probeEnvironment), never reused from an earlier one.
+const launch = pluginProbeLaunch(scratch, home);
+const probeEnvironment = (cwd) => launchedEnvironment(launch, cwd, PROBE_SETTINGS);
+reportProfileLimit("codex", project);
 const requests = [];
 const server = createServer(async (req, res) => {
   let body = "";
@@ -37,7 +41,7 @@ const run = (args) =>
   new Promise((resolve, reject) => {
     const child = spawn("codex", args, {
       cwd: project,
-      env,
+      env: probeEnvironment(project),
       shell: process.platform === "win32",
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -47,7 +51,8 @@ const run = (args) =>
       stderr += chunk;
     });
     const timeout = setTimeout(() => {
-      if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+      if (process.platform === "win32")
+        spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { cwd: toolFolder(), env: toolEnvironment() });
       else child.kill("SIGKILL");
       reject(new Error("Synthetic session exceeded 40 seconds"));
     }, 40000);
@@ -135,8 +140,13 @@ const mcpDocument = (declare) => ({
 });
 const results = { version: null, cases: {} };
 try {
-  spawnSync("git", ["init"], { cwd: project, shell: process.platform === "win32" });
-  const version = spawnSync("codex", ["--version"], { env, shell: process.platform === "win32", encoding: "utf8" });
+  spawnSync("git", ["init"], { cwd: project, env: probeEnvironment(project), shell: process.platform === "win32" });
+  const version = spawnSync("codex", ["--version"], {
+    cwd: project,
+    env: probeEnvironment(project),
+    shell: process.platform === "win32",
+    encoding: "utf8",
+  });
   results.version = version.stdout.trim();
   writeFileSync(
     join(home, "config.toml"),
@@ -145,16 +155,20 @@ try {
   for (const declare of [false, true]) {
     writeFileSync(join(plugin, ".mcp.json"), JSON.stringify(mcpDocument(declare), null, 2));
     // Reinstall so the cache copy carries the case under test.
-    spawnSync("codex", ["plugin", "remove", "probe-plugin"], { cwd: project, env, shell: process.platform === "win32" });
+    spawnSync("codex", ["plugin", "remove", "probe-plugin"], {
+      cwd: project,
+      env: probeEnvironment(project),
+      shell: process.platform === "win32",
+    });
     // Quoted: the scratch path contains spaces and `shell` concatenates argv.
     spawnSync("codex", ["plugin", "marketplace", "add", JSON.stringify(market)], {
       cwd: project,
-      env,
+      env: probeEnvironment(project),
       shell: process.platform === "win32",
     });
     const install = spawnSync("codex", ["plugin", "add", "probe-plugin@probe-market"], {
       cwd: project,
-      env,
+      env: probeEnvironment(project),
       shell: process.platform === "win32",
       encoding: "utf8",
     });

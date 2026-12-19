@@ -7,6 +7,9 @@
 # that interpreted it. The hook tee records the native payload; the tool output
 # records the interpreter. No repository credential is written anywhere.
 set -u
+# An enclosing agent session's markers (scripts/environment-names.mjs,
+# SESSION_MARKERS) reach no harness this script starts.
+unset AI_AGENT TRACEPARENT
 
 CAPTURE_DIR=/capture/captured/host-linux
 WORK=/work

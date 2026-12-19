@@ -154,6 +154,17 @@ export function inventory(root = repoRoot) {
   const match = /^litellm\[proxy\](==\d+\.\d+\.\d+)$/.exec(requirement);
   if (!match) throw new Error("Expected one pinned LiteLLM proxy requirement");
   add("pip_requirements", ".github/requirements/litellm.txt", "litellm", match[1]);
+  // The release each translated origin was reviewed at, which the custom
+  // regex managers find once in the record and once in each translation
+  // (ADR-0050; check-translated-origins.mjs checks the markers agree).
+  const record = JSON.parse(read("scripts/translated-origins.json"));
+  for (const origin of record.origins) {
+    const version = /(\d+\.\d+\.\d+)$/.exec(origin.tag)?.[1];
+    if (!version) throw new Error(`scripts/translated-origins.json: ${origin.name} tag ${origin.tag} has no version`);
+    for (const file of ["scripts/translated-origins.json", ...origin.translations]) {
+      add("regex", file, origin.name, version, "translated-origin");
+    }
+  }
   return expected;
 }
 

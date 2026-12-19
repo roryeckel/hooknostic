@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "opencode",
+    "nativeEvent": "context"
+  },
+  "session": {
+    "id": "ses_df6cf6f1fffehaY7Th7kR5jAwA",
+    "cwd": "/drift/opencode-v2/project"
+  },
+  "correlation": {},
+  "event": "model.request.before",
+  "model": {
+    "id": "hooknostic-playback",
+    "provider": "playback"
+  }
+}

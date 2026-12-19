@@ -77,7 +77,7 @@ export default defineConfig({
   entry: "./src/hooks.ts",
   components: { root: "./portable" },
   targets: {
-    claude: { version: ">=2.1 <3", delivery: "package", output: "./dist/claude" },
+    claude: { version: ">=2.1.139 <3", delivery: "package", output: "./dist/claude" },
     codex: { version: ">=0.153 <1", delivery: "package", output: "./dist/codex" },
     copilot: { version: ">=1.0.101 <2", delivery: "package", output: "./dist/copilot" },
     opencode: { version: ">=2.0.17 <3", delivery: "package", output: "./dist/opencode" },
@@ -142,7 +142,13 @@ export default definePlugin({
 
 That one file blocks a destructive command on every supported harness, and rewrites
 `npm` to `pnpm` on the ones that support input rewriting — falling back gracefully
-(and visibly) where they don't. Capability keys are relative to the hook's event
+(and visibly) where they don't. On Claude Code a rewrite is rated `approximate`:
+auto mode can refuse rewritten calls, including documented-exempt tools (on
+2.1.337, a paid run with `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` set refused a Bash
+rewrite; one with it unset ran the Bash rewrite and refused an MCP rewrite).
+It is available there only once the target accepts that level
+with `compatibility: { minimum: "approximate" }`, as
+[`examples/rewrite-shell`](examples/rewrite-shell/hooknostic.config.ts) does. Capability keys are relative to the hook's event
 (`block` means `tool.before.block`), and a hook can return several effects at once
 (`[notify(message), preventStop(reason)]`). File tools get the same treatment as shell
 tools: `tool.file?.paths` lists every file a call targets, whatever each harness names
@@ -250,21 +256,35 @@ harness behavior is established on Windows and Linux.
 
 Known limits worth reading before you rely on a harness:
 
+- **Claude Code**: generated hooks run only on 2.1.139 and later. Earlier builds drop
+  the hook entry's arguments, so the hooks never ran there, and a target range reaching
+  below 2.1.139 fails the build with HN203
+  ([what to change](docs/getting-started.md#claude-code-before-21139)).
 - **Codex CLI**: installed-plugin (package) hooks need a newer Codex than repository
-  hooks, so package support has a narrower version range.
+  hooks, so package support has a narrower version range. A hook cannot ask the user to
+  approve a tool call: Codex rejects the request and runs the call as if the hook had
+  not answered, so `tool.before.requestApproval` is unsupported. Use `block` where a
+  call must not run unreviewed.
 - **GitHub Copilot CLI**: repository hooks load only in a trusted folder and from the
   directory the session starts in. Copilot also reads Claude Code's
   `.claude/settings.json` hooks and root `.mcp.json`, so Hooknostic keeps each harness
   on its own generated output when a project targets both
   ([ADR-0033](docs/decisions/0033-no-cross-harness-compatibility-reads.md),
-  [installation](docs/installing-artifacts.md#github-copilot-cli)).
+  [installation](docs/installing-artifacts.md#github-copilot-cli)). Stop prevention is
+  approximate: Copilot also reports a subagent finishing as a turn stop, where
+  `preventStop` is ignored (check `correlation.agentId`), and the eight-block guard
+  Copilot documents did not bound a subagent stop hook in the captures, so an
+  `agent.stop` hook that always prevents can loop indefinitely.
 - **OpenCode v2**: context injection and stop behavior are approximate, and Code Mode
   MCP calls are not normalized to `kind: "mcp"`. Read
   [OpenCode families](docs/opencode-families.md) before relying on those capabilities.
 - **Pi**: has no permission event, so permission hooks are unsupported. Pi 1.x runs
   stdio and streamable-HTTP MCP servers through its native client and rejects SSE
   ([details above](#one-package-multiple-targets),
-  [installation](docs/installing-artifacts.md#pi)).
+  [installation](docs/installing-artifacts.md#pi)). Stop prevention is approximate:
+  Pi has no channel for it, so `preventStop` starts another run carrying the reason.
+  On Pi 1.x that run can follow a prompt sent while the stop hooks ran, and in Pi 0.84's
+  print mode (`-p`) it never reaches the model.
 
 Release notes: [release highlights](docs/release-highlights.md).
 

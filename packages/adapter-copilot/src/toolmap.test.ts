@@ -43,10 +43,46 @@ describe("Copilot tool classification", () => {
     expect(classifyCopilotTool("some_future_native_tool", {}).kind).toBe("other");
   });
 
+  it("classifies the GPT-5 tool set's apply_patch and rg, and reads no view from a bare patch string", () => {
+    const patch = "*** Begin Patch\n*** Add File: one.txt\n+one\n*** End Patch\n";
+    expect(classifyCopilotTool("apply_patch", patch)).toEqual({
+      kind: "file.edit",
+      nativeName: "apply_patch",
+      input: patch,
+    });
+    // The PascalCase alias of apply_patch carries the same string under `Edit`,
+    // whose table entry reads `path` from an object; a string yields no view.
+    expect(classifyCopilotTool("Edit", patch)).toEqual({ kind: "file.edit", nativeName: "Edit", input: patch });
+    expect(classifyCopilotTool("rg", { pattern: "x", paths: "/tmp" })).toMatchObject({ kind: "file.read" });
+    expect(classifyCopilotTool("rg", { pattern: "x" }).file).toBeUndefined();
+  });
+
   it("keeps search tools kind-only (no file view) and background shells out of the shell table", () => {
     expect(classifyCopilotTool("grep", { pattern: "x" }).file).toBeUndefined();
     expect(classifyCopilotTool("glob", { pattern: "x" }).file).toBeUndefined();
     expect(classifyCopilotTool("list_powershell", {}).kind).toBe("other");
     expect(classifyCopilotTool("read_powershell", { shellId: "1" }).shell).toBeUndefined();
+  });
+
+  it("classifies the other tools 1.0.123 advertised, and its built-in GitHub MCP tools", () => {
+    // Every tool set `surface-probe.mjs discover` recorded on 1.0.123
+    // (.capture/copilot/README.md, Tool sets per model id).
+    for (const name of [
+      "run_dynamic_workflow",
+      "sql",
+      "session_store_sql",
+      "dynamic_workflows_manage",
+      "lexical_code_search",
+      "semantic_code_search",
+      "read_agent",
+      "write_agent",
+      "list_agents",
+      "fetch_copilot_cli_documentation",
+      "tool_search_tool",
+      "skill",
+    ]) {
+      expect(classifyCopilotTool(name, {}).kind, name).toBe("other");
+    }
+    expect(classifyCopilotTool("github-mcp-server-get_file_contents", {}).kind).toBe("mcp");
   });
 });

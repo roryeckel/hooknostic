@@ -155,3 +155,11 @@ docs; `packages/plugin/src/gui/plugin.ts` was also confirmed in tag `v2.2.0`.
   is not established.
 
 Consequence: a companion `./tui` entry serves terminal users only (ADR-0036).
+
+## Runner changes after these observations (2026-12)
+
+The runner's source changed after the observations committed here were
+recorded, and they were not captured again. The drive now starts OpenCode without the host's `OPENCODE*` variables,
+runs its version probe in the session's homes, takes `--out <dir>`, and
+refuses to replace an earlier run's records instead of deleting them. What
+it asks the harness is unchanged.

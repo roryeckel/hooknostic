@@ -13,6 +13,21 @@ function textResult(output: unknown): string {
 }
 
 /**
+ * How prompt.before context reaches the model on the target's builds. From
+ * 1.0.111 (captured there and on 1.0.123) userPromptSubmitted
+ * `additionalContext` is appended to the user message as a system reminder,
+ * every hook's in turn; 1.0.101 dropped it, so older builds get the context
+ * appended to the prompt through `modifiedPrompt`. A target range reaching
+ * back before 1.0.111 uses the emulation, which every build honours.
+ */
+export type CopilotPromptContextChannel = "additionalContext" | "modifiedPrompt";
+
+export interface CopilotApplyOptions {
+  /** Default `modifiedPrompt`, the channel every supported build honours. */
+  promptContext?: CopilotPromptContextChannel;
+}
+
+/**
  * Encode a composed HookResult into the GitHub COPILOT CLI hook output.
  *
  * The camelCase hook format reads ONE JSON object from stdout. Fields are
@@ -28,6 +43,7 @@ export function applyCopilot(
   result: HookResult,
   nativeEvent: unknown,
   _invocation: InvocationContext,
+  options: CopilotApplyOptions = {},
 ): Promise<NativeHookResult> {
   const terminal = result.terminatedBy !== undefined ? result.effects[result.effects.length - 1]?.effect : undefined;
   const replacedInput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceInput")?.effect as
@@ -82,10 +98,14 @@ export function applyCopilot(
       if (terminal?.kind === "block") {
         return Promise.resolve({ exitCode: 0, body: { decision: "block", reason: terminal.reason } });
       }
-      // additionalContext is dropped here, but modifiedPrompt reaches the model
-      // while the timeline keeps the typed prompt (captured on 1.0.101), so the
-      // context rides on the prompt text. Without the native prompt there is
-      // nothing safe to replace, and the answer stays empty.
+      if (options.promptContext === "additionalContext") {
+        addContext();
+        break;
+      }
+      // Before 1.0.111 additionalContext is dropped here, but modifiedPrompt
+      // reaches the model while the timeline keeps the typed prompt (captured on
+      // 1.0.101), so the context rides on the prompt text. Without the native
+      // prompt there is nothing safe to replace, and the answer stays empty.
       const prompt = isRecord(nativeEvent) ? nativeEvent["prompt"] : undefined;
       if (context.length > 0 && typeof prompt === "string") {
         body["modifiedPrompt"] = [prompt, ...context].join("\n\n");

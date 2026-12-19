@@ -479,7 +479,25 @@ export function analyzeCapabilities(
           } else {
             // optional: never blocks the build solely for absence.
             const available = support !== "unsupported" && meetsMinimum(support, policy.minimum);
-            if (!available && policy.optionalUnavailable !== "silent") {
+            if (available && support !== "exact") {
+              // Enabled, but not exactly: as for a required capability, say so
+              // with the adapter's rationale. Nothing short of exact is silent
+              // (ADR-0022), and the rationale is where an author learns how
+              // the capability falls short (a Claude rewrite's auto-mode
+              // refusals and its Bash-only Monitor gap, for one).
+              targetDiagnostics.push({
+                code: "HN101",
+                severity: "info",
+                hookId: hook.id,
+                event: hook.event,
+                capability,
+                target: targetId,
+                requested,
+                support,
+                ...rationaleField,
+                message: `optional capability "${capability}" is ${support} on "${targetId}".`,
+              });
+            } else if (!available && policy.optionalUnavailable !== "silent") {
               targetDiagnostics.push({
                 code: "HN102",
                 severity: policy.optionalUnavailable,

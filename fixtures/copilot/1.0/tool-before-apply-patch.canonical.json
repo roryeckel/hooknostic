@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "copilot",
+    "version": "1.0.123",
+    "nativeEvent": "preToolUse"
+  },
+  "session": {
+    "id": "274f8b9a-fb21-465f-bfed-77832cee278f",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-patch-multi-9Sh9bM\\project"
+  },
+  "correlation": {},
+  "event": "tool.before",
+  "tool": {
+    "kind": "file.edit",
+    "nativeName": "apply_patch",
+    "input": "*** Begin Patch\n*** Add File: one.txt\n+one\n*** Update File: seed.txt\n@@\n-alpha\n+delta\n*** End Patch\n"
+  }
+}

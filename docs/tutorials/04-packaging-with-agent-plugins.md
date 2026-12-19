@@ -212,7 +212,11 @@ codex plugin add combined-example@hooknostic-example
 ```
 
 Restart affected sessions and repeat all three checks. Keep the marketplace definition
-pointing to the rebuilt native output. Retain normal approval and trust review.
+pointing to the rebuilt native output. Retain normal approval and trust review. On Codex
+0.164.0 and later that review recurs whenever an update changes the installed plugin's files:
+hook approval is bound to a hash of the plugin's contents, including the bundled runtime, so
+Codex does not run the hooks of a changed plugin until they are approved again. A
+byte-identical rebuild keeps the hash ([details](../installing-artifacts.md#agent-plugins-layout)).
 
 ## OpenCode package delivery
 
@@ -296,7 +300,7 @@ import { defineConfig } from "@hooknostic/sdk";
 export default defineConfig({
   components: { root: ".", targets: ["claude"] },
   targets: {
-    claude: { version: ">=2.1 <3", delivery: "package", output: "./dist/claude" },
+    claude: { version: ">=2.1.139 <3", delivery: "package", output: "./dist/claude" },
   },
 });
 ```
@@ -339,6 +343,18 @@ server, and reports it as the `claude:mcp-environment-expansion` deviation,
 `Bearer ${API_KEY}` works on Claude and reaches Codex as literal text. On Codex,
 forward a variable a stdio server reads with `components.mcpEnvironment`
 ([ADR-0018](../decisions/0018-packaged-mcp-environment.md)).
+
+Claude also applies a stdio server's `env` itself. On Windows, when its own
+environment holds another spelling of a declared name, the server got the
+all-uppercase spelling in every case
+[captured](../../.capture/claude-mcp-env-spelling/README.md), so a declared
+`Api_Token` lost to an ambient `API_TOKEN`. The projection reports each stdio
+server declaring a key that is not all-uppercase as the
+`claude:mcp-environment-name-case` deviation, `HN106`. For a key written in ASCII
+letters, digits and underscores, spelling it in uppercase avoids it. That does not
+carry over to other letters: Claude merges names as `toUpperCase()` does, so an
+uppercase `Ÿ` competes with a `ÿ` that sorts before it, a collision not tested on
+Claude.
 
 A deviation warns by default. Set `components.onDeviation: "error"` for strict
 mode: `check` and `build` then fail rather than ship a package that behaves
@@ -432,7 +448,13 @@ The reason differs by harness:
 - **Codex and OpenCode** implement none of the placeholder contract and bind
   neither variable, so the launcher supplies all of it: it resolves the plugin
   root from its own location, expands `args`, `env` values and `cwd`, and binds
-  both variables before spawning. Each stdio server registers as
+  both variables before spawning. A declared `env` key replaces the harness's
+  value of that variable. On Windows, where names are case-insensitive, it
+  replaces every spelling of the name and keeps its own spelling. The one
+  exception is a name Node's spawn writes itself by exact key: a declared
+  `Node_V8_Coverage` beside an ambient `NODE_V8_COVERAGE`, or `Node_Options`
+  under Node's permission model, reaches the server as `NODE_V8_COVERAGE` or
+  `NODE_OPTIONS`. Each stdio server registers as
   `node <launcher> <index>`, indexing a generated `mcp-servers.json` that carries
   the portable declaration verbatim.
 
@@ -470,7 +492,15 @@ additionally requires that:
 - a stdio `command` is a bare executable name or a `./`-relative path contained in the
   package. In a package, placeholder-like command text remains literal; direct
   project sources reject command placeholders because they do not expand them;
-- `env` does not set the reserved `PLUGIN_ROOT` or `PLUGIN_DATA` keys;
+- `env` does not set the reserved `PLUGIN_ROOT` or `PLUGIN_DATA` keys in any ASCII
+  letter case. The schema refuses only the uppercase spelling, but Windows environment
+  names are case-insensitive, so `plugin_root` is `PLUGIN_ROOT` there, and the client
+  replaces it. A package may be built on one platform and installed on another, so
+  those spellings are refused everywhere. Windows does not fold other characters into
+  these names, so `PLUGıN_ROOT`, with a dotless ı, stays a separate, valid key. Node's
+  spawn does merge it with `PLUGIN_ROOT`, though, so on Windows it never reaches a
+  server the generated launcher starts, and the build warns with `HN105` for each
+  target that starts the server that way;
 - any non-excluded symlink that resolves outside the package root rejects the whole
   package before component contents are parsed.
 

@@ -92,6 +92,13 @@ export const nativePiMcpValidations: AgentPluginProjectionProfile["source"]["val
     artifact: ".capture/pi-mcp/README.md",
     what: "The same loopback probes on Linux: every route, argument, environment, cwd, header, SSE, and nested-call observation matched the Windows run",
   },
+  {
+    version: "1.3.0",
+    date: "2026-12-13",
+    method: "live-probe",
+    artifact: ".capture/mcp-header-auth",
+    what: "pi mcp list with an isolated agent directory, no model: a user-level mcp.json HTTP server whose declared Authorization header a loopback peer rejected with 401 was reported failed (MCP server requires authentication) after one request, with or without an issuer behind the peer; one declaring an x-api-key header, or none, was reported needs sign-in. The servers were declared in mcp.json; one registered with pi.registerMcpServer, the projection's own route, was not run",
+  },
 ];
 
 /** pi accepts only these characters in a server name (docs/mcp.md, rejected otherwise). */
@@ -324,8 +331,13 @@ export default function (pi) {
       pi.registerMcpServer(server.name, config);
     } catch (error) {
       // pi throws for a name another extension registered; the other servers
-      // still register.
-      console.warn("Hooknostic could not register MCP " + JSON.stringify(server.name) + ": " + describe(error));
+      // still register, though the report throws (an extension can replace
+      // console.warn).
+      try {
+        console.warn("Hooknostic could not register MCP " + JSON.stringify(server.name) + ": " + describe(error));
+      } catch {
+        // Nowhere left to report it.
+      }
     }
   }
 }

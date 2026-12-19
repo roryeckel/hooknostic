@@ -1,0 +1,172 @@
+{
+  "sessionID": "ses_da75be990ffeQH8dB0ju69kCJT",
+  "evaluations": [
+    {
+      "sessionID": "ses_da75be990ffeQH8dB0ju69kCJT",
+      "agent": "build",
+      "action": "hooknostic_hooknostic_echo",
+      "resources": [
+        "*"
+      ],
+      "metadata": {
+        "input": {}
+      },
+      "source": {
+        "type": "tool",
+        "messageID": "msg_258a41a6c001BTXh51BRk51SLr",
+        "id": "call_probe_1"
+      },
+      "effect": "ask"
+    }
+  ],
+  "toolHooks": [
+    {
+      "hook": "execute.before",
+      "id": "call_probe_1",
+      "tool": "execute"
+    },
+    {
+      "hook": "execute.before",
+      "id": "call_probe_1",
+      "tool": "hooknostic_hooknostic_echo"
+    },
+    {
+      "hook": "execute.before",
+      "id": "call_probe_1",
+      "tool": "hooknostic_custom_echo"
+    },
+    {
+      "hook": "execute.after",
+      "id": "call_probe_1",
+      "tool": "hooknostic_custom_echo",
+      "status": "completed"
+    },
+    {
+      "hook": "execute.after",
+      "id": "call_probe_1",
+      "tool": "hooknostic_hooknostic_echo",
+      "status": "completed"
+    },
+    {
+      "hook": "execute.after",
+      "id": "call_probe_1",
+      "tool": "execute",
+      "status": "completed"
+    }
+  ],
+  "permissionEvents": [
+    {
+      "id": "evt_258a41b00002NPBRSB13b7Jtta",
+      "created": 1796783479552,
+      "type": "permission.asked",
+      "location": {
+        "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-ZZxsyU\\project"
+      },
+      "data": {
+        "id": "per_258a41b00001G4HjGmvjAyzWWv",
+        "sessionID": "ses_da75be990ffeQH8dB0ju69kCJT",
+        "action": "hooknostic_hooknostic_echo",
+        "resources": [
+          "*"
+        ],
+        "save": [
+          "*"
+        ],
+        "metadata": {
+          "input": {}
+        },
+        "source": {
+          "type": "tool",
+          "messageID": "msg_258a41a6c001BTXh51BRk51SLr",
+          "id": "call_probe_1"
+        }
+      }
+    },
+    {
+      "id": "evt_258a41b0f001mUS3Slh8kv9U85",
+      "created": 1796783479567,
+      "type": "permission.replied",
+      "location": {
+        "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-ZZxsyU\\project"
+      },
+      "data": {
+        "sessionID": "ses_da75be990ffeQH8dB0ju69kCJT",
+        "requestID": "per_258a41b00001G4HjGmvjAyzWWv",
+        "reply": "once"
+      }
+    }
+  ],
+  "terminals": [
+    {
+      "id": "evt_258a41b35001BVKaLicrGGPLoF",
+      "created": 1796783479605,
+      "type": "session.execution.succeeded",
+      "durable": {
+        "aggregateID": "ses_da75be990ffeQH8dB0ju69kCJT",
+        "seq": 21,
+        "version": 1
+      },
+      "data": {
+        "sessionID": "ses_da75be990ffeQH8dB0ju69kCJT"
+      }
+    }
+  ],
+  "trace": [
+    {
+      "event": "tool.before",
+      "toolNativeName": "execute",
+      "toolCallId": "call_probe_1",
+      "nativeId": "call_probe_1"
+    },
+    {
+      "event": "tool.before",
+      "toolNativeName": "hooknostic_hooknostic_echo",
+      "toolCallId": "call_probe_1",
+      "nativeId": "call_probe_1"
+    },
+    {
+      "event": "tool.before",
+      "toolNativeName": "hooknostic_custom_echo",
+      "toolCallId": "call_probe_1",
+      "nativeId": "call_probe_1"
+    },
+    {
+      "event": "permission.request",
+      "toolNativeName": "unknown",
+      "toolCallId": "call_probe_1"
+    },
+    {
+      "event": "tool.after",
+      "toolNativeName": "hooknostic_custom_echo",
+      "toolCallId": "call_probe_1",
+      "nativeId": "call_probe_1"
+    },
+    {
+      "event": "tool.after",
+      "toolNativeName": "hooknostic_hooknostic_echo",
+      "toolCallId": "call_probe_1",
+      "nativeId": "call_probe_1"
+    },
+    {
+      "event": "tool.after",
+      "toolNativeName": "execute",
+      "toolCallId": "call_probe_1",
+      "nativeId": "call_probe_1"
+    }
+  ],
+  "errors": [],
+  "pending": [
+    {
+      "id": "per_258a41b00001G4HjGmvjAyzWWv",
+      "action": "hooknostic_hooknostic_echo",
+      "resources": [
+        "*"
+      ],
+      "source": {
+        "type": "tool",
+        "messageID": "msg_258a41a6c001BTXh51BRk51SLr",
+        "id": "call_probe_1"
+      }
+    }
+  ]
+}

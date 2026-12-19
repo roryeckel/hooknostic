@@ -7,11 +7,50 @@
   "branchPrefix": "renovate/",
   "gitIgnoredAuthors": ["16675082+roryeckel@users.noreply.github.com"],
   "rangeStrategy": "bump",
-  "enabledManagers": ["npm", "nodenv", "github-actions", "pip_requirements"],
+  "postUpdateOptions": ["pnpmDedupe"],
+  "enabledManagers": ["npm", "nodenv", "github-actions", "pip_requirements", "custom.regex"],
   "ignorePaths": ["**/node_modules/**", "**/dist/**", ".capture/**", "fixtures/**", "docs/**", "examples/*/com.*/**"],
   "pip_requirements": {
     "managerFilePatterns": ["/^\\.github/requirements/[^/]+\\.txt$/"]
   },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The Codex release Hooknostic's translations of Codex code were reviewed at: the record and each translation's provenance marker (ADR-0050, scripts/translated-origins.json)",
+      "managerFilePatterns": [
+        "/^scripts/translated-origins\\.json$/",
+        "/^packages/sdk/src/tools\\.ts$/",
+        "/^packages/core/src/git-worktree\\.ts$/"
+      ],
+      "matchStrings": [
+        "rust-v(?<currentValue>\\d+\\.\\d+\\.\\d+) \\(commit (?<currentDigest>[0-9a-f]{40})\\)",
+        "\"tag\": \"rust-v(?<currentValue>\\d+\\.\\d+\\.\\d+)\",\\s*\"commit\": \"(?<currentDigest>[0-9a-f]{40})\""
+      ],
+      "datasourceTemplate": "git-tags",
+      "depNameTemplate": "openai/codex",
+      "packageNameTemplate": "https://github.com/openai/codex",
+      "extractVersionTemplate": "^rust-v(?<version>\\d+\\.\\d+\\.\\d+)$",
+      "versioningTemplate": "semver",
+      "depTypeTemplate": "translated-origin"
+    },
+    {
+      "customType": "regex",
+      "description": "The OpenCode 1.x release the copied Wildcard.match was reviewed at: the record and the provenance marker (ADR-0050, scripts/translated-origins.json)",
+      "managerFilePatterns": [
+        "/^scripts/translated-origins\\.json$/",
+        "/^packages/adapter-opencode/src/skill-policy\\.ts$/"
+      ],
+      "matchStrings": [
+        "wildcard\\.ts` at v(?<currentValue>\\d+\\.\\d+\\.\\d+)",
+        "\"tag\": \"v(?<currentValue>\\d+\\.\\d+\\.\\d+)\""
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "anomalyco/opencode",
+      "packageNameTemplate": "opencode-ai",
+      "versioningTemplate": "npm",
+      "depTypeTemplate": "translated-origin"
+    }
+  ],
   "packageRules": [
     {
       "description": "Keep the older dashboard-schema compatibility validator as a fixed baseline",
@@ -48,10 +87,75 @@
       "internalChecksFilter": "strict"
     },
     {
+      "description": "Wait 24 hours before proposing a PyPI release too; no install guard backs it, so this is the only wait",
+      "matchDatasources": ["pypi"],
+      "minimumReleaseAge": "1 day",
+      "minimumReleaseAgeBehaviour": "timestamp-required",
+      "internalChecksFilter": "strict"
+    },
+    {
       "description": "One reviewed PR for non-major workspace dependencies",
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
       "groupName": "npm dependencies (non-major)"
+    },
+    {
+      "description": "cross-spawn is built into the SDK and starts every server a generated MCP launcher runs: it gets PRs of its own, because the SDK build refuses it until runProcess and the launcher are reviewed against it",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["cross-spawn"],
+      "groupName": null,
+      "prBodyNotes": [
+        "Review all of runProcess and the MCP launcher against this release, not only the quoting, then land this bump and the new REVIEWED in packages/sdk/scripts/inline-vendored.mjs together, with any change to the launcher's accepted range (LAUNCHER_CROSS_SPAWN_FLOOR and CEILING in packages/core/src/mcp-launcher.ts), in one PR to master: docs/dependencies.md, \"Reviewing a cross-spawn release\" (ADR-0050)."
+      ]
+    },
+    {
+      "description": "The @npmcli/arborist catalog pin tracks upstream releases without installing its tree: it gets PRs of its own, and the build refuses a pin the arborist bundled in npm-12 does not satisfy",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["@npmcli/arborist"],
+      "groupName": null,
+      "prBodyNotes": [
+        "Review the runtime package check against this release's lib/dep-valid.js and lib/from-path.js, and check @npmcli/arborist security advisories directly: the unreferenced pin is not covered by Dependabot alerts or pnpm audit. agent-plugin can adopt it only once npm-12 bundles that arborist release; if npm-12 does not yet, hold this PR until it does. Then land this catalog pin, the npm-12 bump (if not already on master), the deduplicated lockfile and the new REVIEWED in packages/agent-plugin/scripts/inline-vendored.mjs together in one reviewed PR to master: docs/dependencies.md, \"Reviewing an arborist release\" (ADR-0050)."
+      ]
+    },
+    {
+      "description": "npm-12 bundles the arborist agent-plugin builds in and decides the runtime package check: it gets PRs of its own, because agent-plugin's build refuses a new bundled arborist until the check is reviewed against it",
+      "matchManagers": ["npm"],
+      "matchDepNames": ["npm-12"],
+      "groupName": null,
+      "prBodyNotes": [
+        "Check @npmcli/arborist security advisories directly whenever npm-12 changes: the unreferenced catalog pin is not covered by Dependabot alerts or pnpm audit. If the bundled @npmcli/arborist changed, review the runtime package check against its lib/dep-valid.js and lib/from-path.js, then land this bump, the matching @npmcli/arborist catalog pin (when Renovate proposes one), the deduplicated lockfile and the new REVIEWED in packages/agent-plugin/scripts/inline-vendored.mjs together in one reviewed PR to master: docs/dependencies.md, \"Reviewing an arborist release\" (ADR-0050). If the bundled arborist is unchanged, this is a test-target update only."
+      ]
+    },
+    {
+      "description": "The runtime package check is tested against the npm of each supported Node: npm-10, npm-11 and npm-12 each stay on their major line",
+      "matchManagers": ["npm"],
+      "matchDepNames": ["npm-10"],
+      "allowedVersions": "<11"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchDepNames": ["npm-11"],
+      "allowedVersions": "<12"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchDepNames": ["npm-12"],
+      "allowedVersions": "<13"
+    },
+    {
+      "description": "Releases that translated code was reviewed at share a weekly PR; the dependency-policy job fails it until each upstream file that changed is reviewed",
+      "matchManagers": ["custom.regex"],
+      "matchDepTypes": ["translated-origin"],
+      "groupName": "translated code origins",
+      "prBodyNotes": [
+        "If the dependency-policy job names an upstream file that changed, review the translation against it and record the file's new SHA-256 in scripts/translated-origins.json, in one PR to master with this bump: docs/dependencies.md, \"Reviewing a translated origin\" (ADR-0050). If it passes, the files the translations mirror are unchanged at this release."
+      ]
+    },
+    {
+      "description": "The copied Wildcard.match serves the OpenCode 1.x adapter family; OpenCode 2.x is a separate family",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["anomalyco/opencode"],
+      "allowedVersions": "<2"
     },
     {
       "description": "CI runtimes, actions, and sidecar tooling share a weekly PR",
@@ -64,6 +168,12 @@
       "matchDepTypes": ["packageManager"],
       "matchUpdateTypes": ["minor", "patch", "pin"],
       "groupName": "CI and tooling (non-major)"
+    },
+    {
+      "description": "Hold LiteLLM 1.114.x: its proxy crashes at config load without a2a-sdk (BerriAI/litellm#59330); see docs/dependencies.md, 2026-12-16",
+      "matchManagers": ["pip_requirements"],
+      "matchPackageNames": ["litellm"],
+      "allowedVersions": "!/^1\\.114\\./"
     },
     {
       "description": "Major migrations require dashboard approval and individual PRs",

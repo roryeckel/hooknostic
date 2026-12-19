@@ -31,6 +31,27 @@ tools/list exchanges are measured before that failure. No paid model is called.
 Codex may still make its own unauthenticated background catalog requests; this
 probe is not a claim that the harness performs no other network traffic.
 
+The probe's Streamable HTTP server, `mcp-answer.mjs`, has changed its replies
+since these observations were recorded. Every method but `initialize` got
+`{ tools: [] }`; a method it does not serve now gets JSON-RPC error -32601,
+an unsupported `MCP-Protocol-Version` gets a plain 400, and `initialize`
+no longer echoes a version the server does not support. The observations
+below predate that change and were not re-run
+([MCP servers changed after their observations](../README.md#mcp-servers-changed-after-their-observations)).
+
+**Session markers (2026-12-11).** `probe.mjs` and `startup.mjs` now also remove an enclosing agent session's `AI_AGENT` and `TRACEPARENT` (`SESSION_MARKERS`, `scripts/environment-names.mjs`) from the environment they hand Codex. No version of either probe removed either, so in the runs recorded here an inherited marker would have reached Codex had the shell set it; the records do not say whether one was set. The stdio servers receive a platform baseline, their configured `env` values and the variables `env_vars` names; neither marker was forwarded to them. The observations are unchanged; nothing was recaptured.
+
+**Launch layout (2026-12-13).** Both probes now start Codex and git in a
+launch of the probe's scratch folder (`projectProbeLaunch`,
+`scripts/isolated-launch.mjs`). It has its own home, application data, temp,
+git config and XDG folders, and drops every inherited name a launch drops.
+Every inherited name that contains ANTHROPIC, OPENAI or CODEX_HOME goes too,
+as before. The committed `observations.json` and `startup-observations.json`
+predate this layout. In particular `temporaryHomeWarning` was recorded while
+CODEX_HOME sat under the account's temporary folder; under the launch,
+Codex's temporary folder is the launch's own. They were not re-run or
+rewritten; a re-run is a new capture.
+
 ## Observations
 
 - Missing trust and explicit untrusted state exclude the project servers. Trusted

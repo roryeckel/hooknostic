@@ -1,0 +1,190 @@
+{
+  "codex": "0.175.0",
+  "clock": "ms after the first hook event; one Date.now() clock across the drive and the hook processes",
+  "modelCalls": [
+    {
+      "call_id": "call_playback",
+      "name": "exec_command",
+      "arguments": {
+        "cmd": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\"",
+        "workdir": ""
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "t": -178,
+      "source": "codex stderr",
+      "lines": [
+        "hook: SessionStart"
+      ]
+    },
+    {
+      "t": 0,
+      "source": "hook tee",
+      "event": "SessionStart",
+      "cwd": "<project>"
+    },
+    {
+      "t": 20,
+      "source": "codex stderr",
+      "lines": [
+        "hook: SessionStart Completed"
+      ]
+    },
+    {
+      "t": 29,
+      "source": "codex stderr",
+      "lines": [
+        "hook: UserPromptSubmit"
+      ]
+    },
+    {
+      "t": 207,
+      "source": "hook tee",
+      "event": "UserPromptSubmit",
+      "cwd": "<project>"
+    },
+    {
+      "t": 227,
+      "source": "codex stderr",
+      "lines": [
+        "hook: UserPromptSubmit Completed"
+      ]
+    },
+    {
+      "t": 245,
+      "source": "model request",
+      "request": 1,
+      "newToolOutputs": []
+    },
+    {
+      "t": 267,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PreToolUse"
+      ]
+    },
+    {
+      "t": 448,
+      "source": "hook tee",
+      "event": "PreToolUse",
+      "tool_name": "Bash",
+      "tool_use_id": "call_playback",
+      "cwd": "<project>",
+      "tool_input": {
+        "command": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\""
+      },
+      "keys": [
+        "session_id",
+        "turn_id",
+        "transcript_path",
+        "cwd",
+        "hook_event_name",
+        "model",
+        "permission_mode",
+        "tool_name",
+        "tool_input",
+        "tool_use_id"
+      ]
+    },
+    {
+      "t": 485,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PreToolUse Completed"
+      ]
+    },
+    {
+      "t": 637,
+      "source": "codex stderr",
+      "lines": [
+        "exec",
+        "\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"node -e \\\"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\\\"\" in <project>"
+      ]
+    },
+    {
+      "t": 647,
+      "source": "marker file",
+      "where": "project",
+      "contents": "<project>"
+    },
+    {
+      "t": 675,
+      "source": "codex stderr",
+      "lines": [
+        "succeeded in 29ms:"
+      ]
+    },
+    {
+      "t": 684,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PostToolUse"
+      ]
+    },
+    {
+      "t": 859,
+      "source": "hook tee",
+      "event": "PostToolUse",
+      "tool_name": "Bash",
+      "tool_use_id": "call_playback",
+      "cwd": "<project>",
+      "tool_input": {
+        "command": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\""
+      },
+      "tool_response": "",
+      "keys": [
+        "session_id",
+        "turn_id",
+        "transcript_path",
+        "cwd",
+        "hook_event_name",
+        "model",
+        "permission_mode",
+        "tool_name",
+        "tool_input",
+        "tool_response",
+        "tool_use_id"
+      ]
+    },
+    {
+      "t": 879,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PostToolUse Completed"
+      ]
+    },
+    {
+      "t": 896,
+      "source": "model request",
+      "request": 2,
+      "newToolOutputs": [
+        {
+          "call_id": "call_playback",
+          "output": "Chunk ID: ad7735\nWall time: 0.0296 seconds\nProcess exited with code 0\nOriginal token count: 0\nOutput:\n"
+        }
+      ]
+    },
+    {
+      "t": 931,
+      "source": "codex stderr",
+      "lines": [
+        "hook: Stop"
+      ]
+    },
+    {
+      "t": 1101,
+      "source": "hook tee",
+      "event": "Stop",
+      "cwd": "<project>"
+    },
+    {
+      "t": 1120,
+      "source": "codex stderr",
+      "lines": [
+        "hook: Stop Completed"
+      ]
+    }
+  ]
+}

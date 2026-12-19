@@ -1,6 +1,6 @@
 ---
 name: harness-integration
-description: Plan and land complete support for a new coding-agent harness, or a new delivery surface for one. Use when adding or auditing support for Cursor, Gemini CLI, Goose, GitHub Copilot CLI, or any other agent CLI; when creating `packages/adapter-<id>/`, `fixtures/<harness>/`, `.capture/<harness>/`, an adapter profile, a shim, an Agent Plugin projector, a project integrator, or a harness-watch lane; or when an adapter must grow hooks, skills, MCP, package/project delivery, playback, drift, or generated docs. Also use when a harness reads another harness's files (a compatibility mode: Copilot loading `.claude/settings.json` hooks, `.claude/skills` or a root `.mcp.json`), when one target's output runs under another harness, or when changing where a project integration writes. Start with `docs/adding-an-adapter.md` and the `harness-capture` skill; this skill is the planning, coverage, and completeness layer.
+description: Plan and land complete support for a new coding-agent harness, or a new delivery surface for one. Use when adding or auditing support for Cursor, Gemini CLI, Antigravity CLI, Kiro CLI, Goose, GitHub Copilot CLI, or any other agent CLI; when creating `packages/adapter-<id>/`, `fixtures/<harness>/`, `.capture/<harness>/`, an adapter profile, a shim, an Agent Plugin projector, a project integrator, or a harness-watch lane; or when an adapter must grow hooks, skills, MCP, package/project delivery, playback, drift, or generated docs. Also use when a harness reads another harness's files (a compatibility mode: Copilot loading `.claude/settings.json` hooks, `.claude/skills` or a root `.mcp.json`), when one target's output runs under another harness, or when changing where a project integration writes. Start with `docs/adding-an-adapter.md` and the `harness-capture` skill; this skill is the planning, coverage, and completeness layer.
 ---
 
 # Harness integration
@@ -128,7 +128,8 @@ rules:
   documented shapes that the binaries did not honor; docs are a hypothesis.
 - Keep raw captures under ignored `captured/`; commit the drive scripts,
   redacted fixtures, and a README that records question, method, observation,
-  consequence, and limits.
+  consequence, and limits. Drive scripts follow the shared capture conventions
+  in `.capture/README.md` (`--scratch`, `HKN_CAPTURE_DIR`).
 - Capture both a positive and a negative control for every semantic claim.
   "Gated skill" needs an ungated control; "explicit allow" needs an absent or
   false control; "block" needs an allowed call.
@@ -291,7 +292,12 @@ integration-specific checklist:
   locally per `docs/testing.md`, "Network isolation on Linux" (the rule for
   every OS is in "Network isolation in CI").
 - Add an opt-in `HOOKNOSTIC_SMOKE=<id>` test that proves one blocking and one
-  mutating effect with a real model; never run it in normal CI.
+  mutating effect with a real model; never run it in normal CI. It runs in a
+  `smokeHome` (`scripts/smoke-home.mjs`): add the harness's credential file,
+  from its documented location, to `SMOKE_HARNESSES` with a `select` that
+  takes only an access-only login (an API key, never one that refreshes:
+  `LOGIN_POLICY`), or a skip reason where there is none (`docs/testing.md`,
+  "Live smoke tests").
 - Update `docs/harness-watch.md` with the lane's cost and any install/bootstrap
   quirk.
 - Automated watch records playback; it never moves `referenceVersion`,
@@ -321,7 +327,7 @@ integration-specific checklist:
   `pnpm build`, `pnpm test`, `HOOKNOSTIC_PLAYBACK=<id> pnpm test`,
   `node scripts/check-version-literals.mjs`.
 - Run `HOOKNOSTIC_SMOKE=<id>` only when the owner asks: it spends model credits
-  and can create harness trust entries. A green smoke run is evidence, not a
+  with an access-only form of the account's login. A green smoke run is evidence, not a
   substitute for the free playback lane.
 - Rebuild committed example artifacts from the repository root if any source
   affects them; otherwise state they are unaffected.

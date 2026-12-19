@@ -11,7 +11,13 @@ import { describe, expect, it, vi } from "vitest";
 
 // testkit depends on core, so core's tests reach this dependency-free helper by path.
 import { type SyntheticPnpPackage, writeSyntheticPnpProject } from "../../testkit/src/synthetic-pnp.js";
-import { bundleHasMainModuleGuard, bundleRuntime, pnpRuntimeFailure, PnpRuntimeRequiredError } from "./bundle.js";
+import {
+  bundleHasMainModuleGuard,
+  bundleInputs,
+  bundleRuntime,
+  pnpRuntimeFailure,
+  PnpRuntimeRequiredError,
+} from "./bundle.js";
 import type { Diagnostic } from "./diagnostics.js";
 import {
   ownZodNeedsProjectInstall,
@@ -1319,5 +1325,32 @@ describe("bundleHasMainModuleGuard", () => {
 
   it("does not match across a statement boundary", () => {
     expect(bundleHasMainModuleGuard(`const url = import.meta.url;\nif (x === process.argv[1]) run();`)).toBe(false);
+  });
+});
+
+describe("bundleInputs", () => {
+  it("lists the metafile's files as absolute paths, spaces kept, without stdin or a plugin's virtual modules", () => {
+    const workingDir = resolve("/project");
+    const inputs = bundleInputs(
+      {
+        inputs: {
+          "<stdin>": {},
+          "hooknostic-shim-entry.ts": {},
+          "dir with space/spaced module.ts": {},
+          "../../node_modules/zod/index.js": {},
+          "zod-fallback:zod": {},
+        },
+      },
+      workingDir,
+      "hooknostic-shim-entry.ts",
+    );
+    expect(inputs).toEqual(
+      [
+        resolve(workingDir, "dir with space/spaced module.ts"),
+        resolve(workingDir, "../../node_modules/zod/index.js"),
+      ].sort(),
+    );
+    // No metafile is unknown, not "nothing bundled".
+    expect(bundleInputs(undefined, workingDir)).toBeUndefined();
   });
 });

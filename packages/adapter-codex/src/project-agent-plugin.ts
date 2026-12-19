@@ -1350,6 +1350,8 @@ const nativeCodexAgentPluginProjector: AgentPluginProjector<TargetSpec> = {
           .filter((path) => !skillTexts.rewritten.has(path))
           .sort((a, b) => a.localeCompare(b)),
       },
+      // The list written into the launcher document above, for core's HN105.
+      ...(launcherServers.length === 0 ? {} : { launcherServers }),
     };
   },
 };

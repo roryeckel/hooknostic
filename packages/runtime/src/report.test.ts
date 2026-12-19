@@ -132,3 +132,52 @@ describe("debugEnabled", () => {
     }
   });
 });
+
+describe("debugTracer", () => {
+  // A command shim sets its tracer up before its try, so a read that throws
+  // there would end the shim before the hooks ran.
+  it("is off when the flag cannot be read", () => {
+    const env = {
+      get HOOKNOSTIC_DEBUG(): string {
+        throw new Error("environment refused");
+      },
+    };
+    expect(debugTracer(env)).toBeUndefined();
+  });
+
+  it("is off when process.env cannot be read", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, "env")!;
+    Object.defineProperty(process, "env", {
+      configurable: true,
+      get() {
+        throw new Error("environment refused");
+      },
+    });
+    let tracer: unknown;
+    try {
+      tracer = debugTracer();
+    } finally {
+      Object.defineProperty(process, "env", descriptor);
+    }
+    expect(tracer).toBeUndefined();
+  });
+
+  // The shims trace before they decide: no part of a trace may throw.
+  it("builds the message inside its guard and survives a write that throws", () => {
+    const trace = debugTracer({ HOOKNOSTIC_DEBUG: "1" })!;
+    const write = vi.spyOn(process.stderr, "write").mockImplementation(() => {
+      throw new Error("sink refused");
+    });
+    try {
+      expect(() =>
+        trace(() => {
+          throw new Error("unprintable hook id");
+        }),
+      ).not.toThrow();
+      expect(() => trace(() => "effects")).not.toThrow();
+      expect(write).toHaveBeenCalledTimes(1);
+    } finally {
+      write.mockRestore();
+    }
+  });
+});

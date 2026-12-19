@@ -1,0 +1,9 @@
+{
+  "exitCode": 0,
+  "body": {
+    "hookSpecificOutput": {
+      "hookEventName": "PostToolUse",
+      "updatedToolOutput": "{\"redacted\":true,\"items\":2}"
+    }
+  }
+}

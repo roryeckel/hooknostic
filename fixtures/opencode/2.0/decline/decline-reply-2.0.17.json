@@ -1,0 +1,335 @@
+[
+  {
+    "scenario": "single",
+    "reply": true,
+    "sessionID": "ses_da76ade77ffewJ6DDwDpskQ1it",
+    "permissions": [
+      {
+        "action": "*",
+        "resource": "*",
+        "effect": "ask"
+      }
+    ],
+    "terminals": [
+      {
+        "id": "evt_258952731001DyrIQo64E7BsyF",
+        "created": 1796782499633,
+        "type": "session.execution.interrupted",
+        "durable": {
+          "aggregateID": "ses_da76ade77ffewJ6DDwDpskQ1it",
+          "seq": 14,
+          "version": 1
+        },
+        "data": {
+          "sessionID": "ses_da76ade77ffewJ6DDwDpskQ1it",
+          "reason": "shutdown"
+        }
+      }
+    ],
+    "executionsStarted": 1,
+    "modelRequests": 2,
+    "evaluations": [
+      {
+        "sessionID": "ses_da76ade77ffewJ6DDwDpskQ1it",
+        "agent": "build",
+        "action": "shell",
+        "resources": [
+          "node -e \"require('node:fs').appendFileSync('permission-executed.txt','executed\\n')\""
+        ],
+        "source": {
+          "type": "tool",
+          "messageID": "msg_2589525f300156BGTGJk2O8Zhg",
+          "id": "call_session_probe"
+        },
+        "effect": "ask"
+      }
+    ],
+    "toolHooks": [
+      {
+        "hook": "execute.before",
+        "id": "call_session_probe",
+        "tool": "shell"
+      }
+    ],
+    "trace": [
+      {
+        "event": "prompt.before",
+        "nativeEvent": "prompt",
+        "turnId": "msg_2589522ca001D2DOZLsZR2LycZ"
+      },
+      {
+        "event": "model.request.before",
+        "nativeEvent": "title"
+      },
+      {
+        "event": "model.request.before",
+        "nativeEvent": "context"
+      },
+      {
+        "event": "tool.before",
+        "nativeEvent": "execute.before",
+        "toolNativeName": "shell",
+        "nativeId": "call_session_probe"
+      },
+      {
+        "event": "permission.request",
+        "nativeEvent": "evaluate",
+        "toolNativeName": "unknown"
+      },
+      {
+        "event": "turn.stop",
+        "nativeEvent": "event",
+        "nativeId": "evt_258952731001DyrIQo64E7BsyF",
+        "turnId": "msg_2589522ca001D2DOZLsZR2LycZ"
+      }
+    ],
+    "files": {
+      "executed": null,
+      "siblingStarted": null,
+      "siblingFinished": null
+    },
+    "pending": {
+      "id": "per_2589526dd001ac6C1dLfXobxun",
+      "action": "shell",
+      "source": {
+        "type": "tool",
+        "messageID": "msg_2589525f300156BGTGJk2O8Zhg",
+        "id": "call_session_probe"
+      }
+    },
+    "toolEvents": [
+      {
+        "type": "session.tool.input.started",
+        "id": "call_session_probe"
+      },
+      {
+        "type": "session.tool.input.ended",
+        "id": "call_session_probe"
+      },
+      {
+        "type": "session.tool.called",
+        "id": "call_session_probe"
+      },
+      {
+        "type": "session.tool.failed",
+        "id": "call_session_probe",
+        "error": {
+          "type": "aborted",
+          "message": "The user declined this tool call"
+        }
+      }
+    ],
+    "inbox": [
+      {
+        "type": "session.inbox.enqueued",
+        "item": {
+          "type": "user",
+          "text": "Run the shell probe, then stop."
+        }
+      },
+      {
+        "type": "session.inbox.delivered"
+      }
+    ]
+  },
+  {
+    "scenario": "siblings",
+    "reply": true,
+    "sessionID": "ses_da76ab917ffeqGohjxUGFgZNOm",
+    "permissions": [
+      {
+        "action": "*",
+        "resource": "*",
+        "effect": "allow"
+      },
+      {
+        "action": "shell",
+        "resource": "*hooknostic-decline*",
+        "effect": "ask"
+      }
+    ],
+    "terminals": [
+      {
+        "id": "evt_258955d9f0021jq740xsL1gnYK",
+        "created": 1796782513567,
+        "type": "session.execution.interrupted",
+        "durable": {
+          "aggregateID": "ses_da76ab917ffeqGohjxUGFgZNOm",
+          "seq": 18,
+          "version": 1
+        },
+        "data": {
+          "sessionID": "ses_da76ab917ffeqGohjxUGFgZNOm",
+          "reason": "shutdown"
+        }
+      }
+    ],
+    "executionsStarted": 1,
+    "modelRequests": 2,
+    "evaluations": [
+      {
+        "sessionID": "ses_da76ab917ffeqGohjxUGFgZNOm",
+        "agent": "build",
+        "action": "shell",
+        "resources": [
+          "node -e \"require('node:fs').appendFileSync('permission-executed.txt','hooknostic-decline\\n')\""
+        ],
+        "source": {
+          "type": "tool",
+          "messageID": "msg_258954724001m9sVb3HuCbHsPN",
+          "id": "call_decline"
+        },
+        "effect": "ask"
+      },
+      {
+        "sessionID": "ses_da76ab917ffeqGohjxUGFgZNOm",
+        "agent": "build",
+        "action": "shell",
+        "resources": [
+          "node -e \"require('node:fs').writeFileSync('sibling-started.txt','started');setTimeout(()=>require('node:fs').writeFileSync('sibling-finished.txt','finished'),5000)\""
+        ],
+        "source": {
+          "type": "tool",
+          "messageID": "msg_258954724001m9sVb3HuCbHsPN",
+          "id": "call_sibling"
+        },
+        "effect": "allow"
+      }
+    ],
+    "toolHooks": [
+      {
+        "hook": "execute.before",
+        "id": "call_decline",
+        "tool": "shell"
+      },
+      {
+        "hook": "execute.before",
+        "id": "call_sibling",
+        "tool": "shell"
+      },
+      {
+        "hook": "execute.after",
+        "id": "call_sibling",
+        "tool": "shell",
+        "status": "completed"
+      }
+    ],
+    "trace": [
+      {
+        "event": "session.start",
+        "nativeEvent": "event",
+        "nativeId": "evt_2589546f8001p2tTrN4YKL7xcu"
+      },
+      {
+        "event": "prompt.before",
+        "nativeEvent": "prompt",
+        "turnId": "msg_258954701001qNAYkNHH0I7OBR"
+      },
+      {
+        "event": "model.request.before",
+        "nativeEvent": "title"
+      },
+      {
+        "event": "model.request.before",
+        "nativeEvent": "context"
+      },
+      {
+        "event": "tool.before",
+        "nativeEvent": "execute.before",
+        "toolNativeName": "shell",
+        "nativeId": "call_decline"
+      },
+      {
+        "event": "tool.before",
+        "nativeEvent": "execute.before",
+        "toolNativeName": "shell",
+        "nativeId": "call_sibling"
+      },
+      {
+        "event": "permission.request",
+        "nativeEvent": "evaluate",
+        "toolNativeName": "unknown"
+      },
+      {
+        "event": "tool.after",
+        "nativeEvent": "execute.after",
+        "toolNativeName": "shell",
+        "nativeId": "call_sibling"
+      },
+      {
+        "event": "turn.stop",
+        "nativeEvent": "event",
+        "nativeId": "evt_258955d9f0021jq740xsL1gnYK",
+        "turnId": "msg_258954701001qNAYkNHH0I7OBR"
+      }
+    ],
+    "files": {
+      "executed": null,
+      "siblingStarted": "started",
+      "siblingFinished": "finished"
+    },
+    "pending": {
+      "id": "per_25895477d001f2X0EWu6U5X6jJ",
+      "action": "shell",
+      "source": {
+        "type": "tool",
+        "messageID": "msg_258954724001m9sVb3HuCbHsPN",
+        "id": "call_decline"
+      }
+    },
+    "toolEvents": [
+      {
+        "type": "session.tool.input.started",
+        "id": "call_decline"
+      },
+      {
+        "type": "session.tool.input.started",
+        "id": "call_sibling"
+      },
+      {
+        "type": "session.tool.input.ended",
+        "id": "call_decline"
+      },
+      {
+        "type": "session.tool.called",
+        "id": "call_decline"
+      },
+      {
+        "type": "session.tool.input.ended",
+        "id": "call_sibling"
+      },
+      {
+        "type": "session.tool.called",
+        "id": "call_sibling"
+      },
+      {
+        "type": "session.tool.progress",
+        "id": "call_sibling"
+      },
+      {
+        "type": "session.tool.success",
+        "id": "call_sibling"
+      },
+      {
+        "type": "session.tool.failed",
+        "id": "call_decline",
+        "error": {
+          "type": "aborted",
+          "message": "The user declined this tool call"
+        }
+      }
+    ],
+    "inbox": [
+      {
+        "type": "session.inbox.enqueued",
+        "item": {
+          "type": "user",
+          "text": "Run the shell probe, then stop."
+        }
+      },
+      {
+        "type": "session.inbox.delivered"
+      }
+    ]
+  }
+]

@@ -1,0 +1,69 @@
+{
+  "platform": "win32",
+  "node": "v24.20.0",
+  "lookups": [
+    {
+      "label": "ASCII letters",
+      "set": "hkn_fold_ascii",
+      "get": "HKN_FOLD_ASCII",
+      "windowsTreatsAsOneName": true,
+      "toUpperCaseMerges": true
+    },
+    {
+      "label": "e-acute, E-acute",
+      "set": "HKN_FOLD_é",
+      "get": "HKN_FOLD_É",
+      "windowsTreatsAsOneName": true,
+      "toUpperCaseMerges": true
+    },
+    {
+      "label": "dotless i, I",
+      "set": "HKN_FOLD_ı",
+      "get": "HKN_FOLD_I",
+      "windowsTreatsAsOneName": false,
+      "toUpperCaseMerges": true
+    },
+    {
+      "label": "I, dotless i",
+      "set": "HKN_FOLD2_I",
+      "get": "HKN_FOLD2_ı",
+      "windowsTreatsAsOneName": false,
+      "toUpperCaseMerges": true
+    },
+    {
+      "label": "long s, S",
+      "set": "HKN_FOLD_ſ",
+      "get": "HKN_FOLD_S",
+      "windowsTreatsAsOneName": false,
+      "toUpperCaseMerges": true
+    },
+    {
+      "label": "Kelvin sign, K",
+      "set": "HKN_FOLD_K",
+      "get": "HKN_FOLD_K",
+      "windowsTreatsAsOneName": false,
+      "toUpperCaseMerges": false
+    },
+    {
+      "label": "dotted capital I, i",
+      "set": "HKN_FOLD_İ",
+      "get": "HKN_FOLD_i",
+      "windowsTreatsAsOneName": false,
+      "toUpperCaseMerges": false
+    },
+    {
+      "label": "PLUGIN_ROOT with a dotless i",
+      "set": "PLUGıN_ROOT",
+      "get": "PLUGIN_ROOT",
+      "windowsTreatsAsOneName": false,
+      "toUpperCaseMerges": true
+    }
+  ],
+  "cmdBlockAfterSettingBoth": [
+    "PLUGIN_ROOT=ascii",
+    "PLUGıN_ROOT=dotless"
+  ],
+  "nodeSpawnGivenBoth": [
+    "PLUGIN_ROOT"
+  ]
+}

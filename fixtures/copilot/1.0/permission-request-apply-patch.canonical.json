@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "copilot",
+    "version": "1.0.123",
+    "nativeEvent": "permissionRequest"
+  },
+  "session": {
+    "id": "274f8b9a-fb21-465f-bfed-77832cee278f",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-patch-multi-9Sh9bM\\project"
+  },
+  "correlation": {},
+  "event": "permission.request",
+  "tool": {
+    "kind": "file.edit",
+    "nativeName": "edit",
+    "input": {
+      "file_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-patch-multi-9Sh9bM\\project\\one.txt",
+      "diff": "\ndiff --git a/C:/Users/user/AppData/Local/Temp/hkn-copilot-surface-patch-multi-9Sh9bM/project/one.txt b/C:/Users/user/AppData/Local/Temp/hkn-copilot-surface-patch-multi-9Sh9bM/project/one.txt\ncreate file mode 100644\nindex 0000000..0000000\n--- a/dev/null\n+++ b/C:/Users/user/AppData/Local/Temp/hkn-copilot-surface-patch-multi-9Sh9bM/project/one.txt\ncopilot:whole-file-v1\n@@ -1,0 +1,1 @@\n+one\n\n"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "PostToolUse"
+  },
+  "session": {
+    "id": "01a27799-8329-7db1-837f-a3ede66d3562",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-zn3hKS\\project\\sub"
+  },
+  "correlation": {
+    "turnId": "01a27799-83f2-7f00-9da1-687d769c013d",
+    "toolCallId": "01a27799-89e0-7682-a421-cd7b0ea7166f"
+  },
+  "event": "tool.after",
+  "tool": {
+    "kind": "file.edit",
+    "nativeName": "apply_patch",
+    "input": {
+      "command": "*** Begin Patch\n*** Add File: hkn-ask-marker.txt\n+hkn-patched\n*** End Patch"
+    },
+    "file": {
+      "paths": [
+        "hkn-ask-marker.txt"
+      ],
+      "patchKey": "command"
+    },
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-zn3hKS\\project\\sub"
+  },
+  "output": "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nA hkn-ask-marker.txt\n",
+  "model": {
+    "id": "hooknostic-playback"
+  }
+}

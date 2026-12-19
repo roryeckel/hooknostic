@@ -9,6 +9,9 @@
 # to a missing directory. The model endpoint is unreachable on purpose: stdio
 # servers spawn at startup, so no model call is needed.
 set -uo pipefail
+# An enclosing agent session's markers (scripts/environment-names.mjs,
+# SESSION_MARKERS) reach no harness this script starts.
+unset AI_AGENT TRACEPARENT
 root=/tmp/ws-probe
 rm -rf "$root"
 for name in a b; do

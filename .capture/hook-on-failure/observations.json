@@ -1,0 +1,1438 @@
+[
+  {
+    "harness": "claude",
+    "version": "2.1.295",
+    "case": "compact-exit1-block@plugin",
+    "hooks": {
+      "PreCompact": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 1,
+    "hookRuns": [
+      "PreCompact:exit1"
+    ],
+    "messages": [
+      "skipped: Compaction blocked by PreCompact hook: [node <scratch>\\\\probe.mjs exit1 PreCompact]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PreCompact"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.295",
+    "case": "compact-exit1-unset@plugin",
+    "hooks": {
+      "PreCompact": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreCompact:exit1"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.295",
+    "case": "perm-exit1-block@plugin",
+    "hooks": {
+      "PermissionRequest": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PermissionRequest:exit1"
+    ],
+    "messages": [
+      "onFailure probe",
+      "[node <scratch>\\probe.mjs exit1 PermissionRequest]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PermissionRequest",
+      "[node <scratch>\\\\probe.mjs exit1 PermissionRequest]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PermissionRequest"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.295",
+    "case": "perm-exit1-unset@plugin",
+    "hooks": {
+      "PermissionRequest": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PermissionRequest:exit1"
+    ],
+    "messages": [
+      "onFailure probe"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.295",
+    "case": "pre-exit1-block@plugin",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": [
+      "onFailure probe",
+      "PreToolUse:Bash hook error: [node <scratch>\\probe.mjs exit1 PreToolUse]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PreToolUse",
+      "PreToolUse:Bash hook error: [node <scratch>\\\\probe.mjs exit1 PreToolUse]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PreToolUse"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.295",
+    "case": "pre-exit1-block@project",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": [
+      "onFailure probe",
+      "PreToolUse:Bash hook error: [node <scratch>\\probe.mjs exit1 PreToolUse]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PreToolUse",
+      "PreToolUse:Bash hook error: [node <scratch>\\\\probe.mjs exit1 PreToolUse]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PreToolUse"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.295",
+    "case": "pre-exit1-continue@plugin",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:continue"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": [
+      "onFailure probe"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.295",
+    "case": "pre-exit1-unset@plugin",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": [
+      "onFailure probe"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.295",
+    "case": "prompt-exit1-block@plugin",
+    "hooks": {
+      "UserPromptSubmit": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 0,
+    "hookRuns": [
+      "UserPromptSubmit:exit1"
+    ],
+    "messages": [
+      "UserPromptSubmit operation blocked by hook:\n[node <scratch>\\\\probe.mjs exit1 UserPromptSubmit]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from UserPromptSubmit"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.295",
+    "case": "prompt-exit1-unset@plugin",
+    "hooks": {
+      "UserPromptSubmit": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "UserPromptSubmit:exit1"
+    ],
+    "messages": [
+      "onFailure probe"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "compact-exit1-block@plugin",
+    "hooks": {
+      "PreCompact": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 1,
+    "hookRuns": [
+      "PreCompact:exit1"
+    ],
+    "messages": [
+      "skipped: Compaction blocked by PreCompact hook: [node <scratch>\\\\probe.mjs exit1 PreCompact]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PreCompact"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "compact-exit1-unset@plugin",
+    "hooks": {
+      "PreCompact": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 3,
+    "hookRuns": [
+      "PreCompact:exit1"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "perm-exit1-block@plugin",
+    "hooks": {
+      "PermissionRequest": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PermissionRequest:exit1"
+    ],
+    "messages": [
+      "onFailure probe",
+      "[node <scratch>\\probe.mjs exit1 PermissionRequest]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PermissionRequest",
+      "[node <scratch>\\\\probe.mjs exit1 PermissionRequest]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PermissionRequest"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "perm-exit1-unset@plugin",
+    "hooks": {
+      "PermissionRequest": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PermissionRequest:exit1"
+    ],
+    "messages": [
+      "onFailure probe"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "post-exit1-block@plugin",
+    "hooks": {
+      "PostToolUse": [
+        "exit1:block"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PostToolUse:exit1"
+    ],
+    "messages": [
+      "onFailure probe",
+      "PostToolUse:Bash hook blocking error from command: \"node <scratch>\\probe.mjs exit1 PostToolUse\": [node <scratch>\\probe.mjs exit1 PostToolUse]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PostToolUse"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "pre-badjson-block@plugin",
+    "hooks": {
+      "PreToolUse": [
+        "badjson:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:badjson"
+    ],
+    "messages": [
+      "onFailure probe",
+      "PreToolUse:Bash hook error: [node <scratch>\\probe.mjs badjson PreToolUse]: failed; blocking because onFailure is \"block\"\nHook output looks like a JSON object but is not valid JSON — JSON Parse error: Unexpected token '}'. Emit the payload with a JSON encoder (jq, ConvertTo-Json, json.dumps) rather than string concatenation so backslashes and quotes inside strings are escaped.",
+      "PreToolUse:Bash hook error: [node <scratch>\\\\probe.mjs badjson PreToolUse]: failed; blocking because onFailure is \"block\"\nHook output looks like a JSON object but is not valid JSON — JSON Parse error: Unexpected token '}'. Emit the payload with a JSON encoder (jq, ConvertTo-Json, json.dumps) rather than string concatenation so backslashes and quotes inside strings are escaped."
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "pre-exit1-block@plugin",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": [
+      "onFailure probe",
+      "PreToolUse:Bash hook error: [node <scratch>\\probe.mjs exit1 PreToolUse]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PreToolUse",
+      "PreToolUse:Bash hook error: [node <scratch>\\\\probe.mjs exit1 PreToolUse]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PreToolUse"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "pre-exit1-block@project",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": [
+      "onFailure probe",
+      "PreToolUse:Bash hook error: [node <scratch>\\probe.mjs exit1 PreToolUse]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PreToolUse",
+      "PreToolUse:Bash hook error: [node <scratch>\\\\probe.mjs exit1 PreToolUse]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from PreToolUse"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "pre-exit1-continue@plugin",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:continue"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": [
+      "onFailure probe"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "pre-exit1-unset@plugin",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": [
+      "onFailure probe"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "pre-exit2-block@plugin",
+    "hooks": {
+      "PreToolUse": [
+        "exit2:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit2"
+    ],
+    "messages": [
+      "onFailure probe",
+      "PreToolUse:Bash hook error: [node <scratch>\\probe.mjs exit2 PreToolUse]: HKN-FAIL exit2 from PreToolUse\nThis hook comes from the hkn-onfail@inline plugin."
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "pre-missing-block@plugin",
+    "hooks": {
+      "PreToolUse": [
+        "missing:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [],
+    "messages": [
+      "onFailure probe",
+      "PreToolUse:Bash hook error: [hkn-missing-executable-7f3]: failed; blocking because onFailure is \"block\"\nError occurred while executing hook command: Executable not found in $PATH: \"hkn-missing-executable-7f3\""
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "pre-ok-block@plugin",
+    "hooks": {
+      "PreToolUse": [
+        "ok:block"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:ok"
+    ],
+    "messages": [
+      "onFailure probe"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "pre-timeout-block@plugin",
+    "hooks": {
+      "PreToolUse": [
+        "timeout:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:timeout"
+    ],
+    "messages": [
+      "onFailure probe",
+      "PreToolUse:Bash hook error: [node <scratch>\\probe.mjs timeout PreToolUse]: timed out; blocking because onFailure is \"block\"",
+      "PreToolUse:Bash hook error: [node <scratch>\\\\probe.mjs timeout PreToolUse]: timed out; blocking because onFailure is \"block\""
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "prompt-badjson-block@plugin",
+    "hooks": {
+      "UserPromptSubmit": [
+        "badjson:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 0,
+    "hookRuns": [
+      "UserPromptSubmit:badjson"
+    ],
+    "messages": [
+      "UserPromptSubmit operation blocked by hook:\n[node <scratch>\\\\probe.mjs badjson UserPromptSubmit]: failed; blocking because onFailure is \"block\"\nHook output looks like a JSON object but is not valid JSON — JSON Parse error: Unexpected token '}'. Emit the payload with a JSON encoder (jq, ConvertTo-Json, json.dumps) rather than string concatenation so backslashes and quotes inside strings are escaped"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "prompt-exit1-block@plugin",
+    "hooks": {
+      "UserPromptSubmit": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 0,
+    "hookRuns": [
+      "UserPromptSubmit:exit1"
+    ],
+    "messages": [
+      "UserPromptSubmit operation blocked by hook:\n[node <scratch>\\\\probe.mjs exit1 UserPromptSubmit]: failed; blocking because onFailure is \"block\"\nHKN-FAIL exit1 from UserPromptSubmit"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "prompt-exit1-unset@plugin",
+    "hooks": {
+      "UserPromptSubmit": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "UserPromptSubmit:exit1"
+    ],
+    "messages": [
+      "onFailure probe"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "prompt-missing-block@plugin",
+    "hooks": {
+      "UserPromptSubmit": [
+        "missing:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 0,
+    "hookRuns": [],
+    "messages": [
+      "UserPromptSubmit operation blocked by hook:\n[hkn-missing-executable-7f3]: failed; blocking because onFailure is \"block\"\nError occurred while executing hook command: Executable not found in $PATH: \"hkn-missing-executable-7f3\""
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "prompt-timeout-block@plugin",
+    "hooks": {
+      "UserPromptSubmit": [
+        "timeout:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 0,
+    "hookRuns": [
+      "UserPromptSubmit:timeout"
+    ],
+    "messages": [
+      "UserPromptSubmit operation blocked by hook:\n[node <scratch>\\\\probe.mjs timeout UserPromptSubmit]: timed out; blocking because onFailure is \"block\""
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "sessionend-block-load@plugin",
+    "hooks": {
+      "SessionEnd": [
+        "tee:block",
+        "tee:unset"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ],
+      "PreToolUse": [
+        "deny:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "SessionStart:tee",
+      "PreToolUse:deny",
+      "SessionEnd:tee"
+    ],
+    "messages": [
+      "onFailure probe",
+      "PreToolUse:Bash hook error: HKN-DENY"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "start-exit1-block@plugin",
+    "hooks": {
+      "SessionStart": [
+        "exit1:block"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "SessionStart:exit1"
+    ],
+    "messages": [
+      "onFailure probe"
+    ]
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "stop-exit1-block@plugin",
+    "hooks": {
+      "Stop": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 1,
+    "hookRuns": [
+      "Stop:exit1"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "perm-exit1-block",
+    "hooks": {
+      "PermissionRequest": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [],
+    "messages": [
+      "{\"cmd\":\"node -e \\\"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\\\"\",\"sandbox_permissions\":\"require_escalated\",\"justification\":\"onFailure probe\"}"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "perm-exit1-unset",
+    "hooks": {
+      "PermissionRequest": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [],
+    "messages": [
+      "{\"cmd\":\"node -e \\\"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\\\"\",\"sandbox_permissions\":\"require_escalated\",\"justification\":\"onFailure probe\"}"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "pre-exit1-block",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": [
+      "Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure. Command: node -e \"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\"",
+      "2026-12-09T05:04:44.657692Z ERROR codex_core::tools::router: error=Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure. Command: node -e \"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\""
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "pre-exit1-continue",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:continue"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "pre-exit1-unset",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "prompt-exit1-block",
+    "hooks": {
+      "UserPromptSubmit": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 0,
+    "hookRuns": [
+      "UserPromptSubmit:exit1"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "prompt-exit1-unset",
+    "hooks": {
+      "UserPromptSubmit": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "UserPromptSubmit:exit1"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "sessionend-block-load",
+    "hooks": {
+      "SessionEnd": [
+        "tee:block",
+        "tee:unset"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ],
+      "PreToolUse": [
+        "deny:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "SessionStart:tee",
+      "PreToolUse:deny",
+      "SessionEnd:tee"
+    ],
+    "messages": [
+      "warning: onFailure:block requires a synchronous hook that supports blocking in <scratch>\\project\\.codex\\hooks.json"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "perm-exit1-block",
+    "hooks": {
+      "PermissionRequest": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PermissionRequest:exit1"
+    ],
+    "messages": [
+      "{\"cmd\":\"node -e \\\"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\\\"\",\"sandbox_permissions\":\"require_escalated\",\"justification\":\"onFailure probe\"}",
+      "exec_command failed: CreateProcess { message: \"Rejected(\\\"PermissionRequest hook failed. This hook is configured to block continuation on failure.\\\")\" }",
+      "2026-12-09T04:58:36.474745Z ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: \"Rejected(\"PermissionRequest hook failed. This hook is configured to block continuation on failure.\")\" }"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "perm-exit1-unset",
+    "hooks": {
+      "PermissionRequest": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PermissionRequest:exit1"
+    ],
+    "messages": [
+      "{\"cmd\":\"node -e \\\"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\\\"\",\"sandbox_permissions\":\"require_escalated\",\"justification\":\"onFailure probe\"}"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "post-exit1-block",
+    "hooks": {
+      "PostToolUse": [
+        "exit1:block"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PostToolUse:exit1"
+    ],
+    "messages": [
+      "PostToolUse hook failed. This hook is configured to block continuation on failure.",
+      "2026-12-09T04:58:57.672043Z ERROR codex_core::tools::router: error=PostToolUse hook failed. This hook is configured to block continuation on failure."
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "pre-badjson-block",
+    "hooks": {
+      "PreToolUse": [
+        "badjson:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:badjson"
+    ],
+    "messages": [
+      "Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure. Command: node -e \"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\"",
+      "2026-12-09T04:57:19.438656Z ERROR codex_core::tools::router: error=Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure. Command: node -e \"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\""
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "pre-exit1-block",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": [
+      "Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure. Command: node -e \"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\"",
+      "2026-12-09T04:57:12.840936Z ERROR codex_core::tools::router: error=Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure. Command: node -e \"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\""
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "pre-exit1-continue",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:continue"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "pre-exit1-unset",
+    "hooks": {
+      "PreToolUse": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit1"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "pre-exit2-block",
+    "hooks": {
+      "PreToolUse": [
+        "exit2:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:exit2"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "pre-missing-block",
+    "hooks": {
+      "PreToolUse": [
+        "missing:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [],
+    "messages": [
+      "Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure. Command: node -e \"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\"",
+      "2026-12-09T04:57:24.699881Z ERROR codex_core::tools::router: error=Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure. Command: node -e \"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\""
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "pre-ok-block",
+    "hooks": {
+      "PreToolUse": [
+        "ok:block"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:ok"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "pre-timeout-block",
+    "hooks": {
+      "PreToolUse": [
+        "timeout:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "PreToolUse:timeout"
+    ],
+    "messages": [
+      "Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure. Command: node -e \"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\"",
+      "2026-12-09T04:57:09.175887Z ERROR codex_core::tools::router: error=Command blocked by PreToolUse hook: PreToolUse hook failed. This hook is configured to block continuation on failure. Command: node -e \"require('node:fs').writeFileSync('hkn-onfail-marker.txt','ran')\""
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "prompt-badjson-block",
+    "hooks": {
+      "UserPromptSubmit": [
+        "badjson:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 0,
+    "hookRuns": [
+      "UserPromptSubmit:badjson"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "prompt-exit1-block",
+    "hooks": {
+      "UserPromptSubmit": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 0,
+    "hookRuns": [
+      "UserPromptSubmit:exit1"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "prompt-exit1-unset",
+    "hooks": {
+      "UserPromptSubmit": [
+        "exit1:unset"
+      ]
+    },
+    "callRan": true,
+    "agentRequests": 2,
+    "hookRuns": [
+      "UserPromptSubmit:exit1"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "prompt-missing-block",
+    "hooks": {
+      "UserPromptSubmit": [
+        "missing:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 0,
+    "hookRuns": [],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "prompt-timeout-block",
+    "hooks": {
+      "UserPromptSubmit": [
+        "timeout:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 0,
+    "hookRuns": [
+      "UserPromptSubmit:timeout"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "sessionend-block-load",
+    "hooks": {
+      "SessionEnd": [
+        "tee:block",
+        "tee:unset"
+      ],
+      "SessionStart": [
+        "tee:unset"
+      ],
+      "PreToolUse": [
+        "deny:unset"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 2,
+    "hookRuns": [
+      "SessionStart:tee",
+      "PreToolUse:deny",
+      "SessionEnd:tee"
+    ],
+    "messages": [
+      "warning: onFailure:block requires a synchronous hook that supports blocking in <scratch>\\project\\.codex\\hooks.json"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "start-exit1-block",
+    "hooks": {
+      "SessionStart": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 0,
+    "hookRuns": [
+      "SessionStart:exit1"
+    ],
+    "messages": []
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "stop-exit1-block",
+    "hooks": {
+      "Stop": [
+        "exit1:block"
+      ]
+    },
+    "callRan": false,
+    "agentRequests": 373,
+    "hookRuns": [
+      "Stop:exit1 x372"
+    ],
+    "error": "driver timeout (120 s)",
+    "messages": [
+      "<hook_prompt hook_run_id=\"stop:0:<scratch>\\project\\.codex\\hooks.json\">Stop hook failed. This hook is configured to block continuation on failure.</hook_prompt>"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-exit1-block",
+    "hooks": {
+      "PreCompact": [
+        "exit1:block"
+      ]
+    },
+    "exit": 1,
+    "preCompactRuns": 1,
+    "compactionRequests": 0,
+    "postCompactRuns": 0,
+    "requestsAfterPreCompact": [],
+    "stopRuns": 0,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Blocked",
+      "turn interrupted"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-exit1-continue",
+    "hooks": {
+      "PreCompact": [
+        "exit1:continue"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-exit1-unset",
+    "hooks": {
+      "PreCompact": [
+        "exit1:unset"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-ok-block",
+    "hooks": {
+      "PreCompact": [
+        "ok:block"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Completed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-timeout-block",
+    "hooks": {
+      "PreCompact": [
+        "timeout:block"
+      ]
+    },
+    "exit": 1,
+    "preCompactRuns": 1,
+    "compactionRequests": 0,
+    "postCompactRuns": 0,
+    "requestsAfterPreCompact": [],
+    "stopRuns": 0,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Blocked",
+      "turn interrupted"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-timeout-continue",
+    "hooks": {
+      "PreCompact": [
+        "timeout:continue"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.173.0",
+    "case": "precompact-timeout-unset",
+    "hooks": {
+      "PreCompact": [
+        "timeout:unset"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-exit1-block",
+    "hooks": {
+      "PreCompact": [
+        "exit1:block"
+      ]
+    },
+    "exit": 1,
+    "preCompactRuns": 1,
+    "compactionRequests": 0,
+    "postCompactRuns": 0,
+    "requestsAfterPreCompact": [],
+    "stopRuns": 0,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Blocked",
+      "turn interrupted"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-exit1-continue",
+    "hooks": {
+      "PreCompact": [
+        "exit1:continue"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-exit1-unset",
+    "hooks": {
+      "PreCompact": [
+        "exit1:unset"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-ok-block",
+    "hooks": {
+      "PreCompact": [
+        "ok:block"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Completed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-timeout-block",
+    "hooks": {
+      "PreCompact": [
+        "timeout:block"
+      ]
+    },
+    "exit": 1,
+    "preCompactRuns": 1,
+    "compactionRequests": 0,
+    "postCompactRuns": 0,
+    "requestsAfterPreCompact": [],
+    "stopRuns": 0,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Blocked",
+      "turn interrupted"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-timeout-continue",
+    "hooks": {
+      "PreCompact": [
+        "timeout:continue"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  },
+  {
+    "harness": "codex",
+    "version": "0.175.0",
+    "case": "precompact-timeout-unset",
+    "hooks": {
+      "PreCompact": [
+        "timeout:unset"
+      ]
+    },
+    "exit": 0,
+    "preCompactRuns": 1,
+    "compactionRequests": 1,
+    "postCompactRuns": 1,
+    "requestsAfterPreCompact": [
+      "compaction",
+      "sampling #2"
+    ],
+    "stopRuns": 1,
+    "messages": [
+      "hook: PreCompact",
+      "hook: PreCompact Failed",
+      "context compacted",
+      "hook: PostCompact",
+      "hook: PostCompact Completed",
+      "hook: Stop",
+      "hook: Stop Completed"
+    ]
+  }
+]

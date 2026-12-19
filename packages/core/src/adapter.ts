@@ -24,8 +24,8 @@ import type {
 } from "@hooknostic/sdk";
 
 import type { Diagnostic } from "./diagnostics.js";
-import type { PluginIR } from "./ir.js";
-import type { ProjectIntegration } from "./project-files.js";
+import type { HookIR, PluginIR } from "./ir.js";
+import type { HookProjectIntegration, ProjectIntegration } from "./project-files.js";
 
 export interface ProjectComponentOptions {
   /** Policies actually applied to discovered copies, including copies emitted by other targets. */
@@ -34,6 +34,8 @@ export interface ProjectComponentOptions {
   mcpStartupTimeoutMs?: Readonly<Record<string, number>>;
   /** Stdio cwd overrides already validated as contained by the project root. */
   mcpProjectCwdServers?: readonly string[];
+  /** Remote servers whose override turns OAuth auto-detection off (`oauth: false`). */
+  mcpOAuthDisabledServers?: readonly string[];
   /** Ambient variable names declared for MCP servers from an Agent Plugin package source. */
   mcpEnvironment?: Readonly<Record<string, readonly string[]>>;
   /**
@@ -57,6 +59,52 @@ export interface ReportedToolFacts {
    * `mcpIdentity` source is `statement` applies it, and only to an MCP tool.
    */
   mcp?: { server: string; tool: string };
+  /**
+   * The directory the harness stated the call executes in, outside the call's
+   * input (ADR-0045), where the adapter established that it is the call's. Only
+   * an adapter whose `toolCwd` source is `envelope` applies it, and only where
+   * the version range it classifies for rates `tool.cwd`.
+   */
+  cwd?: string;
+  /**
+   * The directory the harness reported for the event, its `session.cwd`. An
+   * adapter whose input-backed `tool.cwd` depends on the executor's path
+   * convention reads that convention from it (ADR-0045).
+   */
+  eventDirectory?: string;
+}
+
+/**
+ * Where an adapter's `tool.cwd` comes from, or why it is absent (ADR-0045).
+ * Whether one call carries it is per call; whether a target can produce it at
+ * all is its field rating (`tool.before.tool.cwd` and the others, ADR-0027).
+ * `inspect` and the generated support page print this, and the contract suite
+ * and `hooknostic dispatch` hold the classifier to it.
+ */
+export interface ToolCwdSupport {
+  /**
+   * `input`: derived from the tool's own input, so re-derived after a
+   * rewrite. `envelope`: the harness states it beside the call, so a test
+   * may state it where the target rates it, and a rewrite drops it.
+   * `none`: never set.
+   */
+  readonly source: "input" | "envelope" | "none";
+  /**
+   * For `input`: the derivation the shim hands `dispatch()` as `toolCwd`, so
+   * `hooknostic dispatch` re-derives it after a rewrite as the shim does.
+   */
+  readonly fromInput?: (nativeName: string, input: unknown, eventDirectory: string) => string | undefined;
+  /**
+   * For `envelope`: the stated directory is read from the same payload field
+   * as `session.cwd`, so where the event carries it the two are equal.
+   * `hooknostic dispatch` refuses a test that states them differently, and
+   * gives one that omits `session.cwd` the stated directory there.
+   */
+  readonly sameAsSessionCwd?: boolean;
+  /** When a hook gets it on this target, when it does not, and why. */
+  readonly rationale: string;
+  /** Repo-relative evidence path. */
+  readonly evidence: string;
 }
 
 /** The tool-scoped events a harness can state an MCP identity on. */
@@ -131,6 +179,19 @@ export function targetSpecFromConfig(id: string, target: TargetConfig): TargetSp
 }
 
 /**
+ * What establishes one rating (ADR-0043). A record names one of the
+ * same profile's `validatedOn` records by its `id`; a scenario names an entry
+ * of the scenario registry whose drive exercises the cell on this harness.
+ * When present, `describeAdapterContract` checks that exactly one record has
+ * that id, that it is not a playback record (cite the scenario instead), that
+ * its artifact exists, and that its version is inside the profile's range. Or
+ * it checks that the scenario exists, is not declared inconclusive for this
+ * harness, and covers the cell, or for an event field the event's observe
+ * cell.
+ */
+export type CapabilityEvidence = { readonly record: string } | { readonly scenario: string };
+
+/**
  * One capability's support on a target range. Non-exact levels must carry a
  * rationale, enforced by `describeAdapterContract` in `@hooknostic/testkit` --
  * which every shipped adapter runs, and which a third-party adapter should.
@@ -138,6 +199,11 @@ export function targetSpecFromConfig(id: string, target: TargetConfig): TargetSp
 export interface CapabilityEntry {
   level: SupportLevel;
   rationale?: string;
+  /**
+   * What establishes this rating (ADR-0043). Optional until the policy's gate
+   * (decision 4), which requires it only on ratings above `unsupported`.
+   */
+  evidence?: readonly CapabilityEvidence[];
 }
 
 /** Capabilities absent from the matrix are `unsupported`. */
@@ -149,7 +215,29 @@ export type CapabilityMatrix = Partial<Record<CapabilityId, CapabilityEntry>>;
  * rationale when the adapter derives it. A field absent from the matrix is
  * never produced. Contract-audited against the adapter's fixtures.
  */
-export type FieldMatrix = Partial<Record<EventFieldId, CapabilityEntry>>;
+export type FieldMatrix = Partial<Record<EventFieldId, FieldEntry>>;
+
+/** One event field's rating on a target range (ADR-0027). */
+export interface FieldEntry extends CapabilityEntry {
+  /**
+   * For a rated `model.id` or `model.provider` (ADR-0049, decision 7): the
+   * native sources whose own payload fills it on this range, each named as
+   * the decoder emits it in `harness.nativeEvent`. The decoder fills the field
+   * from these only, `hooknostic dispatch` refuses a stated model whose named
+   * native event is not one of them, and `inspect` prints them. Required on
+   * every rated model field, and only there (the contract suite).
+   */
+  sources?: readonly string[];
+  /**
+   * The builds of its profile this rating holds for, where narrower than the
+   * profile's range (ADR-0049: a model rating needs a retained payload of a
+   * build in its range). A target resolves the field only where every build it
+   * reaches in this profile is shown to be within it; elsewhere, an explicit
+   * prerelease target the resolver cannot prove included, the field is
+   * unrated. The profile's capabilities and other fields keep its full range.
+   */
+  range?: string;
+}
 
 /**
  * Per-harness version metadata: the single source the rest of the repository
@@ -175,6 +263,47 @@ export interface HarnessMetadata {
    * record in some profile.
    */
   readonly referenceVersion: string;
+  /** For one of an adapter's `harnessFamilies`: which builds belong to it. */
+  readonly family?: HarnessFamilyIdentity;
+}
+
+/**
+ * Which harness builds belong to one family of a multi-family adapter,
+ * whatever has been validated: identity, not support. `doctor` uses it to name
+ * the family an installed build belongs to; capability resolution never reads
+ * it, and `recommendedRange` stays the range to target.
+ */
+export interface HarnessFamilyIdentity {
+  /** Every build of the family, validated or not. Contains `recommendedRange`. */
+  readonly builds: string;
+  /**
+   * Other families whose builds are established not to run plugin modules
+   * this family's targets generate. A family missing here has no evidence
+   * either way, and doctor reports only that the families differ.
+   */
+  readonly artifactDoesNotRunOn?: readonly HarnessFamilyIncompatibility[];
+}
+
+/**
+ * What is established about another family's builds and this family's
+ * generated plugin modules. Doctor prints `statement` with the consequences
+ * that apply to the configured target: `hooks` when the configuration has an
+ * `entry` (a compiled hook plugin), `components` when the target receives the
+ * configuration's components, which may or may not be registered through a
+ * generated plugin. A target where neither applies gets no claim.
+ */
+export interface HarnessFamilyIncompatibility {
+  /** The other family's `displayName`. */
+  readonly family: string;
+  /** The established fact, naming its source. */
+  readonly statement: string;
+  /** Its consequence for a target with a compiled hook plugin. */
+  readonly hooks: string;
+  /** Its consequence for a target with components. */
+  readonly components?: string;
+  readonly method: ValidationMethod;
+  /** Repository path or vendor URL the statement rests on. */
+  readonly evidence: string;
 }
 
 /**
@@ -188,6 +317,14 @@ export type ValidationMethod =
 
 /** One validation event: which build, when, how, and what it established. */
 export interface ValidationRecord {
+  /**
+   * A stable name a rating's `evidence` cites (ADR-0043), unique
+   * within its profile. Artifact and version do not identify a record: one
+   * session's capture often has several. Never set on the rolling
+   * scheduled-playback record, which automation rewrites (ADR-0009); a
+   * rating cites the playback scenario instead.
+   */
+  readonly id?: string;
   /** Exact harness version, e.g. "2.1.250". */
   readonly version: string;
   /** ISO date (yyyy-mm-dd) of the validation session. */
@@ -257,12 +394,32 @@ export interface RuntimeBundle {
 /** Effective build-wide inputs adapters may translate into native manifests. */
 export interface AdapterCompileOptions {
   runtime: Required<RuntimePolicy>;
+  /**
+   * Hands the build a warning about what this compile emitted, decided where
+   * the generator decides it, never by reading the artifacts back. The build
+   * stamps the target and the severity: a generator cannot raise an error
+   * here (it throws, which the build reports as HN301), and no `components.*`
+   * or `compatibility` setting changes what it reports. Absent outside a
+   * build, as in the contract suite and playback.
+   */
+  warn?(diagnostic: AdapterCompileWarning): void;
 }
+
+/** A compile warning before the build stamps it (see {@link AdapterCompileOptions.warn}). */
+export type AdapterCompileWarning = Omit<Diagnostic, "severity" | "target">;
 
 /** Per-invocation context handed to runtime decode/apply. */
 export interface InvocationContext {
   targetId: string;
   harnessVersion?: string;
+  /**
+   * The target's harness version range, where the caller has one (`hooknostic
+   * dispatch` does). An adapter whose native encoding differs between version
+   * lines reads it here; a generated shim settles the same question at build
+   * time from `ShimEntryOptions.targetRange` instead, because it carries no
+   * semver library.
+   */
+  targetRange?: string;
 }
 
 export interface NativeHookResult {
@@ -272,6 +429,11 @@ export interface NativeHookResult {
   exitCode?: number;
   /** Text for stderr, e.g. native blocking-reason channels. */
   stderr?: string;
+  /**
+   * Plain text for stdout, for a native channel that reads stdout as text
+   * rather than as a JSON body (Claude's PreCompact). Never set beside `body`.
+   */
+  stdout?: string;
 }
 
 export interface RuntimeAdapter {
@@ -280,6 +442,13 @@ export interface RuntimeAdapter {
    * registered the entry for; most adapters ignore it, while a harness whose
    * camelCase payload omits its own event name requires the caller to supply
    * it. A payload that states its event still wins over the hint.
+   *
+   * One hint is portable rather than native: OpenCode 2.x registers its
+   * `compaction` callback for `model.request.before` hooks as well as
+   * `context.compact.before` ones, so `"model.request.before"` given for a
+   * `compaction` payload decodes it as that event, as the shim does for such a
+   * hook (its `model` then follows that event's sources, ADR-0049). Without it
+   * the payload decodes as `context.compact.before`.
    */
   decode(nativeEvent: unknown, invocation: InvocationContext, nativeEventName?: string): Promise<HookEvent>;
   apply(result: HookResult, nativeEvent: unknown, invocation: InvocationContext): Promise<NativeHookResult>;
@@ -290,6 +459,15 @@ export interface RuntimeAdapter {
    * Checks requiring a live native object remain in the shim.
    */
   validateEffect?(effect: Effect, event: HookEvent): string | undefined;
+  /**
+   * The native payload a portable event stands for when it carries none
+   * (`raw` null or undefined, as `hooknostic dispatch` leaves it; ADR-0023):
+   * built once from a copy of the event before dispatch, so it holds the
+   * tool's original input and output, and given to validateEffect (as the
+   * event's `raw`) and apply in the payload's place. Hooks never see it.
+   * Absent, both receive `raw` exactly as the event has it.
+   */
+  nativeStandIn?(event: HookEvent): unknown;
 }
 
 /** Build-time inputs for generating a target's shim entry module source. */
@@ -322,6 +500,15 @@ export interface ShimEntryOptions {
    * which dispatch surfaces as `ctx.plugin.root` (ADR-0020).
    */
   pluginRootOffset?: string;
+  /**
+   * The hooks of the plugin IR the build then hands to `compile`. An adapter
+   * whose generated entries and shim must agree on a build-time decision
+   * about the plugin's hooks (a wait one budgets and the other makes, as in
+   * ADR-0039's amendment) settles it from these in both places. A caller
+   * that bundles a shim without an IR passes none, and such an adapter then
+   * takes the decision as not made.
+   */
+  hooks?: readonly HookIR[];
 }
 
 export interface HarnessAdapter {
@@ -354,13 +541,21 @@ export interface HarnessAdapter {
     config: string,
     options: ProjectComponentOptions,
   ): Promise<ProjectIntegration>;
+  /**
+   * Places hook artifacts. It is never handed an MCP server, so it cannot
+   * report `launcherServers`: core reads those only from `projectComponents`.
+   */
   projectIntegration?(
     artifacts: readonly GeneratedArtifact[],
     outputFromRoot: string,
     configFromRoot: string,
-  ): ProjectIntegration;
+  ): HookProjectIntegration;
   /** Project MCP options this adapter can encode without dropping policy. */
-  projectMcpOptions?: { startupTimeoutMs?: true };
+  projectMcpOptions?: {
+    startupTimeoutMs?: true;
+    /** The harness has a per-server switch that turns OAuth auto-detection off for a remote server. */
+    oauthOptOut?: true;
+  };
   /**
    * A project MCP file this harness reads natively and shares with other
    * harnesses, and the list setting that keeps a named server in it from
@@ -486,6 +681,13 @@ export interface HarnessAdapter {
    * classifier alone decides, from the name and input.
    */
   readonly mcpIdentity?: McpIdentitySupport;
+
+  /**
+   * Where this adapter's `tool.cwd` comes from (ADR-0045). Required in
+   * practice for any adapter that classifies tools: the contract suite asks
+   * for it.
+   */
+  readonly toolCwd?: ToolCwdSupport;
 
   /**
    * Resolve the capability matrix for a target's requested version range.

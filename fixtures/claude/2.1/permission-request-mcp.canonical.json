@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "claude",
+    "nativeEvent": "PermissionRequest"
+  },
+  "session": {
+    "id": "9d82b29b-0084-4adf-90b2-537b26822664",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\final-runs\\mcp-manual-oCwsc2\\project"
+  },
+  "correlation": {
+    "turnId": "82bbc531-181c-4b21-8a7a-b3b90fbb58a2"
+  },
+  "event": "permission.request",
+  "tool": {
+    "kind": "mcp",
+    "nativeName": "mcp__hooknostic_fixture__hooknostic_echo",
+    "input": {},
+    "mcp": {
+      "server": "hooknostic_fixture",
+      "tool": "hooknostic_echo"
+    }
+  }
+}

@@ -11,6 +11,12 @@ import { fileCodec, shellCodec } from "@hooknostic/sdk";
  *
  * `list_powershell`, `read_powershell` and `stop_powershell` drive background
  * shell sessions; they are not a shell invocation with a command to rewrite.
+ *
+ * The tool set depends on the model id (.capture/copilot/surface-probe.mjs
+ * discover, 1.0.123): under a GPT-5 id `rg` replaces `grep` and `create`/`edit`
+ * are withdrawn, and on the Responses wire a freeform `apply_patch` edits
+ * files instead. Its PascalCase name is `Edit` and `rg`'s is `Grep`
+ * (fixtures tool-before-pascal-apply-patch, tool-before-pascal-rg).
  */
 export const COPILOT_TOOL_KINDS: Record<string, ToolKind> = {
   bash: "shell",
@@ -18,7 +24,10 @@ export const COPILOT_TOOL_KINDS: Record<string, ToolKind> = {
   view: "file.read",
   create: "file.write",
   edit: "file.edit",
+  // Adds, updates, moves and deletes files (fixture tool-before-apply-patch).
+  apply_patch: "file.edit",
   grep: "file.read",
+  rg: "file.read",
   glob: "file.read",
   web_fetch: "web.fetch",
   web_search: "web.search",
@@ -59,8 +68,17 @@ export const copilotShellCodec = shellCodec(COPILOT_SHELL_SHAPES);
 /**
  * File tools name their one target `path`. Captured on 1.0.101 for `create`,
  * `view` and `edit`, and for the PascalCase `Write`, `Read` and `Edit` names
- * (which keep the runtime input keys). `grep` and `glob` take patterns and stay
- * out of the table.
+ * (which keep the runtime input keys). `grep`, `rg` and `glob` take patterns
+ * and stay out of the table.
+ *
+ * `apply_patch` stays out too (1.0.123): its hook input is the patch text
+ * itself, a bare string rather than an object with a patch key, which no
+ * FileShape form reads. A PascalCase `Edit` carrying that string therefore
+ * yields no view either, rather than a wrong one. `permissionRequest` reports
+ * every file write -- `create`, `edit` and each file of an `apply_patch` -- as
+ * `edit` with `{file_path, diff}`, so the `edit` entry finds no `path` there and
+ * that event has no view (fixtures permission-request-create,
+ * permission-request-apply-patch).
  */
 export const COPILOT_FILE_SHAPES: FileShapes = {
   view: { pathKey: "path" },

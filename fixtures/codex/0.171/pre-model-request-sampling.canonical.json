@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "event": "model.request.before",
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "PreModelRequest"
+  },
+  "session": {
+    "id": "01a25960-a521-7c62-a535-b18bd2a0a827",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-model-request-cadence-zLxVgY\\project"
+  },
+  "correlation": {
+    "turnId": "01a25960-a597-7271-ae53-7f7b8d1f04c2"
+  }
+}

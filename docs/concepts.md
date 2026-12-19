@@ -50,10 +50,17 @@ them natively (`tool.before` is `PreToolUse` on Claude and Codex, and the
 `tool.execute.before` callback on OpenCode).
 
 Every event your hook receives carries a normalized envelope — which harness fired it,
-the session's working directory, correlation ids where the harness provides them — plus
-the **complete raw native payload** in `event.raw`. Normalization never hides data: if
-you need something harness-specific, it's right there, along with the native event and
-tool names.
+the directory it reports for the event (`session.cwd`), correlation ids where the harness
+provides them — plus the **complete raw native payload** in `event.raw`. `session.cwd` is
+whatever the harness reports, which is not always the session's directory: Claude Code's
+follows a `cd`, and on Codex 0.166 and later a local shell call's tool events report the
+call's own directory, as on 0.175.0 and 0.177.4 (other later builds are unchecked) do a local intercepted patch's, while other tool
+events, a remote call's included, report the hook host's
+([capture](../.capture/codex-tool-cwd/README.md)). Where an adapter has established the
+directory a tool call runs in, the event says so separately, as `tool.cwd`, below.
+Normalization never hides data: if you need something harness-specific, it's right
+there, along with the native event and tool names.
+([Decision 0045](decisions/0045-tool-working-directory.md))
 
 Tool events additionally classify the tool being invoked into a portable `kind`
 (`shell`, `file.read`, `file.write`, `file.edit`, `web.fetch`, `web.search`, `agent`,
@@ -76,6 +83,21 @@ that parses or quotes a command branches on it and treats absent as unknown.
 ([Decision 0029](decisions/0029-shell-dialect.md),
 [writing hooks safely](writing-hooks-safely.md#branch-on-the-shell-dialect-and-decide-what-unknown-means))
 
+A relative target, such as a relative path in `tool.file.paths`, needs a base: the
+directory the call runs in. `tool.cwd` is that directory, set only where the adapter has
+established both the directory and that the call runs where a hook can name it: on
+OpenCode 2.x for a `shell` call whose `workdir` is fully qualified on the machine OpenCode
+runs on (except on 2.0.29 to 2.1.x, whose hook inputs were not kept), and on Codex 0.175.0 and 0.177.4
+for a local shell call and a local intercepted patch (each Codex build is checked on its own; 0.176.x is
+not rated). On Codex this assumes no `codex app-server` client registers a dynamic tool whose name
+flattens to `Bash`: such a tool's events would report the hook host's directory as `tool.cwd`, and
+nothing in the event would show it. `codex exec`, the CLI and the TUI never register one.
+Everywhere else it is absent, which means
+"not established", never "the session's directory". It is an optional field, rated per
+target like the ones below (`fields: ["tool.cwd"]`).
+([Decision 0045](decisions/0045-tool-working-directory.md),
+[writing hooks safely](writing-hooks-safely.md#reason-about-paths-with-a-base-a-root-and-a-resolved-comparison))
+
 Optional fields such as `turn.stop`'s `lastMessage` or `correlation.turnId` are rated
 per target like capabilities, because not every harness sends them: OpenCode's stop
 signal carries only a session id, so the adapter derives both. A hook lists the ones it
@@ -83,6 +105,25 @@ reads, `fields: ["lastMessage", "correlation.turnId"]`, and a target that never 
 one fails the build with HN108 unless you accept it. On an in-process target the
 declaration is also what asks the adapter to do that work.
 ([Decision 0027](decisions/0027-event-field-fidelity.md))
+
+`model` is one of them: `{ id, provider? }`, the model the harness reports on that
+event, copied from the event's own payload exactly as the harness wrote it. It is the
+event's report and nothing more: not promised to be the session's model or the next
+request's, and it can change from one event to the next. `provider` appears only where
+the harness states one apart from the id (OpenCode and pi). It is set only on the events
+and versions where a captured payload carried it: Claude Code's tool and stop events from
+2.1.347, most Codex events, OpenCode's prompt (1.x) or request callbacks (2.x), and
+pi's `before_agent_start` from 1.10.0, never on Copilot. Whether a build sets it is
+decided at build time from the target's version range, not from the harness that later
+runs the artifact: a target gets `model` on an event only when every build its range
+admits is rated there. The recommended ranges of Claude Code, pi and OpenCode 2.x reach
+builds where it is not, so a target that keeps them never gets it, even when the
+installed harness sends one; narrow the target's range to rated builds to get it.
+`hooknostic inspect <target>` lists each rating and the native events that fill it. A
+hook that reads it declares
+`fields: ["model.id"]`; it should not assume a canonical spelling, since an alias and a
+full id are different strings.
+([Decision 0049](decisions/0049-harness-reported-model.md))
 
 Deliberately, the vocabulary is small. A harness-specific event (worktree lifecycle,
 notifications, file watchers, …) only gets a normalized name once at least two
@@ -220,7 +261,10 @@ order you declared them; input/output replacements take effect immediately so la
 handlers see them; context additions and notifications accumulate; `block`,
 `requestApproval`, `preventStop`, and `blockContinuation` end the dispatch. A list
 returned by one hook applies in order under the same rules. Same rules on every
-harness.
+harness. An accepted replacement is frozen for the hooks after it: one that wants another
+change copies it and returns a new effect. Editing `event.tool.input` in place, without
+returning an effect, changes nothing the harness runs, but the hooks after it see the
+edit ([writing hooks safely](writing-hooks-safely.md#change-a-tool-call-by-returning-an-effect)).
 ([Decision 0003](decisions/0003-one-dispatcher-composition.md),
 [Decision 0005](decisions/0005-terminal-effects.md),
 [Decision 0025](decisions/0025-effect-lists.md))

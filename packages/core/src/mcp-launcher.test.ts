@@ -3,15 +3,25 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import Module from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, sep } from "node:path";
+import { dirname, join, posix, sep, win32 } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { classifyStdioCwd, expandStdioServer } from "@hooknostic/agent-plugin";
 
 import {
+  batchFileCases,
+  CROSS_SPAWN_CMD_LINE,
+  describeCase,
+  quotingCaseCount,
+  quotingSeed,
+} from "../../testkit/src/batch-file-cases.js";
+import {
   bundleMcpLauncher,
+  directMcpSourceLocation,
+  launcherEnvironmentDiagnostics,
   launcherEnvironmentReferences,
+  launcherUndeliverableEnvKeys,
   MCP_SERVERS_FILE,
   type McpLauncherServer,
 } from "./mcp-launcher.js";
@@ -91,8 +101,14 @@ async function layout(
   return { root, launcher, homeDir };
 }
 
-function launch({ launcher, homeDir }: Layout, index: string | number, env: Record<string, string> = {}) {
-  return spawnSync(process.execPath, [launcher, String(index)], {
+/** `env` overrides the launcher's environment; an undefined value omits that name. */
+function launch(
+  { launcher, homeDir }: Layout,
+  index: string | number,
+  env: Record<string, string | undefined> = {},
+  nodeOptions: string[] = [],
+) {
+  return spawnSync(process.execPath, [...nodeOptions, launcher, String(index)], {
     // A directory that is neither the plugin root nor any declared cwd, so a
     // launcher that simply inherited its own would be visible.
     cwd: tmpdir(),
@@ -186,6 +202,40 @@ describe("generated MCP launcher", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout.trim()).toBe(join(tree.root, "worker"));
   });
+
+  it.runIf(process.platform === "win32")(
+    "starts a batch file's cmd.exe with /d /q /e:on /v:off /s /c, whatever the registry sets as its defaults",
+    async () => {
+      // %CMDCMDLINE% is the command line cmd.exe was started with, read with
+      // delayed expansion so that nothing in it is parsed again.
+      const tree = await layout([{ name: "probe", command: "./bin/cmdline.cmd", args: ["x"] }]);
+      await mkdir(join(tree.root, "bin"), { recursive: true });
+      await writeFile(
+        join(tree.root, "bin", "cmdline.cmd"),
+        "@setlocal EnableDelayedExpansion\r\n@echo(!CMDCMDLINE!\r\n",
+      );
+      const result = launch(tree, 0);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toMatch(/cmd\.exe"? \/d \/q \/e:on \/v:off \/s \/c ""/i);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "reports in its own words a line break it cannot pass to a batch file, and starts nothing",
+    async () => {
+      // cross-spawn 7.1+ throws while parsing such an argument, 7.0.x would
+      // pass it to cmd.exe; either way the launcher says what is wrong.
+      const tree = await layout([{ name: "probe", command: "./bin/mark.cmd", args: ["before", "a\nb"] }]);
+      await mkdir(join(tree.root, "bin"), { recursive: true });
+      await writeFile(join(tree.root, "bin", "mark.cmd"), '@echo ran>"%~dp0ran"\r\n');
+      const result = launch(tree, 0);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("hooknostic mcp-launcher: cmd.exe, which runs");
+      expect(result.stderr).toContain("cannot pass an argument holding a line break");
+      expect(result.stderr).not.toContain("TypeError");
+      expect(existsSync(join(tree.root, "bin", "ran"))).toBe(false);
+    },
+  );
 
   it("creates a working directory inside PLUGIN_DATA and nowhere else", async () => {
     const tree = await layout([probeServer({ cwd: "${PLUGIN_DATA}/state" })]);
@@ -328,6 +378,130 @@ describe("generated MCP launcher", () => {
     expect(observed.declared).toBe("also-survived");
   });
 
+  // Windows names are case-insensitive, and Node hands a child one spelling of
+  // each: the first in sort order, which is the all-uppercase one. A declared
+  // key the launcher wrote beside a host's other spelling lost to the host.
+  it("gives a declared key precedence over the host's other spellings of it", async () => {
+    const spellings = [
+      "console.log(JSON.stringify(Object.entries(process.env)",
+      "  .filter(([key]) => /^(api_token|plugin_root)$/i.test(key))",
+      "  .sort(([a], [b]) => (a < b ? -1 : 1))));",
+    ].join("\n");
+    const tree = await layout([
+      probeServer({ args: ["-e", spellings], env: { Api_Token: "declared-value", Plugin_Root: "declared-root" } }),
+    ]);
+    const result = launch(tree, 0, { API_TOKEN: "host-value" });
+    expect(result.status, result.stderr).toBe(0);
+    const observed = JSON.parse(result.stdout) as [string, string][];
+    if (process.platform === "win32") {
+      // One variable each: the declared value under the declared spelling,
+      // and the launcher's own PLUGIN_ROOT over the declared spelling of it.
+      expect(observed).toEqual([
+        ["Api_Token", "declared-value"],
+        ["PLUGIN_ROOT", tree.root],
+      ]);
+    } else {
+      // Elsewhere these are distinct names, and every one is kept exactly.
+      expect(observed).toEqual([
+        ["API_TOKEN", "host-value"],
+        ["Api_Token", "declared-value"],
+        ["PLUGIN_ROOT", tree.root],
+        ["Plugin_Root", "declared-root"],
+      ]);
+    }
+  });
+
+  /** A server that prints the variables whose names `pattern` matches, sorted. */
+  const spellingsServer = (pattern: RegExp, env: Record<string, string>) =>
+    probeServer({
+      args: [
+        "-e",
+        `console.log(JSON.stringify(Object.entries(process.env).filter(([key]) => ${pattern}.test(key)).sort(([a], [b]) => (a < b ? -1 : 1))))`,
+      ],
+      env,
+    });
+
+  // A declared spelling is the author's, and a program that compares names
+  // exactly reads it as written; only a competing spelling may change it.
+  it("passes an unopposed declared spelling as written", async () => {
+    const tree = await layout([spellingsServer(/^(exact_name|dotless_)/i, { Exact_Name: "kept", Dotless_ı: "kept" })]);
+    const result = launch(tree, 0);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual([
+      ["Dotless_ı", "kept"],
+      ["Exact_Name", "kept"],
+    ]);
+  });
+
+  // Node's spawn copies NODE_V8_COVERAGE from the launching process unless
+  // the child's environment holds that exact key, and Windows names are
+  // case-insensitive: a declared Node_V8_Coverage was dropped for the
+  // launcher's own value.
+  it("gives a declared key precedence over a NODE_V8_COVERAGE Node's spawn copies itself", async () => {
+    const tree = await layout([]);
+    const ambient = join(tree.homeDir, "coverage-ambient");
+    const declared = join(tree.homeDir, "coverage-declared");
+    await writeFile(
+      join(tree.root, "runtime", MCP_SERVERS_FILE),
+      JSON.stringify({
+        plugin: "portable-tools",
+        servers: [spellingsServer(/^node_v8_coverage$/i, { Node_V8_Coverage: declared })],
+      }),
+    );
+    const competing = launch(tree, 0, { NODE_V8_COVERAGE: ambient });
+    expect(competing.status, competing.stderr).toBe(0);
+    expect(JSON.parse(competing.stdout)).toEqual(
+      process.platform === "win32"
+        ? // Written as the exact key Node's check looks for.
+          [["NODE_V8_COVERAGE", declared]]
+        : [
+            ["NODE_V8_COVERAGE", ambient],
+            ["Node_V8_Coverage", declared],
+          ],
+    );
+    // Nothing for Node to copy, so nothing competes: the spelling stays.
+    const alone = launch(tree, 0, { NODE_V8_COVERAGE: undefined });
+    expect(alone.status, alone.stderr).toBe(0);
+    expect(JSON.parse(alone.stdout)).toEqual([["Node_V8_Coverage", declared]]);
+  });
+
+  // Under the permission model Node's spawn writes its flags to the exact key
+  // NODE_OPTIONS, which then beat a declared Node_Options on Windows.
+  it("gives a declared key precedence over the NODE_OPTIONS the permission model writes", async () => {
+    const tree = await layout([spellingsServer(/^node_options$/i, { Node_Options: "--no-deprecation" })]);
+    const permission = ["--permission", "--allow-fs-read=*", "--allow-fs-write=*", "--allow-child-process"];
+    const result = launch(tree, 0, { NODE_OPTIONS: undefined }, permission);
+    expect(result.status, result.stderr).toBe(0);
+    const observed = JSON.parse(result.stdout) as [string, string][];
+    if (process.platform === "win32") {
+      // One variable: the declared value, with Node's flags appended to it.
+      expect(observed.map(([key]) => key)).toEqual(["NODE_OPTIONS"]);
+      expect(observed[0]![1]).toMatch(/^--no-deprecation --permission /);
+    } else {
+      expect(observed.map(([key]) => key)).toEqual(["NODE_OPTIONS", "Node_Options"]);
+      expect(observed[1]![1]).toBe("--no-deprecation");
+    }
+  });
+
+  // Node merges spellings by toUpperCase(), Windows by ASCII case only, so
+  // PLUGıN_ROOT is another variable to Windows that Node cannot pass beside
+  // the launcher's PLUGIN_ROOT. The build reports it (HN105).
+  it("cannot pass a declared key Node merges with PLUGIN_ROOT, which the build reports", async () => {
+    const env = { PLUGıN_ROOT: "declared" };
+    const tree = await layout([spellingsServer(/^plug.n_root$/i, env)]);
+    const result = launch(tree, 0);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(
+      process.platform === "win32"
+        ? [["PLUGIN_ROOT", tree.root]]
+        : [
+            ["PLUGIN_ROOT", tree.root],
+            ["PLUGıN_ROOT", "declared"],
+          ],
+    );
+    expect(launcherUndeliverableEnvKeys(env)).toEqual([{ key: "PLUGıN_ROOT", displacedBy: "PLUGIN_ROOT" }]);
+  });
+
   it("defers to a client that already implements the contract", async () => {
     const tree = await layout([probeServer()]);
     const clientData = join(tree.homeDir, "client-managed");
@@ -385,6 +559,111 @@ describe("generated MCP launcher", () => {
   });
 });
 
+describe.runIf(process.platform === "win32")("generated MCP launcher with generated batch-file servers", () => {
+  // The launcher starts a server with cross-spawn's public spawn, whole: its
+  // lookup (the generator gives it no quoted, partly quoted or relative PATH
+  // entries; a partly quoted one is a documented difference from runProcess),
+  // its batch-file detection, its quoting and its cmd.exe
+  // switches. Each argument must reach the server exactly as given, or the
+  // launcher must refuse and start nothing.
+  const seed = quotingSeed();
+  const namings = ["absolute", "slashes", "plugin-relative", "path-named", "path-bare"] as const;
+  const cases = batchFileCases(seed, quotingCaseCount(30), namings);
+
+  it(`passes every argument through a real shim exactly, or refuses and starts nothing (seed ${seed}, ${cases.length} cases)`, async () => {
+    const tree = await layout([]);
+    const servers: McpLauncherServer[] = [];
+    const marks: { own: string; decoy: string }[] = [];
+    for (const item of cases) {
+      const dir = join(tree.root, item.directory);
+      const decoy = join(tree.root, `decoy${item.index}`);
+      await mkdir(dir);
+      await mkdir(decoy);
+      const base = `hn${item.index}`;
+      const file = base + item.extension;
+      for (const [where, id] of [
+        [dir, `case-${item.index}`],
+        [decoy, `decoy-${item.index}`],
+      ] as const) {
+        await writeFile(
+          join(where, "echo.mjs"),
+          'import { writeFileSync } from "node:fs";\n' +
+            'writeFileSync(new URL("./ran", import.meta.url), "");\n' +
+            `console.log(JSON.stringify({ id: ${JSON.stringify(id)}, args: process.argv.slice(2) }));\n`,
+        );
+        await writeFile(
+          join(where, file),
+          `@"${process.execPath}" "%~dp0echo.mjs" %*\r\n@setlocal EnableDelayedExpansion\r\n@echo(!CMDCMDLINE!\r\n`,
+        );
+      }
+      let command = {
+        absolute: join(dir, file),
+        slashes: join(dir, file).replaceAll("\\", "/"),
+        "plugin-relative": `./${item.directory}/${file}`,
+        "path-named": file,
+        "path-bare": base,
+      }[item.naming as (typeof namings)[number]];
+      let args = item.args;
+      if (item.kind === "native") {
+        command = process.execPath;
+        args = ["-e", "console.log(JSON.stringify({ id: 'native', args: process.argv.slice(1) }))", "--", ...item.args];
+      }
+      if (item.kind === "quote-in-path") {
+        const span = command.length - item.extension.length - tree.root.length - 1;
+        const at = tree.root.length + 1 + Math.floor((item.quoteAt ?? 0) * span);
+        command = `${command.slice(0, at)}"${command.slice(at)}`;
+      }
+      const onPath = item.naming === "path-named" || item.naming === "path-bare";
+      servers.push({
+        name: `case-${item.index}`,
+        command,
+        args,
+        ...(onPath ? { env: { PATH: [dir, decoy, process.env["PATH"] ?? ""].join(";") } } : {}),
+      });
+      marks.push({ own: join(dir, "ran"), decoy: join(decoy, "ran") });
+    }
+    await writeFile(
+      join(tree.root, "runtime", MCP_SERVERS_FILE),
+      JSON.stringify({ plugin: "portable-tools", servers }),
+    );
+
+    for (const item of cases) {
+      const result = launch(tree, item.index);
+      const mark = marks[item.index]!;
+      const context = `${describeCase(seed, item)}\nstatus ${result.status}\nstdout ${result.stdout}\nstderr ${result.stderr}`;
+      if (item.kind === "native") {
+        expect(result.status, context).toBe(0);
+        expect(JSON.parse(result.stdout), context).toEqual({ id: "native", args: item.args });
+        continue;
+      }
+      // cross-spawn 8 refuses a command path holding a double quote, ^ or %
+      // before it looks at the arguments; the launcher says so in its own words.
+      if (item.kind === "quote-in-path" || /[\^%]/.test(item.directory)) {
+        expect(result.status, context).toBe(1);
+        expect(result.stderr, context).toContain(
+          "hooknostic mcp-launcher: cross-spawn will not run the server's command",
+        );
+        expect(result.stderr, context).toContain("declare the command as the plain path of the program");
+        expect(result.stderr, context).not.toMatch(/^\s+at /m);
+        expect(existsSync(mark.own) || existsSync(mark.decoy), context).toBe(false);
+        continue;
+      }
+      if (item.kind === "line-break") {
+        expect(result.status, context).toBe(1);
+        expect(result.stderr, context).toContain("hooknostic mcp-launcher: cmd.exe, which runs");
+        expect(result.stderr, context).toContain("cannot pass an argument holding a line break");
+        expect(existsSync(mark.own) || existsSync(mark.decoy), context).toBe(false);
+        continue;
+      }
+      expect(result.status, context).toBe(0);
+      const [reply, commandLine] = result.stdout.split(/\r?\n/);
+      expect(JSON.parse(reply ?? ""), context).toEqual({ id: `case-${item.index}`, args: item.args });
+      expect(commandLine, context).toMatch(CROSS_SPAWN_CMD_LINE);
+      expect(existsSync(mark.decoy), context).toBe(false);
+    }
+  }, 180_000);
+});
+
 /** Where {@link splitDependencies} put the stand-ins. */
 interface SplitDependencies {
   dir: string;
@@ -398,24 +677,20 @@ interface SplitDependencies {
  * each package in its own archive, and each with the licence the notices
  * plugin requires.
  */
-async function splitDependencies(): Promise<SplitDependencies> {
+async function splitDependencies(
+  crossSpawnVersion = "8.0.0",
+  crossSpawnSource = 'const which = require("which");\nmodule.exports = { spawn: (command) => which(command) };\n',
+): Promise<SplitDependencies> {
   const dir = await mkdtemp(join(tmpdir(), "hooknostic-launcher-deps-"));
   dirs.push(dir);
   const crossSpawn = join(dir, "a", "node_modules", "cross-spawn");
   const which = join(dir, "b", "node_modules", "which");
-  await mkdir(join(crossSpawn, "lib", "util"), { recursive: true });
+  await mkdir(crossSpawn, { recursive: true });
   await mkdir(which, { recursive: true });
-  const manifest = (name: string) => JSON.stringify({ name, version: "1.0.0", main: "index.js" });
-  await writeFile(join(crossSpawn, "package.json"), manifest("cross-spawn"));
+  const manifest = (name: string, version = "1.0.0") => JSON.stringify({ name, version, main: "index.js" });
+  await writeFile(join(crossSpawn, "package.json"), manifest("cross-spawn", crossSpawnVersion));
   await writeFile(join(crossSpawn, "LICENSE"), "cross-spawn stand-in licence");
-  await writeFile(
-    join(crossSpawn, "index.js"),
-    'const which = require("which");\nmodule.exports = { _parse: (command) => ({ command: which(command) }) };\n',
-  );
-  await writeFile(
-    join(crossSpawn, "lib", "util", "escape.js"),
-    "module.exports = { command: (value) => value, argument: (value) => value };\n",
-  );
+  await writeFile(join(crossSpawn, "index.js"), crossSpawnSource);
   await writeFile(join(which, "package.json"), manifest("which"));
   await writeFile(join(which, "LICENSE"), "which stand-in licence");
   await writeFile(join(which, "index.js"), 'module.exports = (command) => "split-which-marker:" + command;\n');
@@ -466,8 +741,13 @@ async function withNodeResolver<T>(
  * bare imports as the CLI's install does rather than by esbuild's own lookup;
  * the opt-in Yarn suite pins the defect itself (#224).
  */
-async function withSplitDependencies<T>(linkWhich: boolean, body: (crossSpawnEntry: string) => Promise<T>): Promise<T> {
-  const split = await splitDependencies();
+async function withSplitDependencies<T>(
+  linkWhich: boolean,
+  body: (crossSpawnEntry: string) => Promise<T>,
+  crossSpawnVersion?: string,
+  crossSpawnSource?: string,
+): Promise<T> {
+  const split = await splitDependencies(crossSpawnVersion, crossSpawnSource);
   const { crossSpawn } = split;
   return withNodeResolver(
     (request, issuer) => {
@@ -638,29 +918,240 @@ describe("bundleMcpLauncher's dependency resolution", () => {
     expect(launcher).toContain("split-which-marker:");
   });
 
+  /** Bundle a launcher on a stand-in cross-spawn of `version`, and what it threw, if it did. */
+  const bundleOn = (version: string) =>
+    withPnpRuntime({}, () =>
+      withSplitDependencies(
+        true,
+        (crossSpawn) =>
+          bundleMcpLauncher({ frontEnd: "client-expanded" }).then(
+            () => ({ thrown: undefined as unknown, crossSpawn }),
+            (thrown: unknown) => ({ thrown, crossSpawn }),
+          ),
+        version,
+      ),
+    );
+
+  it("refuses to build a launcher on a cross-spawn older than 8.0.0, naming the one it resolved", async () => {
+    // The launcher was reviewed against 8: 7.x runs a batch path holding ^ or %
+    // and a missing command through cmd.exe, and 7.0.x splits or merges
+    // arguments around a quote (CVE-2026-137198).
+    for (const version of ["7.0.6", "7.1.2", "7.99.0", "8.0.0-rc.1", "not-a-version"]) {
+      const outcome = await bundleOn(version);
+      expect(outcome.thrown, version).toBeInstanceOf(Error);
+      const message = (outcome.thrown as Error).message;
+      expect(message).toContain("the MCP launcher needs cross-spawn 8.0.0 or a later release below 9.0.0");
+      expect(message).toContain(`${dirname(outcome.crossSpawn)} is cross-spawn ${version}`);
+    }
+    for (const version of ["8.0.0", "8.0.1", "8.99.0", "8.1.0-beta.1"]) {
+      const launcher = await withPnpRuntime({}, () =>
+        withSplitDependencies(true, () => bundleMcpLauncher({ frontEnd: "client-expanded" }), version),
+      );
+      expect(launcher, version).toContain("split-which-marker:");
+    }
+  });
+
+  it("refuses to build a launcher on cross-spawn 9 or later, naming the one it resolved", async () => {
+    // Nobody has reviewed the launcher against a later major.
+    for (const version of ["9.0.0-0", "9.0.0-rc.1", "9.0.0", "9.1.0", "10.0.0"]) {
+      const outcome = await bundleOn(version);
+      expect(outcome.thrown, version).toBeInstanceOf(Error);
+      const message = (outcome.thrown as Error).message;
+      expect(message).toContain("the MCP launcher has been reviewed against no cross-spawn from 9.0.0 on");
+      expect(message).toContain(`${dirname(outcome.crossSpawn)} is cross-spawn ${version}`);
+      expect(message).toContain(
+        "make your Hooknostic install resolve cross-spawn 8.0.0 or a later release below 9.0.0",
+      );
+    }
+  });
+
+  /** Run a launcher whose stand-in cross-spawn throws `thrown` from spawn, as the real one throws. */
+  const launchThrowing = async (thrown: { type: "Error" | "TypeError"; message: string; props: object }) => {
+    const source =
+      `const thrown = ${JSON.stringify(thrown)};\n` +
+      "module.exports = { spawn: () => { throw Object.assign(new (thrown.type === 'TypeError' ? TypeError : Error)(thrown.message), thrown.props); } };\n";
+    const launcher = await withPnpRuntime({}, () =>
+      withSplitDependencies(true, () => bundleMcpLauncher({ frontEnd: "client-expanded" }), "8.0.0", source),
+    );
+    const dir = await mkdtemp(join(tmpdir(), "hooknostic-launcher-throws-"));
+    dirs.push(dir);
+    await writeFile(join(dir, "mcp-launcher.mjs"), launcher);
+    return spawnSync(process.execPath, [join(dir, "mcp-launcher.mjs"), dir, "python3", "server.py"], {
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+  };
+
+  it.runIf(process.platform === "win32")(
+    "says, without a stack, what to do when cross-spawn refuses a command or its lookup cannot read one",
+    async () => {
+      // cross-spawn 8.0.0's own refusals, by its reviewed wording, and its
+      // lookup's EACCES from stat for a Windows App Execution Alias such as
+      // python3 (cross-spawn pull request #217).
+      for (const [thrown, said] of [
+        [
+          {
+            type: "Error",
+            message:
+              "EACCES: permission denied, stat 'C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\python3.EXE'",
+            props: { code: "EACCES", syscall: "stat" },
+          },
+          [
+            'hooknostic mcp-launcher: could not look up the server\'s command "python3": EACCES',
+            "cross-spawn cannot read a Windows App Execution Alias",
+            "Declare the command as the path of the real program instead",
+          ],
+        ],
+        [
+          {
+            type: "TypeError",
+            message: "The command and the file it resolves to cannot contain ^ or % on Windows",
+            props: { code: "ERR_INVALID_ARG_VALUE" },
+          },
+          [
+            'hooknostic mcp-launcher: cross-spawn will not run the server\'s command "python3" on Windows: The command',
+            "declare the command as the plain path of the program",
+          ],
+        ],
+        [
+          {
+            type: "TypeError",
+            message: "Arguments cannot contain line breaks when executed through cmd.exe",
+            props: { code: "ERR_INVALID_ARG_VALUE" },
+          },
+          ["hooknostic mcp-launcher: cmd.exe, which runs python3, cannot pass an argument holding a line break"],
+        ],
+      ] as const) {
+        const run = await launchThrowing(thrown);
+        expect(run.status, run.stderr).toBe(1);
+        for (const text of said) expect(run.stderr, thrown.message).toContain(text);
+        expect(run.stderr, thrown.message).not.toMatch(/^\s+at /m);
+      }
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "leaves an error with the same code but another cause as it is, rather than misdescribe it",
+    async () => {
+      // EACCES from starting the program, not from the lookup's stat, and
+      // Node's own refusal of a value, which shares cross-spawn's code.
+      for (const thrown of [
+        { type: "Error", message: "spawn EACCES", props: { code: "EACCES", syscall: "spawn python3" } },
+        {
+          type: "TypeError",
+          message: "The argument 'args[0]' must be a string without null bytes. Received 'a\\x00b'",
+          props: { code: "ERR_INVALID_ARG_VALUE" },
+        },
+      ] as const) {
+        const run = await launchThrowing(thrown);
+        expect(run.status, run.stderr).not.toBe(0);
+        expect(run.stderr, thrown.message).toContain(thrown.message);
+        // Node prints the throwing source line, which holds the launcher's strings.
+        expect(run.stderr, thrown.message).not.toMatch(/^hooknostic mcp-launcher:/m);
+      }
+    },
+  );
   it("leaves resolution to esbuild outside Yarn's runtime, whatever Node's resolver says", async () => {
     // NODE_PATH, NODE_PRESERVE_SYMLINKS and --conditions change what Node
     // resolves, never what esbuild does, so they must not change the bytes.
     const dir = await mkdtemp(join(tmpdir(), "hooknostic-launcher-node-"));
     dirs.push(dir);
-    const elsewhere = join(dir, "node_modules", "cross-spawn");
-    await mkdir(join(elsewhere, "lib", "util"), { recursive: true });
-    await writeFile(join(elsewhere, "package.json"), JSON.stringify({ name: "cross-spawn", version: "0.0.0" }));
+    // cross-spawn's own dependency: the launcher's entry is located through
+    // Node's resolver on purpose, so a bare import below it is what must not be.
+    const elsewhere = join(dir, "node_modules", "which");
+    await mkdir(elsewhere, { recursive: true });
+    await writeFile(join(elsewhere, "package.json"), JSON.stringify({ name: "which", version: "0.0.0" }));
     await writeFile(join(elsewhere, "LICENSE"), "elsewhere licence");
-    await writeFile(
-      join(elsewhere, "lib", "util", "escape.js"),
-      'module.exports = { command: (value) => "node-resolver-marker:" + value, argument: (value) => value };\n',
-    );
+    await writeFile(join(elsewhere, "index.js"), 'module.exports = (command) => "node-resolver-marker:" + command;\n');
     const expected = await withPnpRuntime(undefined, () => bundleMcpLauncher({ frontEnd: "client-expanded" }));
     const launcher = await withPnpRuntime(undefined, () =>
       withNodeResolver(
-        (request) =>
-          request === "cross-spawn/lib/util/escape.js" ? join(elsewhere, "lib", "util", "escape.js") : undefined,
+        (request) => (request === "which" ? join(elsewhere, "index.js") : undefined),
         () => bundleMcpLauncher({ frontEnd: "client-expanded" }),
       ),
     );
     expect(launcher).not.toContain("node-resolver-marker:");
     expect(launcher).toBe(expected);
+  });
+});
+
+describe("launcherUndeliverableEnvKeys", () => {
+  it("names a key Node merges with one the launcher passes later, where Windows keeps the two apart", () => {
+    expect(
+      launcherUndeliverableEnvKeys({
+        PLUGıN_DATA: "lost",
+        TOKEN_ı: "lost",
+        TOKEN_I: "kept",
+        Exact_Name: "kept",
+      }),
+    ).toEqual([
+      { key: "PLUGıN_DATA", displacedBy: "PLUGIN_DATA" },
+      { key: "TOKEN_ı", displacedBy: "TOKEN_I" },
+    ]);
+  });
+
+  it("names the long ſ, which Windows also keeps apart from S", () => {
+    expect(launcherUndeliverableEnvKeys({ TOKEN_ſ: "lost", TOKEN_S: "kept" })).toEqual([
+      { key: "TOKEN_ſ", displacedBy: "TOKEN_S" },
+    ]);
+  });
+
+  it("leaves out a spelling Windows treats as the same variable, which is replaced as it should be", () => {
+    expect(launcherUndeliverableEnvKeys({ Api_Token: "a", API_TOKEN: "b", plugin_root: "c" })).toEqual([]);
+    expect(launcherUndeliverableEnvKeys(undefined)).toEqual([]);
+  });
+
+  // Windows folds é with É (.capture/claude-mcp-env-spelling/windows-folding.json),
+  // so Node's merge of these two joins what Windows already treats as one
+  // variable. ASCII folding would keep them apart and report them falsely.
+  it("leaves out é and É, which Windows folds together", () => {
+    expect(launcherUndeliverableEnvKeys({ TOKEN_é: "a", TOKEN_É: "b" })).toEqual([]);
+  });
+
+  // A pair Node merges but the capture does not cover, such as ß with SS, is
+  // not claimed either way.
+  it("leaves out a pair the folding capture does not cover", () => {
+    expect(launcherUndeliverableEnvKeys({ STRAßE: "a", STRASSE: "b" })).toEqual([]);
+  });
+});
+
+describe("launcherEnvironmentDiagnostics", () => {
+  it("reports each undeliverable key of the servers a generated launcher starts", () => {
+    const servers = [{ name: "tools", env: { PLUGıN_ROOT: "lost", TOKEN_é: "a", TOKEN_É: "b" } }, { name: "plain" }];
+    expect(launcherEnvironmentDiagnostics("codex", servers)).toEqual([
+      expect.objectContaining({
+        code: "HN105",
+        severity: "warn",
+        target: "codex",
+        location: { file: "mcp.json#/mcpServers/tools" },
+        message: expect.stringContaining('declares env key "PLUGıN_ROOT"'),
+      }),
+    ]);
+    expect(launcherEnvironmentDiagnostics("copilot", [])).toEqual([]);
+  });
+
+  // RFC 6901: "~" becomes "~0" before "/" becomes "~1", or "~1" in a name
+  // would read back as "/".
+  it.each([
+    ["tools/build", "tools~1build"],
+    ["a~b", "a~0b"],
+    ["a~/b", "a~0~1b"],
+  ])("escapes the server name %s as one JSON Pointer token", (name, token) => {
+    const [diagnostic] = launcherEnvironmentDiagnostics("codex", [{ name, env: { "PLUG\u0131N_ROOT": "lost" } }]);
+    expect(diagnostic?.location).toEqual({ file: `mcp.json#/mcpServers/${token}` });
+  });
+});
+
+describe("directMcpSourceLocation", () => {
+  // Resolved by the build host's rules, as the direct source itself is loaded.
+  it("keeps a UNC root under Windows rules", () => {
+    expect(directMcpSourceLocation("C:\\project", "\\\\host\\share\\services.json", win32)).toBe(
+      "\\\\host\\share\\services.json",
+    );
+  });
+
+  it("keeps a backslash in a POSIX filename, where it is an ordinary character", () => {
+    expect(directMcpSourceLocation("/project", "./odd\\name.json", posix)).toBe("/project/odd\\name.json");
   });
 });
 

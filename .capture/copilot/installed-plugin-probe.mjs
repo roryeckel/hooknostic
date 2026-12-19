@@ -12,19 +12,33 @@
 // PLUGIN_ROOT and PLUGIN_DATA a hook and a stdio MCP server saw. The model
 // endpoint is unreachable on purpose: sessionStart and stdio servers start
 // before any model call.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 
-const ROOT = join(tmpdir(), "hooknostic-copilot-installed-plugin");
+import { answerWithGitCgi } from "./git-cgi.mjs";
+import { copilotEnvironment, copilotLaunch, runInLaunch, spawnInLaunch, takePass } from "./isolation.mjs";
+
+// --pass names variables this shell passes on (isolation.mjs). The sessions
+// here need none: the provider is a closed loopback port.
+const { pass: PASS } = takePass(process.argv.slice(2));
+
+// A run folder of its own, made for this run; its path is printed with the evidence.
+const ROOT = mkdtempSync(join(tmpdir(), "hkn-copilot-installed-plugin-"));
 const SOURCE = join(ROOT, "source");
 const PROJECT = join(ROOT, "project");
 const LOG = join(ROOT, "events.jsonl");
 
-rmSync(ROOT, { recursive: true, force: true });
 for (const dir of [SOURCE, PROJECT]) mkdirSync(dir, { recursive: true });
+// The helpers' launch (git, git http-backend): a COPILOT_HOME and launch
+// folders of their own in ROOT, apart from every route's. Each helper starts
+// in a folder of its own inside ROOT, never in ROOT itself, which holds the
+// launch's folders; the CGI in SERVE.
+const HELPERS = copilotLaunch(ROOT, { home: join(ROOT, "home-helpers"), caseRoot: join(ROOT, "tmp-helpers") });
+const SERVE = join(ROOT, "serve");
+mkdirSync(SERVE);
 
 const recorder = `import { appendFileSync, readFileSync } from "node:fs";
 const input = process.argv[3] === "hook" ? readFileSync(0, "utf8") : "";
@@ -78,12 +92,12 @@ for (const [path, contents] of Object.entries(files)) {
   mkdirSync(join(SOURCE, path, ".."), { recursive: true });
   writeFileSync(join(SOURCE, path), typeof contents === "string" ? contents : `${JSON.stringify(contents, null, 2)}\n`);
 }
-const git = (args, cwd = SOURCE) => execFileSync("git", args, { cwd, encoding: "utf8" });
+const git = (args, cwd = SOURCE) => runInLaunch(HELPERS, "git", args, { cwd, encoding: "utf8" });
 git(["init", "-q"]);
 git(["add", "-A"]);
 git(["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"]);
 const bare = join(ROOT, "plugin.git");
-git(["clone", "-q", "--bare", SOURCE, bare], ROOT);
+git(["clone", "-q", "--bare", SOURCE, bare], SOURCE);
 git(["update-server-info"], bare);
 
 // A marketplace repository indexing the same plugin, for plugin@marketplace.
@@ -109,56 +123,53 @@ writeFileSync(
 git(["init", "-q"], MARKET);
 git(["add", "-A"], MARKET);
 git(["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "market"], MARKET);
-git(["clone", "-q", "--bare", MARKET, join(ROOT, "market.git")], ROOT);
+git(["clone", "-q", "--bare", MARKET, join(ROOT, "market.git")], MARKET);
 
 // Smart-HTTP git through `git http-backend` as CGI: Copilot clones with
 // --depth 1, which the dumb protocol cannot serve.
 const server = createServer((request, response) => {
   const target = new URL(request.url, "http://x");
-  const cgi = spawn("git", ["http-backend"], {
-    env: {
-      ...process.env,
-      GIT_PROJECT_ROOT: ROOT,
-      GIT_HTTP_EXPORT_ALL: "1",
-      PATH_INFO: decodeURIComponent(target.pathname),
-      QUERY_STRING: target.search.replace(/^\?/, ""),
-      REQUEST_METHOD: request.method,
-      CONTENT_TYPE: request.headers["content-type"] ?? "",
-      ...(request.headers["git-protocol"] === undefined ? {} : { GIT_PROTOCOL: request.headers["git-protocol"] }),
-    },
-  });
-  request.pipe(cgi.stdin);
-  const chunks = [];
-  cgi.stdout.on("data", (chunk) => chunks.push(chunk));
-  cgi.on("close", () => {
-    const output = Buffer.concat(chunks);
-    const split = output.indexOf("\r\n\r\n");
-    const head = output.subarray(0, split).toString("utf8").split("\r\n");
-    let status = 200;
-    const headers = {};
-    for (const line of head) {
-      const [name, ...rest] = line.split(":");
-      const value = rest.join(":").trim();
-      if (name.toLowerCase() === "status") status = Number.parseInt(value, 10);
-      else headers[name] = value;
-    }
-    response.writeHead(status, headers).end(output.subarray(split + 4));
-  });
+  // In the helpers' launch, the CGI's own variables set on it.
+  answerWithGitCgi(request, response, () =>
+    spawnInLaunch(HELPERS, "git", ["http-backend"], {
+      cwd: SERVE,
+      extra: {
+        GIT_PROJECT_ROOT: ROOT,
+        GIT_HTTP_EXPORT_ALL: "1",
+        PATH_INFO: decodeURIComponent(target.pathname),
+        QUERY_STRING: target.search.replace(/^\?/, ""),
+        REQUEST_METHOD: request.method,
+        CONTENT_TYPE: request.headers["content-type"] ?? "",
+        ...(request.headers["git-protocol"] === undefined ? {} : { GIT_PROTOCOL: request.headers["git-protocol"] }),
+      },
+    }),
+  );
 });
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const url = `http://127.0.0.1:${server.address().port}/plugin.git`;
 
-const env = {
-  ...process.env,
+/**
+ * One route's launch: a COPILOT_HOME and launch folders of its own in ROOT
+ * (isolation.mjs).
+ */
+const routeLaunch = (name) => copilotLaunch(ROOT, { home: join(ROOT, `home-${name}`), caseRoot: join(ROOT, `tmp-${name}`) });
+/** What a route's Copilot gets over its launch: a provider no request can reach. */
+const ROUTE_SETTINGS = {
   COPILOT_PROVIDER_BASE_URL: "http://127.0.0.1:9/v1",
   COPILOT_PROVIDER_TYPE: "openai",
   COPILOT_PROVIDER_API_KEY: "hooknostic-capture",
   COPILOT_MODEL: "probe",
 };
-// Asynchronous: a synchronous spawn would block the git server above.
+let launch = routeLaunch("version");
+// Asynchronous: a synchronous spawn would block the git server above. The
+// environment is built and checked for `cwd` at each start.
 const run = (args, cwd = PROJECT) =>
   new Promise((done) => {
-    const child = spawn("copilot", args, { cwd, env, timeout: 120_000 });
+    const child = spawn("copilot", args, {
+      cwd,
+      env: copilotEnvironment(launch, cwd, { pass: PASS, extra: ROUTE_SETTINGS }),
+      timeout: 120_000,
+    });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -179,8 +190,7 @@ git(["init", "-q"], PROJECT);
 
 // Each route gets its own COPILOT_HOME; the recorder log is read per route.
 async function route(name, setup, extraArgs = []) {
-  env.COPILOT_HOME = join(ROOT, `home-${name}`);
-  mkdirSync(env.COPILOT_HOME, { recursive: true });
+  launch = routeLaunch(name);
   rmSync(LOG, { force: true });
   const steps = [];
   for (const args of setup) steps.push({ args: args.join(" "), ...(await run(args)) });
@@ -191,9 +201,9 @@ async function route(name, setup, extraArgs = []) {
     steps,
     list: list.stdout,
     sessionStatus: result.status,
-    files: walk(env.COPILOT_HOME)
+    files: walk(launch.values.COPILOT_HOME)
       .filter((path) => path.includes(`${sep}installed-plugins${sep}`) || path.endsWith("postinstall-ran"))
-      .map((path) => relative(env.COPILOT_HOME, path)),
+      .map((path) => relative(launch.values.COPILOT_HOME, path)),
     sourceMarker: existsSync(join(SOURCE, "postinstall-ran")),
     events: existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : [],
   };
@@ -212,3 +222,4 @@ const evidence = {
 server.close();
 writeFileSync(join(ROOT, "evidence.json"), `${JSON.stringify(evidence, null, 2)}\n`);
 console.log(JSON.stringify(evidence, null, 2));
+console.log(`run folder: ${ROOT}`);

@@ -103,6 +103,12 @@ export default function (pi) {
       if (PROBE === "block-bash" && name === "tool_call" && event.toolName === "bash") {
         return { block: true, reason: `blocked by probe: ${MARKER}` };
       }
+      if (PROBE === "abort-on-tool-call" && name === "tool_call" && !globalThis.__hknAbortFired) {
+        // Abort the run from inside the first tool_call, so the batch's
+        // remaining calls meet an aborted signal (probe-tool-failures.mjs).
+        globalThis.__hknAbortFired = true;
+        ctx.abort();
+      }
       if (PROBE === "mutate-input" && name === "tool_call" && event.toolName === "bash") {
         // In-place mutation per the doc comment on ToolCallEvent.
         event.input.command = `echo mutated-by-probe ${MARKER}`;

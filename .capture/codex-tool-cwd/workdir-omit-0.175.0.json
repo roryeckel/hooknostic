@@ -1,0 +1,182 @@
+{
+  "codex": "0.175.0",
+  "clock": "ms after the first hook event; one Date.now() clock across the drive and the hook processes",
+  "modelCalls": [
+    {
+      "call_id": "call_playback",
+      "name": "exec_command",
+      "arguments": {
+        "cmd": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\""
+      }
+    }
+  ],
+  "timeline": [
+    {
+      "t": 0,
+      "source": "hook tee",
+      "event": "SessionStart",
+      "cwd": "<project>"
+    },
+    {
+      "t": 20,
+      "source": "codex stderr",
+      "lines": [
+        "hook: SessionStart Completed"
+      ]
+    },
+    {
+      "t": 27,
+      "source": "codex stderr",
+      "lines": [
+        "hook: UserPromptSubmit"
+      ]
+    },
+    {
+      "t": 195,
+      "source": "hook tee",
+      "event": "UserPromptSubmit",
+      "cwd": "<project>"
+    },
+    {
+      "t": 550,
+      "source": "codex stderr",
+      "lines": [
+        "hook: UserPromptSubmit Completed"
+      ]
+    },
+    {
+      "t": 567,
+      "source": "model request",
+      "request": 1,
+      "newToolOutputs": []
+    },
+    {
+      "t": 591,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PreToolUse"
+      ]
+    },
+    {
+      "t": 764,
+      "source": "hook tee",
+      "event": "PreToolUse",
+      "tool_name": "Bash",
+      "tool_use_id": "call_playback",
+      "cwd": "<project>",
+      "tool_input": {
+        "command": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\""
+      },
+      "keys": [
+        "session_id",
+        "turn_id",
+        "transcript_path",
+        "cwd",
+        "hook_event_name",
+        "model",
+        "permission_mode",
+        "tool_name",
+        "tool_input",
+        "tool_use_id"
+      ]
+    },
+    {
+      "t": 804,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PreToolUse Completed"
+      ]
+    },
+    {
+      "t": 956,
+      "source": "codex stderr",
+      "lines": [
+        "exec",
+        "\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"node -e \\\"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\\\"\" in <project>"
+      ]
+    },
+    {
+      "t": 980,
+      "source": "marker file",
+      "where": "project",
+      "contents": "<project>"
+    },
+    {
+      "t": 1006,
+      "source": "codex stderr",
+      "lines": [
+        "succeeded in 42ms:"
+      ]
+    },
+    {
+      "t": 1015,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PostToolUse"
+      ]
+    },
+    {
+      "t": 1187,
+      "source": "hook tee",
+      "event": "PostToolUse",
+      "tool_name": "Bash",
+      "tool_use_id": "call_playback",
+      "cwd": "<project>",
+      "tool_input": {
+        "command": "node -e \"require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd())\""
+      },
+      "tool_response": "",
+      "keys": [
+        "session_id",
+        "turn_id",
+        "transcript_path",
+        "cwd",
+        "hook_event_name",
+        "model",
+        "permission_mode",
+        "tool_name",
+        "tool_input",
+        "tool_response",
+        "tool_use_id"
+      ]
+    },
+    {
+      "t": 1205,
+      "source": "codex stderr",
+      "lines": [
+        "hook: PostToolUse Completed"
+      ]
+    },
+    {
+      "t": 1223,
+      "source": "model request",
+      "request": 2,
+      "newToolOutputs": [
+        {
+          "call_id": "call_playback",
+          "output": "Chunk ID: 11928b\nWall time: 0.0426 seconds\nProcess exited with code 0\nOriginal token count: 0\nOutput:\n"
+        }
+      ]
+    },
+    {
+      "t": 1260,
+      "source": "codex stderr",
+      "lines": [
+        "hook: Stop"
+      ]
+    },
+    {
+      "t": 1437,
+      "source": "hook tee",
+      "event": "Stop",
+      "cwd": "<project>"
+    },
+    {
+      "t": 1458,
+      "source": "codex stderr",
+      "lines": [
+        "hook: Stop Completed"
+      ]
+    }
+  ]
+}

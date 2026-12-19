@@ -1,0 +1,42 @@
+{
+  "hook": "execute.after",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-jVmuSe\\project",
+  "event": {
+    "tool": "shell",
+    "sessionID": "ses_da75b0d02ffeLU0b2P0r86ulBn",
+    "agent": "build",
+    "messageID": "msg_258a4f5e8001nj6GTogj1R1mWG",
+    "id": "call_probe_1",
+    "input": {
+      "command": "node -e \"setTimeout(()=>require('node:fs').writeFileSync('timeout-finished.txt','finished'),4000)\"",
+      "timeout": 1000
+    },
+    "status": "completed",
+    "result": {
+      "output": {
+        "shellID": "sh_258a4f6cc001fQDPeEEgSHlD1l",
+        "exitCode": null,
+        "output": "Command moved to the background (shell ID: sh_258a4f6cc001fQDPeEEgSHlD1l).\nPID: 115204\nOutput is streaming to: C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-jVmuSe\\data\\opencode\\shell\\ca74b92d71ac3117cd1535bf5d2e4c805bc9dc4a\\sh_258a4f6cc001fQDPeEEgSHlD1l.out\n\nThe command did not finish within its timeout of 1 seconds and was moved to the background. Do not start another copy while it is running.",
+        "outputPath": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-jVmuSe\\data\\opencode\\shell\\ca74b92d71ac3117cd1535bf5d2e4c805bc9dc4a\\sh_258a4f6cc001fQDPeEEgSHlD1l.out",
+        "pid": 115204,
+        "wallTimeSeconds": 1.039
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Command moved to the background (shell ID: sh_258a4f6cc001fQDPeEEgSHlD1l).\nPID: 115204\nOutput is streaming to: C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-jVmuSe\\data\\opencode\\shell\\ca74b92d71ac3117cd1535bf5d2e4c805bc9dc4a\\sh_258a4f6cc001fQDPeEEgSHlD1l.out\n\nThe command did not finish within its timeout of 1 seconds and was moved to the background. Do not start another copy while it is running."
+        },
+        {
+          "type": "text",
+          "text": "You will be notified automatically when the command finishes. The notification will include the command's output. Unless the user explicitly asks otherwise, DO NOT poll for completion, even if you need the final result to continue. Repeatedly sleeping and reading or searching the output file is polling, not useful work. You may read the current output if it lets you do useful work now, but do not repeatedly check it while waiting for the command to finish. Keep working on anything that does not depend on the result. If you have nothing else to do, end your response; you will be resumed automatically when the command finishes."
+        }
+      ],
+      "metadata": {
+        "status": "running",
+        "truncated": false,
+        "shellID": "sh_258a4f6cc001fQDPeEEgSHlD1l",
+        "pid": 115204
+      }
+    }
+  }
+}

@@ -23,5 +23,8 @@
       "command": "node -e \"require('node:fs').writeFileSync('hooknostic-code-mode.txt','hooknostic-original')\"",
       "commandKey": "command"
     }
+  },
+  "model": {
+    "id": "hooknostic-playback"
   }
 }

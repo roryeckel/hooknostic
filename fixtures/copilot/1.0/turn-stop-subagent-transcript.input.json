@@ -1,0 +1,11 @@
+{
+  "sessionId": "c7334048-93c3-434f-9335-01ee1fa990fe",
+  "timestamp": 1797641187011,
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\hkn-stop-transcript\\runs\\copilot-stop-transcript-7REjzd\\subagent\\project",
+  "transcriptPath": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\hkn-stop-transcript\\runs\\copilot-stop-transcript-7REjzd\\subagent\\copilot-home\\session-state\\c352a0a0-7089-4863-942a-4671c8376a2e\\events.jsonl",
+  "stopReason": "end_turn",
+  "stop_hook_active": false,
+  "agentId": "c7334048-93c3-434f-9335-01ee1fa990fe",
+  "agentType": "explore",
+  "parentAgentId": "c352a0a0-7089-4863-942a-4671c8376a2e"
+}

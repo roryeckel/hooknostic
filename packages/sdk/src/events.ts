@@ -45,6 +45,26 @@ export interface BaseHookEvent {
 
   session: {
     id?: string;
+    /**
+     * The directory the harness reports for this event (ADR-0045). Not
+     * promised to be where the session started, nor where a tool call runs:
+     *
+     * - Claude Code: the payload's `cwd`, which follows Claude after a `cd` or
+     *   into a worktree (vendor documentation).
+     * - Codex: the payload's `cwd`. From 0.166 a local shell call's tool events
+     *   (and its approval) report the call's directory, and on 0.175.0 (later builds are unread) so do a
+     *   local intercepted `apply_patch`'s (the patch's directory). Other tool
+     *   events, a remote call's and a direct `apply_patch`'s included, report
+     *   the hook host's. Events that are not tool events report the turn's
+     *   directory, which a client can change between turns.
+     * - GitHub Copilot CLI: the payload's `cwd`.
+     * - OpenCode 1.x: the plugin's directory, given when it loads.
+     * - OpenCode 2.x: the event's location directory, else the plugin's.
+     * - Pi: the extension context's `cwd`.
+     *
+     * For a tool call's own directory read `tool.cwd`, where the target
+     * produces it; a hook's policy root is its own choice.
+     */
     cwd: string;
   };
 
@@ -53,6 +73,25 @@ export interface BaseHookEvent {
     toolCallId?: string;
     agentId?: string;
     parentAgentId?: string;
+  };
+
+  /**
+   * The model the harness reports on this event, where its own payload states
+   * one (ADR-0049). Only that: not promised to be the session's model, the
+   * next request's, or the one that produced a tool call's arguments, and it
+   * may change from one event to the next. Both strings are the harness's,
+   * copied verbatim: never trimmed, resolved from an alias, mapped to a
+   * canonical id or joined. `provider` is present only where the event states
+   * one apart from the model's id (OpenCode, pi).
+   *
+   * Absent means only "not reported": the harness sent none on this event, or
+   * the target's range has no captured evidence for it. A hook that reads it
+   * lists `fields: ["model.id"]`, and `HN108` names the targets that never
+   * produce it. Display names, variants and context windows stay in `raw`.
+   */
+  model?: {
+    id: string;
+    provider?: string;
   };
 
   /** The unmodified native payload (escape hatch). */

@@ -13,11 +13,19 @@ export interface OpenCodeV2Application {
    * the shim decides whether to post, and posts only for a turn.stop.
    */
   synthetic?: { text: string; resume: boolean }[];
+  /**
+   * A tool.before hook asked the user to approve the call: the shim asks
+   * through `ctx.permission.assert` (2.0.29 and later) after applying any input
+   * rewrite an earlier hook made, so the user approves the call that will run.
+   */
+  approval?: { reason?: string };
 }
 export function planOpenCodeV2Application(result: HookResult): OpenCodeV2Application {
   const application: OpenCodeV2Application = {};
   const terminal = result.terminatedBy ? result.effects.at(-1)?.effect : undefined;
   if (terminal?.kind === "block") return { throwMessage: terminal.reason };
+  if (terminal?.kind === "requestApproval" && result.event === "tool.before")
+    application.approval = terminal.reason === undefined ? {} : { reason: terminal.reason };
   for (const { effect } of result.effects) {
     if (effect.kind === "replaceInput") application.input = effect.input;
     if (effect.kind === "replaceOutput")

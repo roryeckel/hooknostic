@@ -6,6 +6,7 @@ import type {
   FieldMatrix,
   HarnessAdapter,
   NativeHookResult,
+  RuntimeAdapter,
   SchemaIssue,
   StagedUserModule,
 } from "@hooknostic/core";
@@ -29,8 +30,16 @@ import {
   targetSpecFromConfig,
 } from "@hooknostic/core";
 import { dispatch, errorMessage, isInstance } from "@hooknostic/runtime";
-import type { EventFieldId, HookEvent, HookEventName, HookResult, PluginSpec, ShellDialect } from "@hooknostic/sdk";
-import { fieldsForEvent, isToolScopedEvent, readEventField, SHELL_DIALECTS } from "@hooknostic/sdk";
+import type {
+  Effect,
+  EventFieldId,
+  HookEvent,
+  HookEventName,
+  HookResult,
+  PluginSpec,
+  ShellDialect,
+} from "@hooknostic/sdk";
+import { fieldsForEvent, isModelField, isToolScopedEvent, readEventField, SHELL_DIALECTS } from "@hooknostic/sdk";
 import { baseHookEventSchema } from "@hooknostic/sdk/schemas";
 
 import type { CommandIO } from "./check.js";
@@ -105,6 +114,11 @@ function describeIssues(issues: readonly SchemaIssue[]): string {
 
 type FieldCheck = (value: unknown) => string | undefined;
 
+/** The inspect command that shows one field's rating for the target's range, quoted for a shell. */
+function inspectHint(adapterId: string, version: string, field: string): string {
+  return `\`hooknostic inspect ${adapterId} --version ${JSON.stringify(version)} --field ${field}\``;
+}
+
 const optionalString: FieldCheck = (value) =>
   value === undefined || typeof value === "string" ? undefined : "must be a string when present";
 const requiredString: FieldCheck = (value) => (typeof value === "string" ? undefined : "must be a string");
@@ -117,7 +131,7 @@ function objectOfOptionalStrings(keys: readonly string[]): FieldCheck {
       : `must be an object with optional string ${keys.join(" and ")}`;
 }
 
-const ENVELOPE_FIELDS = ["schemaVersion", "event", "harness", "session", "correlation", "raw"];
+const ENVELOPE_FIELDS = ["schemaVersion", "event", "harness", "session", "correlation", "model", "raw"];
 
 /**
  * Each event's own fields beyond the envelope and `tool`, mirroring its
@@ -144,7 +158,7 @@ const EVENT_FIELDS: Record<HookEventName, Readonly<Record<string, FieldCheck>>> 
  * What the target's classifier derives. A test supplies `nativeName` and `input`,
  * and may state one part of `shell`: see {@link statesOnlyDialect}.
  */
-const DERIVED_TOOL_FIELDS = ["kind", "mcp", "shell"];
+const DERIVED_TOOL_FIELDS = ["kind", "mcp", "shell", "cwd"];
 
 /** Whether a test's tool.mcp is a stated identity: server and tool, both strings, nothing else (ADR-0032). */
 function statesMcpIdentity(value: unknown): value is { server: string; tool: string } {
@@ -183,10 +197,28 @@ function completeEvent(
   for (const key of ["harness", "session", "correlation", "tool"]) {
     if (value[key] !== undefined && !isRecord(value[key])) return { problem: `${key} must be an object` };
   }
+  // A decoder sets a model only with its id (ADR-0049).
+  if (value["model"] !== undefined && (!isRecord(value["model"]) || typeof value["model"]["id"] !== "string")) {
+    return { problem: "model must be an object with a string id, and an optional string provider" };
+  }
   const harness = (value["harness"] ?? {}) as Record<string, unknown>;
   if (harness["id"] !== undefined && harness["id"] !== adapter.id) {
     return {
       problem: `harness.id ${JSON.stringify(harness["id"])} is not this target's adapter, ${JSON.stringify(adapter.id)}`,
+    };
+  }
+  // Where the harness states the call's directory in the field session.cwd
+  // also comes from (Codex, ADR-0045), a test's two values must be one, and an
+  // omitted session.cwd is the stated directory, as the decoder would make it.
+  const session = value["session"] as Record<string, unknown> | undefined;
+  const statedTool = value["tool"] as Record<string, unknown> | undefined;
+  const linkedCwd =
+    adapter.toolCwd?.source === "envelope" && adapter.toolCwd.sameAsSessionCwd === true && statedTool !== undefined
+      ? statedTool["cwd"]
+      : undefined;
+  if (typeof linkedCwd === "string" && session?.["cwd"] !== undefined && session["cwd"] !== linkedCwd) {
+    return {
+      problem: `tool.cwd and session.cwd differ, but the ${adapter.id} harness reports both from one field; state one value, or omit session.cwd`,
     };
   }
   const event: Record<string, unknown> = {
@@ -195,7 +227,7 @@ function completeEvent(
     raw: null,
     ...value,
     harness: { nativeEvent: DISPATCH_NATIVE_EVENT, ...harness, id: adapter.id },
-    session: { cwd: process.cwd(), ...(value["session"] as Record<string, unknown> | undefined) },
+    session: { cwd: typeof linkedCwd === "string" && linkedCwd !== "" ? linkedCwd : process.cwd(), ...session },
   };
   const envelope = baseHookEventSchema.safeParse(event);
   if (!envelope.success) return { problem: describeIssues(envelope.error.issues) };
@@ -229,8 +261,20 @@ function completeEvent(
     const rating = fieldMatrix[id];
     if (rating === undefined || rating.level === "unsupported") {
       return {
-        problem: `${id} is never produced by the ${adapter.id} decoder for this target's version range; omit it (see \`hooknostic inspect ${adapter.id}\`)`,
+        problem: `${id} is never produced by the ${adapter.id} decoder for this target's version range; omit it (see ${inspectHint(adapter.id, version, id)})`,
       };
+    }
+    // A model field is filled only from the native sources the target declares
+    // for it (ADR-0049, decision 7). An event naming no native event claims
+    // none, and is held to the rating alone.
+    const nativeEvent = envelope.data.harness.nativeEvent;
+    if (isModelField(path) && nativeEvent !== DISPATCH_NATIVE_EVENT) {
+      const sources = rating.sources ?? [];
+      if (!sources.includes(nativeEvent)) {
+        return {
+          problem: `${id} is not filled from native event ${JSON.stringify(nativeEvent)} by the ${adapter.id} decoder for this target's version range; its sources there are ${sources.map((source) => JSON.stringify(source)).join(", ") || "none"}. Name one of them, name no native event, or omit model (see ${inspectHint(adapter.id, version, id)})`,
+        };
+      }
     }
   }
   if (tool === undefined) return { event: event as unknown as HookEvent };
@@ -242,9 +286,22 @@ function completeEvent(
   const mcpEvents = statedMcpEvents(identity, version);
   const mcpStatable = mcpEvents.includes(name as (typeof mcpEvents)[number]);
   const statedMcp = mcpStatable && statesMcpIdentity(tool["mcp"]) ? tool["mcp"] : undefined;
+  // A directory the harness states beside the call (ADR-0045) may be stated by
+  // a test, on a target whose adapter takes it from there; the field check above
+  // has already refused it where the target's range never produces it. One the
+  // adapter takes from the input is derived, like the shell view.
+  const cwdStatable = adapter.toolCwd?.source === "envelope";
+  const statedCwd = cwdStatable && "cwd" in tool ? tool["cwd"] : undefined;
+  // A decoder never sets an empty one.
+  if (statedCwd !== undefined && (typeof statedCwd !== "string" || statedCwd === "")) {
+    return { problem: "tool.cwd must be a non-empty string" };
+  }
   const derived = DERIVED_TOOL_FIELDS.filter(
     (key) =>
-      key in tool && !(key === "shell" && statesOnlyDialect(tool[key])) && !(key === "mcp" && statedMcp !== undefined),
+      key in tool &&
+      !(key === "shell" && statesOnlyDialect(tool[key])) &&
+      !(key === "mcp" && statedMcp !== undefined) &&
+      !(key === "cwd" && cwdStatable),
   );
   if (derived.length > 0) {
     const [verb, pronoun] = derived.length === 1 ? ["is", "it"] : ["are", "them"];
@@ -266,7 +323,12 @@ function completeEvent(
     };
   }
   const extra = Object.keys(tool).find(
-    (key) => key !== "nativeName" && key !== "input" && key !== "shell" && !(key === "mcp" && statedMcp !== undefined),
+    (key) =>
+      key !== "nativeName" &&
+      key !== "input" &&
+      key !== "shell" &&
+      !(key === "mcp" && statedMcp !== undefined) &&
+      !(key === "cwd" && statedCwd !== undefined),
   );
   if (extra !== undefined) return { problem: `tool has no field ${JSON.stringify(extra)}` };
   const stated = statesOnlyDialect(tool["shell"]) ? tool["shell"].dialect : undefined;
@@ -283,6 +345,9 @@ function completeEvent(
   const reported = {
     ...(dialect === undefined ? {} : { shellDialect: dialect }),
     ...(statedMcp === undefined ? {} : { mcp: { server: statedMcp.server, tool: statedMcp.tool } }),
+    ...(statedCwd === undefined ? {} : { cwd: statedCwd as string }),
+    // The decoder's own: the directory the harness reported for the event.
+    eventDirectory: envelope.data.session.cwd,
   };
   // For the target's range, as its generated shim decodes (ADR-0032).
   const classified = adapter.classifyTool(
@@ -324,6 +389,20 @@ function completeEvent(
     return {
       problem: `tool.shell.dialect ${JSON.stringify(dialect)} is not what the ${adapter.id} target would give ${nativeName}: ${actual}; omit it`,
     };
+  }
+  // Likewise for a stated directory: the classifier decides whether the target
+  // would give this tool one (ADR-0045).
+  if (statedCwd !== undefined && classified.cwd !== statedCwd) {
+    return {
+      problem: `tool.cwd is not what the ${adapter.id} target would give ${nativeName}: it takes none for that tool; omit it`,
+    };
+  }
+  // A directory the classifier derives from the input reaches a hook only on an
+  // event whose field the target produces (ADR-0027): OpenCode 2.x derives one
+  // for a shell call, and leaves it off tool.error.
+  const cwdRating = fieldMatrix[`${name}.tool.cwd` as EventFieldId];
+  if (classified.cwd !== undefined && (cwdRating === undefined || cwdRating.level === "unsupported")) {
+    delete classified.cwd;
   }
   event["tool"] = classified;
   return { event: event as unknown as HookEvent, ...(dialect === undefined ? {} : { shellDialect: dialect }) };
@@ -425,9 +504,6 @@ export async function dispatchEventsWith(
       minimumCapabilityLevel: effectiveCompatibility(config, options.target).minimum,
       policy: effectiveRuntime(config),
       ...(adapter.shellCodec === undefined ? {} : { shellCodec: adapter.shellCodec }),
-      ...(adapter.runtime.validateEffect === undefined
-        ? {}
-        : { validateEffect: adapter.runtime.validateEffect.bind(adapter.runtime) }),
       ...(adapter.fileCodec === undefined ? {} : { fileCodec: adapter.fileCodec }),
       ...(pluginRoot === undefined ? {} : { plugin: { root: pluginRoot } }),
     };
@@ -438,15 +514,39 @@ export async function dispatchEventsWith(
       // module state may carry between events there; an in-process one keeps a
       // single instance for its lifetime.
       const plugin = (index === 0 || adapter.shimExecution === "module" ? first : await load()) as PluginSpec;
+      // One decision, before any hook can replace the input or output: what the
+      // target's effect checks and its reply read in raw's place. The hooks
+      // themselves still see raw as the event has it.
+      const { native: nativeEvent, standIn } = nativeForPortableEvent(adapter.runtime, event);
+      const validateEffect = adapter.runtime.validateEffect;
+      // What the shim re-derives tool.cwd with after a rewrite (ADR-0045), on
+      // an event whose field the target's range rates, as the shim settles it
+      // from the same rating; elsewhere a rewrite must not create one.
+      const cwdRating = (resolved.fields ?? {})[`${event.event}.tool.cwd` as EventFieldId];
+      const deriveCwd =
+        adapter.toolCwd?.fromInput !== undefined && cwdRating !== undefined && cwdRating.level !== "unsupported"
+          ? adapter.toolCwd.fromInput
+          : undefined;
       const result = await dispatch(plugin.hooks, event, {
         ...common,
+        ...(deriveCwd === undefined ? {} : { toolCwd: deriveCwd }),
         harness: event.harness,
         // What a shim that heard the harness state its shell hands dispatch (ADR-0029).
         ...(shellDialect === undefined ? {} : { shellDialect }),
+        ...(validateEffect === undefined
+          ? {}
+          : {
+              validateEffect: standIn
+                ? (effect: Effect, current: HookEvent) =>
+                    validateEffect.call(adapter.runtime, effect, { ...current, raw: nativeEvent })
+                : validateEffect.bind(adapter.runtime),
+            }),
       });
-      const native = await adapter.runtime.apply(result, event.raw, {
+      const native = await adapter.runtime.apply(result, nativeEvent, {
         targetId: adapter.id,
         ...(event.harness.version === undefined ? {} : { harnessVersion: event.harness.version }),
+        // The encoding a shim built for this range would use (ShimEntryOptions.targetRange).
+        targetRange: spec.version,
       });
       results.push({ ...result, target: options.target, native });
       await hooks.onEventEnd?.(index);
@@ -457,6 +557,24 @@ export async function dispatchEventsWith(
   } finally {
     await staged.dispose();
   }
+}
+
+/**
+ * What an adapter's effect checks and its `apply` read for one portable event
+ * (ADR-0023). An event that carries no native payload, `raw` null or
+ * undefined, gets the adapter's stand-in when it builds one, built from a copy
+ * taken now, before dispatch, so it keeps the original input and output.
+ * Otherwise `raw` passes through exactly as the event has it, for an adapter
+ * without a stand-in as for an event that carries its own payload.
+ */
+export function nativeForPortableEvent(
+  runtime: Pick<RuntimeAdapter, "nativeStandIn">,
+  event: HookEvent,
+): { native: unknown; standIn: boolean } {
+  if ((event.raw === null || event.raw === undefined) && runtime.nativeStandIn !== undefined) {
+    return { native: runtime.nativeStandIn(structuredClone(event)), standIn: true };
+  }
+  return { native: event.raw, standIn: false };
 }
 
 /**

@@ -1,0 +1,43 @@
+[
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "context-lone",
+    "exit": 0,
+    "hookRan": true,
+    "callRan": true,
+    "agentRequests": 2,
+    "textReachedModelAs": [
+      "U+FFFD"
+    ],
+    "harnessSaid": []
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "context-pair",
+    "exit": 0,
+    "hookRan": true,
+    "callRan": true,
+    "agentRequests": 2,
+    "textReachedModelAs": [
+      "pair"
+    ],
+    "harnessSaid": []
+  },
+  {
+    "harness": "claude",
+    "version": "2.1.337",
+    "case": "deny-lone",
+    "exit": 0,
+    "hookRan": true,
+    "callRan": false,
+    "agentRequests": 2,
+    "textReachedModelAs": [
+      "U+FFFD"
+    ],
+    "harnessSaid": [
+      "PreToolUse:Bash hook error: HKN-DENY\\ud83d"
+    ]
+  }
+]

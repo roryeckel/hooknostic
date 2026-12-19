@@ -24,8 +24,20 @@ describe.skipIf(process.env["HKN_WRITE_CANONICAL"] !== "1")("canonical fixture g
     const plan = planCanonicalFixtures({
       fixturesDir: FIXTURES_DIR,
       decode: (input, enrichment) => {
-        const hint = (enrichment as { nativeEvent?: string } | undefined)?.nativeEvent;
-        return decodeCopilot(input, { targetId: "copilot", harnessVersion: copilotHarness.referenceVersion }, hint);
+        // A fixture names its build when it is not the reference build's, and
+        // a stop's carries the session event log the shim read beside it.
+        const { nativeEvent, harnessVersion, transcript } = enrichment as {
+          nativeEvent?: string;
+          harnessVersion?: string;
+          transcript?: string;
+        };
+        return decodeCopilot(
+          input,
+          { targetId: "copilot", harnessVersion: harnessVersion ?? copilotHarness.referenceVersion },
+          nativeEvent,
+          {},
+          transcript === undefined ? {} : { transcript },
+        );
       },
       isDecline: (error) => error instanceof CopilotDecodeError,
     });

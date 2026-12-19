@@ -1,7 +1,13 @@
 import type { AgentPluginProjectionProfile } from "@hooknostic/agent-plugin";
 import type { ProjectComponents } from "@hooknostic/agent-plugin";
 import { contentsText, SKILL_REFERENCE_UNEXPANDED, skillInvocationPolicyProfiles } from "@hooknostic/agent-plugin";
-import type { GeneratedArtifact, ProjectComponentOptions, ProjectEntry, ProjectIntegration } from "@hooknostic/core";
+import type {
+  GeneratedArtifact,
+  HookProjectIntegration,
+  ProjectComponentOptions,
+  ProjectEntry,
+  ProjectIntegration,
+} from "@hooknostic/core";
 import { projectMcpLauncher, projectSkillFiles, sharedMcpServerKey } from "@hooknostic/core";
 
 import { claudeHarness } from "./harness.js";
@@ -27,14 +33,15 @@ import { CLAUDE_PROJECT_SKILL_TEXT } from "./skill-text.js";
  * every shell call in a project with Claude hooks was refused. Copilot
  * validates a settings file's inline hooks strictly and drops the whole
  * `hooks` field for one entry it rejects, and it rejects a non-numeric
- * `timeoutSec` (1.0.101), while Claude Code ignores the key and still runs the
- * entry with the rest of the file applied (2.1.238 and 2.1.306). Captured in
- * `.capture/copilot/README.md`. Copilot runs Hooknostic's own Copilot target
- * from `.github/hooks` instead.
+ * `timeoutSec` (1.0.101, again on 1.0.123), while Claude Code ignores the key
+ * and still runs the entry with the rest of the file applied (2.1.238 and
+ * 2.1.306). Captured in `.capture/copilot/README.md`; the Copilot playback lane
+ * checks it on every build it runs. Copilot runs Hooknostic's own Copilot
+ * target from `.github/hooks` instead.
  */
 export const COPILOT_EXCLUSION = "hooknostic: Claude Code only; GitHub Copilot CLI must not run this entry";
 
-export function projectIntegration(artifacts: readonly GeneratedArtifact[], output: string): ProjectIntegration {
+export function projectIntegration(artifacts: readonly GeneratedArtifact[], output: string): HookProjectIntegration {
   const manifest = artifacts.find((a) => a.path === "hooks/hooks.json");
   const entries: ProjectEntry[] = [];
   if (manifest) {
@@ -81,6 +88,7 @@ export async function projectComponents(
   if (source.mcp) {
     const launcher = await projectMcpLauncher(source, root, output);
     result.files.push(...launcher.files);
+    if (launcher.launcherServers) result.launcherServers = launcher.launcherServers;
     let index = 0;
     for (const [name, server] of Object.entries(source.mcp.config.mcpServers)) {
       const component = `agent-plugin.mcp.${server.type}` as const;
@@ -192,6 +200,13 @@ const nativeProjectComponentProfiles: readonly AgentPluginProjectionProfile[] = 
     source: {
       date: "2026-09-12",
       validatedOn: [
+        {
+          version: "2.1.345",
+          date: "2026-12-13",
+          method: "live-probe",
+          artifact: ".capture/mcp-header-auth",
+          what: "claude mcp list with isolated state, no model: a user-level http server whose declared Authorization header a loopback peer rejected with 401 was reported Failed to connect, with Claude Code's own note that OAuth fallback is disabled when headers.Authorization is set, and it made no OAuth request, with or without an issuer behind the peer. A server declaring an x-api-key header, or none, got OAuth metadata requests instead, and a client-registration request where the peer had no issuer.",
+        },
         {
           version: "2.1.312",
           date: "2026-10-29",

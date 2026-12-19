@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "opencode",
+    "nativeEvent": "execute.after",
+    "version": "2.0.17"
+  },
+  "session": {
+    "id": "ses_da7698fdcffejUqoHccYFd0XfJ",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-3lqHff\\project"
+  },
+  "correlation": {
+    "toolCallId": "call_session_probe"
+  },
+  "event": "tool.error",
+  "tool": {
+    "nativeName": "shell",
+    "input": {
+      "command": "node -e \"require('node:fs').appendFileSync('permission-executed.txt','executed\\n')\""
+    },
+    "kind": "shell",
+    "shell": {
+      "command": "node -e \"require('node:fs').appendFileSync('permission-executed.txt','executed\\n')\"",
+      "commandKey": "command",
+      "cwdKey": "workdir"
+    }
+  },
+  "error": {
+    "message": "permission denied by harness playback"
+  }
+}

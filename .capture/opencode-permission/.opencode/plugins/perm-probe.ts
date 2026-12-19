@@ -1,5 +1,5 @@
 // Permission capture probe, v2. Upstream findings being captured live on
-// 1.18.25 (cf. anomalyco/opencode #9229, #7006): the documented
+// 1.18.25 (cf. anomalyco/opencode #7006, of which #9229 is a duplicate): the documented
 // `permission.ask` plugin hook is NEVER triggered -- the active Permission
 // module publishes a `permission.asked` bus event instead. This probe records
 // both surfaces so the capture holds the positive and the negative evidence:

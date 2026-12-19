@@ -4,8 +4,9 @@ Question: can a Codex SessionStart hook show the **user** a notice that the
 **model** never sees? This is the Codex half of the evidence for a possible
 portable `session.start.notify` capability. The Claude half is in
 `.capture/claude-output` (§SessionStart output). The Stop-time counterpart on
-Codex is `.capture/codex-output`, where `systemMessage` is accepted and
-discarded.
+Codex is `.capture/codex-stop-notice`: the TUI renders a Stop `systemMessage`
+too, and `codex exec` shows it nowhere (`.capture/codex-output` drove
+`codex exec` only).
 
 This records evidence only. It adds no vocabulary, capability cell or adapter
 behaviour.
@@ -26,6 +27,15 @@ HOOKNOSTIC_CODEX_BIN=<path to codex.exe> \
 Each variant gets a fresh scratch project and a fresh `CODEX_HOME`. The home
 holds a `config.toml` with the playback provider, a trust entry for the project
 and `[windows] sandbox = "unelevated"`, so `~/.codex` is never read or written.
+
+**Session markers (2026-12-11).** The driver removes an enclosing session's
+variables with `deleteClaudeNames` (`scripts/environment-names.mjs`), which
+now also removes `TRACEPARENT`, and its `--version` and `--help` reads now get
+that environment too. The runs recorded here removed `AI_AGENT` but not
+`TRACEPARENT` from each Codex session, so an inherited `TRACEPARENT` would
+have reached Codex had the shell set it, and their `--version` and `--help`
+reads had the shell's whole environment. The records do not say whether
+either marker was set. The results are unchanged; nothing was recaptured.
 The project's `.codex/hooks.json` has one SessionStart hook. Its answer depends
 on the variant, and every string in it carries a per-run nonce and the
 payload's `source`:
@@ -107,8 +117,8 @@ How the notice is drawn in the transcript, above the model's reply:
 - **On the interactive TUI, SessionStart `systemMessage` is a user-only notice,
   for every source Codex fires.** It rendered for startup, compact, clear,
   resume and fork, and no model request carried it, on both builds.
-- **`codex exec` accepts it and discards it**, on both output modes, as Stop
-  does. A headless or `--json` consumer never sees a SessionStart notice.
+- **`codex exec` accepts it and shows it nowhere**, on both output modes, as
+  with Stop. A headless or `--json` consumer never sees a SessionStart notice.
 - **The TUI dispatches SessionStart lazily.** The hook does not run when the TUI
   opens. It runs when the session's first prompt is submitted, so the notice
   appears with the first turn and not on an idle startup screen. Every

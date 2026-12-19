@@ -318,7 +318,8 @@ private prefixes, with isolated state and the loopback model. No paid model
 or real credential was used, and the host's `OPENCODE*` and `OPENCHAMBER*`
 variables were cleared.
 
-- `session-get/probe.mjs <opencode-executable> <scenario> <root>`, for
+- `session-get/probe.mjs <opencode-executable> <scenario> <root>`, with
+  `<root>` a new or empty folder (a non-empty one is refused, never emptied), for
   `baseline`, `reload-followup`, `api-child-presetup`, `reload-mid-child`,
   `reload-mid-child-then-followup` and `otherloc-both`; the `reload-mid-child`
   scenarios with `HKN_CHILD_DELAY_MS=4000` and `HKN_TAIL_MS=8000`

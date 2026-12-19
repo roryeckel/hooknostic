@@ -65,7 +65,8 @@ Run each and report its own exit code — never a piped or chained one.
 ## Generated output
 
 - [ ] Committed example artifacts rebuilt **from the repository root**
-      (`examples/rewrite-shell/dist`, `examples/agent-plugin/dist`), or not affected.
+      (`examples/rewrite-shell/dist`, `examples/agent-plugin/dist`, and what
+      `hooknostic sync` writes into `examples/local-project`), or not affected.
 - [ ] `docs/harness-support.md` regenerated with
       `node scripts/generate-harness-support.mjs` rather than edited, or not affected.
 - [ ] I did not hand-edit anything a build produces.

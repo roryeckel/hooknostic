@@ -87,7 +87,11 @@ Two, in increasing rawness — the portable path never replaces them:
    `shell.commandKey` (and `shell.cwdKey`, where the tool has a working-directory
    key) is the same data `updateShell` uses, so it can't drift from the adapter's
    fixtures. Note `replaceInput` replaces the *whole* input object — spread the
-   original and change only what you mean to.
+   original and change only what you mean to. The spread is also how you change an
+   earlier hook's replacement: `tool.input` is then that replacement, frozen, and
+   writing into it fails. Writing into an input no hook replaced changes nothing the
+   harness runs, but later hooks see the edit
+   ([writing hooks safely](../writing-hooks-safely.md#change-a-tool-call-by-returning-an-effect)).
 
 2. **Fully native.** When `tool.shell` is undefined, the shape is uncaptured or the
    input does not match it: read `tool.input` directly, treat the tool as unknown
@@ -105,11 +109,35 @@ cd examples/rewrite-shell && node ../../packages/cli/bin/hooknostic.mjs build
 ```
 
 Then open `hooknostic-build.json`. For this plugin all four targets support both
-capabilities (`tool.before.input.replace` is `exact` everywhere: `updatedInput` on
-Claude, `allow` + `updatedInput` on Codex, in-place args mutation on OpenCode and Pi). But the
-mechanism generalizes: every optional capability that *didn't* resolve gets recorded
-here too, so "which targets are actually rewriting npm to pnpm?" is a question the
-report answers — you never have to guess what degraded where.
+capabilities, but not equally. `tool.before.input.replace` is `exact` on Codex
+(`allow` + `updatedInput`), OpenCode and Pi (in-place args mutation), and
+`approximate` on Claude Code: there `updatedInput` rewrites the call, but in auto
+mode Claude Code can refuse rewritten calls instead of running them, including
+documented-exempt tools: on 2.1.337, a paid run with
+`CLAUDE_CODE_DISABLE_FEATURE_FLAGS` set refused a Bash rewrite, and one with it
+unset ran the Bash rewrite and refused an MCP rewrite
+([capture](../../.capture/claude-auto-mode-rewrite/README.md)). A refused call
+does not run, so the rewrite fails closed. Under the default floor (`minimum: "emulated"`)
+an approximate capability is unavailable, so the example's Claude target accepts
+it explicitly:
+
+```ts
+claude: {
+  version: ">=2.1.139 <3",
+  delivery: "package",
+  output: "./dist/claude",
+  compatibility: { minimum: "approximate" },
+},
+```
+
+With that line the report carries an HN101 (`info`) for the rewrite on Claude,
+whose rationale says how it falls short: the auto-mode refusals above, and that a
+hook selecting `Bash` by name cannot rewrite Monitor commands. Without it the
+Claude build still succeeds, because the rewrite is optional, and the report
+records `input.replace` as unavailable there (HN102): the guard blocks and the
+rewrite is skipped. Every optional capability that *didn't* resolve gets
+recorded the same way, so "which targets are actually rewriting npm to pnpm?" is a
+question the report answers — you never have to guess what degraded where.
 
 `inspect` answers the same question before you even write the hook:
 

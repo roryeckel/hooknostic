@@ -1,0 +1,12 @@
+{
+  "kind": "foreground_compaction",
+  "request_id": "69158562-b0a6-47b4-961a-00407cf07a3c",
+  "attempt_number": 1,
+  "session_id": "01a25960-edc6-75b3-831e-c42ccd01bfb7",
+  "thread_id": "01a25960-edc6-75b3-831e-c42ccd01bfb7",
+  "turn_id": "01a25960-ee43-73c2-a102-40ef4b22b035",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-model-request-compact-ReyOTn\\project",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-model-request-compact-ReyOTn\\codex-home\\sessions\\2026\\12\\08\\rollout-2026-12-08T23-57-34-01a25960-edc6-75b3-831e-c42ccd01bfb7.jsonl",
+  "model": "hooknostic-playback",
+  "hook_event_name": "PreModelRequest"
+}

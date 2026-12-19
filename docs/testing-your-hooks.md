@@ -38,6 +38,7 @@ filled in for you:
 | `event` | Required: the portable event name. |
 | `session` | `{ "cwd": <the CLI's working directory> }`. Add `id` when a hook reads it. |
 | `correlation` | `{}` |
+| `model` | Absent. Supply `{ "id": …, "provider"?: … }` if a hook reads it, on a target that rates it. |
 | `raw` | `null`. Supply one if a hook reads the native payload. |
 | `harness` | `id` is always the target's adapter. `nativeEvent` is `"hooknostic.dispatch"` unless you name one. |
 | `schemaVersion` | `1` |
@@ -51,6 +52,16 @@ field the target's decoder never produces is refused: a `turn.stop` with
 target derives rather than receives, such as OpenCode's `lastMessage`, is accepted. A field the
 event does not declare is rejected, so a misspelling fails instead of being
 ignored.
+
+A stated `model` (ADR-0049) needs a string `id`, and is accepted only on an event
+whose `model.id` (and `model.provider`, if stated) the target's range rates. A
+target can fill it from only some of an event's native events: on OpenCode 2.4.6,
+`model.request.before` takes it from the `context` callback, not from `title`. So
+an event that names its native event in `harness.nativeEvent` must name one the
+target declares as a source, spelled as the decoder emits it (`hooknostic inspect`
+lists them); `title` is refused there, as is a name the adapter does not know. An
+event that names none stays `hooknostic.dispatch`, claims no source, and is held
+to the rating alone. An event that names one and states no `model` needs no source.
 
 **Tool events** (`tool.before`, `tool.after`, `tool.error`, `permission.request`)
 need a `tool` holding `nativeName` and `input`. Other events refuse one.
@@ -109,9 +120,19 @@ Each result is the dispatch's `HookResult` (`event`, `effects`, `terminatedBy`,
 A hook that throws or times out appears in `errors`, as it would under the
 runtime policy in a real harness. That is still a successful dispatch.
 
-Dispatch also runs the adapter's effect validator. For example, Pi rejects a
-replacement input that is not a plain object with HN401. Rejected effects obey
-`onHookError`: continue without the replacement, or block where supported.
+Dispatch also runs the adapter's effect validator. For example, Pi and OpenCode
+reject a replacement input that is not a plain object with HN401, and OpenCode
+also rejects any replacement for an event whose `tool.input` is not a plain
+object, since its shims write the replacement into that object. That in-place
+write checks the top-level record only, since it replaces the record's own keys
+and so drops nested values whole, and guards against what hooks return and
+against a later hook replacing the input, not against other in-process code
+that tampers with built-ins, prototypes or the live input: where the shims
+notice such tampering they fail open with a report, and never claim a rewrite
+they did not make. Rejected
+effects obey `onHookError`: under `continue` the input stays the last one
+accepted, and under `block` the call is blocked where the target supports
+blocking it.
 
 ## When the hook source fails outside a handler
 

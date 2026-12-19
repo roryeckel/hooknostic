@@ -2,8 +2,24 @@ import type { InvocationContext } from "@hooknostic/core";
 import type { HookEvent, HookEventName } from "@hooknostic/sdk";
 
 import { classifyCopilotTool } from "./toolmap.js";
+import { readCopilotStopTranscript } from "./transcript.js";
 
 export class CopilotDecodeError extends Error {}
+
+/**
+ * What the shim gathered beside a payload, never inside it: `raw` stays the
+ * payload as Copilot sent it (ADR-0027 §7).
+ */
+export interface CopilotEnrichment {
+  /**
+   * The session event log an `agentStop` payload names (`transcriptPath`, or
+   * `transcript_path`), as the shim read it: the file's text, or its tail from
+   * a line start. The decoder takes `turn.stop.lastMessage` from it, and only
+   * when it holds that stop's own `hook.start` (transcript.ts). The shim reads
+   * it only for a `turn.stop` hook that declares the field.
+   */
+  transcript?: string;
+}
 
 interface CopilotPayload {
   [key: string]: unknown;
@@ -62,6 +78,16 @@ function inputAt(payload: CopilotPayload, canonical: HookEventName): unknown {
   return undefined;
 }
 
+/** A tool event's envelope, with the model's tool call id when the caller reads it. */
+function withToolCallId<T extends { correlation: object }>(
+  base: T,
+  payload: CopilotPayload,
+  options: { toolCallIds?: boolean },
+): T {
+  const toolCallId = options.toolCallIds === true ? stringAt(payload, "toolCallId", "tool_use_id") : undefined;
+  return toolCallId === undefined ? base : { ...base, correlation: { ...base.correlation, toolCallId } };
+}
+
 function toolAt(payload: CopilotPayload, canonical: HookEventName, nativeName: string) {
   const nativeTool = stringAt(payload, "toolName", "tool_name");
   if (nativeTool === undefined) {
@@ -79,11 +105,27 @@ function toolAt(payload: CopilotPayload, canonical: HookEventName, nativeName: s
  * `hook_event_name`, and `permissionRequest` states `hookName`, so both are
  * preferred over the hint when present. `raw` is always the payload exactly as
  * received -- the hint never enters it.
+ *
+ * `toolCallIds` reads the model's tool call id into `correlation.toolCallId`
+ * on tool.before and tool.after: `toolCallId`, or `tool_use_id` in the
+ * PascalCase format, which preToolUse and postToolUse carry from 1.0.106. The
+ * caller sets it where the target's range rates that field, so a target
+ * reaching back before 1.0.106 never sees it.
+ *
+ * `enrichment` is what the shim gathered beside the payload. No stop payload
+ * carries the turn's text, so `turn.stop.lastMessage` comes from
+ * `enrichment.transcript`, a read of the session event log the payload names:
+ * the message this stop's own `hook.start` links to through its
+ * `assistant.turn_end`, and only from a read that holds that `hook.start`
+ * (transcript.ts). Without such a read the event is a bare `turn.stop`, as it
+ * always is for a caller that hands none.
  */
 export function decodeCopilot(
   nativeEvent: unknown,
   invocation: InvocationContext,
   nativeEventName?: string,
+  options: { toolCallIds?: boolean } = {},
+  enrichment: CopilotEnrichment = {},
 ): HookEvent {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new CopilotDecodeError("native event is not an object");
@@ -137,10 +179,19 @@ export function decodeCopilot(
     case "prompt.before":
       return { ...base, event: "prompt.before", prompt: stringAt(payload, "prompt") ?? "" };
     case "tool.before":
-      return { ...base, event: "tool.before", tool: toolAt(payload, canonical, nativeName) };
+      return {
+        ...withToolCallId(base, payload, options),
+        event: "tool.before",
+        tool: toolAt(payload, canonical, nativeName),
+      };
     case "tool.after": {
       const output = payload.toolResult ?? payload.tool_result;
-      return { ...base, event: "tool.after", tool: toolAt(payload, canonical, nativeName), output };
+      return {
+        ...withToolCallId(base, payload, options),
+        event: "tool.after",
+        tool: toolAt(payload, canonical, nativeName),
+        output,
+      };
     }
     case "tool.error": {
       const error = payload.error;
@@ -183,8 +234,12 @@ export function decodeCopilot(
         ...(lastMessage !== undefined ? { lastMessage } : {}),
       };
     }
-    case "turn.stop":
-      return { ...base, event: "turn.stop" };
+    case "turn.stop": {
+      const read =
+        enrichment.transcript === undefined ? undefined : readCopilotStopTranscript(enrichment.transcript, payload);
+      const lastMessage = read?.settled === true ? read.lastMessage : undefined;
+      return { ...base, event: "turn.stop", ...(lastMessage !== undefined ? { lastMessage } : {}) };
+    }
     default:
       throw new CopilotDecodeError(`unmapped canonical event "${canonical}"`);
   }

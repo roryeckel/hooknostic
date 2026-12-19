@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
-import { delimiter, extname, isAbsolute, join } from "node:path";
+import { delimiter, extname, isAbsolute, join, resolve } from "node:path";
+
+import type * as Quoting from "./vendor/cross-spawn/escape.js";
 
 /**
  * Run a subprocess from a hook, the way a hook should.
@@ -18,12 +20,15 @@ import { delimiter, extname, isAbsolute, join } from "node:path";
  * - **It starts on Windows.** Node refuses to spawn a `.cmd`/`.bat` file
  *   directly, and much of what a hook calls is one (`az`, `npx`, npm global
  *   shims). A bare command name is looked up on PATH with PATHEXT, and a batch
- *   file is run through `cmd.exe` with the argument escaping this module
- *   implements. It mirrors the 7.0.x strategy the MCP launcher used; cross-spawn
- *   7.1+ handles batch files differently (see core's mcp-launcher).
+ *   file is run through `cmd.exe` with each argument quoted so that a shim
+ *   forwarding `%*` hands it to its program exactly as given: cross-spawn's
+ *   own batch-file quoting, built into this package ({@link batchFileArguments}).
+ *   The one thing cmd.exe cannot carry, a line break, is refused rather than
+ *   altered.
  * - **It never throws.** A missing program, a timeout or an abort is a result
  *   with a `failure`, so a hook can degrade to "no effect" without a
- *   try/catch around every call.
+ *   try/catch around every call. So is a failure of the built-in quoting
+ *   itself.
  *
  * Nothing is kept between calls (ADR-0002).
  */
@@ -43,6 +48,11 @@ export interface RunProcessOptions {
   maxOutputBytes?: number;
 }
 
+/**
+ * `spawn`: the program could not be started, or was not, because its
+ * arguments could not reach it intact: on Windows, a line break in an argument
+ * to a batch file, or a batch file whose path holds `^` or `%`.
+ */
 export type ProcessFailureKind = "spawn" | "aborted" | "timeout" | "output-limit";
 
 export interface ProcessResult {
@@ -66,22 +76,91 @@ export interface ProcessResult {
   };
 }
 
-/** cmd.exe metacharacters, as cross-spawn 7.0.x escaped them. */
-const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+/** A thrown value as text, whatever was thrown. */
+function textOf(error: unknown): string {
+  try {
+    return String(error instanceof Error ? error.message : error);
+  } catch {
+    return "an unprintable error";
+  }
+}
 
-function escapeCommand(command: string): string {
-  return command.replace(CMD_META, "^$1");
+/** Whether `error` is cross-spawn's refusal of a value it cannot pass through cmd.exe. */
+function refusedByCrossSpawn(error: unknown): boolean {
+  try {
+    return error instanceof TypeError && (error as { code?: unknown }).code === "ERR_INVALID_ARG_VALUE";
+  } catch {
+    return false;
+  }
 }
 
 /**
- * Quote one argument for `cmd.exe /s /c "..."`, then caret-escape it twice:
- * once for the outer cmd.exe and once for a batch file that forwards `%*` to
- * the program it wraps, which is what npm and `az` shims do.
+ * The cmd.exe arguments that run batch file `file` with `args`, or why they
+ * cannot be built without altering what the program would receive. `where`
+ * is the absolute path cmd.exe will run it from, `file` taken from the
+ * working directory, which is what the batch file reads as its own path.
+ *
+ * The quoting is cross-spawn's own `batchCommand` and `batchArgument`, which
+ * the SDK's build inlines from the package (ADR-0050): the path is quoted, and
+ * each argument is quoted whole with an embedded quote doubled, so that
+ * cmd.exe's quote state stays on for every character in both of its parses,
+ * its own line and a shim's after `%*` is substituted; backslashes follow the
+ * Microsoft C runtime rules; every `%` becomes `%%cd:~,%` (docs/dependencies.md,
+ * "Windows batch-file quoting"). The refusals and the switches are this
+ * package's own, and come first, so that nothing the quoting would alter or
+ * throw for reaches it. cross-spawn then refuses, by its own rules, a path
+ * holding `^` or `%`: a batch file that reads its own path (as through
+ * `%~dp0`) would have cmd.exe expand a `%` and drop a `^` in it. That is a
+ * refusal that says so. The module is loaded here, on the one path that needs
+ * it. Loading it, or quoting with it, can otherwise fail only if the build
+ * shipped it broken; that is a refusal too, so `runProcess` still never
+ * throws.
  */
-function escapeArgument(argument: string): string {
-  let quoted = argument.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"').replace(/(?=(\\+?)?)\1$/, "$1$1");
-  quoted = `"${quoted}"`.replace(CMD_META, "^$1");
-  return quoted.replace(CMD_META, "^$1");
+async function batchFileArguments(
+  file: string,
+  where: string,
+  args: readonly string[],
+): Promise<{ argv: string[] } | { refused: string }> {
+  // A quote would end the quoted path early; no Windows file name holds one.
+  if (/["\r\n]/.test(file)) return { refused: "a batch file path cannot hold a double quote or a line break" };
+  // cmd.exe ends the command at a line feed, dropping every later argument,
+  // and deletes a carriage return; no quoting or escape carries either.
+  const broken = args.findIndex((argument) => /[\r\n]/.test(argument));
+  if (broken !== -1) {
+    return {
+      refused:
+        `argument ${broken + 1} holds a line break, which cmd.exe cannot pass to a .cmd or .bat file intact. ` +
+        "Pass multi-line text through the input option when the program reads stdin, or in a temporary file",
+    };
+  }
+  let quoting: typeof Quoting;
+  let command: string;
+  try {
+    quoting = await import("./vendor/cross-spawn/escape.js");
+    command = quoting.batchCommand(file);
+    // What the batch file reads through %~dp0: a relative path, or a bare
+    // name cmd.exe finds in the working directory, sits in `cwd`.
+    quoting.batchCommand(where);
+  } catch (error) {
+    if (refusedByCrossSpawn(error) && /[\^%]/.test(file + where)) {
+      return {
+        refused:
+          "its path holds ^ or %, which cross-spawn refuses for a batch file: one that reads its own path, " +
+          "as through %~dp0, would have cmd.exe expand a % and drop a ^ in it. Move or rename it to a path without them",
+      };
+    }
+    return { refused: `its path could not be quoted for cmd.exe (${textOf(error)})` };
+  }
+  let line: string;
+  try {
+    line = [command, ...args.map((argument) => quoting.batchArgument(argument))].join(" ");
+  } catch (error) {
+    return { refused: `its arguments could not be quoted for cmd.exe (${textOf(error)})` };
+  }
+  // /e:on for cross-spawn's `%cd:~,%` and /v:off so `!NAME!` stays literal,
+  // each whatever the registry sets as cmd.exe's default; /s with the outer
+  // quotes, so that cmd.exe strips exactly those two.
+  return { argv: ["/d", "/e:on", "/v:off", "/s", "/c", `"${line}"`] };
 }
 
 function isFile(path: string): boolean {
@@ -132,15 +211,26 @@ function commandInterpreter(env: Record<string, string | undefined>): string {
   return candidates.find((candidate) => candidate !== undefined && candidate !== "" && isFile(candidate)) ?? "cmd.exe";
 }
 
-/** A bare Windows command name resolved the way cmd.exe would, or the name unchanged. */
-function resolveWindowsCommand(command: string, env: Record<string, string | undefined>): string {
+/**
+ * A bare Windows command name resolved the way cmd.exe would, or the name
+ * unchanged.
+ *
+ * Each PATH entry is read as cmd.exe reads it: without its quotes, which no
+ * Windows path holds, and a relative entry from the child's working directory
+ * `cwd`. A batch file this lookup missed would reach cmd.exe as a quoted bare
+ * name, and for one it then finds on PATH itself cmd.exe sets `%~dp0` to the
+ * working directory rather than the file's folder, which breaks the pnpm, Yarn
+ * and `az` shims that read it.
+ */
+function resolveWindowsCommand(command: string, env: Record<string, string | undefined>, cwd: string): string {
   if (isAbsolute(command) || command.includes("/") || command.includes("\\")) return command;
   const extensions = (envValue(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
   const candidates = extname(command) === "" ? extensions.map((extension) => command + extension) : [command];
-  for (const directory of (envValue(env, "PATH") ?? "").split(delimiter)) {
+  for (const entry of (envValue(env, "PATH") ?? "").split(delimiter)) {
+    const directory = entry.replace(/"/g, "");
     if (directory === "") continue;
     for (const candidate of candidates) {
-      const path = join(directory, candidate);
+      const path = resolve(cwd, directory, candidate);
       if (isFile(path)) return path;
     }
   }
@@ -213,26 +303,70 @@ function killTree(child: ReturnType<typeof spawn>): Promise<string | undefined> 
   });
 }
 
-export function runProcess(
+export async function runProcess(
   command: string,
   args: readonly string[] = [],
   options: RunProcessOptions = {},
 ): Promise<ProcessResult> {
+  // Whatever escapes the call below, it is a result: a program that cannot be
+  // run, never a rejection.
+  try {
+    // Copied before anything awaits, so that a caller changing its array or
+    // options after the call changes nothing: what is checked is what runs.
+    return await run(command, [...args], ownOptions(options));
+  } catch (error) {
+    return {
+      ok: false,
+      exitCode: null,
+      stdout: "",
+      stderr: "",
+      failure: { kind: "spawn", message: `${textOf(command)} could not be run: ${textOf(error)}` },
+    };
+  }
+}
+
+/**
+ * The supported options, each read once, own or inherited (a class with a
+ * `signal` getter is as valid as a plain object), into a plain object.
+ */
+function ownOptions(options: RunProcessOptions): RunProcessOptions {
+  const copy: RunProcessOptions = {};
+  const { cwd, env, input, signal, timeoutMs, maxOutputBytes } = options;
+  if (cwd !== undefined) copy.cwd = cwd;
+  if (env !== undefined) copy.env = env;
+  if (input !== undefined) copy.input = input;
+  if (signal !== undefined) copy.signal = signal;
+  if (timeoutMs !== undefined) copy.timeoutMs = timeoutMs;
+  if (maxOutputBytes !== undefined) copy.maxOutputBytes = maxOutputBytes;
+  return copy;
+}
+
+async function run(command: string, args: string[], options: RunProcessOptions): Promise<ProcessResult> {
   const given = options.env ?? process.env;
   const env = process.platform === "win32" ? windowsEnvironment(given) : given;
   // Inline rather than a module constant, so a bundle that never calls this
   // carries none of it.
   const limit = options.maxOutputBytes ?? 1024 * 1024;
+  // On Windows, resolved now, before the quoting loads, so that the lookup and
+  // the child share one directory whatever the process's own does in between;
+  // Windows resolves `..` by the text too. Elsewhere the caller's `cwd` goes
+  // to the child as given: resolving it would collapse `..` past a symlink.
+  const cwd = process.platform === "win32" ? resolve(options.cwd ?? process.cwd()) : options.cwd;
 
   let file = command;
-  let argv = [...args];
+  let argv = args;
   let verbatim = false;
+  let refused: string | undefined;
   if (process.platform === "win32") {
-    file = resolveWindowsCommand(command, env);
+    file = resolveWindowsCommand(command, env, cwd ?? process.cwd());
     if (/\.(cmd|bat)$/i.test(file)) {
-      argv = ["/d", "/s", "/c", `"${[escapeCommand(file), ...args.map(escapeArgument)].join(" ")}"`];
-      file = commandInterpreter(env);
-      verbatim = true;
+      const batch = await batchFileArguments(file, resolve(cwd ?? process.cwd(), file), args);
+      if ("refused" in batch) refused = batch.refused;
+      else {
+        argv = batch.argv;
+        file = commandInterpreter(env);
+        verbatim = true;
+      }
     }
   }
 
@@ -264,11 +398,15 @@ export function runProcess(
       finish(null, { kind: "aborted", message: `${command} was not started: the hook was already aborted` });
       return;
     }
+    if (refused !== undefined) {
+      finish(null, { kind: "spawn", message: `${command} was not started: ${refused}` });
+      return;
+    }
 
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(file, argv, {
-        ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+        ...(cwd === undefined ? {} : { cwd }),
         env,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
@@ -324,7 +462,11 @@ export function runProcess(
     child.on("error", (error) => finish(null, { kind: "spawn", message: error.message }));
     child.on("close", (code) => finish(code));
 
-    // A child that exits without reading its input closes the pipe under us.
+    // A pipe that fails ends with the child's `close`; unhandled, its error
+    // would be thrown from the event loop instead. A child that exits without
+    // reading its input closes the pipe under us.
+    child.stdout?.on("error", () => {});
+    child.stderr?.on("error", () => {});
     child.stdin?.on("error", () => {});
     child.stdin?.end(options.input);
   });

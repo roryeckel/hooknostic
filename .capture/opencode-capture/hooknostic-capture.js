@@ -83,7 +83,9 @@ function tee(hook, input, output) {
   const line =
     JSON.stringify({
       hook,
-      directory: process.env["HKN_CAPTURE_CWD"] ?? process.cwd(),
+      // Reconstructed here, not reported by the harness: the folder OpenCode
+      // runs in, as this process sees it (fixtures/opencode/1.18/README.md).
+      directory: process.cwd(),
       input: JSON.parse(safeStringify(input)),
       ...(output === undefined ? {} : { output: JSON.parse(safeStringify(output)) }),
     }) + "\n";
@@ -112,7 +114,8 @@ export const HooknosticCapture = async (ctx) => {
     },
     // Negative-evidence channel: the documented permission.ask hook never
     // fires on 1.18.x (captured: .capture/opencode-permission, upstream
-    // anomalyco/opencode #9229). If this file ever appears, the defect is
+    // anomalyco/opencode #7006, closed for 1.x as "The 1.x permission.ask hook
+    // still doesn't fire"). If this file ever appears, the defect is
     // fixed and the capture record must be updated.
     "permission.ask": async (input, output) => {
       tee("permission.ask", input, output);

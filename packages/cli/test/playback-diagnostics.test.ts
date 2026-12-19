@@ -19,11 +19,14 @@ describe("playback timeout diagnostics", () => {
         "process.stdout.write('packing\\n'); process.stderr.write('waiting\\n'); setInterval(() => {}, 1000)",
       ];
       diagnostics.start("pnpm-pack", { command: process.execPath, args, cwd: root });
+      // The child never exits, so this always runs to the budget; it only has to
+      // leave node time to start and print, which can take over a second on a
+      // busy Windows runner.
       await expect(
         runProcess(process.execPath, args, {
           cwd: root,
           env: process.env,
-          timeoutMs: 1000,
+          timeoutMs: 5_000,
           onOutput: (stream, chunk) => diagnostics.output("pnpm-pack", stream, chunk),
         }),
       ).rejects.toThrow("timed out");

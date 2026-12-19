@@ -90,6 +90,7 @@ export const toolInvocationSchema = z
       })
       .strict()
       .optional(),
+    cwd: z.string().optional(),
   })
   .strict();
 
@@ -118,6 +119,14 @@ export const baseHookEventSchema = z
         parentAgentId: z.string().optional(),
       })
       .strict(),
+    // ADR-0049: an id is required whenever a model is stated.
+    model: z
+      .object({
+        id: z.string(),
+        provider: z.string().optional(),
+      })
+      .strict()
+      .optional(),
     raw: z.unknown(),
   })
   // Event-specific payload fields (tool, prompt, output, …) extend the
@@ -315,6 +324,9 @@ const projectMcpServerOverrideSchema = z
     args: z.array(z.string()).optional(),
     cwd: z.string().min(1).optional(),
     startupTimeoutMs: z.number().int().positive().max(MAX_TIMER_DELAY_MS).optional(),
+    // `false` only: the setting turns OAuth auto-detection off. `true` and an
+    // OAuth configuration object are not vocabulary.
+    oauth: z.literal(false).optional(),
   })
   .strict();
 

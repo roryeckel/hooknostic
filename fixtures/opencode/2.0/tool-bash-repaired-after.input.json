@@ -1,0 +1,38 @@
+{
+  "hook": "execute.after",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\oc2\\runs\\2.2.5\\alias\\hooknostic-v2-qdsuw0\\project",
+  "event": {
+    "tool": "shell",
+    "sessionID": "ses_da78cd58bffeUdCtKPX63moe6J",
+    "agent": "build",
+    "messageID": "msg_258732c550018GfgxM13hMU8lm",
+    "id": "call_probe_1",
+    "input": {
+      "command": "node -e \"require('node:fs').writeFileSync('hooknostic-tool.txt','hooknostic-rewritten')\""
+    },
+    "status": "completed",
+    "result": {
+      "output": {
+        "exit": 0,
+        "truncated": false,
+        "output": "(no output)",
+        "status": "completed"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "(no output)"
+        },
+        {
+          "type": "text",
+          "text": "There is no \"bash\" tool, so this ran as \"shell\". Call \"shell\" directly."
+        }
+      ],
+      "metadata": {
+        "status": "completed",
+        "truncated": false,
+        "exit": 0
+      }
+    }
+  }
+}

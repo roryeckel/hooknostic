@@ -1,0 +1,29 @@
+{
+  "session_id": "9d82b29b-0084-4adf-90b2-537b26822664",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\final-runs\\mcp-manual-oCwsc2\\claude-config\\projects\\C--Users-user-AppData-Local-Temp-claude-68fc637b90ef8598-9829135b-47f9-4c9e-854e-4ab5ddd337c4-scratchpad-claude-final-runs-mcp-manual-oCwsc2-project\\9d82b29b-0084-4adf-90b2-537b26822664.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\final-runs\\mcp-manual-oCwsc2\\project",
+  "prompt_id": "82bbc531-181c-4b21-8a7a-b3b90fbb58a2",
+  "permission_mode": "default",
+  "effort": {
+    "level": "high"
+  },
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "mcp__hooknostic_fixture__hooknostic_echo",
+  "tool_input": {},
+  "permission_suggestions": [
+    {
+      "type": "addRules",
+      "rules": [
+        {
+          "toolName": "mcp__hooknostic_fixture__hooknostic_echo"
+        }
+      ],
+      "behavior": "allow",
+      "destination": "localSettings"
+    }
+  ],
+  "mcp_server": {
+    "name": "hooknostic_fixture",
+    "source": "dynamic"
+  }
+}

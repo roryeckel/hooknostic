@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "PostToolUse"
+  },
+  "session": {
+    "id": "01a2779b-007d-7ce2-97c0-434f6d420b95",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-oZIxBn\\project\\sub"
+  },
+  "correlation": {
+    "turnId": "01a2779b-017a-7e21-a27b-8d2049195f25",
+    "toolCallId": "call_exec"
+  },
+  "event": "tool.after",
+  "tool": {
+    "kind": "shell",
+    "nativeName": "Bash",
+    "input": {
+      "command": "node -e \"setTimeout(() => require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd()), 15000)\""
+    },
+    "shell": {
+      "command": "node -e \"setTimeout(() => require('node:fs').writeFileSync('hkn-ask-marker.txt', process.cwd()), 15000)\"",
+      "commandKey": "command"
+    },
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-ask-exec-none-oZIxBn\\project\\sub"
+  },
+  "output": "",
+  "model": {
+    "id": "hooknostic-playback"
+  }
+}

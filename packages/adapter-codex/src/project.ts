@@ -1,7 +1,13 @@
 import type { AgentPluginProjectionProfile } from "@hooknostic/agent-plugin";
 import type { ProjectComponents } from "@hooknostic/agent-plugin";
 import { contentsText, SKILL_REFERENCE_UNEXPANDED } from "@hooknostic/agent-plugin";
-import type { GeneratedArtifact, ProjectComponentOptions, ProjectEntry, ProjectIntegration } from "@hooknostic/core";
+import type {
+  GeneratedArtifact,
+  HookProjectIntegration,
+  ProjectComponentOptions,
+  ProjectEntry,
+  ProjectIntegration,
+} from "@hooknostic/core";
 import {
   launcherEnvironmentReferences,
   projectHookBootstrap,
@@ -66,7 +72,7 @@ export function projectIntegration(
   artifacts: readonly GeneratedArtifact[],
   output: string,
   config: string,
-): ProjectIntegration {
+): HookProjectIntegration {
   if (/[$`]/.test(output))
     throw new Error("Codex project output paths containing shell expansion characters are unsupported");
   const manifest = artifacts.find((a) => a.path === ".codex/hooks.json");
@@ -112,7 +118,9 @@ export async function projectComponents(
   );
   if (translated.omitted.length)
     throw new Error(translated.omitted.map((item) => `${item.name}: ${item.reason}`).join("; "));
-  result.files.push(...(await projectMcpLauncher(source, root, output, translated.launcherServers)).files);
+  const launcher = await projectMcpLauncher(source, root, output, translated.launcherServers);
+  result.files.push(...launcher.files);
+  if (launcher.launcherServers) result.launcherServers = launcher.launcherServers;
   for (const [name, server] of Object.entries(translated.servers)) {
     const declaration = source.mcp?.config.mcpServers[name];
     const launcherIndex = "command" in server ? Number(server.args![1]) : -1;
@@ -207,6 +215,13 @@ const nativeProjectComponentProfiles: readonly AgentPluginProjectionProfile[] = 
       validatedOn: [
         codexSkillDirectoryValidation,
         codexSkillDirectoryComparisonValidation,
+        {
+          version: "0.177.3",
+          date: "2026-12-13",
+          method: "live-probe",
+          artifact: ".capture/mcp-header-auth",
+          what: "codex mcp list --json and one codex exec against a loopback model, with an isolated CODEX_HOME: a Streamable HTTP server declaring an Authorization header, in http_headers or as bearer_token_env_var, reported auth_status bearer_token with no request sent, and the session's connect sent one initialize, got 401 and requested no OAuth metadata. The session reported each rejected server unavailable, and said to sign in to it where the 401 carried a WWW-Authenticate challenge. A server declaring an x-api-key header, or none, got OAuth metadata requests from mcp list (auth_status unsupported, or not_logged_in against a peer with an issuer) and none from the session.",
+        },
         {
           version: "0.156.1",
           date: "2026-10-04",

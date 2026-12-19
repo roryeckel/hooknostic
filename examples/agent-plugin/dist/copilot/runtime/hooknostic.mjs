@@ -173,25 +173,27 @@ function isEventFieldId(value) {
 function canonicalField(event, key) {
   return isEventFieldId(key) ? key : `${event}.${key}`;
 }
-var OPTIONAL_EVENT_FIELDS, CORRELATION_FIELDS, TOOL_CORRELATION_FIELD, ALL_EVENT_FIELD_IDS, FIELD_SET;
+var MODEL_FIELDS, OPTIONAL_EVENT_FIELDS, CORRELATION_FIELDS, TOOL_CORRELATION_FIELD, ALL_EVENT_FIELD_IDS, FIELD_SET;
 var init_fields = __esm({
   "../../packages/sdk/dist/fields.js"() {
     "use strict";
     init_events();
+    MODEL_FIELDS = ["model.id", "model.provider"];
     OPTIONAL_EVENT_FIELDS = {
-      "session.start": ["how"],
-      "session.end": ["reason"],
-      "prompt.before": [],
-      "model.request.before": [],
-      "tool.before": [],
-      "tool.after": [],
-      "tool.error": ["error.message"],
-      "permission.request": [],
-      "context.compact.before": ["trigger"],
-      "context.compact.after": [],
-      "agent.start": ["agent.id", "agent.type"],
-      "agent.stop": ["agent.id", "agent.type", "lastMessage"],
-      "turn.stop": ["lastMessage"]
+      "session.start": ["how", ...MODEL_FIELDS],
+      "session.end": ["reason", ...MODEL_FIELDS],
+      "prompt.before": [...MODEL_FIELDS],
+      "model.request.before": [...MODEL_FIELDS],
+      // tool.cwd: the call's working directory, where established (ADR-0045).
+      "tool.before": ["tool.cwd", ...MODEL_FIELDS],
+      "tool.after": ["tool.cwd", ...MODEL_FIELDS],
+      "tool.error": ["error.message", "tool.cwd", ...MODEL_FIELDS],
+      "permission.request": ["tool.cwd", ...MODEL_FIELDS],
+      "context.compact.before": ["trigger", ...MODEL_FIELDS],
+      "context.compact.after": [...MODEL_FIELDS],
+      "agent.start": ["agent.id", "agent.type", ...MODEL_FIELDS],
+      "agent.stop": ["agent.id", "agent.type", "lastMessage", ...MODEL_FIELDS],
+      "turn.stop": ["lastMessage", ...MODEL_FIELDS]
     };
     CORRELATION_FIELDS = ["correlation.turnId", "correlation.agentId", "correlation.parentAgentId"];
     TOOL_CORRELATION_FIELD = "correlation.toolCallId";
@@ -259,101 +261,372 @@ var init_hook = __esm({
   }
 });
 
+// ../../packages/sdk/dist/slots.js
+import * as util from "node:util";
+function engineClassCheck(runtime) {
+  try {
+    const { jsc, Blob } = runtime;
+    const setPrototypeOf = runtime.setPrototypeOf ?? Object.setPrototypeOf;
+    const describe2 = jsc?.jscDescribe;
+    if (typeof describe2 !== "function" || typeof Blob !== "function")
+      return void 0;
+    const strictClassOf = (value) => {
+      const line = call.call(describe2, jsc, value);
+      if (typeof line !== "string")
+        return void 0;
+      return call.call(regExpExec, JSC_CLASS, line)?.[1];
+    };
+    for (const [make, expected] of ORDINARY_CONTROLS)
+      if (strictClassOf(make()) !== expected)
+        return void 0;
+    const special = [
+      () => Object(1n),
+      () => Object(/* @__PURE__ */ Symbol("slot")),
+      () => new Blob(["x"])
+    ];
+    for (const make of special)
+      for (const prototype of [Object.prototype, null]) {
+        const name = strictClassOf(setPrototypeOf(make(), prototype));
+        if (name === void 0 || refusedName[name] !== true)
+          return void 0;
+      }
+    return (value) => {
+      try {
+        const name = strictClassOf(value);
+        return name !== void 0 && refusedName[name] === true;
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    return void 0;
+  }
+}
+function slotChecksFor(runtime) {
+  const { isView } = runtime;
+  const checks = [(value) => isView(value)];
+  try {
+    for (const name of UTIL_SLOT_PREDICATES) {
+      const predicate = runtime.types?.[name];
+      if (typeof predicate === "function")
+        checks.push(predicate);
+    }
+  } catch {
+  }
+  const engine = engineClassCheck(runtime);
+  if (engine !== void 0)
+    checks.push(engine);
+  return checks;
+}
+function loadJsc() {
+  try {
+    const host = globalThis;
+    const getBuiltinModule = host.process?.getBuiltinModule;
+    if (typeof getBuiltinModule !== "function")
+      return void 0;
+    return call.call(getBuiltinModule, host.process, "bun:jsc");
+  } catch {
+    return void 0;
+  }
+}
+var UTIL_SLOT_PREDICATES, REFUSED_ENGINE_CLASSES_BY_BUN, ORDINARY_ENGINE_CLASS_NAMES, REFUSED_ENGINE_CLASSES, refusedName, regExpExec, call, JSC_CLASS, ORDINARY_CONTROLS, RUNTIME_SLOT_CHECKS;
+var init_slots = __esm({
+  "../../packages/sdk/dist/slots.js"() {
+    "use strict";
+    UTIL_SLOT_PREDICATES = [
+      "isAnyArrayBuffer",
+      "isBoxedPrimitive",
+      "isDate",
+      "isRegExp",
+      "isMap",
+      "isSet",
+      "isWeakMap",
+      "isWeakSet",
+      "isMapIterator",
+      "isSetIterator",
+      "isGeneratorObject",
+      "isPromise",
+      "isNativeError",
+      "isModuleNamespaceObject"
+    ];
+    REFUSED_ENGINE_CLASSES_BY_BUN = Object.freeze({
+      "1.3.14": Object.freeze([
+        "AbortController",
+        "AbortSignal",
+        "ArrayIterator",
+        "BigInt",
+        "Blob",
+        "BroadcastChannel",
+        "DOMException",
+        "EventTarget",
+        "FinalizationRegistry",
+        "FormData",
+        "Headers",
+        "MessageChannel",
+        "MessagePort",
+        "ReadableStream",
+        "Request",
+        "Response",
+        "String Iterator",
+        "Symbol",
+        "TextDecoder",
+        "TextEncoder",
+        "TransformStream",
+        "URL",
+        "URLSearchParams",
+        "WeakRef",
+        "WebAssembly.Global",
+        "WebAssembly.Instance",
+        "WebAssembly.Memory",
+        "WebAssembly.Module",
+        "WebAssembly.Table",
+        "WritableStream"
+      ]),
+      "1.4.2": Object.freeze([
+        "AbortController",
+        "AbortSignal",
+        "ArrayIterator",
+        "Blob",
+        "BroadcastChannel",
+        "DOMException",
+        "EventTarget",
+        "FinalizationRegistry",
+        "FormData",
+        "Headers",
+        "MessageChannel",
+        "MessagePort",
+        "ReadableStream",
+        "Request",
+        "Response",
+        "String Iterator",
+        "TextDecoder",
+        "TextEncoder",
+        "TransformStream",
+        "URL",
+        "URLSearchParams",
+        "WeakRef",
+        "WebAssembly.Global",
+        "WebAssembly.Instance",
+        "WebAssembly.Memory",
+        "WebAssembly.Module",
+        "WebAssembly.Table",
+        "WritableStream"
+      ]),
+      "1.4.4": Object.freeze([
+        "AbortController",
+        "AbortSignal",
+        "ArrayIterator",
+        "Blob",
+        "BroadcastChannel",
+        "DOMException",
+        "EventTarget",
+        "FinalizationRegistry",
+        "FormData",
+        "Headers",
+        "MessageChannel",
+        "MessagePort",
+        "ReadableStream",
+        "Request",
+        "Response",
+        "String Iterator",
+        "TextDecoder",
+        "TextEncoder",
+        "TransformStream",
+        "URL",
+        "URLSearchParams",
+        "WeakRef",
+        "WebAssembly.Global",
+        "WebAssembly.Instance",
+        "WebAssembly.Memory",
+        "WebAssembly.Module",
+        "WebAssembly.Table",
+        "WritableStream"
+      ])
+    });
+    ORDINARY_ENGINE_CLASS_NAMES = Object.freeze(["Object", "ProxyObject", "Array"]);
+    REFUSED_ENGINE_CLASSES = Object.freeze([...new Set(Object.values(REFUSED_ENGINE_CLASSES_BY_BUN).flat())].sort());
+    refusedName = /* @__PURE__ */ Object.create(null);
+    for (const name of REFUSED_ENGINE_CLASSES)
+      refusedName[name] = true;
+    regExpExec = RegExp.prototype.exec;
+    ({ call } = Function.prototype);
+    JSC_CLASS = /Structure 0x[0-9A-Fa-f]+:\[0x[0-9A-Fa-f]+\/\d+, ([^,\]]+),/;
+    ORDINARY_CONTROLS = [
+      [() => ({ command: "x" }), "Object"],
+      [() => Object.assign(/* @__PURE__ */ Object.create(null), { command: "x" }), "Object"],
+      [() => JSON.parse('{"command":"x"}'), "Object"],
+      [() => Object.freeze({ command: "x" }), "Object"],
+      [() => new Proxy({}, {}), "ProxyObject"]
+    ];
+    RUNTIME_SLOT_CHECKS = Object.freeze(slotChecksFor({
+      isView: ArrayBuffer.isView,
+      types: util.types,
+      jsc: loadJsc(),
+      Blob: globalThis.Blob
+    }));
+  }
+});
+
 // ../../packages/sdk/dist/json.js
-function isPlainObject(value) {
-  const prototype = Object.getPrototypeOf(value);
+function hasSlot(current, checks) {
+  for (let index = 0; index < checks.length; index += 1)
+    if (checks[index](current))
+      return true;
+  return false;
+}
+function isPlainPrototype(prototype) {
   return prototype === Object.prototype || prototype === null;
 }
-function hasToJson(value) {
-  let prototype = value;
-  while (prototype !== null) {
-    if (Object.getOwnPropertyDescriptor(prototype, "toJSON") !== void 0)
+function inheritsToJson(prototype, origin) {
+  const seen = /* @__PURE__ */ new Set([origin]);
+  for (let link = prototype; link !== null; link = Object.getPrototypeOf(link)) {
+    if (seen.has(link))
       return true;
-    prototype = Object.getPrototypeOf(prototype);
+    seen.add(link);
+    if (Object.getOwnPropertyDescriptor(link, "toJSON") !== void 0)
+      return true;
   }
   return false;
 }
-function dataProperty(value, key) {
-  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+function dataValue(descriptor) {
   return descriptor !== void 0 && "value" in descriptor ? { value: descriptor.value } : void 0;
 }
-function hasIgnoredOwnProperties(value) {
-  if (Array.isArray(value)) {
-    const keys = Reflect.ownKeys(value);
-    if (keys.length !== value.length + 1)
-      return true;
-    return keys.some((key) => {
+function inspect(current, path, stop, checks) {
+  const keys = Reflect.ownKeys(current);
+  const prototype = Object.getPrototypeOf(current);
+  const array2 = Array.isArray(current);
+  if (array2 ? prototype !== Array.prototype : !isPlainPrototype(prototype))
+    return stop(path);
+  if (!array2 && hasSlot(current, checks))
+    return stop(path);
+  if (inheritsToJson(prototype, current))
+    return stop(path);
+  if (array2) {
+    const length = dataValue(Object.getOwnPropertyDescriptor(current, "length"))?.value;
+    if (typeof length !== "number" || keys.length !== length + 1)
+      return stop(path);
+    for (const key of keys) {
       if (key === "length")
-        return false;
+        continue;
       if (typeof key !== "string")
-        return true;
+        return stop(path);
       const index = Number(key);
-      return !Number.isInteger(index) || index < 0 || index >= value.length || String(index) !== key;
-    });
+      if (!Number.isInteger(index) || index < 0 || index >= length || String(index) !== key)
+        return stop(path);
+    }
+    const children2 = [];
+    for (let index = 0; index < length; index += 1) {
+      const item = dataValue(Object.getOwnPropertyDescriptor(current, String(index)));
+      if (item === void 0)
+        return stop(`${path}[${index}]`);
+      children2.push([String(index), item.value]);
+    }
+    return { array: true, prototype, children: children2 };
   }
-  return Reflect.ownKeys(value).some((key) => {
-    if (typeof key !== "string")
-      return true;
-    return Object.getOwnPropertyDescriptor(value, key)?.enumerable !== true;
-  });
+  const descriptors = [];
+  for (const key of keys) {
+    if (typeof key !== "string" || key === "toJSON")
+      return stop(path);
+    const descriptor = Object.getOwnPropertyDescriptor(current, key);
+    if (descriptor?.enumerable !== true)
+      return stop(path);
+    descriptors.push([key, descriptor]);
+  }
+  const children = [];
+  for (const [key, descriptor] of descriptors) {
+    const property = dataValue(descriptor);
+    if (property === void 0)
+      return stop(`${path}.${key}`);
+    children.push([key, property.value]);
+  }
+  return { array: false, prototype, children };
 }
-function findNonJsonPath(value) {
+function walk(value, copy, state, checks) {
+  const stop = (path) => {
+    state.stoppedAt = path;
+    throw STOP;
+  };
   const ancestors = /* @__PURE__ */ new Set();
   const visit = (current, path) => {
+    switch (typeof current) {
+      case "string":
+      case "boolean":
+        return current;
+      case "number":
+        return Number.isFinite(current) ? current : stop(path);
+      case "object":
+        break;
+      default:
+        return stop(path);
+    }
+    if (current === null)
+      return null;
+    if (ancestors.has(current))
+      return stop(path);
     try {
-      switch (typeof current) {
-        case "string":
-        case "boolean":
-          return void 0;
-        case "number":
-          return Number.isFinite(current) ? void 0 : path;
-        case "object":
-          break;
-        default:
-          return path;
-      }
-      if (current === null)
-        return void 0;
-      if (ancestors.has(current))
-        return path;
-      if (hasToJson(current))
-        return path;
-      if (hasIgnoredOwnProperties(current))
-        return path;
-      if (Array.isArray(current)) {
-        ancestors.add(current);
-        for (let index = 0; index < current.length; index += 1) {
-          const item = dataProperty(current, String(index));
-          if (item === void 0)
-            return `${path}[${index}]`;
-          const found = visit(item.value, `${path}[${index}]`);
-          if (found !== void 0)
-            return found;
-        }
-        ancestors.delete(current);
-        return void 0;
-      }
-      if (!isPlainObject(current))
-        return path;
+      const inspected = inspect(current, path, stop, checks);
       ancestors.add(current);
-      for (const key of Object.keys(current)) {
-        const property = dataProperty(current, key);
-        if (property === void 0)
-          return `${path}.${key}`;
-        const found = visit(property.value, `${path}.${key}`);
-        if (found !== void 0)
-          return found;
+      const childPath = (key) => inspected.array ? `${path}[${key}]` : `${path}.${key}`;
+      let result;
+      if (copy === void 0) {
+        for (const [key, child] of inspected.children)
+          visit(child, childPath(key));
+      } else if (inspected.array) {
+        result = inspected.children.map(([key, child]) => visit(child, childPath(key)));
+      } else {
+        const record2 = Object.create(inspected.prototype);
+        for (const [key, child] of inspected.children) {
+          Object.defineProperty(record2, key, {
+            value: visit(child, childPath(key)),
+            writable: true,
+            enumerable: true,
+            configurable: true
+          });
+        }
+        result = record2;
       }
       ancestors.delete(current);
-      return void 0;
-    } catch {
-      return path;
+      return copy?.freeze === true ? Object.freeze(result) : result;
+    } catch (error2) {
+      if (error2 === STOP)
+        throw STOP;
+      return stop(path);
     }
   };
   return visit(value, "$");
 }
+function findNonJsonPath(value) {
+  return findNonJsonPathWithSlotChecks(value, RUNTIME_SLOT_CHECKS);
+}
+function findNonJsonPathWithSlotChecks(value, checks) {
+  const state = {};
+  try {
+    walk(value, void 0, state, checks);
+    return void 0;
+  } catch {
+    return state.stoppedAt ?? "$";
+  }
+}
+function copyJsonValue(value, options) {
+  const state = {};
+  try {
+    return walk(value, options, state, RUNTIME_SLOT_CHECKS);
+  } catch {
+    throw new TypeError(`not a JSON value at ${state.stoppedAt ?? "$"}: only null, booleans, finite numbers, strings, arrays and plain objects with enumerable data properties are allowed`);
+  }
+}
+var STOP;
 var init_json = __esm({
   "../../packages/sdk/dist/json.js"() {
+    "use strict";
+    init_slots();
+    STOP = new Error("not a canonical JSON value");
+  }
+});
+
+// ../../packages/sdk/dist/model.js
+var init_model = __esm({
+  "../../packages/sdk/dist/model.js"() {
     "use strict";
   }
 });
@@ -403,7 +676,7 @@ var init_support = __esm({
 });
 
 // ../../packages/sdk/dist/tools.js
-function isPlainObject2(value) {
+function isPlainObject(value) {
   if (typeof value !== "object" || value === null)
     return false;
   const proto = Object.getPrototypeOf(value);
@@ -417,7 +690,7 @@ function shellCodec(shapes, options) {
   return {
     classify(nativeName, input) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       const command = input[shape.commandKey];
       if (typeof command !== "string")
@@ -433,7 +706,7 @@ function shellCodec(shapes, options) {
     },
     encode(nativeName, input, patch) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       if (typeof input[shape.commandKey] !== "string")
         return void 0;
@@ -484,7 +757,7 @@ function fileCodec(shapes, options) {
   return {
     classify(nativeName, input) {
       const shape = shapeOf(shapes, normalize(nativeName));
-      if (shape === void 0 || !isPlainObject2(input))
+      if (shape === void 0 || !isPlainObject(input))
         return void 0;
       if ("pathKey" in shape) {
         const path = input[shape.pathKey];
@@ -545,6 +818,7 @@ var init_dist = __esm({
     init_fields();
     init_hook();
     init_json();
+    init_model();
     init_plugin();
     init_process();
     init_result();
@@ -647,7 +921,7 @@ __export(util_exports, {
   hide: () => hide,
   installLazyProp: () => installLazyProp,
   isObject: () => isObject,
-  isPlainObject: () => isPlainObject3,
+  isPlainObject: () => isPlainObject2,
   issue: () => issue,
   joinValues: () => joinValues,
   jsonStringifyReplacer: () => jsonStringifyReplacer,
@@ -889,7 +1163,7 @@ var allowsEval = /* @__PURE__ */ cached(() => {
     return false;
   }
 });
-function isPlainObject3(o) {
+function isPlainObject2(o) {
   if (isObject(o) === false)
     return false;
   const ctor = o.constructor;
@@ -906,7 +1180,7 @@ function isPlainObject3(o) {
   return true;
 }
 function shallowClone(o) {
-  if (isPlainObject3(o))
+  if (isPlainObject2(o))
     return { ...o };
   if (Array.isArray(o))
     return [...o];
@@ -1095,7 +1369,7 @@ function omit(schema, mask) {
   return clone(schema, mergeDefs(currDef, { shape: newShape, checks: [] }));
 }
 function extend(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to extend: expected a plain object");
   }
   const checks = schema._zod.def.checks;
@@ -1117,7 +1391,7 @@ function extended(schema, shape) {
   return newShape;
 }
 function safeExtend(schema, shape) {
-  if (!isPlainObject3(shape)) {
+  if (!isPlainObject2(shape)) {
     throw new Error("Invalid input to safeExtend: expected a plain object");
   }
   return clone(schema, mergeDefs(schema._zod.def, { shape: extended(schema, shape) }));
@@ -3341,7 +3615,7 @@ function mergeValues(a, b) {
   if (a instanceof Date && b instanceof Date && +a === +b) {
     return { valid: true, data: a };
   }
-  if (isPlainObject3(a) && isPlainObject3(b)) {
+  if (isPlainObject2(a) && isPlainObject2(b)) {
     const bKeys = Object.keys(b);
     const sharedKeys = Object.keys(a).filter((key) => bKeys.indexOf(key) !== -1);
     const newObj = { ...a, ...b };
@@ -3439,7 +3713,7 @@ var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
   memo2?.attach(inst);
   inst._zod.parse = (payload, ctx) => {
     const input = payload.value;
-    if (!isPlainObject3(input)) {
+    if (!isPlainObject2(input)) {
       payload.issues.push({
         expected: "record",
         code: "invalid_type",
@@ -5051,7 +5325,7 @@ function compactTypeUnion(schema) {
   const options = schema.anyOf;
   if (!Array.isArray(options) || options.length === 0 || schema.type !== void 0)
     return;
-  const types = [];
+  const types2 = [];
   for (const option of options) {
     if (!option || typeof option !== "object")
       return;
@@ -5063,12 +5337,12 @@ function compactTypeUnion(schema) {
     for (const member of Array.isArray(type) ? type : [type]) {
       if (typeof member !== "string")
         return;
-      if (!types.includes(member))
-        types.push(member);
+      if (!types2.includes(member))
+        types2.push(member);
     }
   }
   delete schema.anyOf;
-  schema.type = types.length === 1 ? types[0] : types;
+  schema.type = types2.length === 1 ? types2[0] : types2;
 }
 var FOLDABLE_KEYS = /* @__PURE__ */ new Set(["type", "properties", "required", "additionalProperties"]);
 var UNION_KEYS = ["oneOf", "anyOf"];
@@ -5732,8 +6006,8 @@ function stringifyKeyNames(bySchema, json, visited) {
     if (mapped.some((branch, i) => branch !== branches[i]))
       json = { ...json, [keyword]: mapped };
   }
-  const types = Array.isArray(json.type) ? json.type : [json.type];
-  const numericType = !types.includes("string") && types.some((t) => t === "number" || t === "integer");
+  const types2 = Array.isArray(json.type) ? json.type : [json.type];
+  const numericType = !types2.includes("string") && types2.some((t) => t === "number" || t === "integer");
   const values = json.enum ?? (json.const !== void 0 ? [json.const] : void 0);
   if (!numericType && !values?.some((v) => typeof v === "number"))
     return json;
@@ -5746,7 +6020,7 @@ function stringifyKeyNames(bySchema, json, visited) {
     return rest;
   rest.type = "string";
   if (!values)
-    rest.pattern = (types.includes("number") ? number : integer).source;
+    rest.pattern = (types2.includes("number") ? number : integer).source;
   return rest;
 }
 var pendingRecords = /* @__PURE__ */ new WeakMap();
@@ -6926,7 +7200,8 @@ var toolInvocationSchema = object({
     paths: array(string2()),
     pathKey: string2().optional(),
     patchKey: string2().optional()
-  }).strict().optional()
+  }).strict().optional(),
+  cwd: string2().optional()
 }).strict();
 var baseHookEventSchema = object({
   schemaVersion: literal(1),
@@ -6946,6 +7221,11 @@ var baseHookEventSchema = object({
     agentId: string2().optional(),
     parentAgentId: string2().optional()
   }).strict(),
+  // ADR-0049: an id is required whenever a model is stated.
+  model: object({
+    id: string2(),
+    provider: string2().optional()
+  }).strict().optional(),
   raw: unknown()
 }).passthrough();
 var jsonValueSchema = unknown().superRefine((value, ctx) => {
@@ -7054,7 +7334,10 @@ function prototypeKeyShape(input, rejectedAsRecord) {
 var projectMcpServerOverrideSchema = object({
   args: array(string2()).optional(),
   cwd: string2().min(1).optional(),
-  startupTimeoutMs: number2().int().positive().max(MAX_TIMER_DELAY_MS).optional()
+  startupTimeoutMs: number2().int().positive().max(MAX_TIMER_DELAY_MS).optional(),
+  // `false` only: the setting turns OAuth auto-detection off. `true` and an
+  // OAuth configuration object are not vocabulary.
+  oauth: literal(false).optional()
 }).strict();
 var projectMcpTargetOverrideSchema = object({
   startupTimeoutMs: number2().int().positive().max(MAX_TIMER_DELAY_MS).optional(),
@@ -7293,12 +7576,14 @@ var hookResultSchema = object({
 
 // ../../packages/cli/dist/shims/copilot.mjs
 init_dist();
+init_dist();
 import { Console } from "node:console";
 import { writeSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { Writable } from "node:stream";
 import { dirname as pathDirname, resolve as pathResolve } from "node:path";
 import { fileURLToPath as urlToPath } from "node:url";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 function errorMessage(error2) {
   try {
     if (error2 instanceof Error) {
@@ -7345,7 +7630,7 @@ function createCapabilitySet(levels) {
 function toolOf(event) {
   return "tool" in event ? event.tool : void 0;
 }
-function setToolInput(tool, input, options, established) {
+function setToolInput(tool, input, options, established, eventDirectory) {
   tool.input = input;
   const shell = options.shellCodec?.classify(tool.nativeName, input);
   if (shell !== void 0)
@@ -7354,12 +7639,29 @@ function setToolInput(tool, input, options, established) {
   const file = options.fileCodec?.classify(tool.nativeName, input);
   if (file !== void 0) tool.file = file;
   else delete tool.file;
+  const cwd = options.toolCwd?.(tool.nativeName, input, eventDirectory);
+  if (cwd !== void 0) tool.cwd = cwd;
+  else delete tool.cwd;
 }
-function truncateNotification(message, limit) {
-  if (message.length <= limit) return message;
-  const code = message.charCodeAt(limit - 1);
+function clipText(text, limit) {
+  const units = Math.max(0, Math.floor(limit));
+  if (text.length <= units) return text;
+  const code = units > 0 ? text.charCodeAt(units - 1) : 0;
   const splitsPair = code >= 55296 && code <= 56319;
-  return message.slice(0, splitsPair ? limit - 1 : limit);
+  return text.slice(0, splitsPair ? units - 1 : units);
+}
+function detachPayload(value) {
+  return copyJsonValue(value, { freeze: true });
+}
+function readOnce(effect) {
+  try {
+    if (effect.kind === "replaceInput") return { effect: { kind: "replaceInput", input: detachPayload(effect.input) } };
+    if (effect.kind === "replaceOutput")
+      return { effect: { kind: "replaceOutput", output: detachPayload(effect.output) } };
+    return { effect };
+  } catch (error2) {
+    return { error: errorMessage(error2) };
+  }
 }
 async function dispatch(hooks, event, options) {
   const policy = { ...DEFAULT_RUNTIME, ...options.policy };
@@ -7422,8 +7724,8 @@ async function dispatch(hooks, event, options) {
     }
     return { effect: parsed.data };
   };
-  const applyEffect = (hook2, capabilities, effect) => {
-    const capability = capabilityForEffect(event.event, effect.kind);
+  const applyEffect = (hook2, capabilities, returned) => {
+    const capability = capabilityForEffect(event.event, returned.kind);
     if (capability === void 0) {
       return failDispatch(
         hook2.id,
@@ -7431,7 +7733,7 @@ async function dispatch(hooks, event, options) {
           hookId: hook2.id,
           kind: "unsupported-effect",
           code: "HN401",
-          message: `effect "${effect.kind}" is not defined for event "${event.event}".`
+          message: `effect "${returned.kind}" is not defined for event "${event.event}".`
         },
         capabilities
       );
@@ -7443,7 +7745,7 @@ async function dispatch(hooks, event, options) {
           hookId: hook2.id,
           kind: "unsupported-effect",
           code: "HN401",
-          message: `hook "${hook2.id}" returned "${effect.kind}" without declaring capability "${capability}".`
+          message: `hook "${hook2.id}" returned "${returned.kind}" without declaring capability "${capability}".`
         },
         capabilities
       );
@@ -7460,6 +7762,20 @@ async function dispatch(hooks, event, options) {
         capabilities
       );
     }
+    const read = readOnce(returned);
+    if ("error" in read) {
+      return failDispatch(
+        hook2.id,
+        {
+          hookId: hook2.id,
+          kind: "unsupported-effect",
+          code: "HN401",
+          message: `hook "${hook2.id}" returned "${returned.kind}" with a payload that could not be read as a JSON value: ${read.error}`
+        },
+        capabilities
+      );
+    }
+    const effect = read.effect;
     let loweredShellInput;
     if (effect.kind === "updateShell") {
       const tool = toolOf(event);
@@ -7472,6 +7788,20 @@ async function dispatch(hooks, event, options) {
             kind: "unsupported-effect",
             code: "HN401",
             message: `hook "${hook2.id}" returned "updateShell" for tool "${toolOf(event)?.nativeName ?? "<none>"}", whose argument shape this target has not captured; guard with event.tool.shell !== undefined, and use replaceInput for uncaptured shapes.`
+          },
+          capabilities
+        );
+      }
+      try {
+        loweredShellInput = detachPayload(loweredShellInput);
+      } catch (error2) {
+        return failDispatch(
+          hook2.id,
+          {
+            hookId: hook2.id,
+            kind: "unsupported-effect",
+            code: "HN401",
+            message: `hook "${hook2.id}" returned "updateShell", and the input it lowers to could not be read as a JSON value: ${errorMessage(error2)}`
           },
           capabilities
         );
@@ -7501,14 +7831,14 @@ async function dispatch(hooks, event, options) {
     switch (effect.kind) {
       case "replaceInput": {
         const tool = toolOf(event);
-        if (tool) setToolInput(tool, effect.input, options, establishedDialect);
+        if (tool) setToolInput(tool, effect.input, options, establishedDialect, event.session.cwd);
         result.effects.push({ hookId: hook2.id, effect });
         break;
       }
       case "updateShell": {
         const tool = toolOf(event);
         if (tool === void 0) break;
-        setToolInput(tool, loweredShellInput, options, establishedDialect);
+        setToolInput(tool, loweredShellInput, options, establishedDialect, event.session.cwd);
         result.effects.push({ hookId: hook2.id, effect });
         result.effects.push({
           hookId: hook2.id,
@@ -7532,7 +7862,16 @@ async function dispatch(hooks, event, options) {
           });
           break;
         }
-        const context = effect.context.length > contextBudget ? effect.context.slice(0, contextBudget) : effect.context;
+        const context = clipText(effect.context, contextBudget);
+        if (context.length === 0 && effect.context.length > 0) {
+          result.errors.push({
+            hookId: hook2.id,
+            kind: "budget-exceeded",
+            code: "HN103",
+            message: `context addition dropped; the ${contextBudget} characters of context budget left cannot hold its first character.`
+          });
+          break;
+        }
         if (context.length < effect.context.length) {
           result.errors.push({
             hookId: hook2.id,
@@ -7556,7 +7895,16 @@ async function dispatch(hooks, event, options) {
           });
           break;
         }
-        const message = truncateNotification(effect.message, remaining);
+        const message = clipText(effect.message, remaining);
+        if (message.length === 0) {
+          result.errors.push({
+            hookId: hook2.id,
+            kind: "budget-exceeded",
+            code: "HN103",
+            message: `notification dropped; the ${remaining} characters of notification budget left cannot hold its first character.`
+          });
+          break;
+        }
         if (message.length < effect.message.length) {
           result.errors.push({
             hookId: hook2.id,
@@ -7613,8 +7961,8 @@ async function dispatch(hooks, event, options) {
         new Promise((_, reject) => {
           timer = setTimeout(() => {
             timedOut = true;
-            controller.abort();
             reject(new Error(`timed out after ${budgetMs}ms`));
+            controller.abort();
           }, budgetMs);
         })
       ]);
@@ -7626,7 +7974,7 @@ async function dispatch(hooks, event, options) {
           kind: timedOut ? "timeout" : "error",
           message: errorMessage(error2)
         },
-        capabilities
+        targetCapabilities
       );
       if (terminal) break;
       continue;
@@ -7787,7 +8135,15 @@ function guardCommandShim(describe2, options = {}) {
     reported.add(key);
     return true;
   };
-  const keyOf = (error2) => isInstance(error2, HookSourceExitError) ? exitKey(error2.code) : error2;
+  const exitKeyOf = (error2) => {
+    if (!isInstance(error2, HookSourceExitError)) return void 0;
+    try {
+      return exitKey(error2.code);
+    } catch {
+      return void 0;
+    }
+  };
+  const keyOf = (error2) => exitKeyOf(error2) ?? error2;
   const report = async (error2) => {
     if (!firstTime(keyOf(error2))) return;
     const text = line(error2);
@@ -7830,7 +8186,8 @@ function guardCommandShim(describe2, options = {}) {
   };
   const escaped = /* @__PURE__ */ new Set();
   process.on("uncaughtException", (error2, origin) => {
-    if (isInstance(error2, HookSourceExitError)) escaped.add(exitKey(error2.code));
+    const key = exitKeyOf(error2);
+    if (key !== void 0) escaped.add(key);
     if (origin !== "unhandledRejection" || !process.listeners("unhandledRejection").includes(onRejection))
       void report(error2);
   });
@@ -7879,12 +8236,32 @@ function bounded(work) {
     })
   ]);
 }
-function debugTracer(env = process.env) {
-  if (!debugEnabled(env)) return void 0;
+function debugTracer(env) {
+  try {
+    if (!debugEnabled(env)) return void 0;
+  } catch {
+    return void 0;
+  }
   return (message) => {
-    process.stderr.write(`hooknostic debug: ${message}
+    try {
+      process.stderr.write(`hooknostic debug: ${message()}
 `);
+    } catch {
+    }
   };
+}
+async function writeHandlerErrors(guard, result, after) {
+  let text;
+  try {
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics === void 0) return;
+    text = `${after !== void 0 && !after.endsWith("\n") ? "\n" : ""}${diagnostics}
+`;
+  } catch (error2) {
+    await guard.report(error2);
+    return;
+  }
+  await guard.write(text);
 }
 function describeDecodedEvent(event) {
   const tool = "tool" in event ? ` (${event.tool.kind} ${event.tool.nativeName})` : "";
@@ -7905,7 +8282,7 @@ function isRecord(value) {
 function textResult(output) {
   return typeof output === "string" ? output : JSON.stringify(output) ?? "";
 }
-function applyCopilot(result, nativeEvent, _invocation) {
+function applyCopilot(result, nativeEvent, _invocation, options = {}) {
   const terminal = result.terminatedBy !== void 0 ? result.effects[result.effects.length - 1]?.effect : void 0;
   const replacedInput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceInput")?.effect;
   const replacedOutput = [...result.effects].reverse().find((e) => e.effect.kind === "replaceOutput")?.effect;
@@ -7945,6 +8322,10 @@ function applyCopilot(result, nativeEvent, _invocation) {
     case "prompt.before": {
       if (terminal?.kind === "block") {
         return Promise.resolve({ exitCode: 0, body: { decision: "block", reason: terminal.reason } });
+      }
+      if (options.promptContext === "additionalContext") {
+        addContext();
+        break;
       }
       const prompt = isRecord(nativeEvent) ? nativeEvent["prompt"] : void 0;
       if (context.length > 0 && typeof prompt === "string") {
@@ -7993,7 +8374,10 @@ var COPILOT_TOOL_KINDS = {
   view: "file.read",
   create: "file.write",
   edit: "file.edit",
+  // Adds, updates, moves and deletes files (fixture tool-before-apply-patch).
+  apply_patch: "file.edit",
   grep: "file.read",
+  rg: "file.read",
   glob: "file.read",
   web_fetch: "web.fetch",
   web_search: "web.search",
@@ -8035,6 +8419,161 @@ function classifyCopilotTool(nativeName, input) {
     ...shell !== void 0 ? { shell } : {},
     ...file !== void 0 ? { file } : {}
   };
+}
+function recordOf(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+}
+var ZONED_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/;
+function epochMs(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : void 0;
+  if (typeof value !== "string" || !ZONED_ISO.test(value)) return void 0;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? void 0 : parsed;
+}
+function namedAt(payload, keys) {
+  const record2 = recordOf(payload);
+  for (const key of keys) {
+    const value = record2?.[key];
+    if (typeof value === "string" && value !== "") return value;
+  }
+  return void 0;
+}
+function copilotStopStamp(payload) {
+  return epochMs(recordOf(payload)?.["timestamp"]);
+}
+function copilotStopIdentity(payload) {
+  const stamp = copilotStopStamp(payload);
+  const sessionId = namedAt(payload, ["sessionId", "session_id"]);
+  if (stamp === void 0 || sessionId === void 0) return void 0;
+  const agentId = namedAt(payload, ["agentId", "agent_id"]);
+  return { stamp, sessionId, ...agentId !== void 0 ? { agentId } : {} };
+}
+function copilotTranscriptPath(payload) {
+  return namedAt(payload, ["transcriptPath", "transcript_path"]);
+}
+var STOP_TRANSCRIPT_PARSE_BUDGET = 2048;
+function lineAt(text, hit) {
+  const start = hit === 0 ? 0 : text.lastIndexOf("\n", hit - 1) + 1;
+  const end = text.indexOf("\n", hit);
+  return { start, end: end === -1 ? text.length : end };
+}
+function lineBefore(text, needle, before) {
+  const from = before - 1 - needle.length;
+  if (needle === "" || from < 0) return void 0;
+  const hit = text.lastIndexOf(needle, from);
+  return hit === -1 ? void 0 : lineAt(text, hit);
+}
+function blank(text, start, end) {
+  for (let at = start; at < end; at += 1) {
+    const code = text.charCodeAt(at);
+    if (code !== 32 && code !== 9 && code !== 13) return false;
+  }
+  return true;
+}
+var BUDGET_SPENT = /* @__PURE__ */ Symbol("the parse budget is spent");
+var OPEN_BRACE = 123;
+var CLOSE_BRACE = 125;
+var CARRIAGE_RETURN = 13;
+function parserOf(text, cost) {
+  let left = STOP_TRANSCRIPT_PARSE_BUDGET;
+  return (start, to) => {
+    const end = to > start && text.charCodeAt(to - 1) === CARRIAGE_RETURN ? to - 1 : to;
+    if (end <= start || text.charCodeAt(start) !== OPEN_BRACE || text.charCodeAt(end - 1) !== CLOSE_BRACE) {
+      return void 0;
+    }
+    if (left === 0) throw BUDGET_SPENT;
+    left -= 1;
+    if (cost !== void 0) cost.parses += 1;
+    try {
+      return recordOf(JSON.parse(text.slice(start, end)));
+    } catch {
+      return void 0;
+    }
+  };
+}
+function recordsStop(event, stop) {
+  if (event?.["type"] !== "hook.start" || event["agentId"] !== stop.agentId) return false;
+  const data = recordOf(event["data"]);
+  if (data?.["hookType"] !== "agentStop") return false;
+  const input = recordOf(data["input"]);
+  return epochMs(input?.["timestamp"]) === stop.stamp && input?.["agentId"] === stop.agentId && input?.["sessionId"] === stop.sessionId;
+}
+function unsettledAfter(text, from, invocation, agentId, parse2) {
+  for (let start = from; start < text.length; ) {
+    const newline = text.indexOf("\n", start);
+    const end = newline === -1 ? text.length : newline;
+    if (!blank(text, start, end)) {
+      if (newline === -1) return true;
+      const event = parse2(start, end);
+      if (event === void 0) return true;
+      const type = event["type"];
+      if (type === "hook.end" && recordOf(event["data"])?.["hookInvocationId"] === invocation) return true;
+      if (event["agentId"] === agentId && typeof type === "string" && NEWER.has(type)) return true;
+    }
+    start = end + 1;
+  }
+  return false;
+}
+function linkedEvent(text, id, before, parse2) {
+  if (typeof id !== "string" || id === "") return void 0;
+  for (let at = lineBefore(text, id, before); at !== void 0; at = lineBefore(text, id, at.start)) {
+    const event = parse2(at.start, at.end);
+    if (event === void 0) return void 0;
+    if (event["id"] === id) return { event, ...at };
+  }
+  return void 0;
+}
+var NEWER = /* @__PURE__ */ new Set(["user.message", "assistant.turn_start", "assistant.message", "assistant.turn_end"]);
+function newerBetween(text, from, to, linked, agentId, parse2) {
+  for (let start = from; start < to; ) {
+    const newline = text.indexOf("\n", start);
+    const end = newline === -1 || newline > to ? to : newline;
+    if (start !== linked && !blank(text, start, end)) {
+      const event = parse2(start, end);
+      if (event === void 0) return true;
+      const type = event["type"];
+      if (event["agentId"] === agentId && typeof type === "string" && NEWER.has(type)) return true;
+    }
+    start = end + 1;
+  }
+  return false;
+}
+function messageOf(text, stop, marker, parse2) {
+  const invocation = recordOf(marker.event["data"])?.["hookInvocationId"];
+  if (typeof invocation !== "string" || invocation === "") return { settled: true };
+  if (unsettledAfter(text, marker.end + 1, invocation, stop.agentId, parse2)) return { settled: false };
+  const end = linkedEvent(text, marker.event["parentId"], marker.start, parse2);
+  if (end?.event["type"] !== "assistant.turn_end" || end.event["agentId"] !== stop.agentId) return { settled: true };
+  const message = linkedEvent(text, end.event["parentId"], end.start, parse2);
+  if (message?.event["type"] !== "assistant.message" || message.event["agentId"] !== stop.agentId) {
+    return { settled: true };
+  }
+  const said = recordOf(message.event["data"]);
+  const turn = recordOf(end.event["data"])?.["turnId"];
+  if (typeof turn !== "string" || said?.["turnId"] !== turn) return { settled: true };
+  if (newerBetween(text, message.end + 1, marker.start, end.start, stop.agentId, parse2)) return { settled: true };
+  const content = said["content"];
+  return typeof content === "string" && content !== "" ? { settled: true, lastMessage: content } : { settled: true };
+}
+function readCopilotStopTranscript(text, payload, cost) {
+  const stop = copilotStopIdentity(payload);
+  if (stop === void 0) return { settled: false };
+  const parse2 = parserOf(text, cost);
+  let marker;
+  try {
+    for (let at = lineBefore(text, "hook.start", text.length + 1); at !== void 0; at = lineBefore(text, "hook.start", at.start)) {
+      if (!text.slice(at.start, at.end).includes("agentStop")) continue;
+      const event = parse2(at.start, at.end);
+      if (!recordsStop(event, stop)) continue;
+      marker = { event, ...at };
+      break;
+    }
+    if (marker === void 0) return { settled: false };
+    return messageOf(text, stop, marker, parse2);
+  } catch (error2) {
+    if (error2 !== BUDGET_SPENT) throw error2;
+    return marker === void 0 ? { settled: false } : { settled: true };
+  }
 }
 var CopilotDecodeError = class extends Error {
 };
@@ -8079,6 +8618,10 @@ function inputAt(payload, canonical) {
   if (payload.tool_input !== void 0) return payload.tool_input;
   return void 0;
 }
+function withToolCallId(base, payload, options) {
+  const toolCallId = options.toolCallIds === true ? stringAt(payload, "toolCallId", "tool_use_id") : void 0;
+  return toolCallId === void 0 ? base : { ...base, correlation: { ...base.correlation, toolCallId } };
+}
 function toolAt(payload, canonical, nativeName) {
   const nativeTool = stringAt(payload, "toolName", "tool_name");
   if (nativeTool === void 0) {
@@ -8086,7 +8629,7 @@ function toolAt(payload, canonical, nativeName) {
   }
   return classifyCopilotTool(nativeTool, inputAt(payload, canonical));
 }
-function decodeCopilot(nativeEvent, invocation, nativeEventName) {
+function decodeCopilot(nativeEvent, invocation, nativeEventName, options = {}, enrichment = {}) {
   if (typeof nativeEvent !== "object" || nativeEvent === null) {
     throw new CopilotDecodeError("native event is not an object");
   }
@@ -8135,10 +8678,19 @@ function decodeCopilot(nativeEvent, invocation, nativeEventName) {
     case "prompt.before":
       return { ...base, event: "prompt.before", prompt: stringAt(payload, "prompt") ?? "" };
     case "tool.before":
-      return { ...base, event: "tool.before", tool: toolAt(payload, canonical, nativeName) };
+      return {
+        ...withToolCallId(base, payload, options),
+        event: "tool.before",
+        tool: toolAt(payload, canonical, nativeName)
+      };
     case "tool.after": {
       const output = payload.toolResult ?? payload.tool_result;
-      return { ...base, event: "tool.after", tool: toolAt(payload, canonical, nativeName), output };
+      return {
+        ...withToolCallId(base, payload, options),
+        event: "tool.after",
+        tool: toolAt(payload, canonical, nativeName),
+        output
+      };
     }
     case "tool.error": {
       const error2 = payload.error;
@@ -8176,10 +8728,142 @@ function decodeCopilot(nativeEvent, invocation, nativeEventName) {
         ...lastMessage !== void 0 ? { lastMessage } : {}
       };
     }
-    case "turn.stop":
-      return { ...base, event: "turn.stop" };
+    case "turn.stop": {
+      const read = enrichment.transcript === void 0 ? void 0 : readCopilotStopTranscript(enrichment.transcript, payload);
+      const lastMessage = read?.settled === true ? read.lastMessage : void 0;
+      return { ...base, event: "turn.stop", ...lastMessage !== void 0 ? { lastMessage } : {} };
+    }
     default:
       throw new CopilotDecodeError(`unmapped canonical event "${canonical}"`);
+  }
+}
+var STOP_TRANSCRIPT_POLL_MS = 20;
+var STOP_TRANSCRIPT_WAIT_MS = 1e3;
+var STOP_TRANSCRIPT_NATIVE_EVENT = "agentStop";
+function declaresStopLastMessage(hooks) {
+  return hooks.some((hook2) => hook2.event === "turn.stop" && (hook2.fields ?? []).includes("turn.stop.lastMessage"));
+}
+var STOP_TRANSCRIPT_READ_CAP_BYTES = 1048576;
+var NEWLINE = 10;
+var OPEN_FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
+var UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+var NODE_IO = {
+  openSync: (path, flags) => openSync(path, flags),
+  fstatSync: (descriptor) => fstatSync(descriptor),
+  readSync: (descriptor, buffer, offset, length, position) => readSync(descriptor, buffer, offset, length, position),
+  closeSync: (descriptor) => closeSync(descriptor)
+};
+function readTranscriptTail(path, capBytes, known, io = NODE_IO) {
+  let descriptor;
+  try {
+    descriptor = io.openSync(path, OPEN_FLAGS);
+    const stat = io.fstatSync(descriptor);
+    if (!stat.isFile()) return void 0;
+    const { size, mtimeMs } = stat;
+    if (known !== void 0 && size === known.size && mtimeMs === known.mtimeMs) {
+      return { size, mtimeMs, reusable: true };
+    }
+    const windowStart = Math.max(0, size - capBytes);
+    const from = windowStart === 0 ? 0 : windowStart - 1;
+    const buffer = Buffer.allocUnsafe(size - from);
+    let filled = 0;
+    while (filled < buffer.length) {
+      const read = io.readSync(descriptor, buffer, filled, buffer.length - filled, from + filled);
+      if (read === 0) break;
+      filled += read;
+    }
+    if (filled !== buffer.length) return { size, mtimeMs, reusable: false };
+    const after = io.fstatSync(descriptor);
+    if (after.size < size || after.size === size && after.mtimeMs !== mtimeMs) {
+      return { size, mtimeMs, reusable: false };
+    }
+    let begin = 0;
+    if (windowStart > 0) {
+      const newline = buffer.subarray(0, filled).indexOf(NEWLINE);
+      begin = newline === -1 ? filled : newline + 1;
+    }
+    let text;
+    try {
+      text = UTF8.decode(buffer.subarray(begin, filled));
+    } catch {
+      return { size, mtimeMs, reusable: false };
+    }
+    return { size, mtimeMs, text, reusable: true };
+  } catch {
+    return void 0;
+  } finally {
+    if (descriptor !== void 0) {
+      try {
+        io.closeSync(descriptor);
+      } catch {
+      }
+    }
+  }
+}
+async function readSettledStopTranscript(path, payload, options = {}) {
+  const pollMs = options.pollMs ?? STOP_TRANSCRIPT_POLL_MS;
+  const waitMs = options.waitMs ?? STOP_TRANSCRIPT_WAIT_MS;
+  const capBytes = options.capBytes ?? STOP_TRANSCRIPT_READ_CAP_BYTES;
+  const now = options.now ?? (() => performance.now());
+  const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const read = options.read ?? readTranscriptTail;
+  const holds = options.holds ?? ((text, from) => readCopilotStopTranscript(text, from).settled);
+  const startedAt = now();
+  let known;
+  for (let looks = 1; ; looks += 1) {
+    const last = now() - startedAt >= waitMs;
+    const tail = read(path, capBytes, last ? void 0 : known);
+    const text = tail?.text;
+    const settled = text !== void 0 && holds(text, payload);
+    const waitedMs = now() - startedAt;
+    if (settled) return { text, looks, waitedMs };
+    if (last) return { looks, waitedMs };
+    const skipped = tail !== void 0 && text === void 0 && tail.reusable;
+    if (waitedMs >= waitMs && !skipped) return { looks, waitedMs };
+    known = tail?.reusable === true ? { size: tail.size, mtimeMs: tail.mtimeMs } : void 0;
+    if (waitedMs < waitMs) await sleep(Math.min(pollMs, waitMs - waitedMs));
+  }
+}
+function isPlainRecord(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function inputForm(input) {
+  if (typeof input === "string") return "text";
+  if (isPlainRecord(input)) return "object";
+  return void 0;
+}
+function validateCopilotEffect(effect, event) {
+  if (effect.kind !== "replaceInput") return void 0;
+  const input = "tool" in event ? event.tool.input : void 0;
+  const form = inputForm(input);
+  if (form === void 0) {
+    return "this call's input is neither patch text nor an object of tool arguments, the two forms a Copilot rewrite was observed in";
+  }
+  if (inputForm(effect.input) === form) return void 0;
+  return form === "text" ? "a rewrite of this call must be patch text (a string), the form of its input: Copilot JSON-encodes anything else into the patch, which then fails to parse, or ignores null" : "a rewrite of this call must be an object of tool arguments, the form of its input: Copilot fails the call on an array, a number, a boolean or a string that is not JSON text of the arguments, or ignores null";
+}
+function readsStopMessage(plugin, targetId) {
+  return declaresStopLastMessage(plugin.hooks.filter((hook2) => hookAppliesToTarget(hook2, targetId)));
+}
+async function gatherStopTranscript(event, nativeEvent, hint, plugin, options, trace) {
+  try {
+    if (options.stopTranscript !== true || event.event !== "turn.stop") return {};
+    if (hint !== void 0 && hint !== STOP_TRANSCRIPT_NATIVE_EVENT) return {};
+    if (!readsStopMessage(plugin, options.targetId ?? "copilot")) return {};
+    const path = copilotTranscriptPath(nativeEvent);
+    if (path === void 0 || copilotStopIdentity(nativeEvent) === void 0) return {};
+    const read = await readSettledStopTranscript(path, nativeEvent);
+    const waited = `${Math.round(read.waitedMs)} ms`;
+    if (read.text === void 0) {
+      trace?.(() => `stop transcript did not hold this stop in ${read.looks} looks over ${waited}: no lastMessage`);
+      return {};
+    }
+    trace?.(() => `stop transcript held this stop on look ${read.looks}, after ${waited}`);
+    return { transcript: read.text };
+  } catch {
+    return {};
   }
 }
 async function readStdin() {
@@ -8194,11 +8878,12 @@ function statedHook(payload) {
   return typeof name === "string" ? name : void 0;
 }
 async function runCopilotCommandShim(source, options) {
-  let hook2 = process.argv[2];
+  const hint = process.argv[2];
+  const decoding = { toolCallIds: options.toolCallIds === true };
+  let hook2 = hint;
   const guard = guardCommandShim(
     (error2) => formatInternalError(error2, { ...hook2 !== void 0 ? { hook: hook2 } : {}, stack: debugEnabled() })
   );
-  let exitCode = 0;
   const stdout = claimProtocolStdout();
   const trace = debugTracer();
   try {
@@ -8214,8 +8899,17 @@ async function runCopilotCommandShim(source, options) {
       targetId: "copilot",
       ...options.harnessVersion !== void 0 ? { harnessVersion: options.harnessVersion } : {}
     };
-    const event = decodeCopilot(nativeEvent, invocation, process.argv[2]);
-    trace?.(describeDecodedEvent(event));
+    const decode2 = (enrichment2) => decodeCopilot(nativeEvent, invocation, hint, decoding, enrichment2);
+    let event = decode2();
+    const enrichment = await gatherStopTranscript(event, nativeEvent, hint, plugin, options, trace);
+    if (enrichment.transcript !== void 0) {
+      try {
+        event = decode2(enrichment);
+      } catch {
+        trace?.(() => "no lastMessage: the stop transcript could not be decoded");
+      }
+    }
+    trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "copilot",
       harness: event.harness,
@@ -8224,45 +8918,46 @@ async function runCopilotCommandShim(source, options) {
       ...options.policy !== void 0 ? { policy: options.policy } : {},
       shellCodec: copilotShellCodec,
       fileCodec: copilotFileCodec,
+      // A rewrite Copilot would ignore or fail on is refused here (HN401).
+      validateEffect: validateCopilotEffect,
       ...options.pluginRoot !== void 0 ? { plugin: { root: options.pluginRoot } } : {}
     });
-    trace?.(describeHookResult(result));
-    const native = await applyCopilot(result, nativeEvent, invocation);
-    exitCode = native.exitCode ?? 0;
-    guard.decide(exitCode);
+    trace?.(() => describeHookResult(result));
+    const native = await applyCopilot(
+      result,
+      nativeEvent,
+      invocation,
+      options.promptContext !== void 0 ? { promptContext: options.promptContext } : {}
+    );
+    guard.decide(native.exitCode ?? 0);
     if (native.body !== void 0) await stdout.writeReply(JSON.stringify(native.body));
     if (native.stderr !== void 0) await guard.write(native.stderr);
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== void 0) {
-      const separator = native.stderr !== void 0 && !native.stderr.endsWith("\n") ? "\n" : "";
-      await guard.write(`${separator}${diagnostics}
-`);
-    }
+    await writeHandlerErrors(guard, result, native.stderr);
   } catch (error2) {
-    if (isInstance(error2, CopilotDecodeError)) trace?.(`ignored payload: ${error2.message}`);
+    if (isInstance(error2, CopilotDecodeError)) trace?.(() => `ignored payload: ${error2.message}`);
     else {
       await guard.report(error2);
     }
-    exitCode = 0;
   }
   await stdout.release().catch(() => {
   });
-  guard.finish(exitCode);
+  guard.finish();
 }
 
 // hooknostic-shim-entry.ts
 await runCopilotCommandShim(() => Promise.resolve().then(() => (init_hooks(), hooks_exports)), {
   targetId: "copilot",
-  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "unsupported", "session.end.observe": "exact", "context.compact.before.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "emulated", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "exact", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "exact", "tool.after.blockContinuation": "approximate", "tool.after.context.add": "exact", "tool.error.observe": "exact", "tool.error.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "approximate", "turn.stop.observe": "exact", "turn.stop.prevent": "exact" },
+  capabilities: { "session.start.observe": "exact", "session.start.context.add": "exact", "session.start.notify": "unsupported", "session.end.observe": "exact", "prompt.before.observe": "exact", "prompt.before.block": "exact", "prompt.before.context.add": "emulated", "tool.before.observe": "exact", "tool.before.block": "exact", "tool.before.requestApproval": "exact", "tool.before.input.replace": "exact", "tool.before.context.add": "exact", "tool.after.observe": "exact", "tool.after.output.replace": "exact", "tool.after.blockContinuation": "approximate", "tool.after.context.add": "exact", "tool.error.observe": "exact", "tool.error.context.add": "exact", "permission.request.observe": "exact", "permission.request.block": "exact", "context.compact.before.observe": "exact", "agent.start.observe": "exact", "agent.stop.observe": "exact", "agent.stop.prevent": "approximate", "agent.stop.notify": "unsupported", "turn.stop.observe": "exact", "turn.stop.prevent": "approximate", "turn.stop.notify": "unsupported" },
   minimumCapabilityLevel: "emulated",
   policy: { "onHookError": "continue", "timeoutMs": 5e3, "contextCharLimit": 16e3, "notifyCharLimit": 2e3 },
-  pluginRoot: pluginRootFrom(import.meta.url, "..")
+  pluginRoot: pluginRootFrom(import.meta.url, ".."),
+  promptContext: "modifiedPrompt"
 });
 /*!
 Bundled package notices
 
-@hooknostic/adapter-copilot@0.14.2
-@hooknostic/runtime@0.14.2
+@hooknostic/adapter-copilot@0.16.0
+@hooknostic/runtime@0.16.0
 LICENSE
 Apache License
                            Version 2.0, January 2004
@@ -8470,8 +9165,22 @@ Apache License
 /*!
 Bundled package notices
 
-@hooknostic/sdk@0.14.2
-hooknostic@0.14.2
+@hooknostic/sdk@0.16.0
+NOTICE
+@hooknostic/sdk is licensed under the Apache License 2.0 (LICENSE).
+
+src/tools.ts (parsePatchPaths) is translated from OpenAI Codex
+(https://github.com/openai/codex, codex-rs/apply-patch),
+licensed under the Apache License 2.0. Codex's NOTICE reads, in the part that
+concerns that code:
+
+OpenAI Codex
+Copyright 2025 OpenAI
+
+---
+
+@hooknostic/sdk@0.16.0
+hooknostic@0.16.0
 LICENSE
 Apache License
                            Version 2.0, January 2004

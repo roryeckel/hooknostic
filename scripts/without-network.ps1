@@ -257,7 +257,7 @@ try {
   $laneEnv['TEMP'] = Join-Path $scratch 'temp'
   $laneEnv['TMP'] = Join-Path $scratch 'temp'
   $laneEnv['USERNAME'] = $LaneUser
-  # For harness paths that set no CODEX_HOME of their own (the Code Mode drives).
+  # For harness paths that set no CODEX_HOME of their own (a `codex --version` probe).
   $laneEnv['CODEX_HOME'] = Join-Path $scratch 'codex'
   $laneEnv['HOOKNOSTIC_PLAYBACK_NETWORK'] = 'none'
   $sensitive = '^(ACTIONS_|GITHUB_TOKEN$|GITHUB_(ENV|PATH|OUTPUT|STATE|STEP_SUMMARY)$|INPUT_)'

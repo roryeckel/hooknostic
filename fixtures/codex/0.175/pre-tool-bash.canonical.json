@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "event": "tool.before",
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "PreToolUse"
+  },
+  "session": {
+    "id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project"
+  },
+  "correlation": {
+    "turnId": "01a2598f-0a59-7bf2-ac39-91be7da67f85",
+    "toolCallId": "call_playback"
+  },
+  "tool": {
+    "kind": "shell",
+    "nativeName": "Bash",
+    "input": {
+      "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\""
+    },
+    "shell": {
+      "command": "node -e \"setTimeout(() => require('fs').writeFileSync('hkn-tool-finished.txt', 'x'), 45000)\"",
+      "commandKey": "command"
+    },
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project"
+  },
+  "model": {
+    "id": "hooknostic-playback"
+  }
+}

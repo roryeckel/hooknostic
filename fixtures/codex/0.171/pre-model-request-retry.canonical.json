@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "event": "model.request.before",
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "PreModelRequest"
+  },
+  "session": {
+    "id": "01a25960-d84c-72c3-8c36-af5e9860997b",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-model-request-retry-AbcVRd\\project"
+  },
+  "correlation": {
+    "turnId": "01a25960-d902-7dd3-9db7-638d0c499994"
+  }
+}

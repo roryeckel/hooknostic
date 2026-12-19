@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "claude",
+    "nativeEvent": "Stop"
+  },
+  "session": {
+    "id": "5fc4ac53-b2f0-468e-81b6-67e1446314e6",
+    "cwd": "/drift/claude/claude-jwyQ6f"
+  },
+  "correlation": {
+    "turnId": "9f2a57bd-8e5b-4b5f-8f60-8d1cbdc96afa"
+  },
+  "event": "turn.stop",
+  "lastMessage": "playback complete",
+  "model": {
+    "id": "hooknostic-drift"
+  }
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { claudeAdapter, COPILOT_EXCLUSION, generateClaudeArtifacts } from "@hooknostic/adapter-claude";
+import { claudeAdapter, claudeHarness, COPILOT_EXCLUSION, generateClaudeArtifacts } from "@hooknostic/adapter-claude";
 import { copilotHookEntryProblem } from "@hooknostic/adapter-copilot";
 import { buildPluginIR } from "@hooknostic/core";
 import { block, definePlugin, hook, preventStop } from "@hooknostic/sdk";
@@ -28,7 +28,12 @@ function claudeProjectEntries() {
   expect(diagnostics).toEqual([]);
   const artifacts = generateClaudeArtifacts(
     ir!,
-    { id: "claude", version: ">=2.1 <3", delivery: "project", output: ".hooknostic/artifacts/claude" },
+    {
+      id: "claude",
+      version: claudeHarness.recommendedRange,
+      delivery: "project",
+      output: ".hooknostic/artifacts/claude",
+    },
     { code: "// runtime\n" },
     {
       runtime: {

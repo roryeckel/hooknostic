@@ -68,6 +68,7 @@ import {
   normalizeMaterializationDestination,
   validateMaterializationDeclarations,
 } from "./materialize.js";
+import { directMcpSourceLocation, launcherEnvironmentDiagnostics } from "./mcp-launcher.js";
 import { isStrictDescendant, validateOutputLayout } from "./output-layout.js";
 import { dispatcherRuntimePolicy, effectiveCompatibility, effectiveRuntime } from "./policy.js";
 import type { ProjectIntegration } from "./project-files.js";
@@ -81,7 +82,7 @@ import {
 } from "./sdk-resolution.js";
 import { type AuthoredProjectSkill, planProjectSkillPolicies } from "./skill-policy.js";
 
-export const HOOKNOSTIC_VERSION = "0.14.2";
+export const HOOKNOSTIC_VERSION = "0.16.0";
 
 export interface BuildOptions {
   configPath: string;
@@ -230,6 +231,7 @@ function applyProjectMcpOverrides(
   source: ProjectComponents;
   startupTimeoutMs: Record<string, number>;
   projectCwdServers: string[];
+  oauthDisabledServers: string[];
   errors: string[];
 } {
   const cloned: ProjectComponents = {
@@ -250,13 +252,14 @@ function applyProjectMcpOverrides(
         }),
   };
   if (override === undefined) {
-    return { source: cloned, startupTimeoutMs: {}, projectCwdServers: [], errors: [] };
+    return { source: cloned, startupTimeoutMs: {}, projectCwdServers: [], oauthDisabledServers: [], errors: [] };
   }
   if (!cloned.mcp) {
     return {
       source: cloned,
       startupTimeoutMs: {},
       projectCwdServers: [],
+      oauthDisabledServers: [],
       errors: ["MCP overrides require a valid direct MCP source"],
     };
   }
@@ -265,6 +268,7 @@ function applyProjectMcpOverrides(
   // `__proto__` is silently ignored and its timeout lost (#200).
   const startupTimeoutMs: Record<string, number> = Object.create(null);
   const projectCwdServers: string[] = [];
+  const oauthDisabledServers: string[] = [];
   if (override.startupTimeoutMs !== undefined) {
     for (const name of Object.keys(servers)) startupTimeoutMs[name] = override.startupTimeoutMs;
   }
@@ -279,6 +283,11 @@ function applyProjectMcpOverrides(
       errors.push(`MCP override for ${JSON.stringify(name)} can replace args or cwd only on a stdio server`);
       continue;
     }
+    // A stdio server has no OAuth to turn off, so the setting there is a mistake, not a no-op.
+    if (settings.oauth !== undefined && server.type === "stdio") {
+      errors.push(`MCP override for ${JSON.stringify(name)} can disable OAuth only on a remote server`);
+      continue;
+    }
     if (server.type === "stdio") {
       servers[name] = {
         ...server,
@@ -288,6 +297,7 @@ function applyProjectMcpOverrides(
       if (settings.cwd !== undefined) projectCwdServers.push(name);
     }
     if (settings.startupTimeoutMs !== undefined) startupTimeoutMs[name] = settings.startupTimeoutMs;
+    if (settings.oauth === false) oauthDisabledServers.push(name);
   }
   return {
     source: {
@@ -296,6 +306,7 @@ function applyProjectMcpOverrides(
     },
     startupTimeoutMs,
     projectCwdServers,
+    oauthDisabledServers,
     errors,
   };
 }
@@ -1467,6 +1478,8 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
               minimumCapabilityLevel: compatibility.minimum,
               policy: dispatcherRuntimePolicy(runtimePolicy),
               targetRange: spec.version,
+              // The hooks `compile` is handed below: one IR for both.
+              hooks: ir.hooks,
               ...(pluginRootOffset === undefined ? {} : { pluginRootOffset }),
             }),
             resolveDir: configDir,
@@ -1480,7 +1493,16 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
           }
           if (adapter.shimExecution === "command" && bundleHasMainModuleGuard(bundle.code)) mainGuardTargets.push(id);
           phase = "generation";
-          hookArtifacts.push(...(await adapter.compile(ir, spec, bundle, { runtime: runtimePolicy })));
+          const compileWarnings: Diagnostic[] = [];
+          hookArtifacts.push(
+            ...(await adapter.compile(ir, spec, bundle, {
+              runtime: runtimePolicy,
+              // Always a warning, whatever the configuration (HN111).
+              warn: (warning) => compileWarnings.push({ ...warning, severity: "warn", target: id }),
+            })),
+          );
+          // Only for a compile that emitted something: one that threw is HN301.
+          diagnostics.push(...compileWarnings);
         }
 
         let artifacts = hookArtifacts;
@@ -1527,6 +1549,9 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
               support: projectionResolutions.get(id)?.matrix ?? {},
               ...(config.components!.accept === undefined ? {} : { accept: config.components!.accept }),
             }),
+            // A warning: the key arrives everywhere but Windows, and the
+            // consumer's platform is unknown here.
+            ...launcherEnvironmentDiagnostics(id, plan.launcherServers ?? []),
           ];
           diagnostics.push(...projectedDiagnostics);
           if (hasFatal(projectedDiagnostics)) {
@@ -1630,6 +1655,16 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
                 severity: "error",
                 target: id,
                 message: `adapter ${JSON.stringify(adapter.id)} cannot represent project MCP startup timeouts`,
+              });
+            }
+            // No silent drop: a target without a per-server switch would leave OAuth
+            // auto-detection on for a server its author declared header-only.
+            if (selected.oauthDisabledServers.length > 0 && adapter.projectMcpOptions?.oauthOptOut !== true) {
+              diagnostics.push({
+                code: "HN205",
+                severity: "error",
+                target: id,
+                message: `adapter ${JSON.stringify(adapter.id)} cannot turn OAuth auto-detection off for a project MCP server: it declares no per-server switch, so remove oauth from this target's override`,
               });
             }
             if (hasTargetFatal()) {
@@ -1781,6 +1816,9 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
                 ? {}
                 : { mcpStartupTimeoutMs: selected.startupTimeoutMs }),
               ...(projectCwdServers.length === 0 ? {} : { mcpProjectCwdServers: projectCwdServers }),
+              ...(selected.oauthDisabledServers.length === 0
+                ? {}
+                : { mcpOAuthDisabledServers: selected.oauthDisabledServers }),
               ...(config.components?.mcpEnvironment === undefined
                 ? {}
                 : { mcpEnvironment: config.components.mcpEnvironment }),
@@ -1858,6 +1896,15 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
                 support: support.matrix,
                 ...(config.components?.accept === undefined ? {} : { accept: config.components.accept }),
               }),
+              // A direct source is the file components.mcp names, as the
+              // config writes it; a package's is its mcp.json.
+              ...launcherEnvironmentDiagnostics(
+                id,
+                projected.launcherServers ?? [],
+                selectedSource.origin === "direct" && config.components?.mcp !== undefined
+                  ? directMcpSourceLocation(configDir, config.components.mcp)
+                  : "mcp.json",
+              ),
             );
             target.project = {
               components: counts,

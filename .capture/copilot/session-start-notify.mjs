@@ -37,14 +37,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { deleteClaudeNames } from "../../scripts/environment-names.mjs";
+import { copilotEnvironment, copilotLaunch, copilotVersion as isolatedVersion, runInLaunch } from "./isolation.mjs";
 import { resolveCopilotBinary } from "./probe.mjs";
 
 const REPO = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
 const { runProcess, startModelPlayback } = await import(pathToFileURL(join(REPO, "packages/cli/test/harness-playback.ts")).href);
-const { withoutCredentials } = await import(pathToFileURL(join(REPO, "scripts/drive-capture-session.mjs")).href);
 
-for (const name of Object.keys(process.env)) if (/^CLAUDE/.test(name) || name === "AI_AGENT") delete process.env[name];
+deleteClaudeNames(process.env, ["AI_AGENT"]);
 
 export const BIN = process.env.COPILOT_BINARY ?? resolveCopilotBinary();
 export const NONCE = randomBytes(4).toString("hex");
@@ -88,43 +89,56 @@ export function hookFile(variant, hookPath, nonce) {
   return { version: 1, hooks: { [event]: entries } };
 }
 
-export function copilotEnv(baseUrl, home, extra = {}) {
-  return {
-    ...withoutCredentials(),
-    COPILOT_HOME: home,
-    COPILOT_AUTO_UPDATE: "false",
-    COPILOT_ALLOW_ALL: "true",
-    COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
-    COPILOT_PROVIDER_TYPE: "openai",
-    COPILOT_PROVIDER_WIRE_API: "completions",
-    COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
-    COPILOT_MODEL: "hooknostic-playback",
-    COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
-    COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
-    COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
-    COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
-    ...extra,
-  };
+/**
+ * The loopback session's environment, for a start in the case's project.
+ * `paths` is what prepareProject returned: the case's Copilot launch
+ * (isolation.mjs: COPILOT_HOME `<root>/copilot-home`, the launch's own home,
+ * application data, temp and XDG folders in `<root>/tmp`; no inherited
+ * COPILOT_* or GH_* name, key, token or other harness setting) and its
+ * project, the start's working folder, where the environment is checked. The
+ * loopback variables below are the whole configuration.
+ */
+export function copilotEnv(baseUrl, paths, extra = {}) {
+  return copilotEnvironment(paths.launch, paths.project, {
+    extra: {
+      COPILOT_AUTO_UPDATE: "false",
+      COPILOT_ALLOW_ALL: "true",
+      COPILOT_PROVIDER_BASE_URL: `${baseUrl}/v1`,
+      COPILOT_PROVIDER_TYPE: "openai",
+      COPILOT_PROVIDER_WIRE_API: "completions",
+      COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
+      COPILOT_MODEL: "hooknostic-playback",
+      COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
+      COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
+      COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
+      ...extra,
+    },
+  });
 }
 
+/** `--version` under a session's isolation, in a scratch folder of its own (isolation.mjs). */
 export function copilotVersion() {
-  const env = { ...process.env, COPILOT_AUTO_UPDATE: "false" };
-  return execFileSync(BIN, ["--version"], { env, encoding: "utf8" }).split(/\r?\n/)[0].trim();
+  return isolatedVersion(BIN, tmpdir());
 }
 
-/** Prepare a scratch git project with the variant's hook file and a private COPILOT_HOME. */
+/**
+ * Prepare a scratch git project with the variant's hook file, a private
+ * COPILOT_HOME, and the case's Copilot launch, its own folders in
+ * `<root>/tmp`, beside the project.
+ */
 export function prepareProject(variant, label) {
   const root = mkdtempSync(join(tmpdir(), `hkn-copilot-ssn-${label}-`));
   const project = join(root, "project");
   const home = join(root, "copilot-home");
   mkdirSync(join(project, ".github", "hooks"), { recursive: true });
-  mkdirSync(home, { recursive: true });
+  const launch = copilotLaunch(root, { home });
   writeFileSync(join(project, "README.md"), "# session start notice probe\n");
-  execFileSync("git", ["init", "-q"], { cwd: project });
+  runInLaunch(launch, "git", ["init", "-q"], { cwd: project });
   const hookPath = join(root, "notify-hook.mjs");
   writeFileSync(hookPath, HOOK, "utf8");
   writeFileSync(join(project, ".github", "hooks", "notify.json"), JSON.stringify(hookFile(variant, hookPath, NONCE), null, 2));
-  return { root, project, home, log: join(root, "hook-log.jsonl") };
+  return { root, project, home, launch, log: join(root, "hook-log.jsonl") };
 }
 
 export function hookEnv(variant, log) {
@@ -210,7 +224,7 @@ async function run(paths, variant, label, args) {
       {
         cwd: paths.project,
         timeoutMs: 180_000,
-        env: copilotEnv(playback.baseUrl, paths.home, hookEnv(variant, paths.log)),
+        env: copilotEnv(playback.baseUrl, paths, hookEnv(variant, paths.log)),
       },
     );
   } finally {

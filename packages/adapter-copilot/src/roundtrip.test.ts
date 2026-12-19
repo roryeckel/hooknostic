@@ -90,6 +90,32 @@ describe("Copilot golden round-trip", () => {
     expect(native.body).toEqual({ additionalContext: "roundtrip context" });
   });
 
+  // A GPT-5 model on the Responses wire edits files only through apply_patch
+  // (1.0.123). A file.edit guard that never matched it would let every edit
+  // through on that tool set.
+  for (const [fixture, hint] of [
+    ["tool-before-apply-patch.input.json", "preToolUse"],
+    ["tool-before-pascal-apply-patch.input.json", undefined],
+  ] as const) {
+    it(`a portable file.edit guard denies the captured apply_patch call (${fixture})`, async () => {
+      const native = await dispatchAndApply(
+        "tool.before",
+        {
+          id: "edit-guard",
+          match: { kind: "file.edit" },
+          capabilities: { "tool.before.block": "required" },
+          async run() {
+            return block("no edits");
+          },
+        },
+        { "tool.before.observe": "exact", "tool.before.block": "exact" },
+        fixture,
+        hint,
+      );
+      expect(native.body).toEqual({ permissionDecision: "deny", permissionDecisionReason: "no edits" });
+    });
+  }
+
   it("round-trips a PascalCase event too", async () => {
     const native = await dispatchAndApply(
       "session.start",

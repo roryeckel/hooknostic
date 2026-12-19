@@ -1,15 +1,25 @@
 #!/usr/bin/env node
 // Native project/package skill policy probes. Model replies are scripted on loopback.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
-const { describeTools, runProcess, startModelPlayback, prepareOpenCodePluginDependency, openCodePlaybackConfigHome } =
-  await import("../../packages/cli/test/harness-playback.ts");
-const { withoutCredentials, writeOpencodeConfig } = await import("../../scripts/drive-capture-session.mjs");
+const {
+  describeTools,
+  openCodeLaunch,
+  packageToolLaunch,
+  packageToolSettings,
+  playbackLaunch,
+  runLaunched,
+  startModelPlayback,
+  prepareOpenCodePluginDependency,
+  openCodePlaybackConfigHome,
+} = await import("../../packages/cli/test/harness-playback.ts");
+const { writeOpencodeConfig } = await import("../../scripts/drive-capture-session.mjs");
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const harness = process.argv[2];
 const protocol = {
@@ -27,14 +37,24 @@ if (discoveryDirectory !== undefined && (packaged || !/^\.[a-z]+\/skills?$/.test
   throw new Error("Discovery-root probes require a native project-relative skill directory and no package flag");
 const selectedCase = process.argv.find(argument => argument.startsWith("--case="))?.slice(7);
 const versionHome = mkdtempSync(join(tmpdir(), "hkn-skill-version-"));
-const versionResult = await runProcess(executable, ["--version"], {
-  cwd: repo,
-  env: { ...withoutCredentials(), HOME: versionHome, USERPROFILE: versionHome, XDG_DATA_HOME: versionHome, XDG_STATE_HOME: versionHome, CODEX_HOME: versionHome },
-  timeoutMs: 120000,
-});
+// In a checked launch and a project folder of its own (scripts/isolated-launch.mjs):
+// OpenCode's `--version` alone makes its folders in whatever homes it is given.
+const versionProject = join(versionHome, "project");
+mkdirSync(versionProject);
+const versionLaunch = harness.startsWith("opencode")
+  ? openCodeLaunch(versionProject)
+  : playbackLaunch(versionProject, harness, {
+      own: harness === "codex" ? { CODEX_HOME: "codex-home", CODEX_SQLITE_HOME: "codex-sqlite" } : { CLAUDE_CONFIG_DIR: "claude-config" },
+    });
+const versionResult = await runLaunched(versionLaunch, executable, ["--version"], { timeoutMs: 120000 });
+rmSync(versionHome, { recursive: true, force: true });
 const version = versionResult.stdout.match(/\d+\.\d+\.\d+/)?.[0];
 if (versionResult.code !== 0 || !version) throw new Error(`Could not identify harness version: ${versionResult.stderr} ${versionResult.stdout}`);
-const out = join(repo, ".capture/skill-invocation/captured", `${harness}-${version}${policyProbe ? "-policy" : ""}${packaged ? "-package" : ""}${discoveryDirectory === undefined ? "" : `-discovery-${discoveryDirectory.replaceAll("/", "-")}`}-${Date.now()}`);
+// `--out=<dir>`: where this run's timestamped folder goes, instead of the
+// git-ignored captured/ in the checkout.
+const outRoot = process.argv.find((argument) => argument.startsWith("--out="))?.slice(6);
+if (outRoot === "") throw new Error("--out= needs a folder");
+const out = join(outRoot ? resolve(outRoot) : join(repo, ".capture/skill-invocation/captured"), `${harness}-${version}${policyProbe ? "-policy" : ""}${packaged ? "-package" : ""}${discoveryDirectory === undefined ? "" : `-discovery-${discoveryDirectory.replaceAll("/", "-")}`}-${Date.now()}`);
 mkdirSync(out, { recursive: true });
 const skillNames = ["gate-control", "gate-claude", "gate-codex", "gate-opencode"];
 const nativeSkillName = name => packaged && harness === "opencode-v1" ? `gate-probe-${name}` : name;
@@ -72,39 +92,30 @@ async function session(label, gated, prompt, action) {
       writeFileSync(join(dir, "agents/openai.yaml"), `policy:\n  allow_implicit_invocation: ${!gated}\n`);
     }
   }
-  const env = {
-    ...withoutCredentials(),
+  // Every process of this case, git, installs and the harness, in one checked
+  // launch (scripts/isolated-launch.mjs) with the case's homes in its root as
+  // before. It removes the host's credentials (CLAUDE_CODE_OAUTH_TOKEN and its
+  // descriptor among them), every harness's settings (ANTHROPIC_BASE_URL,
+  // OPENAI_BASE_URL), GIT_*, NODE_* and proxies. OpenCode v1's config home is
+  // the one its dependency helper installs into.
+  const homes = {
     HOME: root,
     USERPROFILE: root,
-    PWD: project,
-    XDG_CONFIG_HOME: join(root, "config"),
+    XDG_CONFIG_HOME: harness === "opencode-v1" ? openCodePlaybackConfigHome(project) : join(root, "config"),
     XDG_DATA_HOME: join(root, "data"),
     XDG_CACHE_HOME: join(root, "cache"),
     XDG_STATE_HOME: join(root, "state"),
     CODEX_HOME: join(root, "codex-home"),
     CLAUDE_CONFIG_DIR: join(root, "claude-home"),
   };
-  for (const key of [
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_STATE_HOME",
-    "CODEX_HOME",
-    "CLAUDE_CONFIG_DIR",
-  ])
-    mkdirSync(env[key], { recursive: true });
-  for (const key of [
-    "OPENCODE_CONFIG",
-    "OPENCODE_CONFIG_CONTENT",
-    "OPENCODE_CONFIG_DIR",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
-    "ANTHROPIC_BASE_URL",
-    "OPENAI_BASE_URL",
-  ])
-    delete env[key];
-  const git = await runProcess(process.env.HKN_SKILL_GIT_BINARY ?? "git", ["init"], { cwd: project, env, timeoutMs: 30000 });
+  for (const dir of Object.values(homes)) mkdirSync(dir, { recursive: true });
+  const launch = playbackLaunch(project, harness, { set: homes, roots: [root], keep: ["CLAUDE_CODE_GIT_BASH_PATH"] });
+  const env = launch.values;
+  const run = (command, args, options, extra = {}) =>
+    runLaunched(launch, command, args, { cwd: project, ...options, extra: { PWD: project, ...extra } });
+  const git = await run(process.env.HKN_SKILL_GIT_BINARY ?? "git", ["init"], { timeoutMs: 30000 });
   if (git.code !== 0) throw new Error(`Could not initialize isolated project: ${git.stderr}`);
+  if (harness !== "claude") reportProfileLimit(harness === "codex" ? "codex" : harness, project);
   if (harness === "opencode-v1") await prepareOpenCodePluginDependency(project, version);
   if (packaged && harness === "claude") {
     mkdirSync(join(plugin, ".claude-plugin"));
@@ -114,7 +125,7 @@ async function session(label, gated, prompt, action) {
     cpSync(plugin, join(marketplace, "plugins/gate-probe"), { recursive: true });
     writeFileSync(join(marketplace, ".claude-plugin/marketplace.json"), JSON.stringify({ name: "gate-capture", owner: { name: "Hooknostic contributors" }, plugins: [{ name: "gate-probe", source: "./plugins/gate-probe" }] }));
     for (const args of [["plugin", "marketplace", "add", marketplace], ["plugin", "install", "gate-probe@gate-capture"]]) {
-      const installed = await runProcess(executable, args, { cwd: project, env, timeoutMs: 60000 });
+      const installed = await run(executable, args, { timeoutMs: 60000 });
       if (installed.code !== 0) throw new Error(`Plugin install failed: ${installed.stderr} ${installed.stdout}`);
     }
   }
@@ -126,7 +137,7 @@ async function session(label, gated, prompt, action) {
     cpSync(plugin, join(marketplace, "plugins/gate-probe"), { recursive: true });
     writeFileSync(join(marketplace, ".agents/plugins/marketplace.json"), JSON.stringify({ name: "gate-capture", owner: { name: "Hooknostic contributors" }, plugins: [{ name: "gate-probe", source: { source: "local", path: "./plugins/gate-probe" } }] }));
     for (const args of [["plugin", "marketplace", "add", marketplace], ["plugin", "add", "gate-probe@gate-capture"]]) {
-      const installed = await runProcess(executable, args, { cwd: project, env, timeoutMs: 60000 });
+      const installed = await run(executable, args, { timeoutMs: 60000 });
       if (installed.code !== 0) throw new Error(`Plugin install failed: ${installed.stderr} ${installed.stdout}`);
     }
   }
@@ -141,7 +152,8 @@ async function session(label, gated, prompt, action) {
     writeFileSync(join(plugin, "index.js"), common + module);
     const relocated = join(root, "installed"); mkdirSync(relocated);
     writeFileSync(join(relocated, "package.json"), JSON.stringify({ private: true }));
-    const installed = await runProcess("npm", ["install", "--offline", "--ignore-scripts", "--install-links", "--no-audit", "--no-fund", plugin], { cwd: relocated, env, timeoutMs: 60000 });
+    // A package step: npm's inherited settings dropped, only its cache set back.
+    const installed = await runLaunched(packageToolLaunch(project, "npm", [root]), "npm", ["install", "--offline", "--ignore-scripts", "--install-links", "--no-audit", "--no-fund", plugin], { cwd: relocated, workRoot: root, timeoutMs: 60000, extra: packageToolSettings("npm") });
     if (installed.code !== 0) throw new Error(`Local package install failed: ${installed.stderr} ${installed.stdout}`);
     installedPackage = join(relocated, "node_modules/gate-probe");
   }
@@ -158,7 +170,7 @@ async function session(label, gated, prompt, action) {
   let result;
   try {
     if (harness === "claude") {
-      result = await runProcess(
+      result = await run(
         executable,
         [
           "-p",
@@ -172,24 +184,20 @@ async function session(label, gated, prompt, action) {
           "stream-json",
           "--verbose",
         ],
+        { timeoutMs: 120000 },
         {
-          cwd: project,
-          timeoutMs: 120000,
-          env: {
-            ...env,
-            ANTHROPIC_API_KEY: "local-playback",
-            ANTHROPIC_BASE_URL: server.baseUrl,
-            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-            CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
-            DISABLE_AUTOUPDATER: "1",
-            DISABLE_TELEMETRY: "1",
-          },
+          ANTHROPIC_API_KEY: "local-playback",
+          ANTHROPIC_BASE_URL: server.baseUrl,
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+          CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT: "1",
+          DISABLE_AUTOUPDATER: "1",
+          DISABLE_TELEMETRY: "1",
         },
       );
     } else if (harness === "codex") {
       if (process.platform === "win32")
         writeFileSync(join(env.CODEX_HOME, "config.toml"), (existsSync(join(env.CODEX_HOME, "config.toml")) ? readFileSync(join(env.CODEX_HOME, "config.toml"), "utf8") : "") + '\n[windows]\nsandbox = "unelevated"\n');
-      result = await runProcess(
+      result = await run(
         executable,
         [
           "exec",
@@ -218,7 +226,7 @@ async function session(label, gated, prompt, action) {
           "-c",
           `projects={${q(project)}={trust_level="trusted"}}`,
         ],
-        { cwd: project, input: prompt, timeoutMs: 240000, env },
+        { input: prompt, timeoutMs: 240000 },
       );
     } else if (harness === "opencode-v1") {
       writeOpencodeConfig(project, server.baseUrl, "local-playback", "hooknostic-playback");
@@ -235,12 +243,9 @@ async function session(label, gated, prompt, action) {
         );
       }
       writeFileSync(configPath, JSON.stringify(config, null, 2));
-      // Match the dependency helper's isolated config location.
-      env.XDG_CONFIG_HOME = openCodePlaybackConfigHome(project);
-      result = await runProcess(executable, ["run", ...(label === "explicit-native" ? ["--command", nativeSkillName("gate-opencode"), ""] : [prompt]), "--model", "drift/hooknostic-playback"], {
-        cwd: project,
+      // The launch's config home is the dependency helper's (homes above).
+      result = await run(executable, ["run", ...(label === "explicit-native" ? ["--command", nativeSkillName("gate-opencode"), ""] : [prompt]), "--model", "drift/hooknostic-playback"], {
         timeoutMs: 120000,
-        env,
       });
     } else {
       writeFileSync(
@@ -264,10 +269,8 @@ async function session(label, gated, prompt, action) {
           2,
         ),
       );
-      result = await runProcess(executable, ["run", "--standalone", "--auto", "--format", "json", prompt], {
-        cwd: project,
-        timeoutMs: 120000,
-        env: { ...env, HKN_PLAYBACK_KEY: "local-playback" },
+      result = await run(executable, ["run", "--standalone", "--auto", "--format", "json", prompt], { timeoutMs: 120000 }, {
+        HKN_PLAYBACK_KEY: "local-playback",
       });
     }
   } catch (error) {

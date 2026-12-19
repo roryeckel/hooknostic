@@ -131,10 +131,21 @@ capability; a hook lists the fields it reads in `fields`, and one a target canno
 produce exactly is reported as HN108. Accepted by a qualified id such as
 `opencode:turn.stop.correlation.turnId` in `compatibility.accept` (ADR-0027).
 
+**Reported model** — the envelope's optional `model` (`{ id, provider? }`): the model
+the harness states on one event, copied verbatim from that event's payload. Rated per
+event as `<event>.model.id` and `<event>.model.provider`, each with the native events
+(**sources**) that fill it on a range, which `inspect` prints and `hooknostic dispatch`
+holds a named `harness.nativeEvent` to (ADR-0049).
+
 **Root checkout** — the main working tree of a git repository, as opposed to a linked
 worktree made by `git worktree add`. Codex reads project hooks from the root checkout
 even for a session in a linked worktree, so project wiring synchronized into a
 worktree is reported as HN107 (ADR-0015).
+
+**SessionEnd budget** — the time Claude Code gives its SessionEnd hooks together: by
+default 1.5 seconds, which a settings-file hook's timeout raises and a plugin's does not.
+A Claude package target whose `session.end` hooks declare more handler budget between
+them is reported as HN111, a warning (ADR-0039, amended 2026-12-10).
 
 **Skill** — an Agent Plugins portable component (`skills/<name>/SKILL.md`): reusable
 instructions a harness can invoke. Not something Hooknostic generates or modifies.

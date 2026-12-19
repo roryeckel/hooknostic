@@ -3,6 +3,7 @@ import type { AdapterRegistry, Diagnostic } from "@hooknostic/core";
 import {
   formatDiagnostics,
   mcpIdentityApplies,
+  profileFieldsFor,
   resolveAgentPluginProjection,
   resolveTargetAdapter,
 } from "@hooknostic/core";
@@ -116,6 +117,52 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
     return inspectFailure(options, errors);
   }
 
+  // A range that spans several profiles resolves each cell to the least capable
+  // of them, so a capability newer builds support reads as unsupported, with no
+  // rationale. Where the profiles disagree, say what each one rates: that names
+  // the range to narrow --version to. Only here, in what inspect prints; the
+  // resolution itself is unchanged.
+  //
+  // A field is shown as each profile rates it for this range's builds in it
+  // (profileFieldsFor), never as the profile rates its own builds: a rating
+  // scoped to part of a profile (ADR-0049) the range leaves is unsupported
+  // here, and `ratedOnlyFor` names the stable builds it holds for instead.
+  type ProfileLevel = { range: string; level: string; ratedOnlyFor?: { level: string; builds: string } };
+  type Profile = (typeof resolved.profilesUsed)[number];
+  const byProfile = (
+    entryOf: (profile: Profile) => { level: string } | undefined,
+    ownOf?: (profile: Profile) => { level: string; range?: string } | undefined,
+  ): { byProfile?: ProfileLevel[] } => {
+    if (resolved.profilesUsed.length < 2) return {};
+    const levels = resolved.profilesUsed.map((profile): ProfileLevel => {
+      const level = entryOf(profile)?.level ?? "unsupported";
+      const own = ownOf?.(profile);
+      return {
+        range: profile.range,
+        level,
+        ...(own !== undefined && own.level !== level
+          ? { ratedOnlyFor: { level: own.level, builds: own.range ?? profile.range } }
+          : {}),
+      };
+    });
+    return new Set(levels.map((entry) => entry.level)).size > 1 || levels.some((entry) => entry.ratedOnlyFor)
+      ? { byProfile: levels }
+      : {};
+  };
+  const profileNote = (row: { byProfile?: ProfileLevel[] }) =>
+    row.byProfile === undefined
+      ? ""
+      : `\n             by profile: ${row.byProfile
+          .map(
+            (entry) =>
+              `${entry.range} ${entry.level}${
+                entry.ratedOnlyFor === undefined
+                  ? ""
+                  : ` (${entry.ratedOnlyFor.level} only for stable builds in ${entry.ratedOnlyFor.builds})`
+              }`,
+          )
+          .join("; ")}`;
+
   const single = options.capability ?? options.component ?? options.field;
   const ids: CapabilityId[] =
     options.capability !== undefined ? [options.capability] : single !== undefined ? [] : [...ALL_CAPABILITY_IDS];
@@ -131,6 +178,15 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
       field: id,
       level: entry?.level ?? "unsupported",
       ...(entry?.rationale !== undefined ? { rationale: entry.rationale } : {}),
+      // The native events whose payload fills a model field (ADR-0049), as
+      // emitted in harness.nativeEvent: what dispatch accepts a stated model from.
+      ...(entry?.sources !== undefined && entry.level !== "unsupported" ? { sources: [...entry.sources] } : {}),
+      // A rating scoped within its profile: the builds it holds for (ADR-0049).
+      ...(entry?.range !== undefined && entry.level !== "unsupported" ? { ratedFor: entry.range } : {}),
+      ...byProfile(
+        (profile) => profileFieldsFor(profile, version)[id],
+        (profile) => profile.fields?.[id],
+      ),
     };
   });
 
@@ -140,6 +196,7 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
       capability: id,
       level: entry?.level ?? "unsupported",
       ...(entry?.rationale !== undefined ? { rationale: entry.rationale } : {}),
+      ...byProfile((profile) => profile.matrix[id]),
     };
   });
   const projector =
@@ -217,6 +274,15 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
           // Likewise per call (ADR-0032). Null where the classifier alone decides;
           // `applies` says whether the requested range is within the declared one.
           mcpIdentity: adapter.mcpIdentity === undefined ? null : { ...adapter.mcpIdentity, applies: mcpIdentityHolds },
+          // Where tool.cwd comes from (ADR-0045); whether this range produces it is its field rating.
+          toolCwd:
+            adapter.toolCwd === undefined
+              ? null
+              : {
+                  source: adapter.toolCwd.source,
+                  rationale: adapter.toolCwd.rationale,
+                  evidence: adapter.toolCwd.evidence,
+                },
           components: componentRows,
           projectionProfiles: projection?.profilesUsed ?? [],
         },
@@ -234,7 +300,7 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
   options.io.stdout("");
   for (const row of rows) {
     options.io.stdout(
-      `${row.level.padEnd(12)} ${row.capability}${row.rationale ? `\n             ${row.rationale}` : ""}`,
+      `${row.level.padEnd(12)} ${row.capability}${row.rationale ? `\n             ${row.rationale}` : ""}${profileNote(row)}`,
     );
   }
   // Fields the decoder never sets are the majority, so a full listing names only
@@ -244,7 +310,9 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
     options.io.stdout("");
     for (const row of shownFields) {
       options.io.stdout(
-        `${row.level.padEnd(12)} ${row.field}${row.rationale ? `\n             ${row.rationale}` : ""}`,
+        `${row.level.padEnd(12)} ${row.field}${row.rationale ? `\n             ${row.rationale}` : ""}${
+          row.sources === undefined ? "" : `\n             from native events: ${row.sources.join(", ") || "none"}`
+        }${row.ratedFor === undefined ? "" : `\n             rated for builds ${row.ratedFor}`}${profileNote(row)}`,
       );
     }
     if (options.field === undefined) options.io.stdout("Other optional event fields are never produced (ADR-0027).");
@@ -268,6 +336,13 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
       const where = source === "statement" && events !== undefined ? ` (stated on ${events.join(", ")})` : "";
       options.io.stdout(`${source.padEnd(12)} tool.mcp source${where}\n             ${rationale} (${evidence})`);
     }
+  }
+  // Where tool.cwd comes from on this target (ADR-0045); its field ratings above
+  // say whether this range produces it.
+  if (single === undefined && adapter.toolCwd !== undefined) {
+    const { source, rationale, evidence } = adapter.toolCwd;
+    options.io.stdout("");
+    options.io.stdout(`${source.padEnd(12)} tool.cwd source\n             ${rationale} (${evidence})`);
   }
   if (componentRows.length > 0) {
     options.io.stdout("");

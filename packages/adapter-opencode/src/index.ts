@@ -10,9 +10,9 @@ import type {
   RuntimeBundle,
   TargetSpec,
 } from "@hooknostic/core";
-import { detectCommandVersion, isRangeFullyCovered, resolveCapabilityMatrix } from "@hooknostic/core";
+import { detectCommandVersion, isRangeFullyCovered, modelSourcesOf, resolveCapabilityMatrix } from "@hooknostic/core";
 import type { CapabilityLevels } from "@hooknostic/runtime";
-import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
+import type { ModelSources, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyOpenCode } from "./apply.js";
 import { decodeOpenCode } from "./decode.js";
@@ -38,8 +38,10 @@ import {
 } from "./toolmap.js";
 import { opencodeV2Harness } from "./v2/harness.js";
 import { opencodeV2Adapter } from "./v2/index.js";
+import { validateOpenCodeDispatchEffect } from "./validate.js";
 export { opencodeV2Harness } from "./v2/harness.js";
 export { opencodeV2CapabilityProfiles } from "./v2/profile.js";
+export { openCodeV2PluginId, promptContextKey, promptContextPlugin } from "./v2/shim.js";
 export { opencodeHarness } from "./harness.js";
 
 export { applyOpenCode, planOpenCodeApplication, serializeOpenCodeOutput } from "./apply.js";
@@ -80,6 +82,7 @@ export function opencodeShimEntrySource(options: {
   minimumCapabilityLevel?: SupportLevel;
   harnessVersion?: string;
   pluginRootOffset?: string;
+  model?: ModelSources;
 }): string {
   return [
     `import plugin from ${JSON.stringify(options.entryImportPath)};`,
@@ -98,16 +101,28 @@ export function opencodeShimEntrySource(options: {
     ...(options.pluginRootOffset !== undefined
       ? [`    pluginRoot: pluginRootFrom(import.meta.url, ${JSON.stringify(options.pluginRootOffset)}),`]
       : []),
+    ...(options.model !== undefined && Object.keys(options.model).length > 0
+      ? [`    model: ${JSON.stringify(options.model)},`]
+      : []),
     `  }, input);`,
     `export default HooknosticPlugin;`,
     "",
   ].join("\n");
 }
 
+/**
+ * The native sources of each model field an OpenCode 1.x target range rates
+ * (ADR-0049), through the same resolution a build uses. Without a range, none.
+ */
+function modelFor(range: string | undefined): ModelSources | undefined {
+  if (range === undefined) return undefined;
+  return modelSourcesOf(resolveCapabilityMatrix("opencode", opencodeCapabilityProfiles, range).fields);
+}
+
 export function opencodeV1Adapter(): HarnessAdapter {
   return {
     id: "opencode",
-    adapterVersion: "0.14.2", // kept equal to package.json by versions.test.ts
+    adapterVersion: "0.16.0", // kept equal to package.json by versions.test.ts
     harness: opencodeHarness,
     projectPaths: [".opencode/plugins", ".agents/skills", "opencode.json", "opencode.jsonc"],
     projectIntegration,
@@ -118,7 +133,7 @@ export function opencodeV1Adapter(): HarnessAdapter {
       discoveryDirectories: [".claude/skills", ".opencode/skills", ".opencode/skill"],
       projectFiles: opencodeSkillPolicy,
     },
-    projectMcpOptions: { startupTimeoutMs: true },
+    projectMcpOptions: { startupTimeoutMs: true, oauthOptOut: true },
     agentPluginProjector: opencodeAgentPluginProjector,
     // OpenCode imports the plugin module in-process.
     shimExecution: "module",
@@ -132,6 +147,14 @@ export function opencodeV1Adapter(): HarnessAdapter {
     fileCodec: opencodeFileCodec,
     fileShapes: OPENCODE_FILE_SHAPES,
     classifyTool: classifyOpenCodeTool,
+    toolCwd: {
+      source: "none",
+      rationale:
+        "bash advertises a workdir argument, but no captured hook payload carries one, so whether a call's workdir " +
+        "reaches the hook is not established and no tool event carries tool.cwd; read session.cwd, the plugin's " +
+        "directory.",
+      evidence: ".capture/shell-dialects",
+    },
     shellDialect: {
       source: "statement",
       rationale:
@@ -155,7 +178,8 @@ export function opencodeV1Adapter(): HarnessAdapter {
     publishesNpmPackage: true,
 
     shimEntry(options) {
-      return opencodeShimEntrySource(options);
+      const model = modelFor(options.targetRange);
+      return opencodeShimEntrySource({ ...options, ...(model === undefined ? {} : { model }) });
     },
 
     shimAliases() {
@@ -270,9 +294,11 @@ export function opencodeV1Adapter(): HarnessAdapter {
 
     runtime: {
       async decode(nativeEvent, invocation) {
-        return decodeOpenCode(nativeEvent, invocation);
+        const model = modelFor(invocation.targetRange);
+        return decodeOpenCode(nativeEvent, invocation, {}, model === undefined ? {} : { model });
       },
       apply: applyOpenCode,
+      validateEffect: validateOpenCodeDispatchEffect,
     },
   };
 }

@@ -1,0 +1,14 @@
+{
+  "hook": "execute.before",
+  "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\oc2\\runs\\2.0.17\\alias\\hooknostic-v2-TagsnV\\project",
+  "event": {
+    "tool": "shell",
+    "sessionID": "ses_da78b4639ffeIEjB7e2xgcpfa7",
+    "agent": "build",
+    "messageID": "msg_25874bbfd001Xx5V7TNFTirgAB",
+    "id": "call_probe_3",
+    "input": {
+      "command": "node -e \"require('node:fs').writeFileSync('cwd-probe.txt',process.cwd())\""
+    }
+  }
+}

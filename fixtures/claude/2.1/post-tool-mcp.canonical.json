@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "claude",
+    "nativeEvent": "PostToolUse"
+  },
+  "session": {
+    "id": "0520907e-3028-4baf-a4ee-f9543b0537d5",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-mcp-original-788Erp\\project"
+  },
+  "correlation": {
+    "turnId": "deb4743b-5e58-4277-9e89-ad79f17062e4",
+    "toolCallId": "toolu_playback_2"
+  },
+  "event": "tool.after",
+  "tool": {
+    "kind": "mcp",
+    "nativeName": "mcp__hooknostic_fixture__hooknostic_echo",
+    "input": {},
+    "mcp": {
+      "server": "hooknostic_fixture",
+      "tool": "hooknostic_echo"
+    }
+  },
+  "output": [
+    {
+      "type": "text",
+      "text": "hooknostic-mcp-tool-output"
+    }
+  ]
+}

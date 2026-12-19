@@ -459,6 +459,43 @@ describe("generated pi MCP extension", () => {
     warn.mockRestore();
   });
 
+  // A report never stops a registration: with console.warn replaced by one
+  // that throws, the server whose variable is missing still registers
+  // disabled, and the servers after one pi refuses still register.
+  it("registers every server though reporting throws", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {
+      throw new Error("sink refused");
+    });
+    try {
+      const { registered, module } = await load(
+        piMcpExtensionSource({
+          registrations: [
+            { name: "missing", type: "http", url: "https://example.test/${HKN_UNIT_UNSET}" },
+            { name: "taken", type: "http", url: "https://example.test/taken" },
+            { name: "free", type: "http", url: "https://example.test/free" },
+          ],
+          rootFromHere: ".",
+          launcherFromHere: "launcher.mjs",
+          resolveEnvironment: true,
+        }),
+      );
+      expect(() =>
+        module.default({
+          registerMcpServer: (name, config) => {
+            if (name === "taken") throw new Error("registered by another extension");
+            registered.push([name, config]);
+          },
+        }),
+      ).not.toThrow();
+      expect(registered).toEqual([
+        ["missing", { url: "https://example.test/${HKN_UNIT_UNSET}", enabled: false }],
+        ["free", { url: "https://example.test/free" }],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("registers the remaining servers when pi throws a revoked proxy", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { registered, module } = await load(

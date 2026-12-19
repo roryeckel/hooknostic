@@ -7,17 +7,18 @@ import {
   describeDecodedEvent,
   describeHookResult,
   dispatch,
-  formatHandlerErrors,
   formatInternalError,
   guardCommandShim,
   isInstance,
   loadCommandPlugin,
+  writeHandlerErrors,
 } from "@hooknostic/runtime";
-import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
+import type { ModelSources, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyClaude } from "./apply.js";
 import { ClaudeDecodeError, decodeClaude } from "./decode.js";
 import { claudeFileCodec, claudeShellCodec } from "./toolmap.js";
+import { validateClaudeEffect } from "./validate.js";
 
 export interface ClaudeShimOptions {
   targetId?: string;
@@ -31,6 +32,11 @@ export interface ClaudeShimOptions {
    * (ADR-0020). The generated entry resolves it from its own location.
    */
   pluginRoot?: string;
+  /**
+   * The native sources of each model field the build's target range rates
+   * (ADR-0049), settled at build time: the shim bundles no semver library.
+   */
+  model?: ModelSources;
 }
 
 async function readStdin(): Promise<string> {
@@ -59,7 +65,6 @@ export async function runClaudeCommandShim(source: CommandPluginSource, options:
   const guard = guardCommandShim((error) =>
     formatInternalError(error, { ...(hook !== undefined ? { hook } : {}), stack: debugEnabled() }),
   );
-  let exitCode = 0;
   const stdout = claimProtocolStdout();
   const trace = debugTracer();
   try {
@@ -77,8 +82,8 @@ export async function runClaudeCommandShim(source: CommandPluginSource, options:
       targetId: "claude",
       ...(options.harnessVersion !== undefined ? { harnessVersion: options.harnessVersion } : {}),
     };
-    const event = decodeClaude(nativeEvent, invocation);
-    trace?.(describeDecodedEvent(event));
+    const event = decodeClaude(nativeEvent, invocation, options.model === undefined ? {} : { model: options.model });
+    trace?.(() => describeDecodedEvent(event));
     const result = await dispatch(plugin.hooks, event, {
       targetId: options.targetId ?? "claude",
       harness: event.harness,
@@ -89,36 +94,32 @@ export async function runClaudeCommandShim(source: CommandPluginSource, options:
       ...(options.policy !== undefined ? { policy: options.policy } : {}),
       shellCodec: claudeShellCodec,
       fileCodec: claudeFileCodec,
+      validateEffect: validateClaudeEffect,
       ...(options.pluginRoot !== undefined ? { plugin: { root: options.pluginRoot } } : {}),
     });
-    trace?.(describeHookResult(result));
+    trace?.(() => describeHookResult(result));
     const native = await applyClaude(result, nativeEvent, invocation);
-    // The decision: a stray failure from here on keeps this code, so a block stays one.
-    exitCode = native.exitCode ?? 0;
-    guard.decide(exitCode);
+    // The decision, held by the guard alone: no failure from here on, stray or
+    // thrown, changes this code, so a block stays one.
+    guard.decide(native.exitCode ?? 0);
     if (native.body !== undefined) await stdout.writeReply(JSON.stringify(native.body));
+    else if (native.stdout !== undefined) await stdout.writeReply(native.stdout);
     if (native.stderr !== undefined) await guard.write(native.stderr);
     // Handler failures go to stderr on the exit-0 path. Both harnesses capture
     // it, and it must not go in the JSON body: Codex's wire schemas are
     // additionalProperties:false, so an unknown field is a hard vendor error.
-    const diagnostics = formatHandlerErrors(result);
-    if (diagnostics !== undefined) {
-      // Separator guard: a native stderr payload (e.g. a block reason) need
-      // not end in a newline, and concatenating onto it would corrupt the
-      // machine-greppable "hooknostic HNxxx" prefix.
-      const separator = native.stderr !== undefined && !native.stderr.endsWith("\n") ? "\n" : "";
-      await guard.write(`${separator}${diagnostics}\n`);
-    }
+    await writeHandlerErrors(guard, result, native.stderr);
   } catch (error) {
-    if (isInstance(error, ClaudeDecodeError)) trace?.(`ignored payload: ${error.message}`);
+    if (isInstance(error, ClaudeDecodeError)) trace?.(() => `ignored payload: ${error.message}`);
     else {
       // A Hooknostic defect, not a hook's: the same line the in-process shims report.
       await guard.report(error);
     }
-    exitCode = 0; // fail-open
+    // Fail open: before the decision the guard leaves with 0, and after it
+    // the decision stands.
   }
   await stdout.release().catch(() => {});
-  guard.finish(exitCode);
+  guard.finish();
 }
 
 // The generated entry resolves `pluginRoot` with this; it imports only the

@@ -1,0 +1,140 @@
+bun 1.3.14 | v1 | continue | Blob                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v1 | continue | File                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v1 | continue | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v1 | continue | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v1 | continue | BigInt wrapper         | ran     | input {"command":"echo original"} | HN401 true
+bun 1.3.14 | v1 | continue | typed array            | ran     | input {"command":"echo original"} | HN401 true
+bun 1.3.14 | v1 | continue | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v1 | block    | Blob                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v1 | block    | File                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v1 | block    | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v1 | block    | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v1 | block    | BigInt wrapper         | blocked | input {"command":"echo original"} | HN401 true
+bun 1.3.14 | v1 | block    | typed array            | blocked | input {"command":"echo original"} | HN401 true
+bun 1.3.14 | v1 | block    | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v2 | continue | Blob                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v2 | continue | File                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v2 | continue | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v2 | continue | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v2 | continue | BigInt wrapper         | ran     | input {"command":"echo original"} | HN401 true
+bun 1.3.14 | v2 | continue | typed array            | ran     | input {"command":"echo original"} | HN401 true
+bun 1.3.14 | v2 | continue | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v2 | block    | Blob                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v2 | block    | File                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v2 | block    | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v2 | block    | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.3.14 | v2 | block    | BigInt wrapper         | blocked | input {"command":"echo original"} | HN401 true
+bun 1.3.14 | v2 | block    | typed array            | blocked | input {"command":"echo original"} | HN401 true
+bun 1.3.14 | v2 | block    | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v1 | continue | Blob                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v1 | continue | File                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v1 | continue | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v1 | continue | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v1 | continue | BigInt wrapper         | ran     | input {"command":"echo original"} | HN401 true
+bun 1.4.2 | v1 | continue | typed array            | ran     | input {"command":"echo original"} | HN401 true
+bun 1.4.2 | v1 | continue | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v1 | block    | Blob                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v1 | block    | File                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v1 | block    | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v1 | block    | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v1 | block    | BigInt wrapper         | blocked | input {"command":"echo original"} | HN401 true
+bun 1.4.2 | v1 | block    | typed array            | blocked | input {"command":"echo original"} | HN401 true
+bun 1.4.2 | v1 | block    | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v2 | continue | Blob                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v2 | continue | File                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v2 | continue | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v2 | continue | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v2 | continue | BigInt wrapper         | ran     | input {"command":"echo original"} | HN401 true
+bun 1.4.2 | v2 | continue | typed array            | ran     | input {"command":"echo original"} | HN401 true
+bun 1.4.2 | v2 | continue | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v2 | block    | Blob                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v2 | block    | File                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v2 | block    | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v2 | block    | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.2 | v2 | block    | BigInt wrapper         | blocked | input {"command":"echo original"} | HN401 true
+bun 1.4.2 | v2 | block    | typed array            | blocked | input {"command":"echo original"} | HN401 true
+bun 1.4.2 | v2 | block    | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v1 | continue | Blob                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v1 | continue | File                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v1 | continue | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v1 | continue | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v1 | continue | BigInt wrapper         | ran     | input {"command":"echo original"} | HN401 true
+bun 1.4.4 | v1 | continue | typed array            | ran     | input {"command":"echo original"} | HN401 true
+bun 1.4.4 | v1 | continue | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v1 | block    | Blob                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v1 | block    | File                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v1 | block    | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v1 | block    | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v1 | block    | BigInt wrapper         | blocked | input {"command":"echo original"} | HN401 true
+bun 1.4.4 | v1 | block    | typed array            | blocked | input {"command":"echo original"} | HN401 true
+bun 1.4.4 | v1 | block    | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v2 | continue | Blob                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v2 | continue | File                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v2 | continue | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v2 | continue | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v2 | continue | BigInt wrapper         | ran     | input {"command":"echo original"} | HN401 true
+bun 1.4.4 | v2 | continue | typed array            | ran     | input {"command":"echo original"} | HN401 true
+bun 1.4.4 | v2 | continue | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v2 | block    | Blob                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v2 | block    | File                   | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v2 | block    | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v2 | block    | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+bun 1.4.4 | v2 | block    | BigInt wrapper         | blocked | input {"command":"echo original"} | HN401 true
+bun 1.4.4 | v2 | block    | typed array            | blocked | input {"command":"echo original"} | HN401 true
+bun 1.4.4 | v2 | block    | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+node 22.22.2 | v1 | continue | Blob                   | ran     | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v1 | continue | File                   | ran     | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v1 | continue | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+node 22.22.2 | v1 | continue | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+node 22.22.2 | v1 | continue | BigInt wrapper         | ran     | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v1 | continue | typed array            | ran     | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v1 | continue | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+node 22.22.2 | v1 | block    | Blob                   | blocked | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v1 | block    | File                   | blocked | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v1 | block    | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+node 22.22.2 | v1 | block    | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+node 22.22.2 | v1 | block    | BigInt wrapper         | blocked | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v1 | block    | typed array            | blocked | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v1 | block    | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+node 22.22.2 | v2 | continue | Blob                   | ran     | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v2 | continue | File                   | ran     | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v2 | continue | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+node 22.22.2 | v2 | continue | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+node 22.22.2 | v2 | continue | BigInt wrapper         | ran     | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v2 | continue | typed array            | ran     | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v2 | continue | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+node 22.22.2 | v2 | block    | Blob                   | blocked | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v2 | block    | File                   | blocked | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v2 | block    | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+node 22.22.2 | v2 | block    | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+node 22.22.2 | v2 | block    | BigInt wrapper         | blocked | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v2 | block    | typed array            | blocked | input {"command":"echo original"} | HN401 true
+node 22.22.2 | v2 | block    | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+node 24.23.0 | v1 | continue | Blob                   | ran     | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v1 | continue | File                   | ran     | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v1 | continue | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+node 24.23.0 | v1 | continue | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+node 24.23.0 | v1 | continue | BigInt wrapper         | ran     | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v1 | continue | typed array            | ran     | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v1 | continue | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+node 24.23.0 | v1 | block    | Blob                   | blocked | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v1 | block    | File                   | blocked | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v1 | block    | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+node 24.23.0 | v1 | block    | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+node 24.23.0 | v1 | block    | BigInt wrapper         | blocked | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v1 | block    | typed array            | blocked | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v1 | block    | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+node 24.23.0 | v2 | continue | Blob                   | ran     | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v2 | continue | File                   | ran     | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v2 | continue | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+node 24.23.0 | v2 | continue | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+node 24.23.0 | v2 | continue | BigInt wrapper         | ran     | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v2 | continue | typed array            | ran     | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v2 | continue | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false
+node 24.23.0 | v2 | block    | Blob                   | blocked | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v2 | block    | File                   | blocked | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v2 | block    | URL                    | ran     | input {"command":"echo rewritten"} | HN401 false
+node 24.23.0 | v2 | block    | WeakRef                | ran     | input {"command":"echo rewritten"} | HN401 false
+node 24.23.0 | v2 | block    | BigInt wrapper         | blocked | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v2 | block    | typed array            | blocked | input {"command":"echo original"} | HN401 true
+node 24.23.0 | v2 | block    | plain record (control) | ran     | input {"command":"echo rewritten"} | HN401 false

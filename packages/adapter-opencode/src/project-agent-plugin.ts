@@ -888,6 +888,8 @@ export function createOpenCodeAgentPluginProjector(emitters?: {
           ...(degradations.length === 0 ? {} : { degradations }),
           copiedPaths: [...copiedPaths].sort((a, b) => a.localeCompare(b)),
         },
+        // The list written into the launcher document above, for core's HN105.
+        ...(launcherServers.length === 0 ? {} : { launcherServers }),
       };
     },
   };

@@ -25,5 +25,8 @@
       ],
       "patchKey": "command"
     }
+  },
+  "model": {
+    "id": "hooknostic-playback"
   }
 }

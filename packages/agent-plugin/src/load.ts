@@ -299,6 +299,36 @@ function loopback(hostname: string): boolean {
   return family === 6 && host === "::1";
 }
 
+/** The two names a client binds in every stdio server's environment. */
+const CLIENT_BOUND_ENV = new Set(["PLUGIN_ROOT", "PLUGIN_DATA"]);
+
+/** `value` with its ASCII letters raised and every other character as it was. */
+function asciiUpperCase(value: string): string {
+  return value.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
+}
+
+/**
+ * Whether an `env` key names a variable the client binds, in any spelling the
+ * platform treats as that name.
+ *
+ * The schema refuses only the uppercase spelling, but Windows environment
+ * names are case-insensitive, so there `plugin_root` is PLUGIN_ROOT, and
+ * Agent Plugins 1.0 has the client replace it (9.1): the declared value never
+ * arrives. A package is validated where it is built and launched where it is
+ * consumed, so a key that collides on any platform is refused on every one, as
+ * `hasAmbiguousSeparator` refuses a path.
+ *
+ * ASCII folding, not toUpperCase(): Windows folds names with its own case
+ * table, and for these all-ASCII names that comes to ASCII case. Observed by
+ * effect (`.capture/claude-mcp-env-spelling/windows-folding.json`), it keeps
+ * the dotless ı, the long ſ, the Kelvin sign and the dotted İ apart from I, S,
+ * K and i, where toUpperCase() maps the first two into ASCII. So PLUGıN_ROOT is
+ * another variable, and stays valid.
+ */
+function clientBoundEnvKey(key: string): boolean {
+  return CLIENT_BOUND_ENV.has(asciiUpperCase(key));
+}
+
 function validRemoteUrl(value: unknown): value is string {
   if (typeof value !== "string" || value.length === 0) return false;
   try {
@@ -349,12 +379,10 @@ function validateServer(
         ? command.length > 2 && containedPortablePath(root, command, "./")
         : !command.includes("/") && !command.includes("\\"));
     const argsValid = args === undefined || (Array.isArray(args) && args.every((item) => typeof item === "string"));
+    const clientBound = object(env) ? Object.keys(env).filter(clientBoundEnvKey) : [];
     const envValid =
       env === undefined ||
-      (object(env) &&
-        Object.entries(env).every(
-          ([key, item]) => key !== "PLUGIN_ROOT" && key !== "PLUGIN_DATA" && typeof item === "string",
-        ));
+      (object(env) && clientBound.length === 0 && Object.values(env).every((item) => typeof item === "string"));
     const cwdValid =
       cwd === undefined ||
       (typeof cwd === "string" &&
@@ -368,7 +396,15 @@ function validateServer(
           cwd === "${PLUGIN_DATA}" ||
           (cwd.startsWith("${PLUGIN_DATA}/") && !cwd.slice("${PLUGIN_DATA}/".length).split("/").includes(".."))));
     if (Object.keys(value).some((key) => !allowed.has(key)) || !commandValid || !argsValid || !envValid || !cwdValid) {
-      issue(issues, "warn", "mcp", `MCP stdio server ${JSON.stringify(name)} is invalid and was skipped.`, path);
+      // Named, because the schema accepts every spelling but the uppercase one.
+      const described = clientBound.map((key) =>
+        CLIENT_BOUND_ENV.has(key) ? JSON.stringify(key) : `${JSON.stringify(key)} (${asciiUpperCase(key)} on Windows)`,
+      );
+      const reason =
+        described.length === 0
+          ? "is invalid"
+          : `declares env ${described.length === 1 ? "key" : "keys"} ${described.join(" and ")}, which the client binds itself,`;
+      issue(issues, "warn", "mcp", `MCP stdio server ${JSON.stringify(name)} ${reason} and was skipped.`, path);
       return undefined;
     }
     return {

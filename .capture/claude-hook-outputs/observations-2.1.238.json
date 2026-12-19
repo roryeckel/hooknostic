@@ -1,0 +1,1453 @@
+{
+  "harness": "claude",
+  "version": "2.1.238",
+  "platform": "win32",
+  "probes": {
+    "tool-output": {
+      "bash-bad-optional": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-09666637",
+            "stderr": "",
+            "interrupted": false,
+            "noOutputExpected": "no"
+          }
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "reason": {
+          "inRequests": [],
+          "toolResultRequest": 2
+        },
+        "exit": 0
+      },
+      "bash-foreign-object": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "text": "HKN-REPLACED-6e0168d4"
+          }
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "bash-from-response": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-e08349ed",
+            "stderr": "",
+            "interrupted": false,
+            "isImage": false,
+            "noOutputExpected": false
+          }
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-e08349ed",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "bash-mcp-field": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedMCPToolOutput": "HKN-REPLACED-8f825d4c"
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "bash-no-interrupted": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-3a7335b3",
+            "stderr": ""
+          }
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "reason": {
+          "inRequests": [],
+          "toolResultRequest": 2
+        },
+        "exit": 0
+      },
+      "bash-original": {
+        "tool": "Bash",
+        "emitted": null,
+        "toolResponse": {
+          "stdout": "hkn-original-output",
+          "stderr": "",
+          "interrupted": false,
+          "isImage": false,
+          "noOutputExpected": false
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "bash-shape": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-dd4fb2d8",
+            "stderr": "",
+            "interrupted": false,
+            "isImage": false
+          }
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-dd4fb2d8",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "bash-shape-block": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-174eed46",
+            "stderr": "",
+            "interrupted": false,
+            "isImage": false
+          }
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-174eed46",
+          "isError": false
+        },
+        "reason": {
+          "inRequests": [
+            2
+          ],
+          "toolResultRequest": 2
+        },
+        "exit": 0
+      },
+      "bash-shape-no-isimage": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-1d9b786a",
+            "stderr": "",
+            "interrupted": false
+          }
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-1d9b786a",
+          "isError": false
+        },
+        "reason": {
+          "inRequests": [],
+          "toolResultRequest": 2
+        },
+        "exit": 0
+      },
+      "bash-stdout-only": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-6df94a4c"
+          }
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "reason": {
+          "inRequests": [],
+          "toolResultRequest": 2
+        },
+        "exit": 0
+      },
+      "bash-string": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": "HKN-REPLACED-1d5f524e"
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "hkn-original-output",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "bash-unknown-field": {
+        "tool": "Bash",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "stdout": "HKN-REPLACED-c9749392",
+            "stderr": "",
+            "interrupted": false,
+            "hknUnknownField": 1
+          }
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-c9749392",
+          "isError": false
+        },
+        "reason": {
+          "inRequests": [],
+          "toolResultRequest": 2
+        },
+        "exit": 0
+      },
+      "mcp-block-no-text": {
+        "tool": "mcp__hooknostic_fixture__hooknostic_echo",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": [
+            {
+              "type": "text"
+            }
+          ]
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": false,
+          "toolResult": "undefined is not an object (evaluating 'r.text.length')",
+          "isError": true
+        },
+        "reason": {
+          "inRequests": [],
+          "toolResultRequest": 2
+        },
+        "exit": 0
+      },
+      "mcp-blocks": {
+        "tool": "mcp__hooknostic_fixture__hooknostic_echo",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": [
+            {
+              "type": "text",
+              "text": "HKN-REPLACED-6836fc27"
+            }
+          ]
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": [
+            {
+              "type": "text",
+              "text": "HKN-REPLACED-6836fc27"
+            }
+          ],
+          "isError": false
+        },
+        "exit": 0
+      },
+      "mcp-legacy": {
+        "tool": "mcp__hooknostic_fixture__hooknostic_echo",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedMCPToolOutput": "HKN-REPLACED-b132a849"
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-b132a849",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "mcp-object": {
+        "tool": "mcp__hooknostic_fixture__hooknostic_echo",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "text": "HKN-REPLACED-52c85c6e"
+          }
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": false,
+          "toolResult": "e.reduce is not a function. (In 'e.reduce((t,r)=>t+(r.type===\"text\"?r.text.length:0),0)', 'e.reduce' is undefined)",
+          "isError": true
+        },
+        "exit": 0
+      },
+      "mcp-original": {
+        "tool": "mcp__hooknostic_fixture__hooknostic_echo",
+        "emitted": null,
+        "toolResponse": [
+          {
+            "type": "text",
+            "text": "hooknostic-mcp-tool-output"
+          }
+        ],
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": [
+            {
+              "type": "text",
+              "text": "hooknostic-mcp-tool-output"
+            }
+          ],
+          "isError": false
+        },
+        "exit": 0
+      },
+      "mcp-string": {
+        "tool": "mcp__hooknostic_fixture__hooknostic_echo",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": "HKN-REPLACED-1100db5c"
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-1100db5c",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "mcp-string-block": {
+        "tool": "mcp__hooknostic_fixture__hooknostic_echo",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": "HKN-REPLACED-948ad3ea"
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "HKN-REPLACED-948ad3ea",
+          "isError": false
+        },
+        "reason": {
+          "inRequests": [
+            2
+          ],
+          "toolResultRequest": 2
+        },
+        "exit": 0
+      },
+      "read-from-response": {
+        "tool": "Read",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": {
+            "type": "text",
+            "file": {
+              "filePath": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-from-response-lMTBUc\\project\\seed.txt",
+              "content": "HKN-REPLACED-1af395a5",
+              "numLines": 2,
+              "startLine": 1,
+              "totalLines": 2
+            }
+          }
+        },
+        "modelSaw": {
+          "replacement": true,
+          "original": false,
+          "toolResult": "1\tHKN-REPLACED-1af395a5",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "read-original": {
+        "tool": "Read",
+        "emitted": null,
+        "toolResponse": {
+          "type": "text",
+          "file": {
+            "filePath": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-original-PMbels\\project\\seed.txt",
+            "content": "hkn-original-file\n",
+            "numLines": 2,
+            "startLine": 1,
+            "totalLines": 2
+          }
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "1\thkn-original-file\n2\t",
+          "isError": false
+        },
+        "exit": 0
+      },
+      "read-string": {
+        "tool": "Read",
+        "emitted": {
+          "hookEventName": "PostToolUse",
+          "updatedToolOutput": "HKN-REPLACED-97119339"
+        },
+        "modelSaw": {
+          "replacement": false,
+          "original": true,
+          "toolResult": "1\thkn-original-file\n2\t",
+          "isError": false
+        },
+        "exit": 0
+      }
+    },
+    "precompact": {
+      "custom-and-stdout": {
+        "emitted": {
+          "stdout": "HKN-PRECOMPACT-2680d252… (23 chars)"
+        },
+        "customInstructions": "HKN-CUSTOM-2680d252",
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": "HKN-CUSTOM-2680d252",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 0,
+            "messages": 0
+          }
+        ],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Not enough messages to compact."
+          }
+        ]
+      },
+      "custom-only": {
+        "emitted": null,
+        "customInstructions": "HKN-CUSTOM-0d66219e",
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": "HKN-CUSTOM-0d66219e",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 0,
+            "messages": 0
+          }
+        ],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Not enough messages to compact."
+          }
+        ]
+      },
+      "json-context": {
+        "emitted": {
+          "hookSpecificOutput": {
+            "hookEventName": "PreCompact",
+            "additionalContext": "HKN-PRECOMPACT-69502b5e"
+          }
+        },
+        "customInstructions": null,
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 0,
+            "messages": 0
+          }
+        ],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Not enough messages to compact."
+          }
+        ]
+      },
+      "stdout-long": {
+        "emitted": {
+          "stdout": "HKN-PRECOMPACT-HEAD-2afbd2d6 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (12058 chars)"
+        },
+        "customInstructions": null,
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 0,
+            "messages": 0
+          }
+        ],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Not enough messages to compact."
+          }
+        ]
+      },
+      "stdout-text": {
+        "emitted": {
+          "stdout": "HKN-PRECOMPACT-0c1ebc7c… (23 chars)"
+        },
+        "customInstructions": null,
+        "exits": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 0,
+            "messages": 0
+          }
+        ],
+        "found": {
+          "hook": [],
+          "head": [],
+          "tail": [],
+          "custom": []
+        },
+        "compactResult": [
+          {
+            "subtype": "success",
+            "result": "Not enough messages to compact."
+          }
+        ]
+      }
+    },
+    "precompact-pty": {
+      "custom-and-stdout": {
+        "surface": "interactive pty",
+        "emitted": {
+          "$stdout": "HKN-PRECOMPACT-6c3d5f5e"
+        },
+        "customInstructions": "HKN-CUSTOM-6c3d5f5e",
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": "HKN-CUSTOM-6c3d5f5e",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 29,
+            "messages": 8,
+            "additionalInstructions": true
+          }
+        ],
+        "found": {
+          "hook": [
+            {
+              "request": 0,
+              "where": [
+                "user#6"
+              ]
+            }
+          ],
+          "custom": [
+            {
+              "request": 0,
+              "where": [
+                "user#6"
+              ]
+            }
+          ]
+        }
+      },
+      "custom-only": {
+        "surface": "interactive pty",
+        "emitted": null,
+        "customInstructions": "HKN-CUSTOM-db74ede5",
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": "HKN-CUSTOM-db74ede5",
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 29,
+            "messages": 8,
+            "additionalInstructions": true
+          }
+        ],
+        "found": {
+          "hook": [],
+          "custom": [
+            {
+              "request": 0,
+              "where": [
+                "user#6"
+              ]
+            }
+          ]
+        }
+      },
+      "encoded-decision-block": {
+        "surface": "interactive pty",
+        "emitted": {
+          "$stdout": "Compaction instructions from hooks:\n{\"decision\":\"block\",\"reason\":\"HKN-PRECOMPACT-c3f49c68\"}"
+        },
+        "customInstructions": null,
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 29,
+            "messages": 8,
+            "additionalInstructions": true
+          }
+        ],
+        "found": {
+          "hook": [
+            {
+              "request": 0,
+              "where": [
+                "user#6"
+              ]
+            }
+          ],
+          "custom": []
+        }
+      },
+      "json-context": {
+        "surface": "interactive pty",
+        "emitted": {
+          "hookSpecificOutput": {
+            "hookEventName": "PreCompact",
+            "additionalContext": "HKN-PRECOMPACT-c75c930b"
+          }
+        },
+        "customInstructions": null,
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 29,
+            "messages": 8,
+            "additionalInstructions": false
+          }
+        ],
+        "found": {
+          "hook": [],
+          "custom": []
+        }
+      },
+      "stdout-and-stderr": {
+        "surface": "interactive pty",
+        "emitted": {
+          "$stdout": "HKN-PRECOMPACT-a16edf7f",
+          "$stderr": "HKN-PRECOMPACT-STDERR-a16edf7f"
+        },
+        "customInstructions": null,
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 29,
+            "messages": 8,
+            "additionalInstructions": true
+          }
+        ],
+        "found": {
+          "hook": [
+            {
+              "request": 0,
+              "where": [
+                "user#6"
+              ]
+            }
+          ],
+          "custom": [],
+          "stderr": []
+        }
+      },
+      "stdout-decision-block": {
+        "surface": "interactive pty",
+        "emitted": {
+          "$stdout": "{\"decision\":\"block\",\"reason\":\"HKN-PRECOMPACT-37f29c62\"}"
+        },
+        "customInstructions": null,
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [],
+        "found": {
+          "hook": [],
+          "custom": []
+        }
+      },
+      "stdout-decision-block-spaced": {
+        "surface": "interactive pty",
+        "emitted": {
+          "$stdout": "  \n{\"decision\":\"block\",\"reason\":\"HKN-PRECOMPACT-43d30625\"}"
+        },
+        "customInstructions": null,
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 0,
+        "compactRequests": [],
+        "found": {
+          "hook": [],
+          "custom": []
+        }
+      },
+      "stdout-text": {
+        "surface": "interactive pty",
+        "emitted": {
+          "$stdout": "HKN-PRECOMPACT-cc2ac403"
+        },
+        "customInstructions": null,
+        "preCompact": [
+          {
+            "trigger": "manual",
+            "custom_instructions": null,
+            "keys": [
+              "session_id",
+              "transcript_path",
+              "cwd",
+              "prompt_id",
+              "hook_event_name",
+              "trigger",
+              "custom_instructions"
+            ]
+          }
+        ],
+        "postCompactFired": 1,
+        "compactRequests": [
+          {
+            "index": 0,
+            "tools": 29,
+            "messages": 8,
+            "additionalInstructions": true
+          }
+        ],
+        "found": {
+          "hook": [
+            {
+              "request": 0,
+              "where": [
+                "user#6"
+              ]
+            }
+          ],
+          "custom": []
+        }
+      }
+    },
+    "session-end": {
+      "package-exit-0": {
+        "delivery": "package",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 0,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 168,
+            "runEnteredAfterMs": 131
+          },
+          {
+            "wallMs": 224,
+            "runEnteredAfterMs": 191
+          },
+          {
+            "wallMs": 197,
+            "runEnteredAfterMs": 149
+          },
+          {
+            "wallMs": 182,
+            "runEnteredAfterMs": 147
+          },
+          {
+            "wallMs": 208,
+            "runEnteredAfterMs": 176
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 3686,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 36,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 35,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 2779,
+            "finishedAfterClaudeExitMs": -2744,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          },
+          {
+            "exit": 0,
+            "sessionEndMs": 1663,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 63,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 63,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 1308,
+            "finishedAfterClaudeExitMs": -1245,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          },
+          {
+            "exit": 0,
+            "sessionEndMs": 1400,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 52,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 52,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 1201,
+            "finishedAfterClaudeExitMs": -1149,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          }
+        ]
+      },
+      "package-exit-1000": {
+        "delivery": "package",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 1000,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 74,
+            "runEnteredAfterMs": 40
+          },
+          {
+            "wallMs": 79,
+            "runEnteredAfterMs": 47
+          },
+          {
+            "wallMs": 74,
+            "runEnteredAfterMs": 38
+          },
+          {
+            "wallMs": 73,
+            "runEnteredAfterMs": 39
+          },
+          {
+            "wallMs": 74,
+            "runEnteredAfterMs": 40
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 2407,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 45,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 1046,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 2169,
+            "finishedAfterClaudeExitMs": -1123,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          }
+        ]
+      },
+      "package-exit-3000": {
+        "delivery": "package",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 3000,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 108,
+            "runEnteredAfterMs": 71
+          },
+          {
+            "wallMs": 165,
+            "runEnteredAfterMs": 130
+          },
+          {
+            "wallMs": 82,
+            "runEnteredAfterMs": 49
+          },
+          {
+            "wallMs": 178,
+            "runEnteredAfterMs": 114
+          },
+          {
+            "wallMs": 98,
+            "runEnteredAfterMs": 62
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 4359,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 47,
+            "hookFinished": false,
+            "finishedAfterProcessStartMs": null,
+            "lastAliveAfterProcessStartMs": 2453,
+            "claudeExitedAfterProcessStartMs": 4093,
+            "finishedAfterClaudeExitMs": null,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          }
+        ]
+      },
+      "package-exit-3000-env": {
+        "delivery": "package",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 3000,
+        "hookBudgetMs": 15000,
+        "env": {
+          "CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS": "8000"
+        },
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 67,
+            "runEnteredAfterMs": 34
+          },
+          {
+            "wallMs": 69,
+            "runEnteredAfterMs": 34
+          },
+          {
+            "wallMs": 72,
+            "runEnteredAfterMs": 35
+          },
+          {
+            "wallMs": 71,
+            "runEnteredAfterMs": 36
+          },
+          {
+            "wallMs": 82,
+            "runEnteredAfterMs": 40
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 4354,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 34,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 3037,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 4195,
+            "finishedAfterClaudeExitMs": -1158,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          }
+        ]
+      },
+      "package-headless-0": {
+        "delivery": "package",
+        "surface": "headless -p",
+        "hookSleepMs": 0,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 79,
+            "runEnteredAfterMs": 44
+          },
+          {
+            "wallMs": 76,
+            "runEnteredAfterMs": 41
+          },
+          {
+            "wallMs": 76,
+            "runEnteredAfterMs": 38
+          },
+          {
+            "wallMs": 84,
+            "runEnteredAfterMs": 51
+          },
+          {
+            "wallMs": 87,
+            "runEnteredAfterMs": 56
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 1896,
+            "hookStarted": true,
+            "reason": "other",
+            "runEnteredAfterMs": 68,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 69,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 188,
+            "finishedAfterClaudeExitMs": -119,
+            "stderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"sdk\"}\n"
+          },
+          {
+            "exit": 0,
+            "sessionEndMs": 13086,
+            "hookStarted": true,
+            "reason": "other",
+            "runEnteredAfterMs": 213,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 213,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 411,
+            "finishedAfterClaudeExitMs": -198,
+            "stderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"sdk\"}\n"
+          },
+          {
+            "exit": 0,
+            "sessionEndMs": 12133,
+            "hookStarted": true,
+            "reason": "other",
+            "runEnteredAfterMs": 146,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 146,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 289,
+            "finishedAfterClaudeExitMs": -143,
+            "stderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"sdk\"}\n"
+          }
+        ]
+      },
+      "package-headless-3000": {
+        "delivery": "package",
+        "surface": "headless -p",
+        "hookSleepMs": 3000,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 85,
+            "runEnteredAfterMs": 52
+          },
+          {
+            "wallMs": 91,
+            "runEnteredAfterMs": 57
+          },
+          {
+            "wallMs": 75,
+            "runEnteredAfterMs": 38
+          },
+          {
+            "wallMs": 81,
+            "runEnteredAfterMs": 40
+          },
+          {
+            "wallMs": 74,
+            "runEnteredAfterMs": 39
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 4122,
+            "hookStarted": true,
+            "reason": "other",
+            "runEnteredAfterMs": 63,
+            "hookFinished": false,
+            "finishedAfterProcessStartMs": null,
+            "lastAliveAfterProcessStartMs": 2567,
+            "claudeExitedAfterProcessStartMs": 2694,
+            "finishedAfterClaudeExitMs": null,
+            "stderr": "[claude-code:unrecognized_model] {\"model\":\"hooknostic-playback\",\"query_source\":\"sdk\"}\nSessionEnd hook [node ${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs] failed: Hook cancelled\n"
+          }
+        ]
+      },
+      "project-exit-3000": {
+        "delivery": "project",
+        "surface": "interactive pty, /exit",
+        "hookSleepMs": 3000,
+        "hookBudgetMs": 15000,
+        "env": {},
+        "generatedSessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "node",
+                "args": [
+                  "${CLAUDE_PROJECT_DIR}/.hooknostic/artifacts/claude/runtime/hooknostic.mjs"
+                ],
+                "timeout": 20,
+                "timeoutSec": "hooknostic: Claude Code only; GitHub Copilot CLI must not run this entry"
+              }
+            ]
+          }
+        ],
+        "coldStart": [
+          {
+            "wallMs": 67,
+            "runEnteredAfterMs": 33
+          },
+          {
+            "wallMs": 75,
+            "runEnteredAfterMs": 36
+          },
+          {
+            "wallMs": 71,
+            "runEnteredAfterMs": 35
+          },
+          {
+            "wallMs": 66,
+            "runEnteredAfterMs": 34
+          },
+          {
+            "wallMs": 70,
+            "runEnteredAfterMs": 35
+          }
+        ],
+        "runs": [
+          {
+            "exit": 0,
+            "sessionEndMs": 4322,
+            "hookStarted": true,
+            "reason": "prompt_input_exit",
+            "runEnteredAfterMs": 37,
+            "hookFinished": true,
+            "finishedAfterProcessStartMs": 3038,
+            "lastAliveAfterProcessStartMs": null,
+            "claudeExitedAfterProcessStartMs": 4155,
+            "finishedAfterClaudeExitMs": -1117,
+            "screenTail": "  /memory                       Edit CLAUDE.md files and memory settings\n  /autocompact                  Set how full the context gets before auto-summarizing\n  /subtask                      Send a subagent off with your full context; its result comes back here\n  /clear                        Start a new session with empty context; previous session stays on disk\n                                (resumable with /resume)\n  /compact                      Free up context by summarizing the conversation so far"
+          }
+        ]
+      }
+    }
+  }
+}

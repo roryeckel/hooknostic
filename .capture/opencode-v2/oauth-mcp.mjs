@@ -1,6 +1,14 @@
 // Constructed OAuth issuer + protected MCP resource. Every endpoint is loopback.
+// The resource is a legacy (MCP 2025-11-25 or earlier) Streamable HTTP server.
+// Once authorized, a request whose MCP-Protocol-Version it does not support --
+// an MCP 2026-07-28 client's `server/discover` probe, for one -- gets a plain
+// 400, the answer that client falls back to `initialize` on
+// (packages/cli/test/mcp-legacy-http.mjs). At a supported version, or with no
+// header, an unserved method gets 200 and JSON-RPC error -32601.
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
+
+import { acceptsProtocolVersion, negotiateProtocolVersion } from "../../packages/cli/test/mcp-legacy-http.mjs";
 
 export async function startOAuthMcp() {
   const requests = [], errors = [];
@@ -41,12 +49,16 @@ export async function startOAuthMcp() {
     if (!(req.headers.authorization === "Bearer hooknostic-refreshed-access" || (req.headers.authorization === "Bearer hooknostic-initial-access" && Date.now() < expires))) {
       res.writeHead(401, { "www-authenticate": `Bearer resource_metadata="${url}/.well-known/oauth-protected-resource"` }); res.end(); return;
     }
+    if (!acceptsProtocolVersion(req.headers)) { res.writeHead(400); res.end(); return; }
     if (req.method !== "POST") { res.writeHead(405); res.end(); return; }
     if (body.id === undefined) { res.writeHead(202); res.end(); return; }
-    const result = body.method === "initialize" ? { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "hooknostic-oauth", version: "1.0.0" } }
+    const result = body.method === "initialize" ? { protocolVersion: negotiateProtocolVersion(body.params?.protocolVersion), capabilities: { tools: {} }, serverInfo: { name: "hooknostic-oauth", version: "1.0.0" } }
       : body.method === "tools/list" ? { tools: [{ name: "hooknostic_echo", description: "Offline protected echo", inputSchema: { type: "object", properties: {} } }] }
-      : body.method === "tools/call" ? { content: [{ type: "text", text: "hooknostic-oauth-output" }] } : {};
-    json(200, { jsonrpc: "2.0", id: body.id, result });
+      : body.method === "tools/call" ? { content: [{ type: "text", text: "hooknostic-oauth-output" }] }
+      : body.method === "ping" ? {} : undefined;
+    json(200, result === undefined
+      ? { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } }
+      : { jsonrpc: "2.0", id: body.id, result });
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   url = `http://127.0.0.1:${server.address().port}`;

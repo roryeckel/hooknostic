@@ -1,0 +1,23 @@
+{
+  "hook": "event",
+  "event": {
+    "id": "evt_2599844cd001mAGzVeoqS8IDsm",
+    "created": 1796799481037,
+    "type": "session.instructions.updated",
+    "durable": {
+      "aggregateID": "ses_da667bf83ffeHhr65jdZFGHrdo",
+      "seq": 15,
+      "version": 2
+    },
+    "location": {
+      "directory": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-4S7Zav\\project"
+    },
+    "data": {
+      "sessionID": "ses_da667bf83ffeHhr65jdZFGHrdo",
+      "delta": {
+        "api/hooknostic-prompt-msg_2599844c7001c0d.wfjsh.b.g.o.h7.e": "14cd52b6a14d55742dfdf15bc61b43095a9dad553e11af7e4a3e584e74adf3e1"
+      },
+      "text": "<context key=\"hooknostic-prompt-msg_2599844c7001c0d.wfjsh.b.g.o.h7.e\">\nhooknostic-context [prompt.before]\n</context>"
+    }
+  }
+}

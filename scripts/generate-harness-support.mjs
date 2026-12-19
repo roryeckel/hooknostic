@@ -12,21 +12,16 @@ import { writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { tableCell } from "./markdown-table.mjs";
+import { declaredProfiles, narrowerFieldRows, supportPageAdapters } from "./narrower-field-rows.mjs";
+import { validationEvidenceRows } from "./validation-evidence-rows.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { defaultAdapterRegistry, resolveAgentPluginProjection } = await import(
   new URL("../packages/cli/dist/index.js", import.meta.url).href
 );
 
-const registry = defaultAdapterRegistry();
-const adapters = Object.values(registry).flatMap((adapter) =>
-  adapter.harnessFamilies
-    ? adapter.harnessFamilies.map(
-        (harness) =>
-          adapter.resolveTarget({ id: adapter.id, version: harness.recommendedRange, delivery: "project", output: "." })
-            .adapter,
-      )
-    : [adapter],
-);
+const adapters = supportPageAdapters(defaultAdapterRegistry());
 
 // --- docs/harness-support.md -------------------------------------------------
 
@@ -58,7 +53,8 @@ for (const adapter of adapters) {
     `| ${meta.displayName} (\`${adapter.id}\`) | \`${meta.recommendedRange}\` | ` +
       `${adapter
         .supportedHarnessVersions()
-        .map((range) => `\`${range}\``)
+        // A profile can be a union (`... || ...`), whose pipes would end the cell.
+        .map((range) => `\`${tableCell(range)}\``)
         .join(", ")} | ` +
       `${meta.referenceVersion} | \`fixtures/${adapter.id}/${meta.fixtureDir}\` |`,
   );
@@ -74,24 +70,39 @@ for (const adapter of adapters) {
     delivery: "project",
     output: ".",
   });
-  for (const profile of resolution.profilesUsed) {
-    for (const record of profile.source.validatedOn) {
-      lines.push(
-        `| ${record.version} | ${record.date} | ${record.method} | ` +
-          `${record.artifact ? `\`${record.artifact}\`` : "—"} | ${record.what} |`,
-      );
-    }
-  }
+  // Each record once, the rolling playback record last so its row stays put
+  // whichever profile holds it (scripts/validation-evidence-rows.mjs).
+  lines.push(...validationEvidenceRows(resolution.profilesUsed));
   lines.push("");
   // Optional event fields (ADR-0027): what a hook declaring `fields` gets here.
-  // A field this table omits is never produced, and a hook that declares it
-  // fails the build with HN108 unless the author accepts it.
+  // The first table resolves the recommended range, so it keeps only what every
+  // build there produces; a field rated on part of the builds follows with its
+  // ranges (scripts/narrower-field-rows.mjs). A field the page lists nowhere is
+  // never produced, and a hook that declares it fails the build with HN108
+  // unless the author accepts it.
   lines.push("#### Optional event fields", "");
   lines.push("| Field | Support | Rationale |", "| --- | --- | --- |");
   for (const [field, support] of Object.entries(resolution.fields ?? {})) {
-    lines.push(`| \`${field}\` | ${support.level} | ${support.rationale ?? "—"} |`);
+    lines.push(`| \`${field}\` | ${support.level} | ${tableCell(support.rationale ?? "—")} |`);
   }
-  lines.push("", "Fields not listed are never produced; declaring one reports `HN108`.", "");
+  const narrower = narrowerFieldRows(adapter, new Set(Object.keys(resolution.fields ?? {})));
+  if (narrower.length > 0) {
+    lines.push(
+      "",
+      `The table above is the recommended range \`${meta.recommendedRange}\`. These fields are produced only on`,
+      "part of it: a target gets one only when its version range lies within the ranges listed.",
+      "",
+      "| Range | Field | Support | Rationale |",
+      "| --- | --- | --- | --- |",
+      ...narrower,
+    );
+  }
+  lines.push(
+    "",
+    "`tool.cwd` and `model` have sections of their own below. Any other field not listed is never produced;",
+    "declaring one reports `HN108`.",
+    "",
+  );
   if (adapter.projectComponentProfiles) {
     lines.push("#### Project delivery", "");
     componentTables(
@@ -131,6 +142,60 @@ for (const adapter of adapters) {
       "",
       "`tool.mcp` " + sources[adapter.mcpIdentity.source] + ". " + adapter.mcpIdentity.rationale,
       "Evidence: `" + adapter.mcpIdentity.evidence + "`.",
+      "",
+    );
+  }
+  // And for the call's working directory (ADR-0045). Whether a range produces
+  // it is its field rating; a profile narrower than the recommended range can
+  // rate it where the table above does not.
+  if (adapter.toolCwd) {
+    const sources = {
+      input: "comes from **the tool input**",
+      envelope: "comes from **what the harness states beside the call**",
+      none: "is **never set** on this harness",
+    };
+    const rated = (adapter.supportedHarnessVersions?.() ?? []).filter((range) => {
+      const fields = adapter.capabilities({ id: adapter.id, version: range, delivery: "project", output: "." }).fields;
+      return Object.keys(fields ?? {}).some((id) => id.endsWith(".tool.cwd"));
+    });
+    lines.push(
+      "#### Tool working directory",
+      "",
+      "`tool.cwd` " +
+        sources[adapter.toolCwd.source] +
+        (adapter.toolCwd.source === "none" || rated.length === 0
+          ? ""
+          : ", on " + rated.map((range) => "`" + range + "`").join(" and ")) +
+        ". " +
+        adapter.toolCwd.rationale,
+      "Evidence: `" + adapter.toolCwd.evidence + "`.",
+      "",
+    );
+  }
+  // The model the harness reports (ADR-0049): each rating with the builds it
+  // holds for (its own range within its profile, else the profile's) and the
+  // native events whose payload fills it. Most are narrower than the
+  // recommended range, so the table above can omit them.
+  const modelRows = [];
+  for (const profile of declaredProfiles(adapter)) {
+    for (const [id, entry] of Object.entries(profile.fields ?? {})) {
+      if (!/\.model\.(id|provider)$/.test(id) || entry.level === "unsupported") continue;
+      modelRows.push(
+        `| \`${tableCell(entry.range ?? profile.range)}\` | \`${id}\` | ${entry.level} | ` +
+          `${(entry.sources ?? []).map((source) => "`" + source + "`").join(", ")} | ${tableCell(entry.rationale ?? "—")} |`,
+      );
+    }
+  }
+  lines.push("#### Reported model", "");
+  if (modelRows.length === 0) {
+    lines.push("`model` is **never set** on this harness: no profile rates it (ADR-0049).", "");
+  } else {
+    lines.push(
+      "| Range | Field | Support | From native events | Rationale |",
+      "| --- | --- | --- | --- | --- |",
+      ...modelRows,
+      "",
+      "Elsewhere `model` is never set; the value stays in `raw`.",
       "",
     );
   }
@@ -186,7 +251,7 @@ function componentTables(target, projector, recordsLabel) {
 function emitComponentTable(matrix, profiles, recordsLabel, adapterId) {
   lines.push("| Component | Support | Rationale |", "| --- | --- | --- |");
   for (const [component, support] of Object.entries(matrix ?? {})) {
-    lines.push(`| \`${component}\` | ${support.level} | ${support.rationale ?? "—"} |`);
+    lines.push(`| \`${component}\` | ${support.level} | ${tableCell(support.rationale ?? "—")} |`);
   }
   // Instance-level departures from Agent Plugins 1.0 (ADR-0019): a package
   // containing the triggering text gets HN106, fatal under onDeviation: "error".
@@ -198,7 +263,7 @@ function emitComponentTable(matrix, profiles, recordsLabel, adapterId) {
     lines.push("| Deviation | Component | Behavior | Evidence |", "| --- | --- | --- | --- |");
     for (const deviation of deviations) {
       lines.push(
-        `| \`${adapterId}:${deviation.id}\` | \`${deviation.component}\` | ${deviation.summary} | \`${deviation.evidence}\` |`,
+        `| \`${adapterId}:${deviation.id}\` | \`${deviation.component}\` | ${tableCell(deviation.summary)} | \`${tableCell(deviation.evidence)}\` |`,
       );
     }
   }
@@ -212,7 +277,7 @@ function emitComponentTable(matrix, profiles, recordsLabel, adapterId) {
     lines.push("| Degradation | Component | Behavior | Evidence |", "| --- | --- | --- | --- |");
     for (const degradation of degradations) {
       lines.push(
-        `| \`${adapterId}:${degradation.id}\` | \`${degradation.component}\` | ${degradation.summary} | \`${degradation.evidence}\` |`,
+        `| \`${adapterId}:${degradation.id}\` | \`${degradation.component}\` | ${tableCell(degradation.summary)} | \`${tableCell(degradation.evidence)}\` |`,
       );
     }
   }
@@ -224,17 +289,20 @@ function emitComponentTable(matrix, profiles, recordsLabel, adapterId) {
     lines.push("| Omission | Component | Behavior | Evidence |", "| --- | --- | --- | --- |");
     for (const omission of omissions) {
       lines.push(
-        `| \`${adapterId}:${omission.id}\` | \`${omission.component}\` | ${omission.summary} | \`${omission.evidence}\` |`,
+        `| \`${adapterId}:${omission.id}\` | \`${omission.component}\` | ${tableCell(omission.summary)} | \`${tableCell(omission.evidence)}\` |`,
       );
     }
   }
   lines.push("", recordsLabel, "");
   lines.push("| Version | Date | Method | Evidence | Established |", "| --- | --- | --- | --- | --- |");
+  const printed = new Set();
   for (const profile of profiles) {
     for (const record of profile.source.validatedOn) {
+      if (printed.has(record)) continue;
+      printed.add(record);
       lines.push(
         `| ${record.version} | ${record.date} | ${record.method} | ` +
-          `${record.artifact ? `\`${record.artifact}\`` : "—"} | ${record.what} |`,
+          `${record.artifact ? `\`${tableCell(record.artifact)}\`` : "—"} | ${tableCell(record.what)} |`,
       );
     }
   }

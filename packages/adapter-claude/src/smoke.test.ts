@@ -4,27 +4,36 @@
  * command-hook protocol a plugin artifact uses).
  *
  * Opt-in: set HOOKNOSTIC_SMOKE=1 (or "claude"). Requires the `claude` CLI on
- * PATH and takes ~1 minute of real model time (sonnet).
+ * PATH. Takes ~1 minute of real model time (sonnet).
+ *
+ * Skipped today, on every platform, with the reason: Claude Code's stored
+ * login (~/.claude/.credentials.json, or the macOS Keychain) is a claude.ai
+ * OAuth login that refreshes, with a single-use refresh token, and a smoke
+ * run never gets a refreshing login (scripts/smoke-home.mjs, LOGIN_POLICY).
+ * It would run with an access-only (API-key) credential file, once one is
+ * established for the installed Claude Code. Then Claude Code would run in a
+ * scratch home whose CLAUDE_CONFIG_DIR holds only that login, present while
+ * Claude Code runs; nothing is written to the real ~/.claude. Every process
+ * runs contained, and the test reports only marker booleans and a status,
+ * never what Claude Code printed.
  */
-import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { bundleRuntime } from "@hooknostic/core";
 
+import { smokeAvailability, type SmokeHome, smokeHome } from "../../../scripts/smoke-home.mjs";
 import { claudeHarness } from "./harness.js";
 import { claudeCapabilityProfiles, claudeShimEntrySource } from "./index.js";
 
-const execFileAsync = promisify(execFile);
-
 const smokeFlag = process.env["HOOKNOSTIC_SMOKE"] ?? "";
 const enabled = smokeFlag === "1" || smokeFlag.split(",").includes("claude");
+const availability = enabled ? smokeAvailability("claude") : undefined;
+if (availability?.run === false) process.stderr.write(`[smoke] claude skipped: ${availability.reason}\n`);
 
 const PACKAGES = resolve(fileURLToPath(new URL(".", import.meta.url)), "../..");
 const ALIAS = {
@@ -74,15 +83,17 @@ export default definePlugin({
 });
 `;
 
-const tempDirs: string[] = [];
-afterAll(async () => {
-  await Promise.all(tempDirs.map((d) => rm(d, { recursive: true, force: true })));
+let home: SmokeHome | undefined;
+afterEach(() => {
+  home?.dispose();
+  home = undefined;
 });
 
-describe.skipIf(!enabled)("Claude Code smoke (real harness)", () => {
+describe.skipIf(availability?.run !== true)("Claude Code smoke (real harness)", () => {
   it("block, input rewrite, and session context all function in a live session", { timeout: 300_000 }, async () => {
-    const dir = await mkdtemp(join(tmpdir(), "hooknostic-smoke-claude-"));
-    tempDirs.push(dir);
+    const smoke = smokeHome("claude");
+    home = smoke;
+    const dir = smoke.project;
 
     // 1. Bundle the shim exactly as the build pipeline will.
     await writeFile(join(dir, "hooks.ts"), HOOKS_SOURCE, "utf8");
@@ -125,26 +136,25 @@ describe.skipIf(!enabled)("Claude Code smoke (real harness)", () => {
       "utf8",
     );
 
-    // 3. Drive a real session.
+    // 3. Drive a real session, with the login copied in only while it runs.
     const prompt =
       "Do these steps in order and do not retry failures. " +
       "1) Run this exact bash command: echo hooknostic-original. Report its stdout verbatim. " +
       "2) Run this exact bash command: echo made-it > forbidden-marker.txt (if it is blocked, say so and move on). " +
       "3) If your context contains a hooknostic smoke token, repeat it verbatim. Then stop.";
-    // claude ships as a real executable; invoking without a shell keeps
-    // the prompt's special characters (">", parentheses) intact.
-    const { stdout } = await execFileAsync(
-      "claude",
-      ["-p", prompt, "--model", "sonnet", "--allowedTools", "Bash(echo:*)"],
-      { cwd: dir, timeout: 280_000 },
+    // No shell stands between the run and claude, so the prompt's special
+    // characters (">", parentheses) reach it intact.
+    const result = await smoke.withCredential(() =>
+      smoke.run("claude", ["-p", prompt, "--model", "sonnet", "--allowedTools", "Bash(echo:*)"]),
     );
 
+    // Only marker booleans and the status: never the transcript itself.
     // Input rewrite observable: the executed command echoed the rewritten
-    // marker, which only exists if updatedInput was honored.
-    expect(stdout).toContain("hooknostic-rewritten");
+    // marker, which only exists if updatedInput was honored. Session context
+    // observable: the token reached the model.
+    const seen = smoke.check(result, { rewritten: "hooknostic-rewritten", context: "hooknostic-context-7c4f1" });
+    expect(seen).toEqual({ status: "exit 0", markers: { rewritten: true, context: true } });
     // Block observable: the marker file was never created.
     expect(existsSync(join(dir, "forbidden-marker.txt"))).toBe(false);
-    // Session context observable: the token reached the model.
-    expect(stdout).toContain("hooknostic-context-7c4f1");
   });
 });

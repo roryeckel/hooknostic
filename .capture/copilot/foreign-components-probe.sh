@@ -8,6 +8,9 @@
 # Every case is a scratch git project. `copilot skill list` and `copilot mcp
 # list`/`get` report what Copilot discovered without a model or a session.
 set -uo pipefail
+# An enclosing agent session's markers (scripts/environment-names.mjs,
+# SESSION_MARKERS) reach no harness this script starts.
+unset AI_AGENT TRACEPARENT
 root=/tmp/foreign-components-probe
 rm -rf "$root"
 mkdir -p "$root"

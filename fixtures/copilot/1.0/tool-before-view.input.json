@@ -1,0 +1,10 @@
+{
+  "sessionId": "03935856-2f0c-4ce9-8cdd-4d817cdc592c",
+  "timestamp": 1796838389788,
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-call-ids-f16ceE\\project",
+  "toolCallId": "call_hkn_first",
+  "toolName": "view",
+  "toolArgs": {
+    "path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-call-ids-f16ceE\\project\\seed.txt"
+  }
+}

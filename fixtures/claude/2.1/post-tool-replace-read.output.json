@@ -1,0 +1,18 @@
+{
+  "exitCode": 0,
+  "body": {
+    "hookSpecificOutput": {
+      "hookEventName": "PostToolUse",
+      "updatedToolOutput": {
+        "type": "text",
+        "file": {
+          "filePath": "C:\\Users\\user\\AppData\\Local\\Temp\\claude\\68fc637b90ef8598\\9829135b-47f9-4c9e-854e-4ab5ddd337c4\\scratchpad\\claude\\r2-runs\\tool-output-read-original-H4BmPc\\project\\seed.txt",
+          "content": "[redacted]",
+          "numLines": 2,
+          "startLine": 1,
+          "totalLines": 2
+        }
+      }
+    }
+  }
+}

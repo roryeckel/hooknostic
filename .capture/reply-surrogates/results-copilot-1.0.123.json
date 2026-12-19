@@ -1,0 +1,43 @@
+[
+  {
+    "harness": "copilot",
+    "version": "1.0.123",
+    "case": "context-lone",
+    "exit": 0,
+    "hookRan": true,
+    "callRan": true,
+    "agentRequests": 2,
+    "textReachedModelAs": [
+      "U+FFFD"
+    ],
+    "harnessSaid": []
+  },
+  {
+    "harness": "copilot",
+    "version": "1.0.123",
+    "case": "context-pair",
+    "exit": 0,
+    "hookRan": true,
+    "callRan": true,
+    "agentRequests": 2,
+    "textReachedModelAs": [
+      "pair"
+    ],
+    "harnessSaid": []
+  },
+  {
+    "harness": "copilot",
+    "version": "1.0.123",
+    "case": "deny-lone",
+    "exit": 0,
+    "hookRan": true,
+    "callRan": false,
+    "agentRequests": 2,
+    "textReachedModelAs": [
+      "U+FFFD"
+    ],
+    "harnessSaid": [
+      "Denied by preToolUse hook: HKN-DENY�"
+    ]
+  }
+]

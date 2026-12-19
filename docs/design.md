@@ -196,7 +196,7 @@ interface BaseHookEvent {
 
   session: {
     id?: string;
-    cwd: string;
+    cwd: string; // the directory the harness reports for this event (ADR-0045)
   };
 
   correlation: {
@@ -206,12 +206,21 @@ interface BaseHookEvent {
     parentAgentId?: string;
   };
 
+  // The model the harness reports on this event, verbatim from its own payload
+  // (ADR-0049). Rated per event and target as model.id and model.provider.
+  model?: {
+    id: string;
+    provider?: string;
+  };
+
   raw: unknown;
 }
 ```
 
 Optional identifiers are intentional; adapters must not invent IDs the native harness
-does not provide.
+does not provide. `model` follows the same rule: an adapter sets it only from the
+event's own payload, from the native events its profile declares as that field's
+sources for the target's range, and never from configuration, another event or the host.
 
 ### 6.3 Tool invocation normalization
 
@@ -264,6 +273,14 @@ interface ToolInvocation {
     pathKey?: string; // the native argument naming one file
     patchKey?: string; // the native argument holding patch text
   };
+
+  // The directory the call executes in, in the executor's path namespace
+  // (ADR-0045): the base for its relative targets. An optional field rated
+  // per target (tool.before.tool.cwd and the other tool-scoped events). Each
+  // adapter declares its source: `input` (re-derived after a rewrite),
+  // `envelope` (stated beside the call; a rewrite drops it) or `none`.
+  // Absent means not established, never "the session's directory".
+  cwd?: string;
 }
 ```
 
@@ -371,6 +388,11 @@ not return, so it is a compile error rather than a silent `false`.
 | `required` | Behavior depends on the capability. | Must meet the target's compatibility policy or the target fails. |
 | `optional` | Hook can operate without it; feature-detect at runtime. | Never blocks the build; recorded as info/metadata. |
 
+Under either declaration, a capability the target supports below `exact` but within the
+floor is reported as HN101 (`info`) with the adapter's rationale: nothing short of exact
+is silent (ADR-0022). An optional capability below the floor is HN102 instead, and is
+unavailable at runtime.
+
 ```ts
 if (ctx.capabilities.has("input.replace")) {
   return replaceInput(rewritten);
@@ -451,7 +473,7 @@ export default defineConfig({
   },
 
   targets: {
-    claude:   { version: ">=2.1 <3",  delivery: "package", output: "./dist/claude" },
+    claude:   { version: ">=2.1.139 <3",  delivery: "package", output: "./dist/claude" },
     codex:    { version: ">=0.153 <1", delivery: "package", output: "./dist/codex" },
     opencode: { version: ">=1.18 <2", delivery: "package",  output: "./dist/opencode" },
   },
@@ -594,7 +616,7 @@ delivery (`package.json` plus `exports["./server"]`); the emitted shape follows
     "claude": {
       "status": "success",
       "adapter": "@hooknostic/adapter-claude@0.1.0",
-      "requestedVersion": ">=2.1 <3",
+      "requestedVersion": ">=2.1.139 <3",
       "capabilities": { "exact": 11, "emulated": 1, "approximate": 0, "unsupported": 0 },
       "projection": {
         "status": "success",
@@ -681,7 +703,13 @@ error (#247).
 **HN104** a declared executable mode cannot apply to a skill the target discovers
 in place. **HN105** a declared MCP environment names a server that cannot receive
 it -- one `mcp.json` does not declare, or a remote server with no child to
-receive a value -- so nothing is forwarded for that name. **HN106** an emitted
+receive a value -- so nothing is forwarded for that name; or a stdio server's
+`env` declares a key that Windows treats as its own variable but Node's spawn
+merges with another the generated launcher passes, such as `PLUGıN_ROOT` beside
+`PLUGIN_ROOT`, so on Windows it never reaches the server. That one is reported
+after projection, for each target whose output starts the server through the
+self-resolving launcher, and only for a pair Windows was captured keeping apart.
+Both are warnings. **HN106** an emitted
 Agent Plugin component instance that the target harness treats differently from
 the specification. Each is a deviation declared on the adapter's profile, and it
 is fatal under `components.onDeviation: "error"` (ADR-0019). **HN107** project
@@ -794,6 +822,33 @@ its shims beside the project's for the hooks, the mix #258 fixed elsewhere;
 capture's bundle table shows. With pnpm's `symlink: false` no build resolves
 the SDK at all, and pnpm 11's runtime, which is Yarn's, reads as another
 install's, so HN110 is silent there as under `yarn dlx`.
+**HN111** a hook budget exceeds the time the harness grants the target's
+delivery, whatever native timeout the artifact declares. Today one case:
+a Claude Code target with `delivery: "package"` whose `session.end` hooks
+have more than 1,500 ms of handler budget between them. Each hook counts its
+`timeoutMs`, or `runtime.timeoutMs` when it declares none. The hooks reference
+gives a plugin's SessionEnd hooks 1.5 s in all by default, and the plugin's own
+`timeout` does not raise it. In `.capture/claude-hook-outputs` (section 3) a
+package-delivered hook doing 3 s of work was cancelled under a generated
+`timeout` of 20 s; one doing none or 1 s finished. The generator decides it
+from the SessionEnd entry it emits and hands it back through the compile
+options' `warn`, never by reading `hooks.json` back. The budgets are summed
+because the target's SessionEnd hooks run in turn in one dispatch under one
+shared budget, so the warning is raised once per target, naming every hook and
+the emitted timeout. It compares handler budgets, not the emitted timeout:
+that always adds `runtime.processAllowanceMs`, which is plugin-wide, so lowering
+it to silence the warning would shrink every other event's start-up margin.
+The remediation names three ways out: lower `timeoutMs` to 1,500 ms or less in
+all, which silences it; deliver the project way, whose settings-file
+`timeout` raises the budget (to at most 60 s per the reference); or have users
+set `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`. Silence is no guarantee: the
+capture measured 1 s of work finishing and 3 s being cut, nothing in between.
+It is always a warning: the build passes the generator a callback that stamps
+the severity, so no `components.*` or `compatibility` setting turns it into an
+error. The build report (`hooknostic-build.json`) records it with the other
+diagnostics; the target's generated artifacts are byte-identical to a build
+without it, and the build's exit status is unchanged. Project delivery,
+other harnesses and other events never raise it.
 **HN504** a build under a Yarn Plug'n'Play manifest needs a module from Yarn's
 install that this process cannot read, because Hooknostic is running without
 Yarn's PnP runtime: under plain `node`, `npx`, a global install or `pnpm dlx`.
@@ -885,14 +940,33 @@ composed HookResult
 ### 10.2 Composition rules (v0.1)
 
 1. Sequential execution in declaration order after matcher filtering.
-2. Input replacements apply immediately; later handlers see updated input.
+2. Input replacements apply immediately; later handlers see updated input. A
+   replacement is read once, when accepted, into a frozen structural copy that keeps
+   every value as the hook wrote it (`-0` included): the value the target validates,
+   later handlers see, and the adapter emits. A later handler changes it only by
+   returning a replacement of its own (ADR-0003, 2026-12-09 amendment). A payload
+   that is not a JSON value is refused as HN401 when it is read. That includes an
+   object the engine or host made with state no own property shows, whatever its
+   prototype, for the kinds the runtime can tell. On every supported runtime, by
+   checks that do not depend on Bun's engine-class self-check: typed arrays, `Date`,
+   `Map`, `Set`, `Promise`, errors and most boxed primitives. On Node by those
+   checks, but on Bun only while its engine-class check passes its load-time check
+   and lists the class: `Blob`, `File`, web streams and event and encoding objects.
+   On Bun only, under that same condition: `URL`, `Headers`, `WeakRef` and other
+   natively implemented objects. On a Bun build nobody has observed, the union of the
+   observed builds' lists applies once the load-time check passes there, an unlisted
+   class refuses nothing, and a kind that build names differently is accepted until
+   it is observed and listed. ADR-0003's 2026-12-10 note lists each kind tested per
+   runtime, and the ones not detected (the `Intl` kinds tested, and `Temporal.Instant`
+   on Bun 1.4.2 and 1.4.4). For any other object the copy, and so what an adapter
+   writes, is only its own enumerable JSON data.
 3. Context additions and notifications accumulate in declaration order, each under
    its own conservative configurable size cap.
 4. `block`, `requestApproval`, `preventStop` and `blockContinuation` are terminal;
    `replaceInput`, `replaceOutput`, `updateShell`, `addContext` and `notify` are not. An effect is
    terminal iff applying it makes every later handler's decision unsound
    (ADR-0005, superseding the earlier rules 4-6).
-5. Post-tool: output replacements apply immediately.
+5. Post-tool: output replacements apply immediately, read once as in rule 2.
 6. Reserved (folded into rule 4 by ADR-0005).
 7. No effect = continue unchanged. A returned list applies element by element under
    rules 1–6, each element validated on its own; a terminal effect before the end of
@@ -911,17 +985,66 @@ runtime: {
 }
 ```
 
-Fail-open by default; security-sensitive users may opt into `onHookError: "block"` only
-for events where the adapter can reliably block. The runtime provides an `AbortSignal`
-and translates the timeout to native hook timeout settings where possible.
+Fail-open by default; security-sensitive users may opt into `onHookError: "block"`. It
+turns a handler that throws or times out into a terminal block, recorded with the hook's
+id and error, on every event whose `<event>.block` the target rates, at any fidelity. The
+compatibility floor (§7.5) filters what a hook sees in `ctx.capabilities`, not this
+policy (ADR-0039, 2026-12-15 amendment). Three such blocks are approximate, and the
+policy reaches them at every minimum:
+
+- Codex PreCompact. `continue: false` skips the compaction and interrupts the whole
+  turn: `codex exec` exits 1.
+- OpenCode 1.x `permission.request`. The ask is rejected through the server API, best
+  effort.
+- OpenCode 2.x `permission.request`, where the build admits the hook. The evaluation
+  becomes a deny.
+
+An effect dispatch refuses (HN401) is still judged by the failing hook's own view, so a
+block below the floor cannot get through as a refused `block(...)`. The runtime provides
+an `AbortSignal` and translates the timeout to native hook timeout settings where
+possible. A timeout fails the handler before its signal aborts, so a handler whose
+promise settles on the abort has still timed out, and its result is dropped.
+
+`onHookError: "block"` also covers a failure of the hook *process*, where a harness has
+a switch for it. Such a failure is one the dispatcher never sees: the process cannot
+start, crashes, passes its native deadline, or prints an invalid reply. The Claude Code
+and Codex generators then emit `onFailure: "block"`, only on the native events whose
+`<event>.block` capability the target rates:
+
+- PreToolUse, UserPromptSubmit, PermissionRequest and PreCompact, on both (Codex
+  PreCompact observed on 0.173.0 and 0.175.0, ADR-0039's 2026-12-10 amendment).
+
+A failed process then blocks what a failing handler blocks. So does a reply the
+harness rejects, which is why every reply an adapter can send must be one its
+harness accepts (`.capture/codex-reply-acceptance`). Claude Code honours this
+from 2.1.295 and Codex from 0.173.0. It is emitted whatever the target range, because
+the earlier builds that were tried ignore the key and keep failing open: Claude Code
+2.1.238 and 2.1.294, and Codex 0.148.0 and 0.172.0. Claude Code 2.1.139 through 2.1.237
+was not tried, and Codex 0.140.0 and 0.147.0 rest on a source read. The default emits
+nothing. Other events
+never get the switch: on Codex it would drop a SessionEnd handler, make a failing Stop
+hook loop, and end the turn on SessionStart (ADR-0039, 2026-12-08 amendment;
+`.capture/hook-on-failure`).
 
 Shims also fail open on their own internal errors: a defect in Hooknostic, such as a
 rewrite the host object will not take, must not become a block. A deliberate block is
-the one exception. The OpenCode shims, where a block is a throw, tell the two apart by
-throwing blocks as a dedicated class. Every shim asks its block and decode-error class
-checks through the runtime's `isInstance`, which answers false where `instanceof` would
-throw, as it does on a revoked proxy.
-`onHookError: "block"` governs hook failures only, not internal errors.
+not an internal error: the OpenCode shims, where a block is a throw, tell the two apart
+by throwing blocks as a dedicated class. Every shim asks its block and
+decode-error class checks through the runtime's `isInstance`, which answers false where
+`instanceof` would throw, as it does on a revoked proxy.
+
+One internal error does block, on OpenCode 2.x, whatever `onHookError` says (#355).
+While a hook's `requestApproval` is due on `execute.before`, failing open would run the
+call unapproved. So two internal errors are reported and then block the call: an
+earlier hook's rewrite that cannot be written, and an approval request that cannot be
+built.
+
+`onHookError: "block"` governs hook failures only, not internal errors. A command shim
+that catches its own internal error still exits 0 with an empty or valid reply, so the
+native switch above cannot turn it into a block. That includes a hook source that
+throws while it loads: the shim reports it, and the call proceeds without hooks under
+`"block"` too. An error the shim cannot catch, such as a bundle that fails to load or a
+process that dies, is a process failure, and blocks where the switch is emitted.
 
 Every shim reports what it fails open over, as
 `hooknostic internal [<native hook>]: <message>`, with the stack on the following lines
@@ -1136,7 +1259,9 @@ seconds: the handler budgets bound what the dispatcher runs, and the allowance c
 is not a handler — process start, stdin, decode and stdout flush. A harness that caps an
 event's timeout gets as much of the allowance as fits, never less than zero, so only the
 handler budgets themselves can make a build refuse (ADR-0039). The allowance is build-time;
-the bundled dispatcher does not read it.
+the bundled dispatcher does not read it. One deadline has a third part: GitHub Copilot CLI's
+`agentStop` entry adds the 1 s its dispatcher may wait for the stop transcript before any
+handler runs, when a reaching hook declares `turn.stop.lastMessage` (ADR-0027, ADR-0039).
 
 ### 10.4 Process lifetime and state
 
@@ -1207,6 +1332,12 @@ const capabilityProfiles = [
 When a requested range overlaps incompatible profiles, resolve the least-capable
 guaranteed intersection or require the user to narrow the range. Never assume the newest
 profile for a broad range.
+
+A requested range is read as the builds it admits: stable builds only unless it names a
+prerelease (node-semver's `<X.Y.Z-0` for `<X.Y` names none), and a prerelease of the build
+a profile starts at belongs to the profile that ends there, never to the one whose
+evidence starts on the stable build. `inspect` and `doctor` read ranges the same way
+([ADR-0043, amendment of 2026-12-15](decisions/0043-capability-evidence.md#amendment--2026-12-15-which-builds-a-target-range-holds)).
 
 ## 12. Initial target adapters
 
@@ -1451,8 +1582,8 @@ beside them judges an SDK that lookup found (#257).
 ## 20. Deferred work
 
 Persistent storage API; fallback graphs (`requestApproval → block`); third-party adapter
-SDK; OpenCode npm delivery scope; more adapters (Cursor, Gemini CLI, Copilot CLI, Goose,
-Qwen Code); fixture recording command; persistent-runtime performance mode; additional
+SDK; OpenCode npm delivery scope; more adapters (Cursor, Gemini CLI, Antigravity CLI, Kiro CLI,
+Goose, Qwen Code); fixture recording command; persistent-runtime performance mode; additional
 normalized events; formal Agent Plugins proposal.
 
 ## 21. Implementation sequence
@@ -1534,7 +1665,11 @@ export default defineConfig({
   compatibility: { minimum: "emulated", onBelowMinimum: "error", optionalUnavailable: "info" },
   runtime: { onHookError: "continue", timeoutMs: 5_000 },
   targets: {
-    claude:   { version: ">=2.1 <3",   delivery: "package", output: "./dist/claude" },
+    claude: {
+      version: ">=2.1.139 <3", delivery: "package", output: "./dist/claude",
+      // Claude's input.replace is approximate (auto-mode review of rewritten calls).
+      compatibility: { minimum: "approximate" },
+    },
     codex:    { version: ">=0.148 <1", delivery: "project",  output: "./dist/codex" },
     opencode: {
       version: ">=1.18 <2", delivery: "project", output: "./dist/opencode",

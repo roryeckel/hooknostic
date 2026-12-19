@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "opencode",
+    "nativeEvent": "evaluate",
+    "version": "2.0.17"
+  },
+  "session": {
+    "id": "ses_da75bd987ffe06ARHU3XcYLC7g",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-v2-BMF6lB\\project"
+  },
+  "correlation": {
+    "toolCallId": "call_probe_1"
+  },
+  "event": "permission.request",
+  "tool": {
+    "kind": "other",
+    "nativeName": "unknown"
+  }
+}

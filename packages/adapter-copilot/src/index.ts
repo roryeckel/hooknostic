@@ -16,9 +16,14 @@ import { detectCommandVersion, resolveCapabilityMatrix } from "@hooknostic/core"
 import type { CapabilityLevels } from "@hooknostic/runtime";
 import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
-import { applyCopilot } from "./apply.js";
+import { applyCopilot, type CopilotPromptContextChannel } from "./apply.js";
 import { decodeCopilot } from "./decode.js";
-import { copilotHookRuntimePath, copilotHooksPath, generateCopilotArtifacts } from "./generate.js";
+import {
+  copilotGathersStopTranscript,
+  copilotHookRuntimePath,
+  copilotHooksPath,
+  generateCopilotArtifacts,
+} from "./generate.js";
 import { copilotHarness } from "./harness.js";
 import { copilotHookEntryProblem } from "./hook-entries.js";
 import { copilotCapabilityProfiles } from "./profile.js";
@@ -32,14 +37,22 @@ import {
   copilotFileCodec,
   copilotShellCodec,
 } from "./toolmap.js";
+import { validateCopilotEffect } from "./validate.js";
 
 export { copilotHarness } from "./harness.js";
 export { copilotHookEntryProblem } from "./hook-entries.js";
-export { copilotCapabilityProfiles } from "./profile.js";
+export {
+  COPILOT_LEGACY_RANGE,
+  COPILOT_PROMPT_CONTEXT_RANGE,
+  COPILOT_TOOL_CALL_ID_RANGE,
+  copilotCapabilityProfiles,
+} from "./profile.js";
+export type { CopilotApplyOptions, CopilotPromptContextChannel } from "./apply.js";
 export { copilotAgentPluginProjector, nativeCopilotAgentPluginProjector } from "./project-agent-plugin.js";
 export { projectComponents, projectComponentProfiles, projectIntegration } from "./project.js";
 export { applyCopilot } from "./apply.js";
 export { CopilotDecodeError, decodeCopilot } from "./decode.js";
+export type { CopilotEnrichment } from "./decode.js";
 export {
   COPILOT_NATIVE_EVENT,
   copilotHookRuntimePath,
@@ -91,6 +104,9 @@ export function copilotShimEntrySource(options: {
   minimumCapabilityLevel?: SupportLevel;
   harnessVersion?: string;
   pluginRootOffset?: string;
+  promptContext?: CopilotPromptContextChannel;
+  toolCallIds?: boolean;
+  stopTranscript?: boolean;
 }): string {
   return [
     `import { runCopilotCommandShim${options.pluginRootOffset !== undefined ? ", pluginRootFrom" : ""} } from "@hooknostic/adapter-copilot/shim";`,
@@ -106,15 +122,53 @@ export function copilotShimEntrySource(options: {
     ...(options.pluginRootOffset !== undefined
       ? [`  pluginRoot: pluginRootFrom(import.meta.url, ${JSON.stringify(options.pluginRootOffset)}),`]
       : []),
+    ...(options.promptContext !== undefined ? [`  promptContext: ${JSON.stringify(options.promptContext)},`] : []),
+    ...(options.toolCallIds === true ? [`  toolCallIds: true,`] : []),
+    ...(options.stopTranscript === true ? [`  stopTranscript: true,`] : []),
     `});`,
     "",
   ].join("\n");
 }
 
+/**
+ * The prompt.before context channel a resolved `prompt.before.context.add`
+ * rating describes. The rating is the one source: `exact` is the native
+ * `additionalContext` lowering of the profile from 1.0.111, and every other
+ * level (the legacy profile's `emulated`, or the least capable rating of a
+ * range that reaches back before 1.0.111) is the `modifiedPrompt` emulation.
+ * The build hands the shim its resolved levels, and `hooknostic dispatch`
+ * resolves the target's range the same way, so neither can encode a channel
+ * the rating does not claim (a prerelease target included).
+ */
+function copilotPromptContextChannel(level: SupportLevel | undefined): CopilotPromptContextChannel {
+  return level === "exact" ? "additionalContext" : "modifiedPrompt";
+}
+
+/** The channel for a target range, through the capability resolution a build uses. */
+function promptContextChannelFor(range: string): CopilotPromptContextChannel {
+  const resolved = resolveCapabilityMatrix("copilot", copilotCapabilityProfiles, range);
+  return copilotPromptContextChannel(resolved.matrix?.["prompt.before.context.add"]?.level);
+}
+
+/**
+ * Whether the decoder reads the model's tool call id for a target range: where
+ * the range's resolved rating claims it, through the same resolution a build
+ * uses. A range reaching back before 1.0.106 resolves the field absent, and a
+ * decoder that set it there would hand that target a field its build refuses.
+ * Without a range, no.
+ */
+function toolCallIdsFor(range: string | undefined): boolean {
+  if (range === undefined) return false;
+  const fields = resolveCapabilityMatrix("copilot", copilotCapabilityProfiles, range).fields ?? {};
+  return (["tool.before.correlation.toolCallId", "tool.after.correlation.toolCallId"] as const).every(
+    (id) => fields[id]?.level === "exact",
+  );
+}
+
 export function copilotAdapter(): HarnessAdapter {
   return {
     id: "copilot",
-    adapterVersion: "0.14.2", // kept equal to package.json by versions.test.ts
+    adapterVersion: "0.16.0", // kept equal to package.json by versions.test.ts
     harness: copilotHarness,
     projectPaths: [".github/hooks", ".mcp.json", ".github/mcp.json", ".github/copilot/settings.json", ".agents/skills"],
     // Copilot reads only the root .mcp.json when it exists, and a repository's
@@ -146,6 +200,13 @@ export function copilotAdapter(): HarnessAdapter {
     fileCodec: copilotFileCodec,
     fileShapes: COPILOT_FILE_SHAPES,
     classifyTool: (nativeName, input) => classifyCopilotTool(nativeName, input),
+    toolCwd: {
+      source: "none",
+      rationale:
+        "Shell tools take no directory, and where a call runs, and whether the payload's cwd follows a cd, are not " +
+        "captured, so no tool event carries tool.cwd; read session.cwd, the directory the harness reports for the event.",
+      evidence: "fixtures/copilot/1.0",
+    },
     shellDialect: COPILOT_SHELL_DIALECT,
     mcpIdentity: COPILOT_MCP_IDENTITY,
 
@@ -158,7 +219,20 @@ export function copilotAdapter(): HarnessAdapter {
     },
 
     shimEntry(options) {
-      return copilotShimEntrySource(options);
+      // The channel follows the rating the build resolved for this target.
+      return copilotShimEntrySource({
+        ...options,
+        promptContext: copilotPromptContextChannel(options.capabilities["prompt.before.context.add"]),
+        toolCallIds: toolCallIdsFor(options.targetRange),
+        // The decision the generator sizes the agentStop deadline by, from
+        // the same hooks: the shim waits only where the wait was budgeted.
+        stopTranscript: copilotGathersStopTranscript(
+          options.hooks,
+          options.targetId ?? "copilot",
+          options.targetRange,
+          copilotCapabilityProfiles,
+        ),
+      });
     },
 
     shimAliases() {
@@ -242,9 +316,23 @@ export function copilotAdapter(): HarnessAdapter {
 
     runtime: {
       async decode(nativeEvent, invocation, nativeEventName?: string) {
-        return decodeCopilot(nativeEvent, invocation, nativeEventName);
+        return decodeCopilot(nativeEvent, invocation, nativeEventName, {
+          toolCallIds: toolCallIdsFor(invocation.targetRange),
+        });
       },
-      apply: applyCopilot,
+      // What the generated shim refuses, `hooknostic dispatch` refuses too.
+      validateEffect: validateCopilotEffect,
+      // The encoding a shim built for the same range uses; without a range,
+      // the emulation every supported build honours.
+      apply: (result, nativeEvent, invocation) =>
+        applyCopilot(
+          result,
+          nativeEvent,
+          invocation,
+          invocation.targetRange === undefined
+            ? {}
+            : { promptContext: promptContextChannelFor(invocation.targetRange) },
+        ),
     },
   };
 }

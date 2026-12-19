@@ -1,7 +1,12 @@
 {
   "name": "@hooknostic/adapter-opencode",
-  "version": "0.14.2",
+  "version": "0.16.0",
   "private": true,
+  "hooknostic": {
+    "notice": [
+      "src/skill-policy.ts"
+    ]
+  },
   "description": "Hooknostic adapter for OpenCode",
   "type": "module",
   "engines": {

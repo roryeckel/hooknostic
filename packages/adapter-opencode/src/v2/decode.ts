@@ -1,8 +1,14 @@
 import type { InvocationContext } from "@hooknostic/core";
-import type { HookEvent } from "@hooknostic/sdk";
+import type { HookEvent, ModelSources } from "@hooknostic/sdk";
+import { withReportedModel } from "@hooknostic/sdk";
 
 import { dialectOfStatedShell } from "../shell-statement.js";
+import { clone } from "../validate.js";
 import { classifyOpenCodeV2Tool } from "./toolmap.js";
+
+// Taken when the shim loads, as the write's built-ins are (validate.ts, I2 and I4): a
+// hook that replaces one later cannot change how a tool input is decoded.
+const { isArray } = Array;
 
 export interface OpenCodeV2NativeEvent {
   hook: string;
@@ -44,6 +50,12 @@ export interface OpenCodeV2Enrichment {
    * reached this plugin instance.
    */
   subagent?: OpenCodeV2Child;
+  /**
+   * An execute.before's `input`, as the shim read it: the one read of the
+   * slot, so the canonical input is a copy of the very object a rewrite is
+   * written into. Without it the decoder reads the slot itself.
+   */
+  toolInput?: { value: unknown };
 }
 
 export interface OpenCodeV2Child {
@@ -57,7 +69,7 @@ export interface OpenCodeV2Execution {
 }
 export class OpenCodeV2DecodeError extends Error {}
 export const record = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  value !== null && typeof value === "object" && !isArray(value) ? (value as Record<string, unknown>) : {};
 
 /**
  * The finished execution's turn fields. Text segments are joined in ordinal
@@ -85,6 +97,35 @@ export function decodeOpenCodeV2(
   raw: unknown,
   invocation: InvocationContext,
   enrichment: OpenCodeV2Enrichment = {},
+  /**
+   * `toolCwd`: whether the target's range rates `tool.cwd` (ADR-0045), so a
+   * shell call's fully qualified `workdir` is set there. The caller settles it.
+   *
+   * `model`: the native sources of each model field the target's range rates
+   * (ADR-0049). `modelRequest`: the `compaction` callback is being run as
+   * `model.request.before`, as the shim runs it for a hook on that event
+   * besides `context.compact.before`, so that event's sources apply.
+   */
+  options: { toolCwd?: boolean; model?: ModelSources; modelRequest?: boolean } = {},
+): HookEvent {
+  const event = decodeOpenCodeV2Event(raw, invocation, enrichment, options);
+  // ADR-0049: the callback's own `model` ({id, providerID}), or a bus event's
+  // `data.model`, verbatim, where the target's range names the emitted native
+  // event a source. `variant` stays in raw. The live callback object is read
+  // only once the event is eligible.
+  const model = () => {
+    const native = record(raw);
+    const payload = record(native.event);
+    return record((native.hook === "event" ? record(payload.data) : payload).model);
+  };
+  return withReportedModel(event, options.model, { id: () => model().id, provider: () => model().providerID });
+}
+
+function decodeOpenCodeV2Event(
+  raw: unknown,
+  invocation: InvocationContext,
+  enrichment: OpenCodeV2Enrichment,
+  options: { toolCwd?: boolean; modelRequest?: boolean },
 ): HookEvent {
   const native = record(raw);
   if (typeof native.hook !== "string" || typeof native.directory !== "string" || !native.event)
@@ -110,18 +151,24 @@ export function decodeOpenCodeV2(
   if (native.hook === "execute.before" || native.hook === "execute.after") {
     if (typeof event.tool !== "string") throw new OpenCodeV2DecodeError("v2 tool event has no tool name");
     const shellDialect = dialectOfStatedShell(enrichment.shell);
+    const pinned = native.hook === "execute.before" ? enrichment.toolInput : undefined;
     const tool = classifyOpenCodeV2Tool(
       event.tool,
-      structuredClone(event.input),
-      shellDialect !== undefined ? { shellDialect } : undefined,
+      clone(pinned !== undefined ? pinned.value : event.input),
+      { ...(shellDialect !== undefined ? { shellDialect } : {}), eventDirectory: base.session.cwd },
+      options.toolCwd === true,
     );
     if (native.hook === "execute.before") return { ...base, event: "tool.before", tool };
     if (event.status === "error") {
       const message = record(event.error).message;
-      return { ...base, event: "tool.error", tool, error: typeof message === "string" ? { message } : {} };
+      // No tool.cwd on an error (ADR-0045): it names where a call executes,
+      // and a failed call, such as one a permission.request block denied, may
+      // not have run at all. No error with a workdir has been captured.
+      const { cwd: _cwd, ...failed } = tool;
+      return { ...base, event: "tool.error", tool: failed, error: typeof message === "string" ? { message } : {} };
     }
     if (event.status !== "completed") throw new OpenCodeV2DecodeError("unknown v2 tool status");
-    return { ...base, event: "tool.after", tool, output: structuredClone(record(event.result).content) };
+    return { ...base, event: "tool.after", tool, output: clone(record(event.result).content) };
   }
   if (native.hook === "prompt")
     return {
@@ -131,7 +178,8 @@ export function decodeOpenCodeV2(
       prompt: String(record(event.prompt).text ?? ""),
     };
   if (["context", "title", "generate"].includes(native.hook)) return { ...base, event: "model.request.before" };
-  if (native.hook === "compaction") return { ...base, event: "context.compact.before" };
+  if (native.hook === "compaction")
+    return { ...base, event: options.modelRequest === true ? "model.request.before" : "context.compact.before" };
   if (native.hook === "evaluate" && event.effect === "ask")
     return {
       ...base,

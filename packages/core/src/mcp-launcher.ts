@@ -1,12 +1,19 @@
+import { readFileSync } from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
-import { dirname, isAbsolute } from "node:path";
+import nodePath, { dirname, isAbsolute, type PlatformPath } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { build, type Plugin } from "esbuild";
+import { build, type Metafile, type Plugin } from "esbuild";
+import semver from "semver";
 
-import { PLUGIN_DATA_PLACEHOLDER, PLUGIN_ROOT_PLACEHOLDER } from "@hooknostic/agent-plugin";
+import {
+  type AgentPluginLauncherServer,
+  PLUGIN_DATA_PLACEHOLDER,
+  PLUGIN_ROOT_PLACEHOLDER,
+} from "@hooknostic/agent-plugin";
 
 import { createRequireBanner, licenseNoticesPlugin } from "./bundle-support.mjs";
+import type { Diagnostic } from "./diagnostics.js";
 import { ownPnpApi, PNP_PATH } from "./sdk-resolution.js";
 
 export const MCP_LAUNCHER_FILE = "mcp-launcher.mjs";
@@ -63,6 +70,108 @@ export function launcherEnvironmentReferences(server: McpLauncherServer): string
 }
 
 /**
+ * Characters toUpperCase() maps onto an ASCII letter that Windows keeps apart
+ * from that letter, as captured by effect
+ * (`.capture/claude-mcp-env-spelling/windows-folding.json`): the dotless ı (I)
+ * and the long ſ (S). The same capture shows Windows keeping the Kelvin sign
+ * and the dotted İ apart from K and i, but toUpperCase() keeps those apart too,
+ * so Node never merges them.
+ */
+const NODE_MERGES_WINDOWS_KEEPS_APART = new Set(["ı", "ſ"]);
+
+/**
+ * Whether two names Node's spawn merges (equal under toUpperCase()) are
+ * different variables to Windows, as captured: they differ in a character
+ * Windows was observed to keep apart. Every other difference is either one
+ * Windows was observed to fold (ASCII case, é with É) or one the capture does
+ * not cover (ß with SS), and neither is claimed.
+ */
+function windowsKeepsApart(a: string, b: string): boolean {
+  const fold = (name: string) =>
+    Array.from(name, (character) =>
+      NODE_MERGES_WINDOWS_KEEPS_APART.has(character) ? character : character.toUpperCase(),
+    ).join("");
+  return fold(a) !== fold(b);
+}
+
+/**
+ * Declared `env` keys no generated launcher can deliver on Windows, each with
+ * the name that displaces it.
+ *
+ * Node's spawn passes a child one of the spellings toUpperCase() merges, so
+ * PLUGıN_ROOT (dotless ı) and PLUGIN_ROOT, two variables to Windows, reach a
+ * child as one. Of each set Node merges, the launcher keeps the name it binds
+ * last, and it binds PLUGIN_ROOT and PLUGIN_DATA after every declared key, as
+ * Agent Plugins 1.0 requires (9.1). An earlier key that Windows keeps apart
+ * from the kept one (`windowsKeepsApart`) never reaches the server. One that
+ * Windows treats as the same variable is replaced, as the specification
+ * requires, and is not reported. Elsewhere the spellings are distinct names
+ * and all arrive.
+ */
+export function launcherUndeliverableEnvKeys(
+  env: Readonly<Record<string, string>> | undefined,
+): { key: string; displacedBy: string }[] {
+  const declared = Object.keys(env ?? {});
+  const kept = new Map<string, string>();
+  for (const key of [...declared, ...LAUNCHER_SUPPLIED]) kept.set(key.toUpperCase(), key);
+  return declared.flatMap((key) => {
+    const displacedBy = kept.get(key.toUpperCase())!;
+    return windowsKeepsApart(displacedBy, key) ? [{ key, displacedBy }] : [];
+  });
+}
+
+/**
+ * Where a direct MCP source is, for a diagnostic's location: resolved by the
+ * build host's path rules, as the source itself is loaded and as its load
+ * errors name it. So a UNC root survives on Windows, and a backslash stays an
+ * ordinary character in a POSIX filename. `paths` is for tests.
+ */
+export function directMcpSourceLocation(
+  configDir: string,
+  configured: string,
+  paths: Pick<PlatformPath, "resolve"> = nodePath,
+): string {
+  return paths.resolve(configDir, configured);
+}
+
+/** One JSON Pointer reference token (RFC 6901): `~` first, then `/`. */
+function pointerToken(name: string): string {
+  return name.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+
+/**
+ * HN105 for each declared env key a target's self-resolving launcher carries
+ * but cannot deliver on Windows (`launcherUndeliverableEnvKeys`).
+ *
+ * `servers` is the list the generator wrote into that launcher's document
+ * (`AgentPluginProjectionPlan.launcherServers`,
+ * `ProjectIntegration.launcherServers`), handed back where it was generated.
+ * Nothing is read back from projected files, which may hold authored files of
+ * the same names. A target that generates no self-resolving launcher --
+ * Copilot's package, which hands `mcp.json` to Copilot, or Claude's package,
+ * whose client-expanded launcher Claude passes the declared env -- has no list
+ * and reports nothing.
+ */
+export function launcherEnvironmentDiagnostics(
+  target: string,
+  servers: readonly AgentPluginLauncherServer[],
+  /** The MCP document the servers were declared in, as the location names it. */
+  source = "mcp.json",
+): Diagnostic[] {
+  return servers.flatMap((server) =>
+    launcherUndeliverableEnvKeys(server.env).map(({ key, displacedBy }): Diagnostic => ({
+      code: "HN105",
+      severity: "warn",
+      target,
+      component: "agent-plugin.mcp.stdio",
+      location: { file: `${source}#/mcpServers/${pointerToken(server.name)}` },
+      message: `MCP server ${JSON.stringify(server.name)} declares env key ${JSON.stringify(key)}, which will not reach the server on Windows: target ${JSON.stringify(target)} starts it through Hooknostic's generated launcher, where Node's spawn merges the key with ${JSON.stringify(displacedBy)}, a variable Windows keeps apart from it, and passes ${JSON.stringify(displacedBy)}.`,
+      remediation: `rename ${JSON.stringify(key)} so that toUpperCase() does not turn it into ${JSON.stringify(displacedBy.toUpperCase())}.`,
+    })),
+  );
+}
+
+/**
  * The generated servers document, read by the self-resolving front end.
  *
  * `servers` is an array rather than a map because the launcher selects by
@@ -91,32 +200,104 @@ export interface McpLauncherOptions {
 }
 
 /**
- * Spawn, Windows shim escaping, signal forwarding and exit propagation.
- *
- * The `.cmd`/`.bat` double-escape is load-bearing under cross-spawn 7.0.x and
- * was measured, not reasoned: those versions apply it only to shims under
- * `node_modules/.bin`. cross-spawn 7.1+ escapes every batch file itself, so the
- * manual pass is skipped there.
+ * The oldest cross-spawn the launcher accepts, the one it was reviewed against
+ * (docs/dependencies.md, "Reviewing a cross-spawn release"). 8.0.0 quotes a
+ * batch file's arguments so that a shim forwarding `%*` passes them on intact,
+ * refuses what cmd.exe cannot carry, and looks a command up without `which`.
+ * A 7.x launcher behaves otherwise (it runs a batch path holding `^` or `%`,
+ * and a missing command through cmd.exe), and 7.0.x splits or merges
+ * arguments around a quote (CVE-2026-137198). Below it,
+ * {@link bundleMcpLauncher} refuses to build a launcher at all.
  */
-const LAUNCHER_CORE = `import spawn from "cross-spawn";
-import { spawn as nativeSpawn } from "node:child_process";
-import { normalize } from "node:path";
-import escape from "cross-spawn/lib/util/escape.js";
+export const LAUNCHER_CROSS_SPAWN_FLOOR = "8.0.0";
+
+/**
+ * The first cross-spawn the launcher has not been reviewed against, refused
+ * like one below the floor. Raise it only with a review of the launcher
+ * against that release.
+ */
+export const LAUNCHER_CROSS_SPAWN_CEILING = "9.0.0";
+
+/**
+ * The cross-spawn releases the launcher accepts: 8.0.0 and every later 8.x,
+ * an 8.x prerelease after 8.0.0 included, but no 8.0.0 prerelease and nothing
+ * from 9.0.0 on, a 9.0.0 prerelease included.
+ */
+const LAUNCHER_CROSS_SPAWN_RANGE = `>=${LAUNCHER_CROSS_SPAWN_FLOOR} <${LAUNCHER_CROSS_SPAWN_CEILING}-0`;
+
+/**
+ * Spawn, Windows shim quoting, signal forwarding and exit propagation.
+ *
+ * Starting the server is cross-spawn's public `spawn`, whole: its lookup, its
+ * batch-file detection, its quoting and its cmd.exe switches (`/d /q /e:on
+ * /v:off /s /c`), from the cross-spawn the CLI's install resolves, at
+ * {@link LAUNCHER_CROSS_SPAWN_FLOOR} or later and below
+ * {@link LAUNCHER_CROSS_SPAWN_CEILING}. On Windows, what cross-spawn refuses
+ * and what its lookup cannot read are reported in the launcher's own words,
+ * with what to do, and the launcher exits 1 having started nothing:
+ *
+ * - an argument holding a line break, which cmd.exe cannot pass to a batch
+ *   file intact;
+ * - a command that cross-spawn refuses: one holding a double quote, `^` or `%`
+ *   (or resolving to a file that does), a line break, or ending in a dot or
+ *   whitespace. Its TypeError carries the code `ERR_INVALID_ARG_VALUE`;
+ * - a command its lookup throws for while it stats a candidate file (the
+ *   error's `syscall` is `stat`): on Windows 11, 8.0.0 throws `EACCES` for an
+ *   App Execution Alias such as `python3` or `winget`, a reparse point in
+ *   `WindowsApps` (cross-spawn pull request #217), and may for a file or PATH
+ *   entry this user cannot read. A real program's path, such as a virtual environment's
+ *   `Scripts\python.exe`, starts.
+ *
+ * Each is recognised by cross-spawn's reviewed wording or the lookup's
+ * syscall, not by its code alone: Node throws `ERR_INVALID_ARG_VALUE` itself
+ * for a value it refuses, such as one holding a NUL, and `EACCES` can come from
+ * starting the program. Any other throw is not one of these and stays as it is. A command
+ * cross-spawn cannot find is started without cmd.exe, so Node reports it as
+ * ENOENT, which the launcher reports with exit 1.
+ */
+const LAUNCHER_CORE = `import { spawn } from "cross-spawn";
+function refuse(message) {
+  console.error("hooknostic mcp-launcher: " + message);
+  process.exitCode = 1;
+}
+// What went wrong in cross-spawn's own words, without the stack.
+function said(error) {
+  return String(error && error.message !== undefined ? error.message : error).split("\\n")[0];
+}
+function explain(error, command, args) {
+  const code = error && error.code;
+  const message = said(error);
+  // cross-spawn's own refusals, by their reviewed wording: Node throws the
+  // same code for a value it refuses itself, such as one holding a NUL.
+  if (code === "ERR_INVALID_ARG_VALUE" && /^Arguments cannot contain line breaks/.test(message)) {
+    return "cmd.exe, which runs " + command + ", cannot pass an argument holding a line break; " +
+      "give the server multi-line text another way, such as a file it reads";
+  }
+  if (code === "ERR_INVALID_ARG_VALUE" && /^The command\\b/.test(message)) {
+    return "cross-spawn will not run the server's command " + JSON.stringify(command) + " on Windows: " + message +
+      ". cmd.exe could not run it as written: declare the command as the plain path of the program, " +
+      "with no quotes, ^ or % in it and no dot or space at its end";
+  }
+  // cross-spawn's lookup reads each candidate file with stat.
+  if ((code === "EACCES" || code === "EPERM" || code === "UNKNOWN") && error.syscall === "stat") {
+    return "could not look up the server's command " + JSON.stringify(command) + ": " + message +
+      ". cross-spawn cannot read a Windows App Execution Alias, such as python3 or winget in WindowsApps " +
+      "(cross-spawn pull request #217), nor a file or PATH entry this user may not read. Declare the command " +
+      "as the path of the real program instead, such as a virtual environment's Scripts\\\\python.exe, " +
+      "or check that this user may read the file the error names";
+  }
+  return undefined;
+}
 function run({ cwd, command, args, env }) {
   const options = env === undefined ? { cwd, stdio: "inherit" } : { cwd, stdio: "inherit", env };
-  const parsed = spawn._parse(command, args, options);
-  // cross-spawn 7.1+ escapes every batch file itself, with quoting that keeps a
-  // forwarded %* literal. Older versions only double-escape shims under
-  // node_modules/.bin, so apply that protection to other batch files too.
-  if (
-    process.platform === "win32" &&
-    typeof escape.batchArgument !== "function" &&
-    /\\.(cmd|bat)$/i.test(parsed.file ?? "")
-  ) {
-    const line = [escape.command(normalize(parsed.file)), ...args.map(arg => escape.argument(arg, true))].join(" ");
-    parsed.args = ["/d", "/s", "/c", '"' + line + '"'];
+  let child;
+  try {
+    child = spawn(command, args, options);
+  } catch (error) {
+    const explained = process.platform === "win32" ? explain(error, command, args) : undefined;
+    if (explained !== undefined) return refuse(explained);
+    throw error;
   }
-  const child = nativeSpawn(parsed.command, parsed.args, parsed.options);
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => child.kill(signal));
   }
@@ -253,9 +434,37 @@ const args = (entry.args ?? []).map(expand);
 // own property, but assigning it into an ordinary object reaches the
 // inherited setter, and the variable would vanish from the spawned server.
 const env = Object.assign(Object.create(null), process.env);
-for (const [key, value] of Object.entries(entry.env ?? {})) env[key] = expand(value);
-env.PLUGIN_ROOT = pluginRoot;
-env.PLUGIN_DATA = pluginData;
+// Windows names are case-insensitive, and Node's spawn (24.x) keeps one of the
+// spellings toUpperCase() merges, the first in sort order: a host's API_TOKEN
+// beat a declared Api_Token. So on Windows every spelling Node would merge goes
+// before a write, and the value written last is the one the server reads, and
+// the one cross-spawn's command lookup reads for PATH and PATHEXT. The declared
+// spelling is kept, except where Node itself would write the exact uppercase
+// key beside it (nodeWrites). Elsewhere spellings are distinct names, all kept
+// as declared.
+function bind(key, value) {
+  if (process.platform === "win32") {
+    const merged = key.toUpperCase();
+    for (const other of Object.keys(env)) if (other.toUpperCase() === merged) delete env[other];
+    // ASCII letters only: still the same variable to Windows, which folds ASCII
+    // case, where toUpperCase() would turn a dotless ı into I, another variable.
+    const exact = key.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
+    if (nodeWrites(exact)) key = exact;
+  }
+  env[key] = value;
+}
+// The names Node's spawn (24.x) writes into a child's environment by exact key,
+// and when: NODE_V8_COVERAGE, copied from this process unless the child's
+// environment holds that exact key; NODE_OPTIONS, given the permission model's
+// flags. Beside another spelling Node's own would sort first and win, so only
+// then is a declared spelling written as the exact key.
+function nodeWrites(name) {
+  if (name === "NODE_V8_COVERAGE") return Boolean(process.env.NODE_V8_COVERAGE);
+  return name === "NODE_OPTIONS" && process.permission !== undefined;
+}
+for (const [key, value] of Object.entries(entry.env ?? {})) bind(key, expand(value));
+bind("PLUGIN_ROOT", pluginRoot);
+bind("PLUGIN_DATA", pluginData);
 
 // Created only inside PLUGIN_DATA, whose tree the client owns and which nothing
 // has populated on a first run. A package-relative cwd is never created: that
@@ -311,8 +520,9 @@ const OWN_FILE = fileURLToPath(import.meta.url);
  * change the launcher's bytes.
  *
  * Yarn's API and Node both resolve with the `require` condition, where
- * esbuild's ESM import would use `import`; cross-spawn's tree is CommonJS
- * with no `exports` map, so all of them select the same files.
+ * esbuild's ESM import would use `import`. cross-spawn 8's `exports` map gives
+ * its entry under `default` alone, and its dependencies are CommonJS or offer
+ * one file to every condition, so all of them select the same files.
  */
 function launcherDependencyPlugin(ownFile: string): Plugin {
   return {
@@ -373,9 +583,49 @@ export async function bundleMcpLauncher(options: McpLauncherOptions, ownFile: st
     // Strip host-specific module-path comments for reproducible output.
     minify: true,
     write: false,
+    // Records which cross-spawn the template's import resolved to.
+    metafile: true,
     legalComments: "eof",
     plugins: [launcherDependencyPlugin(ownFile), licenseNoticesPlugin({ additionalSources: [OWN_FILE] })],
     banner: { js: createRequireBanner },
   });
+  const problem = crossSpawnFloorProblem(dirname(entry), result.metafile);
+  if (problem !== undefined) throw new Error(problem);
   return result.outputFiles[0]!.text;
+}
+
+/**
+ * Why the cross-spawn the launcher bundled is not one it may use, if it is
+ * not: the package the template's own `cross-spawn` import resolved to, as
+ * esbuild recorded it, must be at least {@link LAUNCHER_CROSS_SPAWN_FLOOR}
+ * and below {@link LAUNCHER_CROSS_SPAWN_CEILING}. It fails closed: an import
+ * it cannot trace to a cross-spawn manifest with a valid version is a problem
+ * too.
+ */
+function crossSpawnFloorProblem(workingDir: string, metafile: Metafile | undefined): string | undefined {
+  const accepted = `cross-spawn ${LAUNCHER_CROSS_SPAWN_FLOOR} or a later release below ${LAUNCHER_CROSS_SPAWN_CEILING}`;
+  const remedy = `make your Hooknostic install resolve ${accepted}, which quotes a batch file's arguments so that they reach the server intact; check for a dependency override or resolution that forces another release`;
+  const imported = metafile?.inputs["<stdin>"]?.imports.find((entry) => entry.original === "cross-spawn");
+  if (imported === undefined)
+    return `the MCP launcher bundled no cross-spawn, so its version cannot be checked; ${remedy}`;
+  let directory = dirname(nodePath.resolve(workingDir, imported.path));
+  for (; directory !== dirname(directory); directory = dirname(directory)) {
+    let manifest: { name?: unknown; version?: unknown };
+    try {
+      manifest = JSON.parse(readFileSync(nodePath.join(directory, "package.json"), "utf8")) as typeof manifest;
+    } catch {
+      continue;
+    }
+    if (manifest.name !== "cross-spawn") continue;
+    const version = typeof manifest.version === "string" ? semver.valid(manifest.version) : null;
+    if (version !== null && semver.satisfies(version, LAUNCHER_CROSS_SPAWN_RANGE, { includePrerelease: true })) {
+      return undefined;
+    }
+    const found = `${directory} is cross-spawn ${String(manifest.version)}`;
+    if (version !== null && semver.gte(version, `${LAUNCHER_CROSS_SPAWN_CEILING}-0`)) {
+      return `the MCP launcher has been reviewed against no cross-spawn from ${LAUNCHER_CROSS_SPAWN_CEILING} on, and ${found}: a new major release can change how a command is looked up, refused or quoted; ${remedy}`;
+    }
+    return `the MCP launcher needs ${accepted}, and ${found}; ${remedy}`;
+  }
+  return `the MCP launcher bundled ${imported.path} as cross-spawn, but no cross-spawn manifest is above it; ${remedy}`;
 }

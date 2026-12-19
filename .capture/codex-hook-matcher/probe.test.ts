@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { runProcess, startModelPlayback } from "../../packages/cli/test/harness-playback.js";
+import { withoutSessionMarkers } from "../../scripts/environment-names.mjs";
+import { codexProbeEnvironment } from "../../scripts/probe-environments.mjs";
 
 function withoutCredentials(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const name of Object.keys(env)) if (/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME|AI_PAT/i.test(name)) delete env[name];
-  return env;
+  return codexProbeEnvironment(process.env) as NodeJS.ProcessEnv;
 }
 
 const toml = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -75,7 +75,7 @@ test("captures Codex PreToolUse matcher semantics for the shell tool", async () 
         env: { ...withoutCredentials(), CODEX_HOME: home },
       },
     );
-    const version = await runProcess("codex", ["--version"], { cwd: root, env: process.env, timeoutMs: 30_000 });
+    const version = await runProcess("codex", ["--version"], { cwd: root, env: withoutSessionMarkers(process.env), timeoutMs: 30_000 });
     const dispatched = (await readFile(log, "utf8").catch(() => ""))
       .trim()
       .split("\n")

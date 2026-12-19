@@ -1,0 +1,9 @@
+{
+  "session_id": "01a25965-f413-7b83-a1ef-6ac091881f29",
+  "turn_id": "01a25965-f472-77c2-ab1d-7e1db82ca3b4",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-model-request-compact-1CeCfv\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-03-03-01a25965-f413-7b83-a1ef-6ac091881f29.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-codex-model-request-compact-1CeCfv\\project",
+  "hook_event_name": "PostCompact",
+  "model": "hooknostic-playback",
+  "trigger": "auto"
+}

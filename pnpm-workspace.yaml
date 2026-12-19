@@ -9,31 +9,39 @@ allowBuilds:
 overrides:
   # The compatibility package otherwise permits any TypeScript 6.x API.
   "@typescript/typescript6>@typescript/old": "npm:typescript@~6.0.3"
-  # GHSA-g3hv-75wg-m249 needs no override: the lint tooling's own minimatch
-  # requirements now start at 11.0.1 (docs/dependencies.md, 2026-11-13 record).
-
 # Shared external requirements. Intentional differences have named catalogs.
 catalog:
   "toml-eslint-parser": "^1.0.3"
   "jsonc-parser": "^3.3.1"
   "@eslint/js": "^10.0.1"
-  "@modelcontextprotocol/server": "^2.4.0"
-  "@types/node": "^22.20.7"
+  "@modelcontextprotocol/server": "^2.5.0"
+  # Renovate tracks the reviewed arborist release here without installing its
+  # dependency tree; agent-plugin builds in the copy bundled in npm-12, and
+  # the build refuses a pin that copy does not satisfy. The unreferenced pin
+  # is not covered by Dependabot alerts or pnpm audit (docs/dependencies.md,
+  # 2026-12-19 record).
+  "@npmcli/arborist": "^10.0.5"
+  "@types/node": "^22.20.8"
   "@types/npm-package-arg": "^6.1.4"
   "@types/semver": "^7.8.0"
   "@types/validate-npm-package-name": "^4.0.2"
   "@xterm/headless": "^6.0.0"
-  "cross-spawn": "^7.1.2"
+  "cross-spawn": "^8.0.0"
   "esbuild": "^0.28.2"
-  "eslint": "^10.16.0"
+  "eslint": "^10.17.0"
   "eslint-plugin-simple-import-sort": "^14.0.0"
-  "minimatch": "^11.0.10"
+  "minimatch": "^11.0.13"
   "node-pty": "^1.1.0"
+  # The npm each supported Node ships or can run, for testing the runtime
+  # package check against the arborist inside it (ADR-0050); one major each.
+  "npm-10": "npm:npm@^10.9.11"
+  "npm-11": "npm:npm@^11.21.3"
+  "npm-12": "npm:npm@^12.2.3"
   "npm-package-arg": "^14.0.0"
-  "prettier": "^3.10.2"
+  "prettier": "^3.10.3"
   "typescript": "npm:@typescript/typescript6@~6.0.2"
   "@typescript/native": "npm:typescript@~7.0.2"
-  "typescript-eslint": "^8.74.0"
+  "typescript-eslint": "^8.76.0"
   "validate-npm-package-name": "^8.0.0"
   "vitest": "^5.1.2"
   "yaml": "^2.9.1"

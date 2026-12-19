@@ -35,7 +35,9 @@ export const CODEX_TOOL_KINDS: Record<string, ToolKind> = {
  * Codex's shell tools disagree about the key: `Bash` uses `command`,
  * `exec_command` uses `cmd` and carries `workdir`. At the hook boundary,
  * 0.151.0 translates `exec_command` calls into `Bash`/`command` payloads (and
- * drops `workdir`), so the `exec_command` entry is defensive coverage for a
+ * drops `workdir` from `tool_input`; from 0.166.0 it reaches the hook as the
+ * envelope's `cwd` instead, `.capture/codex-tool-cwd`, which this table does not
+ * read), so the `exec_command` entry is defensive coverage for a
  * version or surface that passes the router shape through -- its provenance is
  * the router debug log, not a captured hook payload. See
  * `.capture/codex-tools/README.md`. `shell` as a tool NAME was never observed
@@ -69,7 +71,28 @@ export const CODEX_FILE_SHAPES: FileShapes = {
 
 export const codexFileCodec = fileCodec(CODEX_FILE_SHAPES);
 
-export function classifyCodexTool(nativeName: string, input: unknown): ToolInvocation {
+/**
+ * The tools whose stated directory can be the call's (ADR-0045): `Bash`
+ * (exec_command) and an intercepted `apply_patch`. The decoder decides from the
+ * payload's markers whether one call's is; nothing here reads the envelope.
+ */
+const TOOL_CWD_TOOLS: ReadonlySet<string> = new Set(["Bash", "apply_patch"]);
+
+/**
+ * `reported.cwd` is the directory the harness stated for the call, which the
+ * decoder passes only where the payload's markers establish it as the call's.
+ * `toolCwd` says whether the target's range rates `tool.cwd` (settled by the
+ * caller: this module is the shim's, which bundles no semver library). Both
+ * are needed, and only `Bash` and `apply_patch` take it.
+ */
+export function classifyCodexTool(
+  nativeName: string,
+  input: unknown,
+  reported?: { cwd?: string },
+  toolCwd = false,
+): ToolInvocation {
+  // An empty directory names nothing; the decoder never states one.
+  const cwd = toolCwd && TOOL_CWD_TOOLS.has(nativeName) && reported?.cwd !== "" ? reported?.cwd : undefined;
   const mcpMatch = /^mcp__(.+)__([^_].*)$/.exec(nativeName);
   if (mcpMatch) {
     return {
@@ -87,5 +110,6 @@ export function classifyCodexTool(nativeName: string, input: unknown): ToolInvoc
     input,
     ...(shell !== undefined ? { shell } : {}),
     ...(file !== undefined ? { file } : {}),
+    ...(cwd !== undefined ? { cwd } : {}),
   };
 }

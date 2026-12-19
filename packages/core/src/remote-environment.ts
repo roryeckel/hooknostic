@@ -9,6 +9,9 @@
  *   default) and adds a variable that is neither to `missing`, leaving its
  *   reference in place.
  * - `warnMissingEnvironment(name, missing)` reports the server it disables.
+ *   It never throws: the host runs its caller in-process, where another
+ *   plugin can replace console.warn, and a report must not stop the servers
+ *   being configured.
  *
  * One copy, so every target that resolves a project's declarations itself
  * resolves them identically.
@@ -21,5 +24,10 @@ export const REMOTE_ENVIRONMENT_SOURCE = `const expandEnvironment = (value, miss
     missing.add(name);
     return reference;
   });
-const warnMissingEnvironment = (name, missing) =>
-  console.warn("Hooknostic disabled MCP " + JSON.stringify(name) + ": missing environment " + [...missing].sort().join(", "));`;
+const warnMissingEnvironment = (name, missing) => {
+  try {
+    console.warn("Hooknostic disabled MCP " + JSON.stringify(name) + ": missing environment " + [...missing].sort().join(", "));
+  } catch {
+    // The server is disabled either way.
+  }
+};`;

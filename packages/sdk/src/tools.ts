@@ -64,6 +64,23 @@ export interface ToolInvocation {
    * through a shell command is a shell call and never appears here.
    */
   file?: ToolFile;
+
+  /**
+   * The directory the call executes in, in the path namespace of whatever runs
+   * it (ADR-0045): the base for the call's relative targets, such as a relative
+   * path in `file.paths`. Never resolved against anything, and never a policy
+   * root: which directory a hook confines targets to is the hook's choice.
+   *
+   * An optional field rated per target (`tool.before.tool.cwd` and the other
+   * tool-scoped events, ADR-0027): set only where the adapter has established
+   * both the directory and that the call runs where a hook can name it. Absent
+   * means "not established", not "the session's directory", so a hook that
+   * needs a base decides per call what to do without one; failing closed is
+   * the safe default. Removed by any input rewrite that does not restate it
+   * from the new input. `session.cwd` is a different field: the directory the
+   * harness reports for the event.
+   */
+  cwd?: string;
 }
 
 /**
@@ -240,6 +257,15 @@ const PATCH_MOVE = "*** Move to: ";
  * other `***` line is off-grammar and yields `undefined`. Hunk bodies are not
  * validated -- only headers name files. Paths come back in patch order,
  * de-duplicated; a patch with no file operation targets nothing (`[]`).
+ *
+ * Origin: the header handling of openai/codex `codex-rs/apply-patch/src/
+ * parser.rs` and `streaming_parser.rs`, translated from Rust and reduced to
+ * the paths, as reviewed at rust-v0.179.0 (commit def35dcf1e9d26e96d542cbe87d9db15d088cb6b).
+ * Apache-2.0, Copyright 2025 OpenAI; Codex's NOTICE is reproduced in this
+ * package's NOTICE. Translated because Codex publishes no package this could
+ * use (ADR-0050). Renovate moves the release above; the dependency-policy job
+ * fails until the files it names are reviewed again
+ * (scripts/translated-origins.json).
  */
 export function parsePatchPaths(text: string): string[] | undefined {
   const lines = text.trim().split(/\r?\n/);

@@ -1,29 +1,36 @@
 // Driver for GitHub Copilot CLI hook captures.
 //
-// usage: node .capture/copilot/probe.mjs <probe> [--prompt <text>] [--keep]
+// usage: node .capture/copilot/probe.mjs <probe> [--prompt <text>] [--pass NAME[,NAME...]]
 //
-// Each probe builds a disposable git repository under scratch/<probe>, writes
-// `.github/hooks/hooknostic.json` with a teeing entry per hook event, points
-// COPILOT_HOME at a private directory, and drives `copilot -p`. Raw payloads
-// land in scratch/<probe>/captured/<label>.jsonl. Nothing here talks to a
-// provider other than the one the environment configures for Copilot; the
+// Each probe makes a run folder of its own in the temporary folder
+// (hkn-copilot-probe-<probe>-XXXXXX), builds a disposable git repository in its
+// project/, writes `.github/hooks/hooknostic.json` with a teeing entry per hook
+// event, points COPILOT_HOME at project/.copilot-home, and drives `copilot -p`.
+// Raw payloads land in captured/<probe>/<label>.jsonl beside this script. The
+// session runs in a Copilot launch of the run folder (isolation.mjs): no
+// inherited home, application data, temp, XDG directory, COPILOT_* or GH_*
+// setting or credential reaches it, and the launch's own home and temp folders
+// lie in the run folder's tmp/, beside the project, not in it. The provider is the
+// one the variables named with --pass configure, such as
+// --pass COPILOT_GITHUB_TOKEN; nothing else the shell holds is passed on. The
 // repository's capture record says which model produced each session.
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { copilotEnvironment, copilotLaunch, runInLaunch, scratchNpmRoot, takePass } from "./isolation.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TEE = join(HERE, "tee.mjs");
 const ROOT = resolve(HERE, "../..");
 
 /**
- * Scratch lives outside the repository: Copilot loads repository hooks from
- * the git root, so a nested project would inherit this checkout's own hooks
- * instead of the probe's.
+ * Each run's folder lives outside the repository, in the temporary folder:
+ * Copilot loads repository hooks from the git root, so a nested project would
+ * inherit this checkout's own hooks instead of the probe's.
  */
-export const SCRATCH_ROOT = join(tmpdir(), "hooknostic-copilot-capture");
 export const CAPTURE_ROOT = join(HERE, "captured");
 
 /** Hook events the adapter observes, in the camelCase spelling. */
@@ -584,12 +591,13 @@ const PROBES = {
   // startup log is the evidence; the session only has to start.
   "plugin-mcp-stdio-fallback": {
     hooks: {},
-    env: {
+    // The run's project is known only once its folder is made.
+    env: (scratch) => ({
       HOOKNOSTIC_PROBE_SET: "set-value",
       HOOKNOSTIC_PROBE_SUB: "fallback-cwd",
       HOOKNOSTIC_PROBE_NODE: process.execPath,
-      HOOKNOSTIC_PROBE_DIR: join(SCRATCH_ROOT, "plugin-mcp-stdio-fallback", "plugin", "fallback-cwd"),
-    },
+      HOOKNOSTIC_PROBE_DIR: join(scratch, "plugin", "fallback-cwd"),
+    }),
     files: (scratch) => {
       mkdirSync(join(scratch, "plugin", "fallback-cwd"), { recursive: true });
       mkdirSync(join(scratch, "plugin", "$PLUGIN_DATA"), { recursive: true });
@@ -606,12 +614,12 @@ const PROBES = {
   },
   "project-mcp-stdio-fallback": {
     hooks: {},
-    env: {
+    env: (scratch) => ({
       HOOKNOSTIC_PROBE_SET: "set-value",
       HOOKNOSTIC_PROBE_SUB: "fallback-cwd",
       HOOKNOSTIC_PROBE_NODE: process.execPath,
-      HOOKNOSTIC_PROBE_DIR: join(SCRATCH_ROOT, "project-mcp-stdio-fallback", "fallback-cwd"),
-    },
+      HOOKNOSTIC_PROBE_DIR: join(scratch, "fallback-cwd"),
+    }),
     files: (scratch) => {
       mkdirSync(join(scratch, "fallback-cwd"), { recursive: true });
       const log = join(CAPTURE_ROOT, "project-mcp-stdio-fallback", "mcp-startup.jsonl");
@@ -1104,36 +1112,7 @@ function malformedHookFiles(captured, prefix) {
 // MCP traffic. A server whose command or cwd did not resolve never writes one.
 const startupLog = (path, label) => ["--startup-log", path, "--label", label];
 
-const MCP_SERVER = `import { createInterface } from "node:readline";
-import { appendFileSync } from "node:fs";
-const logAt = process.argv.indexOf("--startup-log");
-if (logAt !== -1) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.endsWith("_COPY")));
-  appendFileSync(process.argv[logAt + 1], JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), env }) + "\\n");
-}
-const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
-const tools = [
-  {
-    name: "probe_echo",
-    description: "Echo a message back, with the server's cwd and argv for capture.",
-    inputSchema: { type: "object", properties: { message: { type: "string" } }, required: ["message"] },
-  },
-];
-createInterface({ input: process.stdin }).on("line", (line) => {
-  if (line.trim() === "") return;
-  const request = JSON.parse(line);
-  if (request.method === "initialize") {
-    send({ jsonrpc: "2.0", id: request.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "probe", version: "1.0.0" } } });
-  } else if (request.method === "tools/list") {
-    send({ jsonrpc: "2.0", id: request.id, result: { tools } });
-  } else if (request.method === "tools/call") {
-    const message = request.params?.arguments?.message ?? "(none)";
-    send({ jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text: "mcp-echo:" + message + "|cwd=" + process.cwd() + "|argv=" + process.argv.slice(2).join(",") + "|root=" + (process.env.PLUGIN_ROOT ?? "") + "|data=" + (process.env.PLUGIN_DATA ?? "") + "|root_copy=" + (process.env.ROOT_COPY ?? "") + "|data_copy=" + (process.env.DATA_COPY ?? "") + "|ambient_copy=" + (process.env.AMBIENT_COPY ?? "") }] } });
-  } else if (request.id !== undefined) {
-    send({ jsonrpc: "2.0", id: request.id, result: {} });
-  }
-});
-`;
+const MCP_SERVER = readFileSync(new URL("./probe-mcp-server.mjs", import.meta.url), "utf8");
 
 const PLUGIN_FILES = {
   "plugin.json": `{\n  "name": "hooknostic-probe-plugin",\n  "description": "Capture probe",\n  "version": "1.0.0",\n  "skills": "skills/"\n}\n`,
@@ -1150,9 +1129,10 @@ function resolveCopilotBinary() {
     roots.push(join(process.env.APPDATA, "npm", "node_modules"));
   }
   try {
-    roots.push(execFileSync("npm", ["root", "-g"], { encoding: "utf8", shell: true }).trim());
+    // npm's global modules as a scratch home reports them (isolation.mjs).
+    roots.push(scratchNpmRoot());
   } catch {
-    // npm may not be spawnable without a shell; the platform root above covers it.
+    // npm may not run here; the platform root above covers it.
   }
   for (const root of roots) {
     const candidate = join(root, "@github", "copilot", "node_modules", ...packageName.split("/"), executable);
@@ -1161,30 +1141,35 @@ function resolveCopilotBinary() {
   return process.platform === "win32" ? "copilot.cmd" : "copilot";
 }
 
-function parseArgs(argv) {
-  const probe = argv[0];
-  const options = { probe, prompt: undefined, keep: false };
-  for (let i = 1; i < argv.length; i += 1) {
-    if (argv[i] === "--prompt") options.prompt = argv[++i];
-    else if (argv[i] === "--keep") options.keep = true;
+export function parseArgs(argv) {
+  // --pass as every Copilot runner reads it: a --pass with no name is an error.
+  const { pass, rest } = takePass(argv);
+  const probe = rest[0];
+  const options = { probe, prompt: undefined, pass };
+  for (let i = 1; i < rest.length; i += 1) {
+    if (rest[i] === "--prompt") options.prompt = rest[++i];
+    // Each run makes a new folder and leaves it in place, so there is nothing to keep.
+    else if (rest[i] === "--keep") throw new Error("--keep is gone: every run makes a new folder of its own and leaves it");
   }
   return options;
 }
 
-function main() {
+async function main() {
   const options = parseArgs(process.argv.slice(2));
   const probe = PROBES[options.probe];
   if (probe === undefined) {
     console.error(`unknown probe "${options.probe}"; known: ${Object.keys(PROBES).join(", ")}`);
     process.exit(2);
   }
-  const scratch = join(SCRATCH_ROOT, options.probe);
-  if (!options.keep) rmSync(scratch, { recursive: true, force: true });
+  // A run folder of its own: the project, and beside it the launch's folders.
+  const root = mkdtempSync(join(tmpdir(), `hkn-copilot-probe-${options.probe}-`));
+  const scratch = join(root, "project");
   const captured = join(CAPTURE_ROOT, options.probe);
   rmSync(captured, { recursive: true, force: true });
   mkdirSync(join(scratch, ".github", "hooks"), { recursive: true });
-  mkdirSync(join(scratch, ".copilot-home"), { recursive: true });
   mkdirSync(captured, { recursive: true });
+  // COPILOT_HOME where the probe has always had it, in the project.
+  const launch = copilotLaunch(root, { home: join(scratch, ".copilot-home") });
 
   const hooks = {};
   for (const [event, spec] of Object.entries(probe.hooks)) {
@@ -1199,11 +1184,9 @@ function main() {
     writeFileSync(join(scratch, path), contents);
   }
 
-  execFileSync("git", ["init", "-q"], { cwd: scratch });
-  execFileSync("git", ["add", "-A"], { cwd: scratch });
-  execFileSync("git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], {
-    cwd: scratch,
-  });
+  runInLaunch(launch, "git", ["init", "-q"], { cwd: scratch });
+  runInLaunch(launch, "git", ["add", "-A"], { cwd: scratch });
+  runInLaunch(launch, "git", ["-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "probe"], { cwd: scratch });
 
   const prompt = options.prompt ?? probe.prompt;
   const cliArgs = typeof probe.cliArgs === "function" ? probe.cliArgs(scratch) : (probe.cliArgs ?? []);
@@ -1220,7 +1203,10 @@ function main() {
     ],
     {
       cwd: scratch,
-      env: { ...process.env, ...(probe.env ?? {}), COPILOT_HOME: join(scratch, ".copilot-home") },
+      env: copilotEnvironment(launch, scratch, {
+        pass: options.pass,
+        extra: typeof probe.env === "function" ? probe.env(scratch) : (probe.env ?? {}),
+      }),
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
     },
@@ -1235,7 +1221,7 @@ function main() {
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
-  main();
+  await main();
 }
 
 export { PROBES, resolveCopilotBinary, ROOT };

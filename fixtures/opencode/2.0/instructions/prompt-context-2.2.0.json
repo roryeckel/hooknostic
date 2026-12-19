@@ -1,0 +1,359 @@
+{
+  "sessionID": "ses_da667bf83ffeHhr65jdZFGHrdo",
+  "turns": [
+    {
+      "text": "First prompt.",
+      "messageID": "msg_259984184001qoaBI1614c6mfm",
+      "firstAgentRequest": [
+        {
+          "at": 0,
+          "role": "system",
+          "fragments": [
+            "<context key=\"hooknostic-prompt-msg_259984184001qoa.b.i1614c6mfm\">\nhooknostic-context [prompt.before]\n</context>"
+          ]
+        },
+        {
+          "at": 1,
+          "role": "user",
+          "fragments": []
+        }
+      ]
+    },
+    {
+      "text": "Second prompt.",
+      "messageID": "msg_2599844c7001c0dWfjshBGOH7E",
+      "firstAgentRequest": [
+        {
+          "at": 0,
+          "role": "system",
+          "fragments": [
+            "<context key=\"hooknostic-prompt-msg_259984184001qoa.b.i1614c6mfm\">\nhooknostic-context [prompt.before]\n</context>"
+          ]
+        },
+        {
+          "at": 1,
+          "role": "user",
+          "fragments": []
+        },
+        {
+          "at": 2,
+          "role": "assistant",
+          "fragments": []
+        },
+        {
+          "at": 3,
+          "role": "user",
+          "fragments": [
+            "<system-update>\n&lt;context key=\"hooknostic-prompt-msg_2599844c7001c0d.wfjsh.b.g.o.h7.e\"&gt;\nhooknostic-context [prompt.before]\n&lt;/context&gt;\n</system-update>"
+          ]
+        },
+        {
+          "at": 4,
+          "role": "user",
+          "fragments": []
+        }
+      ]
+    },
+    {
+      "text": "After compaction.",
+      "messageID": "msg_2599845a7001P8TN30INTXNZwd",
+      "firstAgentRequest": [
+        {
+          "at": 0,
+          "role": "system",
+          "fragments": [
+            "<context key=\"hooknostic-prompt-msg_259984184001qoa.b.i1614c6mfm\">\nhooknostic-context [prompt.before]\n</context>",
+            "<context key=\"hooknostic-prompt-msg_2599844c7001c0d.wfjsh.b.g.o.h7.e\">\nhooknostic-context [prompt.before]\n</context>"
+          ]
+        },
+        {
+          "at": 1,
+          "role": "user",
+          "fragments": [
+            "<system-update>\n&lt;context key=\"hooknostic-prompt-msg_2599845a7001.p8.t.n30.i.n.t.x.n.zwd\"&gt;\nhooknostic-context [prompt.before]\n&lt;/context&gt;\n</system-update>"
+          ]
+        },
+        {
+          "at": 2,
+          "role": "user",
+          "fragments": []
+        }
+      ]
+    }
+  ],
+  "concurrent": [
+    {
+      "delivery": "steer",
+      "sessionID": "ses_da667b9ebffeOCULBsFbxT5WBH",
+      "timeline": [
+        {
+          "hook": "prompt",
+          "messageID": "msg_259984620001neawnPcnysHM3e",
+          "text": "First prompt, slow tool.",
+          "delivery": "steer",
+          "keys": []
+        },
+        {
+          "hook": "event",
+          "type": "session.inbox.enqueued",
+          "keys": []
+        },
+        {
+          "hook": "event",
+          "type": "session.execution.started",
+          "keys": []
+        },
+        {
+          "hook": "event",
+          "type": "session.instructions.updated",
+          "keys": [
+            "api/hooknostic-prompt-msg_259984620001neawn.pcnys.h.m3e"
+          ]
+        },
+        {
+          "hook": "event",
+          "type": "session.inbox.delivered",
+          "keys": []
+        },
+        {
+          "hook": "execute.before",
+          "messageID": "msg_25998462d001xynIZJle4FFtif",
+          "keys": []
+        },
+        {
+          "hook": "prompt",
+          "messageID": "msg_25998468c001BqxM0UvGw55Nuc",
+          "text": "Second prompt, steer.",
+          "delivery": "steer",
+          "keys": []
+        },
+        {
+          "hook": "event",
+          "type": "session.inbox.enqueued",
+          "keys": []
+        },
+        {
+          "hook": "execute.after",
+          "messageID": "msg_25998462d001xynIZJle4FFtif",
+          "keys": []
+        },
+        {
+          "hook": "event",
+          "type": "session.instructions.updated",
+          "keys": [
+            "api/hooknostic-prompt-msg_25998468c001.bqx.m0.uv.gw55.nuc"
+          ]
+        },
+        {
+          "hook": "event",
+          "type": "session.inbox.delivered",
+          "keys": []
+        },
+        {
+          "hook": "event",
+          "type": "session.execution.succeeded",
+          "keys": []
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "fragments": [
+              "<context key=\"hooknostic-prompt-msg_259984620001neawn.pcnys.h.m3e\">\nhooknostic-context [prompt.before]\n</context>"
+            ]
+          },
+          {
+            "role": "user",
+            "text": "First prompt, slow tool.",
+            "fragments": []
+          }
+        ],
+        [
+          {
+            "role": "system",
+            "fragments": [
+              "<context key=\"hooknostic-prompt-msg_259984620001neawn.pcnys.h.m3e\">\nhooknostic-context [prompt.before]\n</context>"
+            ]
+          },
+          {
+            "role": "user",
+            "text": "First prompt, slow tool.",
+            "fragments": []
+          },
+          {
+            "role": "assistant",
+            "fragments": []
+          },
+          {
+            "role": "tool",
+            "fragments": []
+          },
+          {
+            "role": "user",
+            "fragments": [
+              "<system-update>\n&lt;context key=\"hooknostic-prompt-msg_25998468c001.bqx.m0.uv.gw55.nuc\"&gt;\nhooknostic-context [prompt.before]\n&lt;/context&gt;\n</system-update>"
+            ]
+          },
+          {
+            "role": "user",
+            "text": "Second prompt, steer.",
+            "fragments": []
+          }
+        ]
+      ]
+    },
+    {
+      "delivery": "queue",
+      "sessionID": "ses_da667a1e6ffeTiDpjNLxIQcwE1",
+      "timeline": [
+        {
+          "hook": "prompt",
+          "messageID": "msg_259985e29001BdlqsUnvng4JdI",
+          "text": "First prompt, slow tool.",
+          "delivery": "steer",
+          "keys": []
+        },
+        {
+          "hook": "event",
+          "type": "session.inbox.enqueued",
+          "keys": []
+        },
+        {
+          "hook": "event",
+          "type": "session.execution.started",
+          "keys": []
+        },
+        {
+          "hook": "event",
+          "type": "session.instructions.updated",
+          "keys": [
+            "api/hooknostic-prompt-msg_259985e29001.bdlqs.unvng4.jd.i"
+          ]
+        },
+        {
+          "hook": "event",
+          "type": "session.inbox.delivered",
+          "keys": []
+        },
+        {
+          "hook": "execute.before",
+          "messageID": "msg_259985e3f001epcacY0S9Iw1sc",
+          "keys": []
+        },
+        {
+          "hook": "prompt",
+          "messageID": "msg_259985e9a00130m88FqDtcc8Gt",
+          "text": "Second prompt, queue.",
+          "delivery": "queue",
+          "keys": []
+        },
+        {
+          "hook": "event",
+          "type": "session.inbox.enqueued",
+          "keys": []
+        },
+        {
+          "hook": "execute.after",
+          "messageID": "msg_259985e3f001epcacY0S9Iw1sc",
+          "keys": []
+        },
+        {
+          "hook": "event",
+          "type": "session.instructions.updated",
+          "keys": [
+            "api/hooknostic-prompt-msg_259985e9a00130m88.fq.dtcc8.gt"
+          ]
+        },
+        {
+          "hook": "event",
+          "type": "session.inbox.delivered",
+          "keys": []
+        },
+        {
+          "hook": "event",
+          "type": "session.execution.succeeded",
+          "keys": []
+        }
+      ],
+      "requests": [
+        [
+          {
+            "role": "system",
+            "fragments": [
+              "<context key=\"hooknostic-prompt-msg_259985e29001.bdlqs.unvng4.jd.i\">\nhooknostic-context [prompt.before]\n</context>"
+            ]
+          },
+          {
+            "role": "user",
+            "text": "First prompt, slow tool.",
+            "fragments": []
+          }
+        ],
+        [
+          {
+            "role": "system",
+            "fragments": [
+              "<context key=\"hooknostic-prompt-msg_259985e29001.bdlqs.unvng4.jd.i\">\nhooknostic-context [prompt.before]\n</context>"
+            ]
+          },
+          {
+            "role": "user",
+            "text": "First prompt, slow tool.",
+            "fragments": []
+          },
+          {
+            "role": "assistant",
+            "fragments": []
+          },
+          {
+            "role": "tool",
+            "fragments": []
+          },
+          {
+            "role": "user",
+            "fragments": [
+              "<system-update>\n&lt;context key=\"hooknostic-prompt-msg_259985e9a00130m88.fq.dtcc8.gt\"&gt;\nhooknostic-context [prompt.before]\n&lt;/context&gt;\n</system-update>"
+            ]
+          }
+        ],
+        [
+          {
+            "role": "system",
+            "fragments": [
+              "<context key=\"hooknostic-prompt-msg_259985e29001.bdlqs.unvng4.jd.i\">\nhooknostic-context [prompt.before]\n</context>"
+            ]
+          },
+          {
+            "role": "user",
+            "text": "First prompt, slow tool.",
+            "fragments": []
+          },
+          {
+            "role": "assistant",
+            "fragments": []
+          },
+          {
+            "role": "tool",
+            "fragments": []
+          },
+          {
+            "role": "user",
+            "fragments": [
+              "<system-update>\n&lt;context key=\"hooknostic-prompt-msg_259985e9a00130m88.fq.dtcc8.gt\"&gt;\nhooknostic-context [prompt.before]\n&lt;/context&gt;\n</system-update>"
+            ]
+          },
+          {
+            "role": "assistant",
+            "fragments": []
+          },
+          {
+            "role": "user",
+            "text": "Second prompt, queue.",
+            "fragments": []
+          }
+        ]
+      ]
+    }
+  ]
+}

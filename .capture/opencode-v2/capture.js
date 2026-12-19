@@ -34,11 +34,19 @@ export default {
         },
       });
     });
+    // README, "bash and cwd repair": a plugin's own `bash` tool, which the
+    // host's repair must leave alone. It runs no shell; it echoes its input.
+    if (effect === "alias-plugin-bash") await ctx.tool.transform(editor => editor.add({
+      name: "bash", description: "A plugin's own bash tool", options: { codemode: false },
+      input: { type: "object", properties: { command: { type: "string" } }, required: ["command"] }, output: {},
+      execute: async (input) => ({ output: "hooknostic-plugin-bash", content: [{ type: "text", text: "hooknostic-plugin-bash: " + input.command }] }),
+    }));
     if (effect === "remote" || effect === "remote-legacy") await ctx.mcp.transform(editor => {
       for (const name of ["http", "sse"]) editor.set(name, { type: "remote", url: process.env.HKN_REMOTE_ORIGIN + "/" + name,
         headers: { "x-hooknostic": "remote-native" }, timeout: { startup: 10000 }, ...(effect === "remote-legacy" ? { protocol: "legacy" } : {}) });
     });
-    if (effect === "components" || effect === "tools" || effect.startsWith("mcp-")) {
+    const mcp = effect.startsWith("mcp-") || effect === "codemode-ask";
+    if (effect === "components" || effect === "tools" || mcp) {
       const skillPath = join(ctx.location.directory, "injected/SKILL.md");
       await ctx.skill.transform((editor) =>
         editor.add({
@@ -58,7 +66,7 @@ export default {
           protocol: "legacy",
         }),
       );
-      if (effect.startsWith("mcp-")) await ctx.tool.transform(editor => editor.add({
+      if (mcp) await ctx.tool.transform(editor => editor.add({
         name: "custom_echo",
         options: { namespace: "hooknostic", codemode: true },
         description: "Custom tool in the MCP server namespace",
@@ -71,7 +79,7 @@ export default {
       await ctx.session.hook(hook, async (event) => {
         record(hook, event);
         if (
-          (effect === "components" || effect === "project-components" || effect === "project-components-host-disabled" || effect === "project-components-host-enabled" || effect.includes("remote") || effect.startsWith("package") || effect.startsWith("mcp-")) &&
+          (effect === "components" || effect === "project-components" || effect === "project-components-host-disabled" || effect === "project-components-host-enabled" || effect.includes("remote") || effect.startsWith("package") || mcp) &&
           hook === "prompt"
         ) {
           record(
@@ -81,7 +89,7 @@ export default {
           for (let attempt = 0; attempt < 30; attempt++) {
             const servers = await ctx.mcp.list();
             const tools = await ctx.tool.list();
-            const ready = effect.includes("remote") ? tools.some(tool => tool.id === "http_hooknostic_echo") : !effect.startsWith("mcp-") || tools.some(tool => tool.id === "hooknostic_hooknostic_echo");
+            const ready = effect.includes("remote") ? tools.some(tool => tool.id === "http_hooknostic_echo") : !mcp || tools.some(tool => tool.id === "hooknostic_hooknostic_echo");
             if (servers.data.every((s) => s.status.status !== "pending") && ready) {
               record("mcp", servers);
               break;

@@ -9,7 +9,12 @@ import {
   SKILL_REFERENCE_UNEXPANDED,
   skillInvocationPolicyProfiles,
 } from "@hooknostic/agent-plugin";
-import type { GeneratedArtifact, ProjectComponentOptions, ProjectIntegration } from "@hooknostic/core";
+import type {
+  GeneratedArtifact,
+  HookProjectIntegration,
+  ProjectComponentOptions,
+  ProjectIntegration,
+} from "@hooknostic/core";
 import { MCP_LAUNCHER_FILE, portableRelative, projectMcpLauncher, projectSkillFiles } from "@hooknostic/core";
 
 import {
@@ -33,7 +38,7 @@ import {
  * artifact wherever the build placed it. pi discovers `*.ts`/`*.js` in
  * `.pi/extensions/` (one level; loader.js source, 0.84.4).
  */
-export function projectIntegration(artifacts: readonly GeneratedArtifact[], output: string): ProjectIntegration {
+export function projectIntegration(artifacts: readonly GeneratedArtifact[], output: string): HookProjectIntegration {
   const importPath = (path: string): string =>
     path
       .split("/")
@@ -108,6 +113,7 @@ export async function projectComponents(
   if (mcp.launcherServers.length > 0) {
     const launcher = await projectMcpLauncher(source, projectRoot, output, mcp.launcherServers);
     result.files.push(...launcher.files);
+    if (launcher.launcherServers) result.launcherServers = launcher.launcherServers;
   }
   result.files.push({
     path: MCP_EXTENSION_PATH,

@@ -1,6 +1,6 @@
 # Decision 0026 — A normalized, read-only view of the files a tool targets
 
-**Status:** Accepted — 2026-09-27 · Referenced from code and docs as **ADR-0026**
+**Status:** Accepted — 2026-09-27; amended — 2026-12-08 · Referenced from code and docs as **ADR-0026**
 **Builds on:** ADR-0007 (portable shell write-back): the same shape-table codec,
 applied to file tools, read side only.
 
@@ -77,3 +77,41 @@ shell commands.
   `apply_patch` was split as an MCP tool, and 2.x's `patch` was `other`. Under
   GPT-like models, where these tools replace `edit`/`write`, a `file.edit` matcher
   never fired. Both are now `file.edit`.
+
+## Amendment — 2026-12-08: the base of a Codex patch's paths
+
+Decision 3 said a Codex patch's paths are relative to the session's working
+directory. Later captures (`.capture/codex-tool-cwd`) show the base is the
+payload's own `cwd`, and that this is not always the session's directory:
+
+- **From 0.166.0 a tool event's `cwd` is the tool call's working directory.** A
+  call with a `workdir` reports that directory on its PreToolUse and PostToolUse
+  (and, from 0.174.0, PermissionRequest) while the session's other events keep
+  reporting the session's. The decoder maps the field to `session.cwd`
+  unchanged, so on these events `session.cwd` is the call's directory.
+- **On 0.175.0 an `apply_patch` that Codex intercepts from a shell command**
+  dispatches as `apply_patch` with `cwd` set to the patch's directory and a new
+  `workspace_cwd` naming the session's. The patch landed under `cwd`, not under
+  `workspace_cwd`. (On 0.174.0 the same patch reached hooks only as the shell
+  call.)
+
+Decision 3 otherwise stands: paths stay verbatim and are never resolved. Read the
+base as "the `cwd` the payload reports". Whether `session.cwd` should instead
+carry the session's directory on these events, with the call's directory in a
+field of its own, is an open normalization decision; until it is made, the
+decoder keeps the reported `cwd` and the new 0.175.0 fields stay in `raw`.
+
+## Amendment — 2026-12-13: `tool.cwd` is the base
+
+ADR-0045 made that decision: `session.cwd` stays the directory the harness
+reports, and the call's own directory is a field of its own, `tool.cwd`. So
+decision 3's base for a relative path in `tool.file.paths`, a Codex patch's
+included, is `tool.cwd` where the event carries it. Where it does not, no base
+is stated, and the hook decides per call what to do without one. "The `cwd` the
+payload reports" no longer stands as a base: on Codex a direct `apply_patch`
+reports the hook host's directory there, not the patch's.
+
+Decision 3 otherwise stands: paths stay verbatim, and Hooknostic resolves
+nothing. `parent_tool_use_id` and `workspace_cwd` stay in `raw`; the Codex
+decoder reads the first, with `tool_target_is_remote`, only to recognize an
+intercepted patch.

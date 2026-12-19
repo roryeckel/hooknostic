@@ -1,0 +1,16 @@
+{
+  "sessionId": "ac904615-00c2-405e-808b-db3745149426",
+  "timestamp": 1796780694671,
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-rg-r3ruqs\\project",
+  "toolCallId": "call_playback",
+  "toolName": "rg",
+  "toolArgs": {
+    "pattern": "alpha",
+    "paths": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-rg-r3ruqs\\project",
+    "output_mode": "content"
+  },
+  "toolResult": {
+    "resultType": "success",
+    "textResultForLlm": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-rg-r3ruqs\\project\\seed.txt:alpha"
+  }
+}

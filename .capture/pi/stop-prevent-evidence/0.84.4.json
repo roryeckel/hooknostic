@@ -1,0 +1,668 @@
+{
+  "probe": "probe-sessions stop-prevent",
+  "version": "0.84.4",
+  "platform": "win32",
+  "date": "2026-12-09",
+  "revision": "d8380edb",
+  "extensionSha256": "60d8ab9ba236ac07de0ba3a2b2a599e708b0c25e06db53d33cbb031f2712087a",
+  "hook": "Pi playback's turn.stop hook (prevent-stop-once): preventStop(\"stop prevented once by harness playback\") on the session's first stop",
+  "watchMs": 8000,
+  "sessions": {
+    "stop-prevent-print": [
+      {
+        "date": "2026-12-10T04:21:41.006Z",
+        "surface": "print",
+        "exitCode": 0,
+        "modelRequests": 1,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": []
+        },
+        "turnStopDispatches": 1,
+        "printed": "FIRST_REPLY",
+        "events": {
+          "agent_end": 1,
+          "agent_settled": 1,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 1,
+          "context": 1,
+          "input": 1,
+          "message_end": 2,
+          "message_start": 3,
+          "message_update": 3,
+          "session_shutdown": 1,
+          "session_start": 1,
+          "turn_end": 1,
+          "turn_start": 2
+        }
+      },
+      {
+        "date": "2026-12-10T04:21:41.808Z",
+        "surface": "print",
+        "exitCode": 0,
+        "modelRequests": 1,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": []
+        },
+        "turnStopDispatches": 1,
+        "printed": "FIRST_REPLY",
+        "events": {
+          "agent_end": 1,
+          "agent_settled": 1,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 1,
+          "context": 1,
+          "input": 1,
+          "message_end": 2,
+          "message_start": 3,
+          "message_update": 3,
+          "session_shutdown": 1,
+          "session_start": 1,
+          "turn_end": 1,
+          "turn_start": 2
+        }
+      },
+      {
+        "date": "2026-12-10T04:21:42.590Z",
+        "surface": "print",
+        "exitCode": 0,
+        "modelRequests": 1,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": []
+        },
+        "turnStopDispatches": 1,
+        "printed": "FIRST_REPLY",
+        "events": {
+          "agent_end": 1,
+          "agent_settled": 1,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 1,
+          "context": 1,
+          "input": 1,
+          "message_end": 2,
+          "message_start": 3,
+          "message_update": 3,
+          "session_shutdown": 1,
+          "session_start": 1,
+          "turn_end": 1,
+          "turn_start": 2
+        }
+      },
+      {
+        "date": "2026-12-10T04:21:43.356Z",
+        "surface": "print",
+        "exitCode": 0,
+        "modelRequests": 1,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": []
+        },
+        "turnStopDispatches": 1,
+        "printed": "FIRST_REPLY",
+        "events": {
+          "agent_end": 1,
+          "agent_settled": 1,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 1,
+          "context": 1,
+          "input": 1,
+          "message_end": 2,
+          "message_start": 3,
+          "message_update": 3,
+          "session_shutdown": 1,
+          "session_start": 1,
+          "turn_end": 1,
+          "turn_start": 2
+        }
+      },
+      {
+        "date": "2026-12-10T04:21:44.146Z",
+        "surface": "print",
+        "exitCode": 0,
+        "modelRequests": 1,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": []
+        },
+        "turnStopDispatches": 1,
+        "printed": "FIRST_REPLY",
+        "events": {
+          "agent_end": 1,
+          "agent_settled": 1,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 1,
+          "context": 1,
+          "input": 1,
+          "message_end": 2,
+          "message_start": 3,
+          "message_update": 3,
+          "session_shutdown": 1,
+          "session_start": 1,
+          "turn_end": 1,
+          "turn_start": 2
+        }
+      }
+    ],
+    "stop-prevent-rpc": [
+      {
+        "date": "2026-12-10T04:21:52.961Z",
+        "surface": "rpc",
+        "exitCode": 0,
+        "modelRequests": 2,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          },
+          {
+            "agentTurn": true,
+            "carriesMarker": true,
+            "markerRoles": [
+              "user"
+            ]
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": [
+            "custom"
+          ]
+        },
+        "turnStopDispatches": 2,
+        "rpcStream": {
+          "agentStarts": 2,
+          "agentSettles": 2,
+          "continuationAfterMs": 0
+        },
+        "events": {
+          "agent_end": 2,
+          "agent_settled": 2,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 2,
+          "context": 2,
+          "input": 1,
+          "message_end": 4,
+          "message_start": 4,
+          "message_update": 6,
+          "session_shutdown": 1,
+          "session_start": 1,
+          "turn_end": 2,
+          "turn_start": 2
+        }
+      },
+      {
+        "date": "2026-12-10T04:22:01.751Z",
+        "surface": "rpc",
+        "exitCode": 0,
+        "modelRequests": 2,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          },
+          {
+            "agentTurn": true,
+            "carriesMarker": true,
+            "markerRoles": [
+              "user"
+            ]
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": [
+            "custom"
+          ]
+        },
+        "turnStopDispatches": 2,
+        "rpcStream": {
+          "agentStarts": 2,
+          "agentSettles": 2,
+          "continuationAfterMs": 0
+        },
+        "events": {
+          "agent_end": 2,
+          "agent_settled": 2,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 2,
+          "context": 2,
+          "input": 1,
+          "message_end": 4,
+          "message_start": 4,
+          "message_update": 6,
+          "session_shutdown": 1,
+          "session_start": 1,
+          "turn_end": 2,
+          "turn_start": 2
+        }
+      },
+      {
+        "date": "2026-12-10T04:22:10.586Z",
+        "surface": "rpc",
+        "exitCode": 0,
+        "modelRequests": 2,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          },
+          {
+            "agentTurn": true,
+            "carriesMarker": true,
+            "markerRoles": [
+              "user"
+            ]
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": [
+            "custom"
+          ]
+        },
+        "turnStopDispatches": 2,
+        "rpcStream": {
+          "agentStarts": 2,
+          "agentSettles": 2,
+          "continuationAfterMs": 0
+        },
+        "events": {
+          "agent_end": 2,
+          "agent_settled": 2,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 2,
+          "context": 2,
+          "input": 1,
+          "message_end": 4,
+          "message_start": 4,
+          "message_update": 6,
+          "session_shutdown": 1,
+          "session_start": 1,
+          "turn_end": 2,
+          "turn_start": 2
+        }
+      },
+      {
+        "date": "2026-12-10T04:22:19.515Z",
+        "surface": "rpc",
+        "exitCode": 0,
+        "modelRequests": 2,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          },
+          {
+            "agentTurn": true,
+            "carriesMarker": true,
+            "markerRoles": [
+              "user"
+            ]
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": [
+            "custom"
+          ]
+        },
+        "turnStopDispatches": 2,
+        "rpcStream": {
+          "agentStarts": 2,
+          "agentSettles": 2,
+          "continuationAfterMs": 0
+        },
+        "events": {
+          "agent_end": 2,
+          "agent_settled": 2,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 2,
+          "context": 2,
+          "input": 1,
+          "message_end": 4,
+          "message_start": 4,
+          "message_update": 6,
+          "session_shutdown": 1,
+          "session_start": 1,
+          "turn_end": 2,
+          "turn_start": 2
+        }
+      },
+      {
+        "date": "2026-12-10T04:22:28.293Z",
+        "surface": "rpc",
+        "exitCode": 0,
+        "modelRequests": 2,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          },
+          {
+            "agentTurn": true,
+            "carriesMarker": true,
+            "markerRoles": [
+              "user"
+            ]
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": [
+            "custom"
+          ]
+        },
+        "turnStopDispatches": 2,
+        "rpcStream": {
+          "agentStarts": 2,
+          "agentSettles": 2,
+          "continuationAfterMs": 0
+        },
+        "events": {
+          "agent_end": 2,
+          "agent_settled": 2,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 2,
+          "context": 2,
+          "input": 1,
+          "message_end": 4,
+          "message_start": 4,
+          "message_update": 6,
+          "session_shutdown": 1,
+          "session_start": 1,
+          "turn_end": 2,
+          "turn_start": 2
+        }
+      }
+    ],
+    "stop-prevent-tui": [
+      {
+        "date": "2026-12-10T04:22:40.066Z",
+        "surface": "tui",
+        "modelRequests": 2,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          },
+          {
+            "agentTurn": true,
+            "carriesMarker": true,
+            "markerRoles": [
+              "user"
+            ]
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": [
+            "custom"
+          ]
+        },
+        "turnStopDispatches": 2,
+        "events": {
+          "agent_end": 2,
+          "agent_settled": 2,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 2,
+          "context": 2,
+          "input": 1,
+          "message_end": 4,
+          "message_start": 4,
+          "message_update": 6,
+          "session_start": 1,
+          "turn_end": 2,
+          "turn_start": 2
+        }
+      },
+      {
+        "date": "2026-12-10T04:22:51.943Z",
+        "surface": "tui",
+        "modelRequests": 2,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          },
+          {
+            "agentTurn": true,
+            "carriesMarker": true,
+            "markerRoles": [
+              "user"
+            ]
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": [
+            "custom"
+          ]
+        },
+        "turnStopDispatches": 2,
+        "events": {
+          "agent_end": 2,
+          "agent_settled": 2,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 2,
+          "context": 2,
+          "input": 1,
+          "message_end": 4,
+          "message_start": 4,
+          "message_update": 6,
+          "session_start": 1,
+          "turn_end": 2,
+          "turn_start": 2
+        }
+      },
+      {
+        "date": "2026-12-10T04:23:03.853Z",
+        "surface": "tui",
+        "modelRequests": 2,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          },
+          {
+            "agentTurn": true,
+            "carriesMarker": true,
+            "markerRoles": [
+              "user"
+            ]
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": [
+            "custom"
+          ]
+        },
+        "turnStopDispatches": 2,
+        "events": {
+          "agent_end": 2,
+          "agent_settled": 2,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 2,
+          "context": 2,
+          "input": 1,
+          "message_end": 4,
+          "message_start": 4,
+          "message_update": 6,
+          "session_start": 1,
+          "turn_end": 2,
+          "turn_start": 2
+        }
+      },
+      {
+        "date": "2026-12-10T04:23:15.674Z",
+        "surface": "tui",
+        "modelRequests": 2,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          },
+          {
+            "agentTurn": true,
+            "carriesMarker": true,
+            "markerRoles": [
+              "user"
+            ]
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": [
+            "custom"
+          ]
+        },
+        "turnStopDispatches": 2,
+        "events": {
+          "agent_end": 2,
+          "agent_settled": 2,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 2,
+          "context": 2,
+          "input": 1,
+          "message_end": 4,
+          "message_start": 4,
+          "message_update": 6,
+          "session_start": 1,
+          "turn_end": 2,
+          "turn_start": 2
+        }
+      },
+      {
+        "date": "2026-12-10T04:23:27.532Z",
+        "surface": "tui",
+        "modelRequests": 2,
+        "requests": [
+          {
+            "agentTurn": true,
+            "carriesMarker": false,
+            "markerRoles": []
+          },
+          {
+            "agentTurn": true,
+            "carriesMarker": true,
+            "markerRoles": [
+              "user"
+            ]
+          }
+        ],
+        "markerMessages": {
+          "started": [
+            "custom"
+          ],
+          "ended": [
+            "custom"
+          ]
+        },
+        "turnStopDispatches": 2,
+        "events": {
+          "agent_end": 2,
+          "agent_settled": 2,
+          "agent_start": 2,
+          "before_agent_start": 1,
+          "before_provider_request": 2,
+          "context": 2,
+          "input": 1,
+          "message_end": 4,
+          "message_start": 4,
+          "message_update": 6,
+          "session_start": 1,
+          "turn_end": 2,
+          "turn_start": 2
+        }
+      }
+    ]
+  }
+}

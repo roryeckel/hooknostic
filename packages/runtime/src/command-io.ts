@@ -5,7 +5,27 @@ import { Writable } from "node:stream";
 
 import type { HookEvent, HookResult, PluginSpec } from "@hooknostic/sdk";
 
+import { formatHandlerErrors } from "./dispatch.js";
 import { debugEnabled, isInstance } from "./report.js";
+
+/*
+ * The command-shim guard (guardCommandShim and the helpers around it): the
+ * threat model.
+ *
+ * A command shim runs the hook source in its own process, as trusted code.
+ * The guard defends against:
+ *
+ * - a reporting, tracing or formatting failure changing a decision already
+ *   recorded: once the hooks have decided, the exit code and the reply stand;
+ * - a hook's ordinary throw or rejection deciding the call: it is a handler
+ *   error under `onHookError`.
+ *
+ * It does not defend against hook code that deliberately replaces
+ * process-level handlers or built-ins, or plants hostile objects in the
+ * shim's own control flow (an intercepted error rethrown with a sabotaged
+ * property, say): such code can end the process or write the reply itself.
+ * Where the guard notices, it fails open with a report.
+ */
 
 /** What a command shim is given: the plugin, or a loader it calls once stdout is claimed. */
 export type CommandPluginSource = PluginSpec | (() => Promise<{ default: PluginSpec }>);
@@ -256,9 +276,21 @@ export function guardCommandShim(
     reported.add(key);
     return true;
   };
+  // The key of a HookSourceExitError's exit code, or undefined for any other
+  // error and for one whose code cannot be read: hook code can redefine it on
+  // an exit error it intercepted, and these run in listeners that must not throw.
+  const exitKeyOf = (error: unknown): string | undefined => {
+    if (!isInstance(error, HookSourceExitError)) return undefined;
+    try {
+      return exitKey(error.code);
+    } catch {
+      return undefined;
+    }
+  };
   // Each exit is a new HookSourceExitError, so one code is one report: a
   // hook source that exits from a loop it keeps alive must not flood stderr.
-  const keyOf = (error: unknown): unknown => (isInstance(error, HookSourceExitError) ? exitKey(error.code) : error);
+  // One whose code cannot be read is reported as itself.
+  const keyOf = (error: unknown): unknown => exitKeyOf(error) ?? error;
   const report = async (error: unknown): Promise<void> => {
     if (!firstTime(keyOf(error))) return;
     const text = line(error);
@@ -326,7 +358,8 @@ export function guardCommandShim(
   // the guard's. Another throw would only come round again, so the stub leaves.
   const escaped = new Set<string>();
   process.on("uncaughtException", (error, origin) => {
-    if (isInstance(error, HookSourceExitError)) escaped.add(exitKey(error.code));
+    const key = exitKeyOf(error);
+    if (key !== undefined) escaped.add(key);
     // Under --unhandled-rejections=strict a rejection is raised here first,
     // then emitted as one; report it there, once. If the hook source removed
     // that listener, this is the only sight of it.
@@ -393,12 +426,54 @@ function bounded(work: Promise<void>): Promise<void> {
   ]);
 }
 
-/** A stderr tracer when `HOOKNOSTIC_DEBUG` is set to a non-empty value other than `0`. */
-export function debugTracer(env: NodeJS.ProcessEnv = process.env): ((message: string) => void) | undefined {
-  if (!debugEnabled(env)) return undefined;
+/**
+ * A stderr tracer when `HOOKNOSTIC_DEBUG` is set to a non-empty value other
+ * than `0`. Never throws: the shims set it up and trace before they decide, so
+ * neither reading the flag (an environment that cannot be read is off), nor
+ * building a message from what the hooks returned (a hook id that cannot be
+ * printed), nor writing it (a hook source can replace `process.stderr.write`)
+ * may fail the shim open over a block or a rewrite. The message is a
+ * function, called inside that guard.
+ */
+export function debugTracer(env?: NodeJS.ProcessEnv): ((message: () => string) => void) | undefined {
+  try {
+    if (!debugEnabled(env)) return undefined;
+  } catch {
+    return undefined;
+  }
   return (message) => {
-    process.stderr.write(`hooknostic debug: ${message}\n`);
+    try {
+      process.stderr.write(`hooknostic debug: ${message()}\n`);
+    } catch {
+      // A trace is never worth the outcome.
+    }
   };
+}
+
+/**
+ * Write a dispatch's handler errors to stderr, once the shim has decided and
+ * replied. `after` is the native stderr the reply wrote, if any: a block
+ * reason need not end in a newline, and concatenating onto it would corrupt
+ * the machine-greppable "hooknostic HNxxx" prefix. Never rejects: a report
+ * that cannot be formatted (a hook id that cannot be printed, a message past
+ * the longest string) is reported as a defect instead, and the decision and
+ * the reply stand.
+ */
+export async function writeHandlerErrors(
+  guard: Pick<CommandShimGuard, "write" | "report">,
+  result: HookResult,
+  after?: string,
+): Promise<void> {
+  let text: string;
+  try {
+    const diagnostics = formatHandlerErrors(result);
+    if (diagnostics === undefined) return;
+    text = `${after !== undefined && !after.endsWith("\n") ? "\n" : ""}${diagnostics}\n`;
+  } catch (error) {
+    await guard.report(error);
+    return;
+  }
+  await guard.write(text);
 }
 
 /** One line naming the native event, the portable event, and the tool it concerns. */

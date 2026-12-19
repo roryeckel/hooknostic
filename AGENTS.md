@@ -42,6 +42,14 @@ artifacts per harness, from one `packages/adapter-*` package per harness family
 - **Normalization is additive.** Raw forms always survive: `tool.input` stays
   verbatim, `event.raw` is untouched, and absence of a normalized view is the
   documented signal to fall back to the raw form.
+- **A new dependency is audited on its resolved tree.** Before committing a
+  manifest or lockfile change that adds or replaces any package (devDependency
+  and build-only included), the resulting lockfiles must have no open advisory
+  — `pnpm audit` for `pnpm-lock.yaml`, and `npm audit` in
+  `examples/agent-plugin/runtime` when its lockfile changes — transitive
+  versions included. If an upstream range cannot reach the fix, change source
+  or use a reviewed scoped override rather than forcing an incompatible major;
+  see the `dependency-upgrades` skill.
 - Verification per commit: `pnpm lint`, `pnpm format:check`, `pnpm build`,
   `pnpm test`, capturing each exit code explicitly — never trust a piped or
   chained exit code. `pretest` bundles agent-plugin, SDK, and CLI; direct
@@ -70,8 +78,8 @@ artifacts per harness, from one `packages/adapter-*` package per harness family
   Windows names still resolve) — and it is
   what CI runs, so an adapter change should clear it before review
   (`docs/testing.md`). `HOOKNOSTIC_SMOKE=1 pnpm test` spends real model
-  credits and has side effects (harness trust entries); run it only when the
-  owner asks.
+  credits with an access-only form of the account's login, never one that
+  refreshes (`scripts/smoke-home.mjs`); run it only when the owner asks.
 
 ## Skills
 
@@ -92,4 +100,5 @@ Claude Code compatibility symlink to the same directory.
 - Scheduled harness-version automation (lanes, runbook, PAT/vars):
   `docs/harness-watch.md`
 - Release flow: `docs/releases.md` (packaging story: `docs/publishing.md`)
-- Capture projects and per-harness procedures: `.capture/*/README.md`
+- Capture projects and per-harness procedures: `.capture/*/README.md`; the
+  conventions every capture runner shares: `.capture/README.md`

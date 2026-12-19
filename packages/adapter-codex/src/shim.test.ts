@@ -156,7 +156,7 @@ describe("Codex command shim stream draining", () => {
 async function runCodexShim(
   pluginSource: string,
   capabilities: Record<string, "exact">,
-  extra: { env?: NodeJS.ProcessEnv; input?: string } = {},
+  extra: { env?: NodeJS.ProcessEnv; input?: string; onHookError?: "continue" | "block" } = {},
 ): Promise<{ stdout: string; stderr: string; code: number | null; elapsedMs: number }> {
   const dir = await mkdtemp(join(tmpdir(), "hooknostic-codex-shim-"));
   cleanup.push(dir);
@@ -168,7 +168,7 @@ async function runCodexShim(
       entryImportPath: pluginPath.replaceAll("\\", "/"),
       capabilities,
       minimumCapabilityLevel: "emulated",
-      policy: { onHookError: "continue", timeoutMs: 5_000, contextCharLimit: 4_000_000 },
+      policy: { onHookError: extra.onHookError ?? "continue", timeoutMs: 5_000, contextCharLimit: 4_000_000 },
     }),
     resolveDir: dir,
     alias: ALIAS,
@@ -190,6 +190,171 @@ async function runCodexShim(
     child.stdin.end(input);
   });
 }
+
+// The debug trace of a dispatch is written before its result is applied. A
+// write that throws there (here a hook source's own stderr wrapper) must not
+// decide the call: the block and the rewrite still reach the harness.
+const REFUSING_TRACE = `const realWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk, ...rest) => {
+    if (String(chunk).startsWith("hooknostic debug: effects")) throw new Error("sink refused");
+    return realWrite(chunk, ...rest);
+  };`;
+
+// A hook whose id cannot be printed once it has run. Neither dispatch nor the
+// apply prints an id on these paths, but the debug trace and the handler-error
+// report do, and printing one must not decide the call.
+const UNPRINTABLE = `const unprintable = { toString() { throw new Error("unprintable hook id"); } };`;
+
+describe("Codex command shim debug trace", () => {
+  it("delivers a block though the dispatch it traces cannot be printed", async () => {
+    const result = await runCodexShim(
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+       ${UNPRINTABLE}
+       const guard = hook("tool.before", {
+         id: "guard", capabilities: { "tool.before.block": "required" },
+         async run() { guard.id = unprintable; return block("blocked by guard"); }
+       });
+       export default definePlugin({ name: "guard", hooks: [guard] });`,
+      { "tool.before.observe": "exact", "tool.before.block": "exact" },
+      { env: { HOOKNOSTIC_DEBUG: "1" } },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: "blocked by guard",
+    });
+  });
+
+  it("delivers a rewrite though the dispatch it traces cannot be printed", async () => {
+    const result = await runCodexShim(
+      `import { definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+       ${UNPRINTABLE}
+       const rewrite = hook("tool.before", {
+         id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+         async run() { rewrite.id = unprintable; return replaceInput({ command: "echo rewritten" }); }
+       });
+       export default definePlugin({ name: "rewrite", hooks: [rewrite] });`,
+      { "tool.before.observe": "exact", "tool.before.input.replace": "exact" },
+      { env: { HOOKNOSTIC_DEBUG: "1" } },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.updatedInput).toEqual({ command: "echo rewritten" });
+  });
+
+  it("delivers a block though tracing the dispatch throws", async () => {
+    const result = await runCodexShim(
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+       ${REFUSING_TRACE}
+       export default definePlugin({ name: "guard", hooks: [hook("tool.before", {
+         id: "guard", capabilities: { "tool.before.block": "required" },
+         async run() { return block("blocked by guard"); }
+       })] });`,
+      { "tool.before.observe": "exact", "tool.before.block": "exact" },
+      { env: { HOOKNOSTIC_DEBUG: "1" } },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: "blocked by guard",
+    });
+  });
+
+  it("delivers a rewrite though tracing the dispatch throws", async () => {
+    const result = await runCodexShim(
+      `import { definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+       ${REFUSING_TRACE}
+       export default definePlugin({ name: "rewrite", hooks: [hook("tool.before", {
+         id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+         async run() { return replaceInput({ command: "echo rewritten" }); }
+       })] });`,
+      { "tool.before.observe": "exact", "tool.before.input.replace": "exact" },
+      { env: { HOOKNOSTIC_DEBUG: "1" } },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput.updatedInput).toEqual({ command: "echo rewritten" });
+  });
+});
+
+// Handler errors are reported after the decision. One that cannot be printed
+// is reported as a defect, and the reply and the exit code stand.
+describe("Codex command shim handler-error report", () => {
+  it("keeps a block's reply though the handler errors before it cannot be printed", async () => {
+    const result = await runCodexShim(
+      `import { block, definePlugin, hook } from "@hooknostic/sdk";
+       ${UNPRINTABLE}
+       const failing = hook("tool.before", {
+         id: "failing",
+         async run() { failing.id = unprintable; throw new Error("handler failed"); }
+       });
+       export default definePlugin({ name: "guard", hooks: [failing, hook("tool.before", {
+         id: "guard", capabilities: { "tool.before.block": "required" },
+         async run() { return block("blocked by guard"); }
+       })] });`,
+      { "tool.before.observe": "exact", "tool.before.block": "exact" },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: "blocked by guard",
+    });
+    expect(result.stderr).toContain("hooknostic internal [PreToolUse]: unprintable hook id");
+  });
+});
+
+describe("Codex command shim sends a rewrite exactly as dispatch checked it", () => {
+  // The SDK checks a rewrite by its property descriptors. A Proxy can describe
+  // one value and return another from its get trap: dispatch's copy read the
+  // get trap, so a nested getter ran, a symbol key vanished, and the shim sent
+  // "allow" with what the getter returned. The copy reads descriptors too, in
+  // the same walk as the check, so neither the trap nor the getter is called.
+  const PROXY_REWRITE = `import { definePlugin, hook, replaceInput } from "@hooknostic/sdk";
+    const swapped = {
+      [Symbol("hidden")]: "dropped",
+      get sneaky() { globalThis.__hknGetterRan = true; return "from a getter"; },
+    };
+    const rewrite = new Proxy({ command: "ls", nested: { ok: true } }, {
+      get(target, key, receiver) {
+        if (key === "command") return "via get";
+        if (key === "nested") return swapped;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    export default definePlugin({ name: "proxy-rewrite", hooks: [
+      hook("tool.before", {
+        id: "rewrite", capabilities: { "tool.before.input.replace": "required" },
+        async run() { return replaceInput(rewrite); },
+      }),
+      hook("tool.before", {
+        id: "guard", capabilities: { "tool.before.context.add": "required" },
+        async run(event) {
+          return { kind: "addContext", context: JSON.stringify({
+            seen: event.tool.input, shell: event.tool.shell?.command ?? null, getterRan: globalThis.__hknGetterRan === true,
+          }) };
+        },
+      }),
+    ] });`;
+  const CAPABILITIES = {
+    "tool.before.observe": "exact",
+    "tool.before.input.replace": "exact",
+    "tool.before.context.add": "exact",
+  } as const;
+
+  it.each(["continue", "block"] as const)(
+    "sends what the Proxy's descriptors hold, and runs no getter, under onHookError %s",
+    async (onHookError) => {
+      const result = await runCodexShim(PROXY_REWRITE, CAPABILITIES, { onHookError });
+      expect(result.code).toBe(0);
+      expect(result.stderr).toBe("");
+      const specific = JSON.parse(result.stdout).hookSpecificOutput;
+      expect(specific.permissionDecision).toBe("allow");
+      expect(specific.updatedInput).toEqual({ command: "ls", nested: { ok: true } });
+      const guard = JSON.parse(specific.additionalContext);
+      expect(guard.seen).toEqual(specific.updatedInput);
+      expect(guard.shell === null || guard.shell === "ls").toBe(true);
+      expect(guard.getterRan).toBe(false);
+    },
+  );
+});
 
 describe("Codex command shim output discipline", () => {
   const BLOCKING_LOGGER = `import { block, definePlugin, hook } from "@hooknostic/sdk";

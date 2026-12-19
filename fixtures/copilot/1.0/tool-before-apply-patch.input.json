@@ -1,0 +1,8 @@
+{
+  "sessionId": "274f8b9a-fb21-465f-bfed-77832cee278f",
+  "timestamp": 1796780687721,
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-copilot-surface-patch-multi-9Sh9bM\\project",
+  "toolCallId": "custom_call_resp_probe_1_1",
+  "toolName": "apply_patch",
+  "toolArgs": "*** Begin Patch\n*** Add File: one.txt\n+one\n*** Update File: seed.txt\n@@\n-alpha\n+delta\n*** End Patch\n"
+}

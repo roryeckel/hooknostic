@@ -1,5 +1,12 @@
 #!/usr/bin/env node
-/** Constructed stdio MCP server used by Claude Agent Plugin projection playback. */
+/**
+ * Constructed stdio MCP server used by Claude Agent Plugin projection playback.
+ *
+ * A legacy (MCP 2025-11-25 or earlier) server: it answers any request it does
+ * not serve with JSON-RPC error -32601, `server/discover` included, so a
+ * client that also speaks MCP 2026-07-28 falls back to `initialize` at once
+ * instead of waiting out its probe timeout.
+ */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
@@ -49,5 +56,9 @@ input.on("line", (line) => {
     respond(request.id, { content: [{ type: "text", text: "projection-mcp-marker" }] });
   } else if (request.method === "ping") {
     respond(request.id, {});
+  } else {
+    process.stdout.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: request.id, error: { code: -32601, message: "Method not found" } })}\n`,
+    );
   }
 });

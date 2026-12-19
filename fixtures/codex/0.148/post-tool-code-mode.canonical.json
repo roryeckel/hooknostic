@@ -24,5 +24,8 @@
       "commandKey": "command"
     }
   },
-  "output": ""
+  "output": "",
+  "model": {
+    "id": "hooknostic-playback"
+  }
 }

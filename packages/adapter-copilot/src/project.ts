@@ -10,6 +10,7 @@ import {
 } from "@hooknostic/agent-plugin";
 import type {
   GeneratedArtifact,
+  HookProjectIntegration,
   McpLauncherServer,
   ProjectComponentOptions,
   ProjectEntry,
@@ -70,7 +71,7 @@ const COPILOT_PROJECT_GUIDANCE = [
   "Trust the folder (--trust-folder or COPILOT_ALLOW_ALL=true) or repository hooks are skipped silently, and restart the CLI after synchronization: hook files are loaded at startup.",
 ];
 
-export function projectIntegration(artifacts: readonly GeneratedArtifact[], output: string): ProjectIntegration {
+export function projectIntegration(artifacts: readonly GeneratedArtifact[], output: string): HookProjectIntegration {
   const manifest = artifacts.find((artifact) => artifact.path === COMPILED_HOOKS_PATH);
   // A components-only project (skills and/or MCP, no portable hooks) compiles
   // no hooks document. Integration still has work to do, so return no hook
@@ -227,6 +228,7 @@ export async function projectComponents(
   if (stdio.length > 0) {
     const launcher = await projectMcpLauncher(source, root, output, stdio);
     result.files.push(...launcher.files);
+    if (launcher.launcherServers) result.launcherServers = launcher.launcherServers;
     const launcherPath = output === "." ? `./${MCP_LAUNCHER_FILE}` : `./${output}/${MCP_LAUNCHER_FILE}`;
     // An explicit cwd anchors the relative launcher path to the project.
     // Without one, Copilot spawns a stdio server in GITHUB_WORKSPACE when that

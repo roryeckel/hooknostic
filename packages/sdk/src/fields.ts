@@ -2,25 +2,38 @@ import type { HookEventName, ToolScopedEventName } from "./events.js";
 import { HOOK_EVENT_NAMES, isToolScopedEvent } from "./events.js";
 
 /**
+ * The model the harness reports on an event (ADR-0049), an envelope field
+ * every event may carry. Each event rates it apart, because each native event
+ * carries it or not.
+ */
+export const MODEL_FIELDS = ["model.id", "model.provider"] as const;
+
+/**
  * Each event's own optional fields, as paths into the event (ADR-0027). The
  * correlation ids are added per event below. Required fields are not listed:
  * every decoder must supply them, so there is nothing to rate.
  */
 export const OPTIONAL_EVENT_FIELDS = {
-  "session.start": ["how"],
-  "session.end": ["reason"],
-  "prompt.before": [],
-  "model.request.before": [],
-  "tool.before": [],
-  "tool.after": [],
-  "tool.error": ["error.message"],
-  "permission.request": [],
-  "context.compact.before": ["trigger"],
-  "context.compact.after": [],
-  "agent.start": ["agent.id", "agent.type"],
-  "agent.stop": ["agent.id", "agent.type", "lastMessage"],
-  "turn.stop": ["lastMessage"],
+  "session.start": ["how", ...MODEL_FIELDS],
+  "session.end": ["reason", ...MODEL_FIELDS],
+  "prompt.before": [...MODEL_FIELDS],
+  "model.request.before": [...MODEL_FIELDS],
+  // tool.cwd: the call's working directory, where established (ADR-0045).
+  "tool.before": ["tool.cwd", ...MODEL_FIELDS],
+  "tool.after": ["tool.cwd", ...MODEL_FIELDS],
+  "tool.error": ["error.message", "tool.cwd", ...MODEL_FIELDS],
+  "permission.request": ["tool.cwd", ...MODEL_FIELDS],
+  "context.compact.before": ["trigger", ...MODEL_FIELDS],
+  "context.compact.after": [...MODEL_FIELDS],
+  "agent.start": ["agent.id", "agent.type", ...MODEL_FIELDS],
+  "agent.stop": ["agent.id", "agent.type", "lastMessage", ...MODEL_FIELDS],
+  "turn.stop": ["lastMessage", ...MODEL_FIELDS],
 } as const satisfies Record<HookEventName, readonly string[]>;
+
+/** Whether an event-relative path or a full field id is one of the model's (ADR-0049). */
+export function isModelField(pathOrId: string): boolean {
+  return MODEL_FIELDS.some((path) => pathOrId === path || pathOrId.endsWith(`.${path}`));
+}
 
 /** Correlation ids every event may carry; `toolCallId` only where there is a tool. */
 const CORRELATION_FIELDS = ["correlation.turnId", "correlation.agentId", "correlation.parentAgentId"] as const;

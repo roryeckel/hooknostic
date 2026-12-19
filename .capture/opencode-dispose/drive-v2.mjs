@@ -18,8 +18,12 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { reportProfileLimit } from "../../scripts/isolated-launch.mjs";
+
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url).href);
-const { startModelPlayback } = await import("../../packages/cli/test/harness-playback.ts");
+const { assertPlaybackLaunch, launchEnvironment, playbackLaunch, startModelPlayback } = await import(
+  "../../packages/cli/test/harness-playback.ts"
+);
 
 const executable =
   process.env.HKN_OPENCODE_BINARY ??
@@ -47,22 +51,28 @@ writeFileSync(
     },
   }),
 );
-const env = {
-  ...process.env,
-  HOME: root,
-  USERPROFILE: root,
+// A checked launch (scripts/isolated-launch.mjs): the homes in the root as
+// before, and none of the host's credentials, OpenCode or other harness
+// settings, GIT_*, NODE_* or proxies.
+const launch = playbackLaunch(project, "opencode", {
+  set: {
+    HOME: root,
+    USERPROFILE: root,
+    XDG_DATA_HOME: join(root, "data"),
+    XDG_CONFIG_HOME: join(root, "config"),
+    XDG_CACHE_HOME: join(root, "cache"),
+    XDG_STATE_HOME: join(root, "state"),
+  },
+  roots: [root],
+});
+const { env, expected } = launchEnvironment(launch, {
   PWD: project,
   HKN_CAPTURE_DIR: join(root, "captured"),
   HKN_TASK_DELAY_MS: "3000",
   HKN_PLAYBACK_KEY: "local-playback",
-  XDG_DATA_HOME: join(root, "data"),
-  XDG_CONFIG_HOME: join(root, "config"),
-  XDG_CACHE_HOME: join(root, "cache"),
-  XDG_STATE_HOME: join(root, "state"),
-};
-for (const name of Object.keys(env)) {
-  if (/API_KEY|AUTH_TOKEN|SECRET|TOKEN|OPENCODE/.test(name) && name !== "HKN_PLAYBACK_KEY") delete env[name];
-}
+});
+assertPlaybackLaunch(launch, project, env, expected);
+reportProfileLimit("opencode-v2", project);
 const capture = (args) =>
   new Promise((resolve) => {
     const child = spawn(executable, args, { cwd: project, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });

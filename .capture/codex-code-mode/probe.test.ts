@@ -10,12 +10,11 @@ import {
   type ScenarioScript,
   startModelPlayback,
 } from "../../packages/cli/test/harness-playback.js";
+import { deleteNames, withoutSessionMarkers } from "../../scripts/environment-names.mjs";
+import { codexProbeEnvironment } from "../../scripts/probe-environments.mjs";
 
 function withoutCredentials(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const name of Object.keys(env))
-    if (/TOKEN|SECRET|PASSWORD|API_KEY|ANTHROPIC|OPENAI|CODEX_HOME|AI_PAT/i.test(name)) delete env[name];
-  return env;
+  return codexProbeEnvironment(process.env) as NodeJS.ProcessEnv;
 }
 
 const toml = (value: string) => `'${value.replaceAll("'", "''")}'`;
@@ -146,11 +145,15 @@ async function drive(id: string, spec: Drive) {
         "",
       ].join("\n"),
     );
+    // The tee records beside itself, where this probe reads; an inherited
+    // HKN_CAPTURE_DIR, in any spelling on Windows, would move them
+    // (.capture/README.md).
+    const env: NodeJS.ProcessEnv = deleteNames({ ...withoutCredentials(), CODEX_HOME: home }, ["HKN_CAPTURE_DIR"]);
     const result = await runProcess("codex", ["exec", "-", "--dangerously-bypass-hook-trust", "--color", "never"], {
       cwd: project,
       input: "Use the shell once to create the marker file, then stop.",
       timeoutMs: 120_000,
-      env: { ...withoutCredentials(), CODEX_HOME: home },
+      env,
     });
     const captured: Record<string, Record<string, unknown>[]> = {};
     for (const name of await readdir(join(captureDir, "captured"))) {
@@ -228,7 +231,7 @@ function expectDispatch(id: string, spec: Drive, observed: Observed): void {
 }
 
 test("captures what Codex hooks receive for Code Mode exec and its nested exec_command", async () => {
-  const version = await runProcess("codex", ["--version"], { cwd: tmpdir(), env: process.env, timeoutMs: 30_000 });
+  const version = await runProcess("codex", ["--version"], { cwd: tmpdir(), env: withoutSessionMarkers(process.env), timeoutMs: 30_000 });
   const drives: Record<string, Observed> = {};
   for (const [id, spec] of Object.entries(DRIVES)) drives[id] = await drive(id, spec);
   const observations = {

@@ -1,0 +1,11 @@
+{
+  "session_id": "01a2598e-7991-73c2-90c8-a1710dc83623",
+  "turn_id": "01a2598e-889b-71a1-9668-776b4fa7012a",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\codex-home\\sessions\\2026\\12\\09\\rollout-2026-12-09T00-47-19-01a2598e-7991-73c2-90c8-a1710dc83623.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hkn-interrupt-codex-ggIArC\\project",
+  "hook_event_name": "Stop",
+  "model": "hooknostic-playback",
+  "permission_mode": "bypassPermissions",
+  "stop_hook_active": false,
+  "last_assistant_message": "ready"
+}

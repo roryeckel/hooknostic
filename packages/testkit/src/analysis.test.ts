@@ -305,6 +305,35 @@ describe("analyzeCapabilities", () => {
     expect(analysis.targets.rich?.counts.emulated).toBe(1);
   });
 
+  it("records an enabled but degraded optional capability as HN101 info, as for a required one", () => {
+    // ADR-0022: nothing short of exact is silent. An optional capability the
+    // floor admits is enabled, so HN102 does not apply; without HN101 the
+    // report counted the degraded capability and no diagnostic said why.
+    const analysis = analyzeCapabilities(
+      ir([
+        hook("tool.before", {
+          id: "annotate",
+          capabilities: { "tool.before.context.add": "optional" },
+          async run() {},
+        }),
+      ]),
+      config({ targets: { rich: { version: ">=1.0 <2", delivery: "package", output: "./d" } } }),
+      registry(),
+    );
+    expect(analysis.ok).toBe(true);
+    expect(analysis.targets.rich?.diagnostics).toEqual([
+      expect.objectContaining({
+        code: "HN101",
+        severity: "info",
+        hookId: "annotate",
+        capability: "tool.before.context.add",
+        requested: "optional",
+        support: "emulated",
+        rationale: "injected via output channel",
+      }),
+    ]);
+  });
+
   it("skips intentionally excluded targets without diagnostics", () => {
     const analysis = analyzeCapabilities(
       ir([
