@@ -663,12 +663,18 @@ describe("the binary discovery's npm lookup (scratchNpmRoot)", () => {
     expect(canonical(reported)).not.toContain(canonical(planted));
   }, 120_000);
 
-  it("is what binary discovery uses; only the stop-prevent probe asks for the account's real prefix", () => {
+  it("is what binary discovery uses; only the stop probes ask for the account's real prefix", () => {
     for (const file of [".capture/copilot/probe.mjs", ".capture/copilot/interactive-skill-probe.mjs"]) {
       expect(code(file), file).toContain("roots.push(scratchNpmRoot());");
       expect(code(file), file).not.toMatch(/npmGlobalModules/);
     }
-    expect(code(".capture/copilot/stop-prevent-probe.mjs")).toMatch(/npmGlobalModules\(/);
+    // To refuse a COPILOT_BINARY in the account's global install (assertScratchInstall).
+    for (const file of [
+      ".capture/copilot/stop-prevent-probe.mjs",
+      ".capture/copilot/stop-transcript-probe.mjs",
+      ".capture/copilot/stop-transcript-provider-probe.mjs",
+    ])
+      expect(code(file), file).toMatch(/assertScratchInstall\([^;]*npmGlobalModules\(\)\);/);
   });
 });
 
@@ -833,6 +839,28 @@ const RUNNERS = [
     env: /cwd: paths\.project, env: copilotEnv\(playback\.baseUrl, paths, \{/,
   },
   {
+    // A session's headless `-p` processes (spawn) and its `tui` cases'
+    // terminal (startPtyHost); each session's launch is of its own folder in
+    // the fresh run folder (pinned with its builder below).
+    file: ".capture/copilot/stop-transcript-probe.mjs",
+    launch: "const launch = copilotLaunch(root, { home });",
+    root: 'const run = freshRunFolder(scratch, "copilot-stop-transcript");',
+    start: "spawn|startPtyHost",
+    count: 2,
+    env: /cwd: paths\.project, env: copilotEnv\(baseUrl, paths, spec[,)]/,
+  },
+  {
+    // The same probe against a real model: a session's headless `-p`
+    // processes, each in the session's own launch, with the provider the
+    // caller names passed on by name (pinned with its builder below).
+    file: ".capture/copilot/stop-transcript-provider-probe.mjs",
+    launch: "const launch = copilotLaunch(root, { home });",
+    root: 'const run = freshRunFolder(scratch, "copilot-stop-transcript-provider");',
+    start: "spawn",
+    count: 1,
+    env: /cwd: paths\.project, env: copilotEnv\(paths\),/,
+  },
+  {
     file: ".capture/interrupt/copilot-pty.mjs",
     launch: "const launch = interruptLaunch({ root, home, captureDir });",
     root: "const root = mkdtempSync(join(tmpdir(), `hkn-interrupt-copilot-${label}-`));",
@@ -879,6 +907,37 @@ describe("the builders the runners' starts name", () => {
     expect(code(".capture/copilot/session-start-notify.mjs")).toContain(
       "return copilotEnvironment(paths.launch, paths.project, {",
     );
+    // The stop-transcript probe's: a session's folder in the run folder, its
+    // launch made of it, and offline mode set after every other setting.
+    const stopTranscript = code(".capture/copilot/stop-transcript-probe.mjs");
+    expect(stopTranscript).toContain("const root = join(run, label);");
+    expect(stopTranscript).toContain("return { root, project, home, records, launch, reason, hooks };");
+    expect(stopTranscript).toContain("return copilotEnvironment(paths.launch, paths.project, {");
+    expect(stopTranscript.replace(/\s+/g, " ")).toMatch(/\.\.\.extra, \.\.\.OFFLINE, \}, \}\); \}/);
+    // The same probe against a real model: the same folders, the provider's
+    // variables passed on by name and nothing else of this process's, and
+    // offline mode set after them, as the runner's own setting. A runner's
+    // setting replaces a passed one in any spelling (copilotEnvironment,
+    // above), so a passed COPILOT_OFFLINE cannot turn offline mode off.
+    const provider = code(".capture/copilot/stop-transcript-provider-probe.mjs");
+    expect(provider).toContain("const root = join(run, label);");
+    expect(provider).toContain("return { root, project, home, records, launch, hooks };");
+    expect(provider.replace(/\s+/g, " ")).toContain(
+      'return copilotEnvironment(paths.launch, paths.project, { pass: PASS, extra: { COPILOT_AUTO_UPDATE: "false", COPILOT_ALLOW_ALL: "true", ...OFFLINE }, });',
+    );
+    expect(provider).toContain('const OFFLINE = Object.freeze({ COPILOT_OFFLINE: "true" });');
+    // Its --version read is offline too, and it refuses to start with nothing passed.
+    expect(provider).toContain("const BUILD = copilotVersion(BIN, run, { extra: { ...OFFLINE } });");
+    expect(provider).toContain("if (PASS.length === 0) throw new Error(");
+    // A passed value is read for two things only: the search for a credential
+    // in what a session left, and the provider's type, wire and model for the
+    // record. Neither puts a value on a command line or in a log line.
+    expect(provider.match(/process\.env\b[^\n]*/g)).toEqual([
+      "process.env.COPILOT_BINARY;",
+      'process.env[name] ?? "" }))',
+      "process.env[name] ?? null]),",
+    ]);
+    expect(provider).toContain('passing ${PASS.join(", ")}`);');
     expect(code(".capture/interrupt/copilot-pty.mjs")).toContain(
       "return copilotInterruptEnvironment(scratch, baseUrl);",
     );

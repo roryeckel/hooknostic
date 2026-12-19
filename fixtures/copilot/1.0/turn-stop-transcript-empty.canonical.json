@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "copilot",
+    "version": "1.0.101",
+    "nativeEvent": "agentStop"
+  },
+  "session": {
+    "id": "5d98236e-0071-4e33-8c7f-19f39a360ada",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\hkn-stop-transcript\\runs\\copilot-stop-transcript-KEQ98V\\empty-final\\project"
+  },
+  "correlation": {},
+  "event": "turn.stop"
+}

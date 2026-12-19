@@ -1,0 +1,8 @@
+{
+  "sessionId": "a3aaf762-fa9e-4d90-8572-da5b3062e7b3",
+  "timestamp": 1797640079391,
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\hkn-stop-transcript\\runs\\copilot-stop-transcript-lmdYIL\\preamble-tool-text-1\\project",
+  "transcriptPath": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\hkn-stop-transcript\\runs\\copilot-stop-transcript-lmdYIL\\preamble-tool-text-1\\copilot-home\\session-state\\a3aaf762-fa9e-4d90-8572-da5b3062e7b3\\events.jsonl",
+  "stopReason": "end_turn",
+  "stop_hook_active": false
+}

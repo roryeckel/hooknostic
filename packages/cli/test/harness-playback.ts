@@ -603,6 +603,9 @@ export async function buildPlaybackArtifact(
       harnessVersion: override.version ?? adapter.harness.referenceVersion,
       // As buildProject does: the shim settles version-line facts from it.
       targetRange: target.version,
+      // And the hooks it compiles: what an adapter decides from them, its
+      // entry and its shim decide alike.
+      hooks: ir.hooks,
     }),
     resolveDir: artifactDir,
     alias: {
@@ -3312,28 +3315,32 @@ async function fixturePairs(fixturesDir: string) {
     names.map(async (name) => {
       const stem = name.slice(0, -".input.json".length);
       const enrichment = await readFile(join(fixturesDir, `${stem}.enrichment.json`), "utf8")
-        .then((text) => JSON.parse(text) as { nativeEvent?: string })
+        .then((text) => JSON.parse(text) as { nativeEvent?: string; transcript?: unknown })
         .catch(() => undefined);
       return {
         name,
         input: JSON.parse(await readFile(join(fixturesDir, name), "utf8")) as Record<string, unknown>,
         hint: enrichment?.nativeEvent,
+        // Copilot's stops: the session event log the payload names, as the
+        // capture's hook read it (fixtures/copilot/1.0/README.md).
+        transcript: typeof enrichment?.transcript === "string" ? enrichment.transcript : undefined,
         canonical: declined.has(stem)
           ? undefined
           : (JSON.parse(await readFile(join(fixturesDir, `${stem}.canonical.json`), "utf8")) as {
               event: HookEventName;
+              lastMessage?: string;
             }),
       };
     }),
   );
 }
 
-async function readTrace(path: string): Promise<{ event: HookEventName }[]> {
+async function readTrace(path: string): Promise<{ event: HookEventName; lastMessage?: string }[]> {
   const contents = await readFile(path, "utf8");
   return contents
     .split("\n")
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as { event: HookEventName });
+    .map((line) => JSON.parse(line) as { event: HookEventName; lastMessage?: string });
 }
 
 export async function traceEvents(path: string): Promise<HookEventName[]> {
@@ -3554,15 +3561,42 @@ export async function replayCommandFixtures(build: PlaybackBuild, fixturesDir: s
   const launch = playbackLaunch(build.artifactDir, "replay");
   const { env, expected } = launchEnvironment(launch, { HOOKNOSTIC_PLAYBACK_TRACE: build.tracePath });
   assertPlaybackLaunch(launch, build.artifactDir, env, expected);
+  // A stop fixture of Copilot's carries, beside its payload, the session event
+  // log the payload names: the shim reads that file to produce
+  // turn.stop.lastMessage, and the captured path is the capture host's. The
+  // replay writes the captured text to a file of its own and pipes the payload
+  // with that one value, the path, repointed at it; every other fixture, and
+  // every other value, is piped as captured. A stop fixture without one names a
+  // file that does not exist here, and replays as a stop with no last message
+  // once the shim has waited out its bound.
+  const transcripts = join(build.artifactDir, "replayed-transcripts");
   for (const fixture of pairs) {
+    let input = fixture.input;
+    if (fixture.transcript !== undefined) {
+      const key = ["transcriptPath", "transcript_path"].find((name) => typeof input[name] === "string");
+      expect(key, `${fixture.name}: a transcript beside a payload that names no file`).toBeDefined();
+      await mkdir(transcripts, { recursive: true });
+      const path = join(transcripts, `${fixture.name.slice(0, -".input.json".length)}.events.jsonl`);
+      await writeFile(path, fixture.transcript, "utf8");
+      input = { ...input, [key!]: path };
+    }
     const result = await runNode([build.runtimePath, ...(fixture.hint === undefined ? [] : [fixture.hint])], {
       cwd: build.artifactDir,
-      input: JSON.stringify(fixture.input),
+      input: JSON.stringify(input),
       env,
     });
     expect(result.code, `${fixture.name}: ${result.stderr}`).toBe(0);
   }
-  expect((await readTrace(build.tracePath)).map((entry) => entry.event)).toEqual(canonicalEvents(pairs));
+  const traced = await readTrace(build.tracePath);
+  expect(traced.map((entry) => entry.event)).toEqual(canonicalEvents(pairs));
+  // And the last message each traced event carried is its canonical's: the
+  // payload's own on Claude Code and Codex, and on Copilot's stops the one the
+  // built shim read from the transcript, or none where the canonical has none.
+  const replayed = pairs.filter((fixture) => fixture.canonical !== undefined);
+  expect(
+    traced.map((entry, index) => `${replayed[index]?.name}: ${entry.lastMessage ?? "<none>"}`),
+    "lastMessage of each replayed fixture",
+  ).toEqual(replayed.map((fixture) => `${fixture.name}: ${fixture.canonical!.lastMessage ?? "<none>"}`));
 }
 
 export async function replayOpenCodeFixtures(build: PlaybackBuild, fixturesDir: string): Promise<void> {

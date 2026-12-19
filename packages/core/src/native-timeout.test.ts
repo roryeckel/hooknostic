@@ -118,6 +118,23 @@ describe("nativeTimeoutSeconds", () => {
     ).toBe(2);
   });
 
+  it("budgets an adapter's wait before the first handler beside the handlers, not from the allowance", () => {
+    // Copilot's stop-transcript wait (ADR-0027): a 500 ms hook under a 500 ms
+    // allowance has a 1 s deadline, and a 1 s wait would spend all of it before
+    // the handler ran.
+    const small: Required<RuntimePolicy> = { ...RUNTIME, processAllowanceMs: 500 };
+    const stop = [ir({ event: "turn.stop", id: "stop", timeoutMs: 500 })];
+    expect(nativeTimeoutSeconds(stop, small)).toBe(1);
+    expect(nativeTimeoutSeconds(stop, small, { gatherMs: 1_000 })).toBe(2);
+    expect(nativeTimeoutSeconds(stop, small, { gatherMs: 0 })).toBe(1);
+    // Added once, whole, to the default too: 5 s of handler, 5 s of allowance, 1 s of wait.
+    expect(nativeTimeoutSeconds([ir({ event: "turn.stop", id: "stop" })], RUNTIME, { gatherMs: 1_000 })).toBe(11);
+    // Under a cap it is part of what must fit, as a handler's budget is: the
+    // allowance takes what the cap leaves after both.
+    expect(nativeTimeoutSeconds(stop, RUNTIME, { ceilingSeconds: 3, gatherMs: 1_000 })).toBe(3);
+    expect(nativeTimeoutSeconds(stop, RUNTIME, { ceilingSeconds: 1, gatherMs: 1_000 })).toBe(2);
+  });
+
   it("lets a hook lower its own budget below the global default", () => {
     // The direction the first version got wrong. A `Math.max(total, global)`
     // clamp reads like a zero-guard and is really a floor: under a 900s global

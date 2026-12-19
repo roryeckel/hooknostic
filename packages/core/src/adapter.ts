@@ -24,7 +24,7 @@ import type {
 } from "@hooknostic/sdk";
 
 import type { Diagnostic } from "./diagnostics.js";
-import type { PluginIR } from "./ir.js";
+import type { HookIR, PluginIR } from "./ir.js";
 import type { HookProjectIntegration, ProjectIntegration } from "./project-files.js";
 
 export interface ProjectComponentOptions {
@@ -500,6 +500,15 @@ export interface ShimEntryOptions {
    * which dispatch surfaces as `ctx.plugin.root` (ADR-0020).
    */
   pluginRootOffset?: string;
+  /**
+   * The hooks of the plugin IR the build then hands to `compile`. An adapter
+   * whose generated entries and shim must agree on a build-time decision
+   * about the plugin's hooks (a wait one budgets and the other makes, as in
+   * ADR-0039's amendment) settles it from these in both places. A caller
+   * that bundles a shim without an IR passes none, and such an adapter then
+   * takes the decision as not made.
+   */
+  hooks?: readonly HookIR[];
 }
 
 export interface HarnessAdapter {

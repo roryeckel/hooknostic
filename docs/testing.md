@@ -9,7 +9,14 @@ installed harness binaries and no model credentials.
 1. **Generated-artifact fixture replay** feeds every captured native input for
    a harness through the exact bundled artifact that a consumer installs. This
    covers every event the adapter advertises, including lifecycle events that
-   are difficult or expensive to induce in a short headless session.
+   are difficult or expensive to induce in a short headless session. Each
+   traced event's `lastMessage` must be its canonical's. A Copilot stop
+   fixture that carries its captured transcript (the session event log its
+   payload names) has that text written to a file beside the built artifact,
+   and its payload is piped with the path, and nothing else, repointed at it:
+   the built shim reads the file as it would Copilot's. A stop fixture
+   without one names a file that does not exist on the test machine, and
+   replays with no `lastMessage` once the shim has waited out its 1 s bound.
 2. **Real-harness playback** installs the harness version named by the
    adapter's `harness.referenceVersion` (or `HOOKNOSTIC_PLAYBACK_VERSION` — see
    below), points its model transport at a loopback-only scripted server, loads
@@ -895,10 +902,13 @@ same way (doc-derived, not observed).
 - **The Copilot capture runners** (`.capture/copilot/`, and the Copilot
   clients in `.capture/mcp-header-auth`, `.capture/interrupt` and
   `.capture/reply-surrogates`) do not set it, except `surface-probe.mjs`'s
-  `patch-rewrite` mode. Some of them take a real login through `--pass`. Run
-  them locally only under a Windows user with no stored login, and check that
-  each process log (`<COPILOT_HOME>/logs/process-*.log`) has no `Signed in to`
-  line.
+  `patch-rewrite` mode, `stop-transcript-probe.mjs` and
+  `stop-transcript-provider-probe.mjs`. The last passes a BYOK endpoint's
+  `COPILOT_PROVIDER_*` variables on by name and sets offline mode after them,
+  so its model is real and no GitHub authentication is attempted. Some of the
+  rest take a real login through `--pass`. Run the rest locally only under a Windows
+  user with no stored login, and check that each process log
+  (`<COPILOT_HOME>/logs/process-*.log`) has no `Signed in to` line.
 
 CI runners hold no stored login (`.capture/copilot/README.md`, "Account
 isolation").

@@ -82,6 +82,125 @@ function patchRewriteProbe(
   };
 }
 
+/**
+ * What the adapter's reader rests on, as every stop of every build showed it
+ * on both platforms: the stop's hook.start states the payload's session,
+ * links to the final message through its turn end, and has a hook.end no hook
+ * of the stop can read.
+ */
+const STOP_LINKS =
+  "In every stop the hook.start's data.input stated the payload's sessionId, its parentId was the id of an assistant.turn_end of the same agent, and that event's parentId was the id of that agent's final assistant.message, of the same turnId. Each hook.start had one hook.end, of the same data.hookInvocationId, written after every entry of the stop had run: no read a hook made held its own stop's, and every earlier stop of the same agent in a read had its hook.end there.";
+
+/**
+ * The offline sentences of a run against a real model: COPILOT_OFFLINE as in
+ * {@link OFFLINE}, with the model on an endpoint of the owner's own.
+ */
+const OFFLINE_REAL_MODEL =
+  "Run with COPILOT_OFFLINE=true: every session's Copilot process log reported offline mode, no authenticated GitHub host and a policy with no source, and showed no sign-in and no account or policy fetch. No GitHub account or Copilot model was used.";
+
+/**
+ * stop-transcript-provider-probe.mjs, as it ran on each build (2026-12-18),
+ * cited as copilot-stop-transcript-provider-<version>, and on Linux as
+ * copilot-stop-transcript-provider-linux-<version>: the stop transcript with
+ * a real model, whose reply streams. `cases` is what was driven; `stream`,
+ * how long the slowest model step of each session streamed; `read`, `early`
+ * and `readable` are as for {@link stopTranscriptProbe}, over every stop.
+ *
+ * The runner sampled the file every 20 ms beside the hook's own reads. So
+ * the record says each message was first seen whole, which is what a sample
+ * can show; whether Copilot made one physical write of it is not observed.
+ */
+function stopTranscriptProviderProbe(
+  version: string,
+  host: "windows" | "linux",
+  run: { cases: string; stream: string; read: string; early: string; readable: string },
+): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
+  const where = host === "windows" ? "Windows" : "Linux, in a node:24.24.0-bookworm container with the network on";
+  return {
+    id: `copilot-stop-transcript-provider-${host === "linux" ? "linux-" : ""}${version}`,
+    version,
+    date: "2026-12-18",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: `Stop transcript against a real model (stop-transcript-provider-probe.mjs, ${where}; halogen-qwen3.8-flash-next through an OpenAI-compatible endpoint, on the completions wire, streaming; headless -p; ${run.cases}). The slowest model step of each session streamed for ${run.stream}; the file did not change while a step streamed, and each step's assistant.message was first seen whole, after its stream ended, by a runner that read the file every 20 ms (which shows no read found a message in part, not that it was one write). A hook that read the file at once, ${run.read} ms after the payload's timestamp, found it without the turn's final assistant.message in ${run.early} stops; the stop's own hook.start and the events before it were readable at ${run.readable} ms, and nothing was appended after it. On that read the rule's answer was the reply -p printed (all of its output, or the end of it after a tool call's lines) and the message the hook.start's parentId leads to through an assistant.turn_end, in every stop; reasoning was in reasoningText, with content a string. For each case the event order was that of the loopback run of this build, and the events the rule reads and the payload had no key those runs lacked. ${OFFLINE_REAL_MODEL}`,
+  };
+}
+
+/** The five cases stop-transcript-provider-probe.mjs drives. */
+const FIVE_REAL_MODEL_CASES =
+  "a short reply, a long one, a tool call then a reply, a preamble beside a tool call then a reply, and a second prompt in a resumed session";
+
+/** What an empty reply did on the builds up to 1.0.111 (stop-transcript-probe.mjs). */
+const EMPTY_REPLY_STOPS_ONCE = "An empty reply fired agentStop once.";
+/** And from 1.0.123. */
+const EMPTY_REPLY_STOPS_TWICE =
+  "An empty reply fired agentStop; after a tool call Copilot then asked the model again with a user.message of its own and fired agentStop a second time, the rule giving absent at both.";
+
+/**
+ * stop-transcript-probe.mjs, as it ran on each build (2026-12-18), cited as
+ * copilot-stop-transcript-<version>. What differs by build, each over the
+ * stops made with the model answering after 1.5 s and no hook delay: `read`,
+ * when the immediate reads that came too early were made; `early`, how many
+ * of that timing's stops they were, with `held` saying what the rest found;
+ * and `readable`, when those same stops' own events were readable. The stops
+ * made with the model answering at once
+ * are not in these ranges (.capture/copilot/README.md says where they differ).
+ * `empty` is what an empty reply did. Times are from the payload's timestamp.
+ */
+function stopTranscriptProbe(
+  version: string,
+  times: { read: string; early: string; held?: string; readable: string },
+  empty: string,
+): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
+  return {
+    id: `copilot-stop-transcript-${version}`,
+    version,
+    date: "2026-12-18",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: `Stop transcript over the loopback model (stop-transcript-probe.mjs, Windows; claude-sonnet-4.5 on completions and gpt-5.4 on Responses; headless -p and the TUI): the file agentStop's transcriptPath names (Stop's transcript_path, the same file) is written about 100 ms behind. With the model answering after 1.5 s, a hook that read it at once, ${times.read} ms after the payload's timestamp, found it without the turn's final assistant.message in ${times.early} stops${times.held === undefined ? "" : ` (${times.held})`}, and in those stops the stop's own hook.start (hookType agentStop, data.input.timestamp the payload's) and the events before it were readable ${times.readable} ms after the timestamp. With the model answering at once it found no file at a session's first stop (12 of 12), and a hook delayed 400 ms read the stop's events at once in 15 of 15. On the read that held that hook.start, the last assistant.message with text in the same agent's last finished model step (assistant.turn_start to assistant.turn_end; a subagent's events carry a top-level agentId) was the turn's final reply in every stop: after a preamble and a tool call, on a resumed session's second prompt, after a blocked stop's continuation, for an explore subagent and its parent, on the Responses wire, and for a Stop entry. It was absent where the last step's content was empty, where the last text anywhere in the file was an earlier prompt's reply, the blocked reply or the subagent's. ${STOP_LINKS} ${empty} A failed model request (HTTP 400 or 500) fired no agentStop. ${OFFLINE}`,
+  };
+}
+
+/**
+ * stop-transcript-probe.mjs on Linux, as it ran on each build (2026-12-18),
+ * cited as copilot-stop-transcript-linux-<version>. `read`, `early`, `held`
+ * and `readable` are as for {@link stopTranscriptProbe}: the stops made with
+ * the model answering after 1.5 s and no hook delay. `note` is what else that
+ * build's Linux runs showed, with its own scope stated in it.
+ */
+function stopTranscriptLinuxProbe(
+  version: string,
+  times: { read: string; early: string; held?: string; readable: string },
+  note?: string,
+): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
+  return {
+    id: `copilot-stop-transcript-linux-${version}`,
+    version,
+    date: "2026-12-18",
+    method: "live-probe",
+    artifact: CAPTURE,
+    what: `Stop transcript on Linux over the loopback model (stop-transcript-probe.mjs in a node:24.24.0-bookworm container under --network none; the same cases as on Windows, headless -p and the TUI): the file is written about 100 ms behind there too. With the model answering after 1.5 s, a hook that read it at once, ${times.read} ms after the payload's timestamp, found it without the turn's final assistant.message in ${times.early} stops${times.held === undefined ? "" : ` (${times.held})`}, and in those stops the stop's own hook.start and the events before it were readable at ${times.readable} ms. A hook delayed 400 ms read them at once in 15 of 15. On the read that held that hook.start the rule gave the turn's final reply in every stop, and absent where the last step's content was empty; event shapes and payload keys matched the Windows runs of this build; a failed model request fired no agentStop. ${STOP_LINKS} ${note === undefined ? "" : `${note} `}${OFFLINE}`,
+  };
+}
+
+/**
+ * When the hook process started on Linux, on a build whose every headless
+ * first stop started it late. The scope is wider than the record's ranges:
+ * every stop whose hook did not delay, at either model latency.
+ */
+function lateFirstStops(first: string, others: string): string {
+  return `Over every stop whose hook did not delay, with the model answering after 1.5 s or at once, the first stop of every headless process started its hook ${first}; later stops of a process, subagent stops and TUI stops started it at ${others}.`;
+}
+
+/**
+ * The Linux runs of 1.0.101 and 1.0.105 run again: the two builds' eight TUI
+ * sessions, alone on a quiet host. The capture states the repeat for both
+ * builds together.
+ */
+const TUI_REPEATED_ALONE =
+  "run again alone on a quiet host, those sessions and the other build's (1.0.101 and 1.0.105, twelve stops) were readable at 104 to 109 ms.";
+
 /** interactive-approval-probe.mjs allow|esc --loopback without a sign-in, on each build of the 1.0.106 to 1.0.110 profile. */
 function cleanApprovalProbe(version: string): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
   return {
@@ -320,6 +439,48 @@ const copilotLegacyValidationRecords: AgentPluginProjectionProfile["source"]["va
     "1.0.101",
     "modifiedArgs null failed the call too, for the patch and the shell call alike. 1.0.101 is the adapter's floor, and it already advertised apply_patch.",
   ),
+  // The stop transcript on this profile's floor and its last build.
+  stopTranscriptProbe(
+    "1.0.101",
+    { read: "64 to 98", early: "59 of 59", readable: "102 to 119" },
+    EMPTY_REPLY_STOPS_ONCE,
+  ),
+  stopTranscriptProbe(
+    "1.0.105",
+    {
+      read: "64 to 82",
+      early: "58 of 59",
+      held: "the other, a TUI stop read at 113 ms, held it",
+      readable: "102 to 130",
+    },
+    EMPTY_REPLY_STOPS_ONCE,
+  ),
+  {
+    version: "1.0.101",
+    date: "2026-12-18",
+    method: "captured",
+    artifact: FIXTURES,
+    what: "turn-stop-transcript, turn-stop-transcript-early and turn-stop-transcript-empty: agentStop payloads with the session event log each names, as the stop hook read it over the loopback model (stop-transcript-probe.mjs, cases preamble-tool-text and empty-final), the text of Copilot's system message elided from the log. The first two are one stop after a preamble and a tool call: the first read that held the stop's own hook.start, whose last model step holds the final reply, and the read made as the hook started, which ends at that step's assistant.turn_start and holds only the preamble. The third is a stop whose last step's content is empty, after a step with text.",
+  },
+  // The same probe on Linux, on the same two builds.
+  stopTranscriptLinuxProbe(
+    "1.0.101",
+    { read: "19 to 91", early: "59 of 59", readable: "101 to 171" },
+    `Three TUI stops, run beside two other builds, were readable only at 150 to 171 ms, the rest by 111 ms; ${TUI_REPEATED_ALONE}`,
+  ),
+  stopTranscriptLinuxProbe(
+    "1.0.105",
+    { read: "19 to 81", early: "59 of 59", readable: "102 to 164" },
+    `One TUI stop, run beside two other builds, was readable only at 164 ms, the rest by 109 ms; ${TUI_REPEATED_ALONE}`,
+  ),
+  // And against a real model, whose reply streams, on this profile's floor.
+  stopTranscriptProviderProbe("1.0.101", "windows", {
+    cases: FIVE_REAL_MODEL_CASES + ", once each",
+    stream: "6 to 38 s",
+    read: "66 to 77",
+    early: "6 of 6",
+    readable: "105 to 114",
+  }),
 ];
 
 /** Records from the builds of {@link COPILOT_LEGACY_TOOL_CALL_ID_RANGE}. */
@@ -375,6 +536,33 @@ const copilotLegacyToolCallIdValidationRecords: AgentPluginProjectionProfile["so
     "1.0.110",
     "modifiedArgs null was read as no rewrite: the original patch, and the original shell call, ran.",
   ),
+  // The stop transcript on this profile's floor and its last build.
+  stopTranscriptProbe(
+    "1.0.106",
+    { read: "62 to 92", early: "59 of 59", readable: "103 to 128" },
+    EMPTY_REPLY_STOPS_ONCE,
+  ),
+  stopTranscriptProbe(
+    "1.0.110",
+    {
+      read: "62 to 89",
+      early: "58 of 59",
+      held: "the other, a TUI stop read at 167 ms, held it",
+      readable: "101 to 115",
+    },
+    EMPTY_REPLY_STOPS_ONCE,
+  ),
+  // The same probe on Linux, on the same two builds.
+  stopTranscriptLinuxProbe("1.0.106", { read: "19 to 29", early: "59 of 59", readable: "102 to 111" }),
+  stopTranscriptLinuxProbe("1.0.110", { read: "20 to 32", early: "59 of 59", readable: "101 to 112" }),
+  // And against a real model, whose reply streams, on this profile's last build.
+  stopTranscriptProviderProbe("1.0.110", "windows", {
+    cases: FIVE_REAL_MODEL_CASES + ", once each",
+    stream: "7 to 56 s",
+    read: "64 to 70",
+    early: "6 of 6",
+    readable: "103 to 107",
+  }),
 ];
 
 /** Records from the builds of {@link COPILOT_RANGE}; the newer profile cites them. */
@@ -478,6 +666,94 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     "1.0.126",
     "modifiedArgs null was read as no rewrite: the original patch, and the original shell call, ran.",
   ),
+  // The stop transcript on this profile's floor and three later builds.
+  stopTranscriptProbe(
+    "1.0.111",
+    { read: "65 to 83", early: "59 of 59", readable: "101 to 111" },
+    EMPTY_REPLY_STOPS_ONCE,
+  ),
+  stopTranscriptProbe(
+    "1.0.123",
+    { read: "66 to 95", early: "62 of 62", readable: "101 to 109" },
+    EMPTY_REPLY_STOPS_TWICE,
+  ),
+  stopTranscriptProbe(
+    "1.0.126",
+    {
+      read: "64 to 92",
+      early: "59 of 62",
+      held: "the other three, TUI stops read at 113 to 118 ms, held it",
+      readable: "101 to 108",
+    },
+    EMPTY_REPLY_STOPS_TWICE,
+  ),
+  stopTranscriptProbe(
+    "1.0.129",
+    { read: "47 to 95", early: "70 of 70", readable: "101 to 112" },
+    EMPTY_REPLY_STOPS_TWICE,
+  ),
+  {
+    version: "1.0.129",
+    date: "2026-12-18",
+    method: "captured",
+    artifact: FIXTURES,
+    what: "turn-stop-pascal-transcript and turn-stop-subagent-transcript: stop payloads with the session event log each names, as the stop hook read it over the loopback model (stop-transcript-probe.mjs, cases pascal-preamble-tool-text and subagent), the text of Copilot's system message elided from the log. The first is a PascalCase Stop payload, its path under transcript_path and its timestamp an ISO string of the instant the stop's hook.start states in milliseconds. The second is an explore subagent's agentStop, whose transcriptPath names its parent session's file: the subagent's events there carry its agentId, and its last model step holds its reply.",
+  },
+  // The same probe on Linux, on the same four builds. From 1.0.123 the first
+  // stop of a headless process starts its hook late there; the cause is not
+  // established (.capture/copilot/README.md, "On Linux").
+  stopTranscriptLinuxProbe("1.0.111", {
+    read: "20 to 28",
+    early: "58 of 59",
+    held: "the other, read at 112 ms, held it",
+    readable: "100 to 111",
+  }),
+  stopTranscriptLinuxProbe(
+    "1.0.123",
+    {
+      read: "21 to 97",
+      early: "58 of 62",
+      held: "the other four, read at 109 to 124 ms, held it",
+      readable: "101 to 110",
+    },
+    `${lateFirstStops("34 to 132 ms after the timestamp in 57 of 57", "5 to 7 ms")} With the model answering at once, 5 of 15 first reads, made at 102 to 149 ms, held the stop's events.`,
+  ),
+  stopTranscriptLinuxProbe(
+    "1.0.126",
+    {
+      read: "20 to 92",
+      early: "58 of 62",
+      held: "the other four, read at 106 to 126 ms, held it",
+      readable: "101 to 110",
+    },
+    `${lateFirstStops("35 to 109 ms after the timestamp in 57 of 57", "5 to 8 ms")} With the model answering at once, 3 of 15 first reads, made at 108 to 120 ms, held the stop's events.`,
+  ),
+  stopTranscriptLinuxProbe(
+    "1.0.129",
+    {
+      read: "20 to 94",
+      early: "60 of 62",
+      held: "the other two, read at 109 and 112 ms, held it",
+      readable: "101 to 109",
+    },
+    "Over every stop whose hook did not delay, with the model answering after 1.5 s or at once, the first stop of a headless process started its hook 30 ms or more after the timestamp in 22 of 57. With the model answering at once, 2 of 15 first reads, made at 111 and 122 ms, held the stop's events.",
+  ),
+  // And against a real model, whose reply streams, on the newest build probed:
+  // on Windows, then two of the cases on Linux.
+  stopTranscriptProviderProbe("1.0.129", "windows", {
+    cases: FIVE_REAL_MODEL_CASES + ", three times each",
+    stream: "7 to 47 s",
+    read: "65 to 73",
+    early: "18 of 18",
+    readable: "102 to 107",
+  }),
+  stopTranscriptProviderProbe("1.0.129", "linux", {
+    cases: "a long reply, and a preamble beside a tool call then a reply, once each",
+    stream: "8 to 17 s",
+    read: "24 and 25",
+    early: "2 of 2",
+    readable: "104",
+  }),
 ];
 
 /**
@@ -496,7 +772,7 @@ const COPILOT_NOTES = [
   "https://docs.github.com/en/copilot/concepts/agents/copilot-cli/about-cli-plugins (fetched 2026-10-20)",
 ];
 
-const COPILOT_FIELDS: CapabilityProfile["fields"] = {
+const COPILOT_FIELDS: NonNullable<CapabilityProfile["fields"]> = {
   "session.start.how": { level: "exact" },
   "session.end.reason": { level: "exact" },
   "context.compact.before.trigger": { level: "exact" },
@@ -520,6 +796,56 @@ const COPILOT_FIELDS: CapabilityProfile["fields"] = {
   "turn.stop.correlation.agentId": { level: "exact" },
   "turn.stop.correlation.parentAgentId": { level: "exact" },
 };
+
+/**
+ * turn.stop.lastMessage, on every build: no stop payload carries the turn's
+ * text, so the shim reads it from the session event log the payload names
+ * (transcript.ts, transcript-read.ts). The rationale states the reader's
+ * numbers as text: harness-watch loads this module on its own, without the
+ * reader beside it, so it imports none of it, and adapter.test.ts holds the
+ * text to the reader's constants. The measured looks are the capture
+ * README's ("The dispatcher's looks"), which is not a validation record: it
+ * measures the shim's wait, not a harness fact.
+ */
+const STOP_LAST_MESSAGE: CapabilityEntry = {
+  level: "emulated",
+  rationale:
+    "No stop payload carries the turn's text. The shim reads it from the session event log the payload names (transcriptPath, or transcript_path in the PascalCase format), a JSONL file whose format no document states. " +
+    "Copilot writes that file about 100 ms behind the hook, on Windows and on Linux, with the loopback model and with a real model whose reply streamed: read as the hook starts, it usually ends before the turn's final message, or does not exist yet. The few first reads that already held it were made 102 ms or more after the payload's timestamp; the records give each build's counts. On Linux the hook starts sooner, so a read made at once is earlier still. " +
+    "So the shim reads it again every 20 ms, and starts no wait once 1 s has passed since its first read, until it holds the hook.start event that records this very stop: hookType agentStop, its input's timestamp and sessionId the payload's, and its agent id the payload's agentId (none for the top-level agent), which tells a subagent's stop from its parent's in the one file. A hook.start whose hook has already ended, a later hook.end of the same invocation, is an earlier stop's and is not taken. Every line after that hook.start is parsed to tell, and the read is not taken either while one of them is not a whole JSON object or the file ends inside a line: a line half written may be that hook.end. Nor is it taken where the agent has gone on after that hook.start, with a user.message, an assistant.turn_start, an assistant.message or an assistant.turn_end of its own: that stop is over, though no hook.end says so. " +
+    "The message is the one that hook.start links to, and nothing else in the file: its parentId names an assistant.turn_end of the same agent, and that event's parentId names an assistant.message of the same agent, whose content is the message. The two linked events must state one turnId, and from that message to the hook.start nothing newer of the agent may lie (a user.message, an assistant.turn_start, another assistant.message or assistant.turn_end): a link that leads back past one would name an earlier prompt's text, and is not followed. That is the turn's final reply after a preamble and tool calls, on a later prompt of the session, and after a blocked stop's continuation. " +
+    "A subagent's agentStop yields the subagent's own reply, read from its parent session's file, where the subagent's events carry its agentId. " +
+    "The field is absent where that message has no text, even when an earlier step of the turn had text; where a link is missing or leads to another kind of event or to another agent's; where the linked events do not state one turnId, or something newer of the agent lies between them and the hook.start; where the file is missing, cannot be read or is not UTF-8, or changed under the read (cut shorter, or rewritten at the same size); where it does not hold the stop in that time; where a linked event lies before the last 1 MiB of the file, the most one read takes; and where judging one read would take more than 2,048 parsed lines, which no captured read came near (three at most). " +
+    "The file is read only when a turn.stop hook that applies to the target declares the field: in a plugin with no such hook the field is absent, and no stop waits for the file. The build decides it, from the hooks it compiles: its shim waits only where the build saw such a hook, and then only under the agentStop entry and for a loaded plugin that declares the field too. " +
+    "The build budgets the wait: where such a hook declares the field, the agentStop entry's timeoutSec adds that 1 s to the hooks' budgets and runtime.processAllowanceMs. The 1 s bounds the waits, not the hook: a look under way when it passes is finished, and is the last if it read the file; one that found the file unchanged and read nothing is followed by one last look, which reads it. A late timer is not cut short, and a stalled filesystem call is not bounded. What Copilot does to an agentStop hook that outlives its timeoutSec is not captured. " +
+    "Measured through the generated hook on a quiet host, it held the stop on its first to third look on Windows and its fourth or fifth on Linux, after at most 82 ms. " +
+    "If a later build changes the log: one without that hook.start costs each stop of a declaring plugin the wait and the field; one whose links do not match is declined, the field absent; one that keeps the links and changes what they mean could go undetected. The scheduled playback asserts one ordinary final reply against the real binary in its lifecycle drive, so it would catch the first two there, and not in every case above. " +
+    "Not established: macOS, the captures being on Windows and Linux; a model on GitHub's own provider, of which there is one report (five stops on 1.0.129 held the final message at an immediate read), which a real model on an OpenAI-compatible endpoint did not reproduce on that build (18 of 18 immediate reads were early); a real model on the Responses wire, in the TUI, with a subagent or after a blocked stop, and any other model or endpoint; a host under load; an interrupted turn; parallel or background subagents; a custom agent; a stop after compaction; a session longer than two prompts; and builds after 1.0.129, beyond what the scheduled playback verifies.",
+};
+
+/**
+ * `fields` with turn.stop.lastMessage, citing the stop-transcript probes, on
+ * Windows and then on Linux, on `builds`, the builds of the profile the fields
+ * are for (ADR-0043); then the probes against a real model on that profile's
+ * builds, `realModel` (record ids).
+ */
+function stopTranscriptFields(
+  fields: NonNullable<CapabilityProfile["fields"]>,
+  builds: readonly string[],
+  realModel: readonly string[],
+): NonNullable<CapabilityProfile["fields"]> {
+  return {
+    ...fields,
+    "turn.stop.lastMessage": {
+      ...STOP_LAST_MESSAGE,
+      evidence: [
+        ...builds.map((version) => ({ record: `copilot-stop-transcript-${version}` })),
+        ...builds.map((version) => ({ record: `copilot-stop-transcript-linux-${version}` })),
+        ...realModel.map((record) => ({ record })),
+      ],
+    },
+  };
+}
 
 /**
  * The tool call id, from 1.0.106. Exact as correlation: the id the model gave
@@ -789,7 +1115,7 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
       validatedOn: copilotLegacyValidationRecords,
       notes: COPILOT_NOTES,
     },
-    fields: COPILOT_FIELDS,
+    fields: stopTranscriptFields(COPILOT_FIELDS, ["1.0.101", "1.0.105"], ["copilot-stop-transcript-provider-1.0.101"]),
     matrix: withStopGuard(
       citing(
         citing(
@@ -818,7 +1144,11 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
       validatedOn: copilotLegacyToolCallIdValidationRecords,
       notes: COPILOT_NOTES,
     },
-    fields: toolCallIdFields(["1.0.106", "1.0.108", "1.0.110"], ["copilot-tool-call-ids-clean-1.0.108"]),
+    fields: stopTranscriptFields(
+      toolCallIdFields(["1.0.106", "1.0.108", "1.0.110"], ["copilot-tool-call-ids-clean-1.0.108"]),
+      ["1.0.106", "1.0.110"],
+      ["copilot-stop-transcript-provider-1.0.110"],
+    ),
     matrix: legacyToolCallIdMatrix(),
   },
   {
@@ -843,7 +1173,11 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
       ],
       notes: COPILOT_NOTES,
     },
-    fields: toolCallIdFields(["1.0.123"]),
+    fields: stopTranscriptFields(
+      toolCallIdFields(["1.0.123"]),
+      ["1.0.111", "1.0.123", "1.0.126", "1.0.129"],
+      ["copilot-stop-transcript-provider-1.0.129", "copilot-stop-transcript-provider-linux-1.0.129"],
+    ),
     matrix: currentMatrix(),
   },
 ];

@@ -4528,6 +4528,11 @@ describe("hooknostic inspect", () => {
     expect(await field("opencode", "turn.stop.lastMessage", opencodeV2Harness.recommendedRange)).toEqual([
       expect.objectContaining({ level: "emulated", rationale: expect.stringContaining("session.text.ended") }),
     ]);
+    // Copilot's stop payload carries no text: the shim reads the session event
+    // log it names, on every profile, so the recommended range resolves it too.
+    expect(await field("copilot", "turn.stop.lastMessage", copilotHarness.recommendedRange)).toEqual([
+      expect.objectContaining({ level: "emulated", rationale: expect.stringContaining("session event log") }),
+    ]);
     expect(await field("codex", "session.start.correlation.turnId")).toEqual([
       { field: "session.start.correlation.turnId", level: "unsupported" },
     ]);

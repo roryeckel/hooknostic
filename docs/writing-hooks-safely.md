@@ -54,6 +54,20 @@ hooknostic debug: effects [no-force-push:block], terminated by no-force-push, 0 
 hooknostic debug: ignored payload: unmapped native event "Notification"
 ```
 
+On GitHub Copilot CLI, a `turn.stop` hook that declares `lastMessage` makes the
+hook process read the session's event log, which Copilot writes a moment behind
+the hook. The trace says how that read went, and only when the file was looked
+at:
+
+```text
+hooknostic debug: stop transcript held this stop on look 5, after 82 ms
+hooknostic debug: stop transcript did not hold this stop in 51 looks over 1001 ms: no lastMessage
+```
+
+The second line is a stop whose `lastMessage` is absent because the file never
+showed it within the wait. The wait is budgeted: such a hook's `agentStop`
+deadline is one second longer than its budget and the process allowance.
+
 The trace goes to stderr. Handler errors and timeouts are reported there with a
 `hooknostic` prefix whether or not debugging is on. The in-process targets (OpenCode
 and Pi) report them on `console.error`, so the harness decides whether you see them.

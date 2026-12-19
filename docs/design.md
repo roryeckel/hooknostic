@@ -1259,7 +1259,9 @@ seconds: the handler budgets bound what the dispatcher runs, and the allowance c
 is not a handler — process start, stdin, decode and stdout flush. A harness that caps an
 event's timeout gets as much of the allowance as fits, never less than zero, so only the
 handler budgets themselves can make a build refuse (ADR-0039). The allowance is build-time;
-the bundled dispatcher does not read it.
+the bundled dispatcher does not read it. One deadline has a third part: GitHub Copilot CLI's
+`agentStop` entry adds the 1 s its dispatcher may wait for the stop transcript before any
+handler runs, when a reaching hook declares `turn.stop.lastMessage` (ADR-0027, ADR-0039).
 
 ### 10.4 Process lifetime and state
 

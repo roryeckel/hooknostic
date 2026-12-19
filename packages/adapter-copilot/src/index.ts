@@ -18,7 +18,12 @@ import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyCopilot, type CopilotPromptContextChannel } from "./apply.js";
 import { decodeCopilot } from "./decode.js";
-import { copilotHookRuntimePath, copilotHooksPath, generateCopilotArtifacts } from "./generate.js";
+import {
+  copilotGathersStopTranscript,
+  copilotHookRuntimePath,
+  copilotHooksPath,
+  generateCopilotArtifacts,
+} from "./generate.js";
 import { copilotHarness } from "./harness.js";
 import { copilotHookEntryProblem } from "./hook-entries.js";
 import { copilotCapabilityProfiles } from "./profile.js";
@@ -47,6 +52,7 @@ export { copilotAgentPluginProjector, nativeCopilotAgentPluginProjector } from "
 export { projectComponents, projectComponentProfiles, projectIntegration } from "./project.js";
 export { applyCopilot } from "./apply.js";
 export { CopilotDecodeError, decodeCopilot } from "./decode.js";
+export type { CopilotEnrichment } from "./decode.js";
 export {
   COPILOT_NATIVE_EVENT,
   copilotHookRuntimePath,
@@ -100,6 +106,7 @@ export function copilotShimEntrySource(options: {
   pluginRootOffset?: string;
   promptContext?: CopilotPromptContextChannel;
   toolCallIds?: boolean;
+  stopTranscript?: boolean;
 }): string {
   return [
     `import { runCopilotCommandShim${options.pluginRootOffset !== undefined ? ", pluginRootFrom" : ""} } from "@hooknostic/adapter-copilot/shim";`,
@@ -117,6 +124,7 @@ export function copilotShimEntrySource(options: {
       : []),
     ...(options.promptContext !== undefined ? [`  promptContext: ${JSON.stringify(options.promptContext)},`] : []),
     ...(options.toolCallIds === true ? [`  toolCallIds: true,`] : []),
+    ...(options.stopTranscript === true ? [`  stopTranscript: true,`] : []),
     `});`,
     "",
   ].join("\n");
@@ -216,6 +224,14 @@ export function copilotAdapter(): HarnessAdapter {
         ...options,
         promptContext: copilotPromptContextChannel(options.capabilities["prompt.before.context.add"]),
         toolCallIds: toolCallIdsFor(options.targetRange),
+        // The decision the generator sizes the agentStop deadline by, from
+        // the same hooks: the shim waits only where the wait was budgeted.
+        stopTranscript: copilotGathersStopTranscript(
+          options.hooks,
+          options.targetId ?? "copilot",
+          options.targetRange,
+          copilotCapabilityProfiles,
+        ),
       });
     },
 
