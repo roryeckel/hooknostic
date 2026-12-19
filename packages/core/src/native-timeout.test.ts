@@ -193,8 +193,27 @@ describe("rangeWithin", () => {
     expect(rangeWithin(">=1.2", ">=1.0.0 <2")).toBe(false);
   });
 
-  it("refuses a target that is not a range, or holds no build", () => {
+  it("reads a stable upper bound as its stable builds, as resolution does", () => {
+    // node-semver's subset refuses this: `<2.0.0` admits 2.0.0's prereleases
+    // under its reading of `<2` as `<2.0.0-0`. Neither range names one.
+    expect(rangeWithin(">=1.2.0 <2.0.0", ">=1 <2")).toBe(true);
+  });
+
+  it("holds a prerelease across adjacent arms, and refuses one in a gap", () => {
+    // Needs both arms, and the 1.2.0 prereleases where they meet.
+    expect(rangeWithin(">=1.1.0-beta.1 <1.3", ">=1.0 <1.2 || >=1.2 <2")).toBe(true);
+    expect(rangeWithin("1.2.5-beta.1", ">=1.0 <1.2 || >=1.3 <2")).toBe(false);
+  });
+
+  it("refuses a target that is not a range, or holds no build, and any target of a supported range that is not one", () => {
     expect(rangeWithin("not a range", ">=1.0.0")).toBe(false);
     expect(rangeWithin(">1.2.0 <1.2.1", ">=1.0.0")).toBe(false);
+    expect(rangeWithin("1.2.3", "not a range")).toBe(false);
+  });
+
+  it("answers for a valid range whose prerelease-inclusive parse node-semver refuses", () => {
+    // With prereleases included, node-semver writes this hyphen range's upper
+    // bound as the next patch, past the largest one it accepts.
+    expect(rangeWithin("1.2.3", "1.2.3 - 1.2.9007199254740991")).toBe(true);
   });
 });

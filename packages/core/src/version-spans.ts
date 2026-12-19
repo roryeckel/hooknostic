@@ -167,9 +167,21 @@ function armsOf(range: string): { arm: string; sets: readonly (readonly semver.C
  * Whether an arm was written with a `>=0.0.0` bound. node-semver's default
  * parse drops it, and a prerelease floor beside it would then stand alone; a
  * parse with prereleases included keeps it, and drops `>=0.0.0-0` instead.
+ *
+ * That parse can refuse a range the default one accepts: a hyphen range whose
+ * upper patch is the largest node-semver takes gets the next patch as its
+ * bound. Such an arm is read as not writing `>=0.0.0`, which can only matter
+ * where it also names a 0.0.0 prerelease as its floor: elsewhere a profile's
+ * span starts at the same build either way.
  */
 function writesStableZero(arm: string): boolean {
-  return new semver.Range(arm, { includePrerelease: true }).set.some((set) =>
+  let sets: readonly (readonly semver.Comparator[])[];
+  try {
+    sets = new semver.Range(arm, { includePrerelease: true }).set;
+  } catch {
+    return false;
+  }
+  return sets.some((set) =>
     set.some((comparator) => comparator.operator === ">=" && comparator.semver.version === "0.0.0"),
   );
 }
