@@ -37,8 +37,9 @@ const require = createRequire(import.meta.url);
 const agentPluginRequire = createRequire(resolve(packageDir, "../agent-plugin/package.json"));
 const yamlBrowser = resolve(dirname(agentPluginRequire.resolve("yaml/package.json")), "browser/index.js");
 
-/** Adapters whose shims ship inside the CLI; `defaultAdapterRegistry()` routes to them. */
+/** Native adapter shims and the standalone Agent Plugins protocol command. */
 const SHIMS = {
+  "agent-plugins": resolve(packageDir, "../runtime/src/agent-plugins.ts"),
   claude: resolve(packageDir, "../adapter-claude/src/shim.ts"),
   codex: resolve(packageDir, "../adapter-codex/src/shim.ts"),
   copilot: resolve(packageDir, "../adapter-copilot/src/shim.ts"),
