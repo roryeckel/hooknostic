@@ -1,7 +1,7 @@
 import type { DirectAgentPluginProfile } from "@hooknostic/core";
 
 import { copilotHooksPath } from "./generate.js";
-import { mixedHookEvidence, portableHookEvidence } from "./profile.js";
+import { generatedToolEvidence, mixedHookEvidence, portableHookEvidence } from "./profile.js";
 
 const scriptPath = /^(?:runtime\/)?[\w.-]+\.mjs$/;
 
@@ -13,6 +13,14 @@ export const directAgentPlugin: DirectAgentPluginProfile = {
     "Windows/Linux x64, headless -p, --plugin-dir or local/git marketplace, Node on PATH; root sessions and text prompts, Stop after normal root responses only without native hooks in the package; hook-only packages with packaged Node scripts",
   validatedOn: portableHookEvidence,
   events: ["SessionStart", "UserPromptSubmit", "Stop"],
+  generatedOnly: {
+    events: ["PreToolUse", "PostToolUse"],
+    capabilities: ["tool.before.observe", "tool.before.block", "tool.after.observe", "tool.after.context.add"],
+    fields: ["tool.before.tool.profile", "tool.after.tool.profile"],
+    scope:
+      "PreToolUse and PostToolUse: checkAgainst covers only generated groups independent of correlation.toolCallId. Copilot can reuse tool_use_id across pending root and child calls in one session.",
+    validatedOn: generatedToolEvidence,
+  },
   nativeCompanion: {
     events: ["session.start", "prompt.before"],
     registration: copilotHooksPath("package"),

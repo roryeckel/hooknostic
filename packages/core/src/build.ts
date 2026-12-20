@@ -1242,7 +1242,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         diagnostics.push(...diagnosticsFromAgentPluginIssues(draft.issues, id));
         if (draft.package && standard.clients.length) {
           diagnostics.push(
-            ...checkStandardClients(standard, draft.package, config, id, options.registry, materializationRoots),
+            ...checkStandardClients(standard, ir, draft.package, config, id, options.registry, materializationRoots),
           );
         }
         if (draft.issues.length || standard.clients.some((client) => client.problems?.length)) row.status = "failed";
@@ -1635,7 +1635,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
             plan.contentDigest = artifactDigest(output.files, output.directories);
             if (plan.clients.length) {
               diagnostics.push(
-                ...checkStandardClients(plan, output.package, config, id, options.registry, deferredRoots),
+                ...checkStandardClients(plan, ir, output.package, config, id, options.registry, deferredRoots),
               );
               if (!hasTargetFatal() && !deferredRoots.length) target.agentCompatibility = "checked";
             }

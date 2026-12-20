@@ -1489,8 +1489,9 @@ covers Copilot CLI 1.0.128 and 1.0.129 on Windows and Linux x64 for headless
 `-p` root sessions and text prompts, via `--plugin-dir`, a local marketplace
 or a git marketplace. Pin the client's `version` to one of those builds or
 their exact union. A caret range includes unverified builds. The profile
-checks hook-only packages with `SessionStart`, `UserPromptSubmit` and
-`Stop` (the latter without a native dispatcher), no
+checks hook-only packages with `SessionStart`, `UserPromptSubmit`,
+`Stop` (without a native dispatcher) and
+[generated tool groups](#tool-hooks-in-a-standard-package), no
 extensions, and `.mjs` modules at the root or under `runtime/` (filenames
 with ASCII letters, digits, dots, underscores and hyphens). Commands use
 `node` with a packaged `${PLUGIN_ROOT}/…mjs` script and optionally the event
@@ -1507,7 +1508,9 @@ schema 2). Its `format` and `specVersion` replace `adapter` and
 `requestedVersion`. `standard` records command pointers, ordered hook ids,
 requirements, external commands, the output digest and requested clients.
 `standard.clients` records the direct route's scope, evidence and any
-package-specific problems. Native-only selections
+package-specific problems. For a generated-only route, `generatedEvidence`
+lists the additional installation probes covering the requested builds.
+Native-only selections
 keep build schema 2 and check schema 1. All selected outputs commit together.
 
 #### Tool hooks in a standard package
@@ -1558,6 +1561,22 @@ simulate a recognized call, include `tool.profile` with a result only on
 `tool.after`. Omit `tool.kind`; the decoder assigns it. A supplied `raw`
 must agree with the event. Declare `fields: ["correlation.toolCallId"]`
 when reading the id in a hook.
+
+**Checking tool hooks on Copilot.** Keep the TypeScript `entry` and run
+`hooknostic check --target portable` with `checkAgainst: ["editor"]`.
+The verified builds can deliver `PreToolUse` observations and denials
+and `PostToolUse` observations and context, including on delegated calls.
+The check permits `tool.profile`. It fails with HN205 if any selected
+hook declares `correlation.toolCallId`: [two calls can share an id in one
+session](../.capture/agent-plugins-boundaries/README.md#does-the-call-id-identify-a-unique-pending-call).
+If your hook pairs calls by id, keep the declaration. Reading `raw` instead
+does not make the id unique.
+
+An authored or re-imported tool command has no field declarations to
+check. `inspect editor --component agent-plugin.hooks.PreToolUse` therefore
+reports the authored route as unsupported and explains the narrower
+`checkAgainst` route. A standalone export still accepts these commands
+and passes through the id. See [ADR-0054](decisions/0054-agent-plugins-generated-groups.md).
 
 #### Continuing after a response
 
@@ -1640,7 +1659,9 @@ Scope any TypeScript `turn.stop` hook separately. Keep dependent handlers
 together if one initializes state the other needs.
 
 Omit `entry` to deliver just the authored commands, including an existing
-portable export. Its bundled commands are opaque. Adding a new dispatcher
+portable export of supported events. Its bundled commands are opaque.
+For tool hooks, use `checkAgainst` on the original TypeScript export.
+Adding a new dispatcher
 that would overwrite an existing runtime fails the build.
 
 The [direct profile](../.capture/agent-plugins-copilot/README.md) above

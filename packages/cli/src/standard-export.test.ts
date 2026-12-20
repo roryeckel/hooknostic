@@ -304,32 +304,180 @@ describe("Agent Plugins 1.1 export", () => {
     expect(result.stderr).toMatch(/event 4: .*correlation/);
   }, 30_000);
 
-  it("does not turn generated tool commands into a verified direct route", async () => {
-    const root = await project({
-      entry: "entry.ts",
-      targets: { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified[0]!) },
+  it("checks independent tool groups but refuses the identical opaque re-import", async () => {
+    const targets = { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified.join(" || ")) };
+    const root = await project({ entry: "entry.ts", targets });
+    await source(
+      root,
+      `import {hook,definePlugin,block,addContext} from "@hooknostic/sdk";export default definePlugin({
+      name:"review",hooks:[
+        hook("tool.before",{id:"gate",fields:["tool.profile"],capabilities:{block:"required"},run:e=>e.tool.profile?undefined:block("unknown")}),
+        hook("tool.after",{id:"result",capabilities:{"context.add":"required"},run:()=>addContext("checked")}),
+        hook("tool.before",{id:"native",targets:{include:["editor"]},fields:["correlation.toolCallId"],run:()=>undefined}),
+      ]})`,
+    );
+    const checked = JSON.parse(command(root, "check", "--target", "portable", "--json"));
+    const built = JSON.parse(command(root, "build", "--target", "portable", "--json"));
+    for (const report of [checked, built]) {
+      expect(report.targets.portable).toMatchObject({
+        agentCompatibility: "checked",
+        standard: {
+          groups: [
+            { event: "PreToolUse", hookIds: ["gate"] },
+            { event: "PostToolUse", hookIds: ["result"] },
+          ],
+          clients: [
+            {
+              route: "direct",
+              scope: expect.stringContaining("tool_use_id"),
+              generatedEvidence: verified.map((version) => ({ version, what: expect.stringContaining("PreToolUse") })),
+            },
+          ],
+        },
+      });
+    }
+    expect(command(root, "check", "--target", "portable")).toContain("tool_use_id");
+    const call = { tool_name: "unknown", tool_input: {}, tool_use_id: "same" };
+    expect(run(join(root, "dist"), "PreToolUse", call)).toEqual({ decision: "deny", reason: "unknown" });
+    expect(run(join(root, "dist"), "PostToolUse", { ...call, tool_result: {} })).toEqual({
+      additional_context: "checked",
     });
+    await rename(join(root, "dist"), join(root, "package"));
+    await writeFile(
+      join(root, config),
+      `export default ${JSON.stringify({ components: { root: "package" }, targets })}`,
+    );
+    const result = await buildProject({
+      configPath: join(root, config),
+      registry: { copilot: copilotAdapter() },
+      dryRun: true,
+    });
+    expect(result.ok).toBe(false);
+    for (const target of ["editor", "portable"])
+      for (const event of ["PreToolUse", "PostToolUse"])
+        expect(result.report.diagnostics).toContainEqual(
+          expect.objectContaining({
+            code: "HN205",
+            target,
+            message: expect.stringMatching(`hooks.json#/hooks/${event}/0.*authored`),
+          }),
+        );
+  }, 60_000);
+
+  it("refuses a declared call id anywhere in a generated group before invoking a provider", async () => {
+    const targets = { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified[0]!) };
+    const root = await project({});
+    await plugin(root, [commandOnly]);
     await source(
       root,
       `import {hook,definePlugin} from "@hooknostic/sdk";export default definePlugin({
       name:"review",hooks:[
-        hook("tool.before",{id:"gate",capabilities:{block:"required"},run:()=>undefined}),
-        hook("tool.after",{id:"result",capabilities:{"context.add":"required"},run:()=>undefined}),
+        hook("tool.before",{id:"independent",run:()=>undefined}),
+        hook("tool.before",{id:"pending",fields:["correlation.toolCallId"],run:()=>undefined}),
+        hook("tool.after",{id:"completed",fields:["correlation.toolCallId"],run:()=>undefined}),
       ]})`,
+    );
+    await writeFile(
+      join(root, config),
+      `
+      const provider={id:"fixture",plan(){throw new Error("should never be called")}};
+      export default {entry:"entry.ts",compatibility:{onBelowMinimum:"warn"},
+        components:{root:"plugin",materialize:[{provider,inputs:{},into:"runtime"}]},targets:${JSON.stringify(targets)}};`,
     );
     const result = await buildProject({
       configPath: join(root, config),
       registry: { copilot: copilotAdapter() },
       targets: ["portable"],
-      dryRun: true,
     });
     expect(result.ok).toBe(false);
-    expect(result.report.diagnostics).toContainEqual(
-      expect.objectContaining({ code: "HN205", message: expect.stringContaining("hooks.json#/hooks/PreToolUse/0") }),
+    const errors = result.report.diagnostics.filter((d) => d.severity === "error");
+    expect(errors).toHaveLength(2);
+    for (const [event, id] of [
+      ["PreToolUse", "pending"],
+      ["PostToolUse", "completed"],
+    ])
+      expect(errors).toContainEqual(
+        expect.objectContaining({
+          code: "HN205",
+          message: expect.stringMatching(`hooks.json#/hooks/${event}/0.*${id}.*correlation.toolCallId`),
+        }),
+      );
+    expect(result.report.targets.portable?.standard?.clients[0]?.route).toBe("unavailable");
+  });
+
+  it("distinguishes an authored occurrence from the generated group on the same event", async () => {
+    const targets = { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified[0]!) };
+    const root = await project({ entry: "entry.ts", components: { root: "plugin" }, targets });
+    const dir = await plugin(root, [commandOnly]);
+    await writeFile(
+      join(dir, "hooks.json"),
+      JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks: { PreToolUse: [commandOnly, commandOnly] } }),
     );
-    expect(result.report.diagnostics).toContainEqual(
-      expect.objectContaining({ code: "HN205", message: expect.stringContaining("hooks.json#/hooks/PostToolUse/0") }),
+    await source(
+      root,
+      `import {hook,definePlugin} from "@hooknostic/sdk";export default definePlugin({
+      name:"review",hooks:[hook("tool.before",{id:"independent",run:()=>undefined})]})`,
     );
+    const build = () =>
+      buildProject({
+        configPath: join(root, config),
+        registry: { copilot: copilotAdapter() },
+        targets: ["portable"],
+        dryRun: true,
+      });
+    const refused = await build();
+    expect(refused.ok).toBe(false);
+    expect(refused.report.targets.portable?.standard?.clients[0]?.problems).toEqual([
+      expect.stringContaining("hooks.json#/hooks/PreToolUse/0"),
+      expect.stringContaining("hooks.json#/hooks/PreToolUse/1"),
+    ]);
+    const components = { root: "plugin", excludeHookEventsFor: { portable: ["PreToolUse"] } };
+    await writeFile(join(root, config), `export default ${JSON.stringify({ entry: "entry.ts", components, targets })}`);
+    const selected = await build();
+    expect(selected.ok, JSON.stringify(selected.report.diagnostics)).toBe(true);
+    expect(selected.report.targets.portable?.standard?.groups).toMatchObject([
+      { pointer: "hooks.json#/hooks/PreToolUse/0" },
+    ]);
+  });
+
+  it("requires generated-group evidence across every checked build and explains the narrower route", async () => {
+    const root = await project({
+      entry: "entry.ts",
+      targets: {
+        portable: { ...portable, checkAgainst: ["editor"] },
+        editor: editor(verified.join(" || ")),
+      },
+    });
+    await source(
+      root,
+      `import {hook,definePlugin} from "@hooknostic/sdk";export default definePlugin({
+      name:"review",hooks:[hook("tool.after",{id:"independent",capabilities:{"context.add":"required"},run:()=>undefined})]})`,
+    );
+    const info = JSON.parse(
+      command(root, "inspect", "editor", "--component", "agent-plugin.hooks.PostToolUse", "--json"),
+    );
+    expect(info.components).toMatchObject([
+      { level: "unsupported", rationale: expect.stringMatching(/checkAgainst.*tool_use_id/) },
+    ]);
+    const adapter = copilotAdapter();
+    const profile = adapter.directAgentPlugin!;
+    const rule = profile.generatedOnly!;
+    for (const generatedOnly of [
+      { ...rule, validatedOn: rule.validatedOn.slice(0, 1) },
+      { ...rule, capabilities: rule.capabilities.filter((id) => id !== "tool.after.context.add") },
+    ]) {
+      const limited = { ...adapter, directAgentPlugin: { ...profile, generatedOnly } };
+      const result = await buildProject({
+        configPath: join(root, config),
+        registry: { copilot: limited },
+        targets: ["portable"],
+        dryRun: true,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.report.diagnostics).toContainEqual(
+        expect.objectContaining({ code: "HN205", message: expect.stringContaining("PostToolUse/0") }),
+      );
+    }
   });
 
   it("inspects, diagnoses and simulates a format target without probing a same-named adapter", async () => {
