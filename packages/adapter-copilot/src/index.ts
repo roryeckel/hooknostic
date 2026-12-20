@@ -18,6 +18,7 @@ import type { RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyCopilot, type CopilotPromptContextChannel } from "./apply.js";
 import { decodeCopilot } from "./decode.js";
+import { directAgentPlugin } from "./direct-agent-plugin.js";
 import {
   copilotGathersStopTranscript,
   copilotHookRuntimePath,
@@ -188,6 +189,7 @@ export function copilotAdapter(): HarnessAdapter {
       projectFiles: copilotSkillPolicy,
     },
     agentPluginProjector: copilotAgentPluginProjector,
+    directAgentPlugin,
     // Copilot spawns `node <artifact> <nativeEvent>` per hook event.
     shimExecution: "command",
 

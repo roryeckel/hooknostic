@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "event": "session.start",
+  "harness": { "id": "agent-plugins", "nativeEvent": "SessionStart" },
+  "session": {
+    "id": "d138e7ae-841a-423f-82e0-532cd5103a84",
+    "cwd": "/home/user/hooknostic-export.5o2Aj9JX/runs/compiler-hq9d45/project"
+  },
+  "correlation": {}
+}

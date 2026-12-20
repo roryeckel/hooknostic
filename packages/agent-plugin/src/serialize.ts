@@ -147,5 +147,12 @@ export function serializeAgentPlugin(options: SerializeAgentPluginOptions) {
     if (text.unexpanded.length)
       reject(file.path, `${file.path} requires native skill expansion: ${text.unexpanded.join(", ")}.`);
   }
-  return { files, directories: [...directories].sort(), issues };
+  // A direct client evaluates the same validated inventory we'll write,
+  // including generated commands and files a provider supplied.
+  return {
+    files,
+    directories: [...directories].sort(),
+    issues,
+    ...(issues.length === 0 && checked.package?.specVersion === "1.1.0" ? { package: checked.package } : {}),
+  };
 }

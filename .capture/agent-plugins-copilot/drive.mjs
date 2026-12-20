@@ -1,0 +1,375 @@
+// Run from the repository root, after pnpm run bundle. The playback lane
+// supplies its own pinned binary and scratch folder to this same drive.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { cpSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { register } from "node:module";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+import { assertNoCopilotAccount, copilotLogFindings } from "../../scripts/copilot-account-check.mjs";
+import { freshRunFolder } from "../../scripts/drive-capture-session-utils.mjs";
+import { assertScratchInstall, npmGlobalModules } from "../../scripts/isolated-launch.mjs";
+import { answerWithGitCgi } from "../copilot/git-cgi.mjs";
+import { COPILOT_DROP, copilotLaunch, runInLaunch, spawnInLaunch } from "../copilot/isolation.mjs";
+import { offlineIndicators } from "../copilot/stop-transcript.mjs";
+
+const repo = fileURLToPath(new URL("../../", import.meta.url));
+const schema = "https://agent-plugins.org/schemas/1.1.0/";
+const names = ["mixed-export", "other-plugin"];
+const read = (path) => JSON.parse(readFileSync(path, "utf8"));
+function json(path, value) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(value, null, 2));
+}
+
+function build(helpers, cwd, config) {
+  const portable = { format: "agent-plugins", specVersion: "1.1.0", output: "dist" };
+  writeFileSync(
+    join(cwd, "hooknostic.config.ts"),
+    `export default ${JSON.stringify({ ...config, targets: { portable } })};`,
+  );
+  runInLaunch(helpers, process.execPath, [join(repo, "packages/cli/bin/hooknostic.mjs"), "build"], {
+    cwd,
+    encoding: "utf8",
+  });
+  return join(cwd, "dist");
+}
+
+// Reconsume the exported files with no TypeScript source, SDK, or build
+// report. Never run a hand-written approximation of the generated command.
+function assemble(run, market, sink, markers) {
+  const helpers = copilotLaunch(run, { home: join(run, "build-home"), caseRoot: join(run, "build-tmp") });
+  for (const [i, name] of names.entries()) {
+    const cwd = join(run, name);
+    const dir = join(cwd, "plugin");
+    json(join(dir, "plugin.json"), {
+      $schema: `${schema}plugin.schema.json`,
+      name,
+      version: "1.0.0",
+      description: "Prompt capture",
+    });
+    const command = { command: "node", args: ["${PLUGIN_ROOT}/record.mjs", "${PLUGIN_DATA}"] };
+    json(join(dir, "hooks.json"), {
+      $schema: `${schema}hooks.schema.json`,
+      hooks: { UserPromptSubmit: [command], SessionStart: [command] },
+    });
+    writeFileSync(
+      join(dir, "record.mjs"),
+      `
+      import {writeFileSync,readFileSync,existsSync} from "node:fs";
+      import {randomUUID} from "node:crypto";
+      import {join} from "node:path";
+      const input=JSON.parse(readFileSync(0,"utf8"));
+      const {PLUGIN_ROOT,PLUGIN_DATA}=process.env;
+      const kind=${JSON.stringify(i ? "b" : "a")};
+      const data=join(PLUGIN_DATA,"owner");
+      const prior=existsSync(data)?readFileSync(data,"utf8"):null;
+      if(!prior)writeFileSync(data,kind);
+      const version=JSON.parse(readFileSync("plugin.json","utf8")).version;
+      writeFileSync(join(${JSON.stringify(sink)},randomUUID()+".json"),JSON.stringify({
+        kind,input,PLUGIN_ROOT,PLUGIN_DATA,dataArg:process.argv[2],cwd:process.cwd(),prior,version
+      }));
+      const marks=${JSON.stringify(markers)};
+      const verb=input.prompt?.split(" ")[0];
+      if(verb==="Fail"&&kind==="b")process.exitCode=1;
+      if(verb==="Deny"&&kind==="b")process.exitCode=1;
+      if(verb==="Sibling"&&kind==="b")process.stdout.write(JSON.stringify({decision:"deny",reason:marks.sibling}));
+      else if(verb!=="Abstain"){
+        const marker=!verb?marks["start"+kind]:process.exitCode?marks.failure:
+          verb==="Deny"||verb==="Sibling"?marks.forbidden:marks[kind];
+        process.stdout.write(JSON.stringify({additional_context:marker}));
+      }
+    `,
+    );
+    if (i === 0) {
+      for (const path of ["dist", "LICENSE", "package.json"])
+        cpSync(join(repo, "packages/sdk", path), join(cwd, "node_modules/@hooknostic/sdk", path), { recursive: true });
+      writeFileSync(
+        join(cwd, "entry.ts"),
+        `
+        import {definePlugin,hook,block,addContext} from "@hooknostic/sdk";
+        import {writeFileSync} from "node:fs";
+        import {randomUUID} from "node:crypto";
+        import {join} from "node:path";
+        function record(kind,event,ctx){
+          writeFileSync(join(${JSON.stringify(sink)},randomUUID()+".json"),JSON.stringify({
+            kind,input:event.raw,root:ctx.plugin.root,cwd:process.cwd()
+          }));
+        }
+        export default definePlugin({name:"${name}",hooks:[
+          hook("prompt.before",{id:"first",capabilities:{"context.add":"required"},run(e,ctx){
+            record("ts",e,ctx);
+            if(!e.prompt.startsWith("Abstain"))return addContext(e.prompt.startsWith("Sibling")?"${markers.forbidden}":"${markers.first}");
+          }}),
+          hook("prompt.before",{id:"gate",capabilities:{block:"required"},run(e){
+            if(e.prompt.startsWith("Deny"))return block("${markers.reason}");
+          }}),
+          hook("prompt.before",{id:"last",capabilities:{"context.add":"required"},run(e){
+            if(!e.prompt.startsWith("Abstain"))return addContext("${markers.last}");
+          }}),
+          hook("session.start",{id:"session",capabilities:{"context.add":"required"},run(e,ctx){
+            record("session",e,ctx);return addContext("${markers.session}");
+          }})
+        ]})
+      `,
+      );
+    }
+    const direct = build(helpers, cwd, { components: { root: "plugin" }, ...(i === 0 ? { entry: "entry.ts" } : {}) });
+    const moved = join(run, "relocated", name);
+    mkdirSync(moved, { recursive: true });
+    const source = join(moved, "source");
+    renameSync(direct, source);
+    const second = build(helpers, moved, { components: { root: "source" } });
+    const inventory = (root) =>
+      readdirSync(root, { recursive: true, withFileTypes: true })
+        .filter((f) => f.isFile())
+        .map((f) => relative(root, join(f.parentPath, f.name)))
+        .sort();
+    assert.deepEqual(inventory(second), inventory(source));
+    for (const path of inventory(source))
+      assert.deepEqual(readFileSync(join(second, path)), readFileSync(join(source, path)));
+    mkdirSync(join(market, "plugins"), { recursive: true });
+    renameSync(second, join(market, "plugins", name));
+  }
+  json(join(market, ".github/plugin/marketplace.json"), {
+    name: "export-capture",
+    owner: { name: "capture" },
+    plugins: names.map((name) => ({ name, source: `./plugins/${name}`, version: "1.0.0" })),
+  });
+}
+
+// A git marketplace is a snapshot. Serve only this run's fixture repository
+// over loopback, in a separate launch, as in installed-plugin-probe.mjs.
+async function serve(run, market) {
+  const launch = copilotLaunch(run);
+  const root = join(run, "serve");
+  mkdirSync(root);
+  const git = (...args) => runInLaunch(launch, "git", args, { cwd: market, encoding: "utf8" });
+  const commit = () => {
+    git("add", "-A");
+    git("-c", "user.email=capture@example.invalid", "-c", "user.name=capture", "commit", "-qm", "fixture");
+  };
+  git("init", "-q");
+  commit();
+  const bare = join(root, "market.git");
+  git("clone", "-q", "--bare", market, bare);
+  const server = createServer((request, response) => {
+    const target = new URL(request.url, "http://127.0.0.1");
+    if (!/^\/market\.git\/(?:info\/refs|git-upload-pack)$/.test(target.pathname)) {
+      response.writeHead(404).end();
+      return;
+    }
+    answerWithGitCgi(request, response, () =>
+      spawnInLaunch(launch, "git", ["http-backend"], {
+        cwd: root,
+        extra: {
+          GIT_PROJECT_ROOT: root,
+          GIT_HTTP_EXPORT_ALL: "1",
+          PATH_INFO: target.pathname,
+          QUERY_STRING: target.search.slice(1),
+          REQUEST_METHOD: request.method,
+          CONTENT_TYPE: request.headers["content-type"] ?? "",
+          ...(request.headers["git-protocol"] === undefined ? {} : { GIT_PROTOCOL: request.headers["git-protocol"] }),
+        },
+      }),
+    );
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  return {
+    url: `http://127.0.0.1:${server.address().port}/market.git`,
+    close: () => server.close(),
+    update() {
+      commit();
+      git("push", "-q", bare, "HEAD");
+    },
+  };
+}
+
+export async function drive({ run, exe, route, playback, negative = false }) {
+  assert(["dir", "local", "git"].includes(route));
+  const { playbackLaunch, runLaunched, startModelPlayback } = playback;
+  const markers = Object.fromEntries(
+    ["a", "b", "starta", "startb", "first", "last", "reason", "sibling", "session", "forbidden", "failure"].map(
+      (key) => [key, randomUUID()],
+    ),
+  );
+  const market = join(run, "local market");
+  const sink = join(run, "captured");
+  const project = join(run, "project");
+  mkdirSync(project);
+  mkdirSync(sink);
+  assemble(run, market, sink, markers);
+  const launch = playbackLaunch(project, "copilot", { own: { COPILOT_HOME: "copilot-home" }, drop: COPILOT_DROP });
+  const invoke = (args, extra) => runLaunched(launch, exe, args, { extra, timeoutMs: 90000 });
+  const checked = async (args) => {
+    const result = await invoke(args);
+    assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
+    console.log(result.stdout.trim());
+  };
+  await checked(["--version"]);
+  const hosted = route === "git" ? await serve(run, market) : undefined;
+  try {
+    if (route !== "dir") {
+      await checked(["plugin", "marketplace", "add", hosted?.url ?? market]);
+      for (const name of names) await checked(["plugin", "install", `${name}@export-capture`]);
+    }
+    let session;
+    const denied = [];
+    const seen = new Set();
+    const state = new Map();
+    const verbs = negative ? ["Deny"] : ["Describe", "Deny", "Sibling", "Later", "Fail", "Abstain", "Updated"];
+    for (const verb of verbs) {
+      if (verb === "Updated") {
+        const manifest = join(market, "plugins", names[0], "plugin.json");
+        json(manifest, { ...read(manifest), version: "1.0.1" });
+        const catalog = join(market, ".github/plugin/marketplace.json");
+        const index = read(catalog);
+        index.plugins[0].version = "1.0.1";
+        json(catalog, index);
+        if (hosted) {
+          hosted.update();
+          await checked(["plugin", "update", `${names[0]}@export-capture`]);
+        }
+        session = undefined;
+      }
+      const prompt = `${verb} ${randomUUID()}`;
+      const server = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "done" }]);
+      try {
+        const prior = new Set(copilotLogFindings(launch.root).logs);
+        const result = await invoke(
+          [
+            ...(session ? [] : ["--trust-folder"]),
+            "--disable-client-telemetry",
+            "--no-auto-update",
+            ...(route === "dir" ? names.flatMap((name) => ["--plugin-dir", join(market, "plugins", name)]) : []),
+            ...(session ? [`--resume=${session}`] : []),
+            "-p",
+            prompt,
+          ],
+          {
+            COPILOT_PROVIDER_BASE_URL: `${server.baseUrl}/v1`,
+            COPILOT_PROVIDER_TYPE: "openai",
+            COPILOT_PROVIDER_WIRE_API: "completions",
+            COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
+            COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
+            COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
+            COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
+            COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
+          },
+        );
+        assertNoCopilotAccount(launch.root, route);
+        const logs = copilotLogFindings(launch.root)
+          .logs.filter((file) => !prior.has(file))
+          .map((file) => readFileSync(join(launch.root, file), "utf8"));
+        assert(offlineIndicators(logs).offlineMode, `Missing offline mode confirmation: ${result.stderr}`);
+        const rows = readdirSync(sink)
+          .filter((file) => !seen.has(file))
+          .map((file) => {
+            seen.add(file);
+            return read(join(sink, file));
+          });
+        json(join(run, `${verb}.json`), {
+          result,
+          prompt,
+          markers,
+          requests: server.requests,
+          errors: server.errors,
+          rows,
+        });
+        const messages = JSON.stringify(server.requests.map((request) => request.messages));
+        const count = (marker) => messages.split(marker).length - 1;
+        console.log(
+          `${route} ${verb}: exit ${result.code}, ${server.requests.length} requests, ${rows
+            .map((row) => row.kind)
+            .sort()
+            .join(",")}`,
+        );
+        assert.deepEqual(server.errors, []);
+        if (negative) {
+          assert.deepEqual(rows, []);
+          assert.equal(result.code, 0);
+          assert.equal(count(prompt), 1);
+          continue;
+        }
+        const start = !session;
+        session ??= rows[0]?.input.session_id;
+        assert(session);
+        for (const [event, kinds] of [
+          ["SessionStart", start ? ["a", "b", "session"] : []],
+          ["UserPromptSubmit", ["a", "b", "ts"]],
+        ]) {
+          const group = rows.filter((row) => row.input.hook_event_name === event);
+          assert.deepEqual(group.map((row) => row.kind).sort(), kinds);
+          for (const row of group) {
+            assert.deepEqual(row.input, {
+              hook_event_name: event,
+              session_id: session,
+              cwd: project,
+              ...(event === "UserPromptSubmit" ? { prompt } : {}),
+            });
+            const root = row.PLUGIN_ROOT ?? row.root;
+            assert.equal(root, row.cwd);
+            const dir = join(market, "plugins", names[Number(row.kind === "b")]);
+            if (hosted) assert(root.startsWith(launch.root) && root !== dir);
+            else assert.equal(root, dir);
+            if (row.PLUGIN_ROOT) {
+              assert(isAbsolute(row.PLUGIN_DATA));
+              assert.equal(row.PLUGIN_DATA, row.dataArg);
+              if (state.has(row.kind)) assert.equal(state.get(row.kind), row.PLUGIN_DATA);
+              state.set(row.kind, row.PLUGIN_DATA);
+              if (verb !== "Describe") assert.equal(row.prior, row.kind);
+              assert.equal(row.version, verb === "Updated" && row.kind === "a" ? "1.0.1" : "1.0.0");
+            }
+          }
+        }
+        assert.notEqual(state.get("a"), state.get("b"));
+        if (verb === "Deny" || verb === "Sibling") {
+          denied.push(prompt);
+          assert.equal(server.requests.length, 0);
+          assert.equal(result.code, 1);
+          assert(result.stderr.includes(verb === "Deny" ? markers.reason : markers.sibling));
+        } else {
+          assert.equal(result.code, 0, result.stderr);
+          assert.equal(server.requests.length, 1);
+          assert.equal(count(prompt), 1);
+          for (const marker of [...denied, markers.forbidden, markers.failure]) assert.equal(count(marker), 0);
+          for (const key of ["starta", "startb", "session"]) assert.equal(count(markers[key]), 1, key);
+          const expected = start ? 1 : verb === "Later" ? 2 : 3;
+          assert.equal(count(markers.first + "\\n" + markers.last), expected);
+          assert.equal(count(markers.a), expected);
+          assert.equal(count(markers.b), Math.min(expected, 2));
+        }
+      } finally {
+        await server.close();
+      }
+    }
+  } finally {
+    hosted?.close();
+  }
+}
+
+if (import.meta.main) {
+  const {
+    values: { prefix, scratch, route, negative },
+  } = parseArgs({
+    options: {
+      prefix: { type: "string" },
+      scratch: { type: "string" },
+      route: { type: "string", default: "dir" },
+      negative: { type: "boolean" },
+    },
+  });
+  const exe = resolve(
+    prefix,
+    `node_modules/@github/copilot-${process.platform}-${process.arch}/copilot${process.platform === "win32" ? ".exe" : ""}`,
+  );
+  assertScratchInstall(exe, resolve(prefix), npmGlobalModules());
+  register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
+  const playback = await import("../../packages/cli/test/harness-playback.ts");
+  const run = freshRunFolder(resolve(scratch), "compiler");
+  console.log(run);
+  await drive({ run, exe, route, playback, negative });
+}

@@ -1,20 +1,31 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import semver from "semver";
+
 import {
   type AgentPluginFile,
   type AgentPluginHookEvent,
   type AgentPluginPackage,
+  type AgentPluginPackageV1_1,
   serializeAgentPlugin,
 } from "@hooknostic/agent-plugin";
 import { standardCapabilities, standardEvents } from "@hooknostic/runtime";
 import type { AgentPluginsTargetConfig, CapabilityId, HooknosticConfig, SupportLevel } from "@hooknostic/sdk";
 import { hookAppliesToTarget, observeCapability } from "@hooknostic/sdk";
 
+import {
+  type AdapterRegistry,
+  type DirectAgentPluginProfile,
+  registeredAdapter,
+  resolveTargetAdapter,
+  targetSpecFromConfig,
+} from "./adapter.js";
 import type { CapabilityResolution, TargetAnalysis } from "./analysis.js";
 import { type Diagnostic, hasFatal } from "./diagnostics.js";
 import type { PluginIR } from "./ir.js";
 import { dispatcherRuntimePolicy, effectiveCompatibility, effectiveRuntime } from "./policy.js";
+import { covers, reaches, readingOf, targetSpans } from "./version-spans.js";
 
 export const STANDARD_RUNTIME = "runtime/hooknostic.mjs";
 
@@ -30,7 +41,16 @@ export interface StandardPlan {
   groups: { event: AgentPluginHookEvent; hookIds: string[]; pointer: string }[];
   authored: { event: AgentPluginHookEvent; pointer: string; command: string }[];
   requirements: CapabilityResolution[];
-  clients: { target: string; adapter: string; requestedVersion: string; route: "unavailable" }[];
+  clients: {
+    target: string;
+    adapter: string;
+    requestedVersion: string;
+    route: "unavailable" | "direct";
+    scope?: string;
+    evidence?: DirectAgentPluginProfile["validatedOn"];
+    problems?: string[];
+  }[];
+  contentDigest?: string;
   externalCommands: string[];
   node?: string;
 }
@@ -83,12 +103,71 @@ export function standardPlan(
   };
 }
 
+// Resolve only the implementation for the referenced package. Never compile
+// that target or borrow its native version range, matrix or hook selection.
+function directRoute(config: HooknosticConfig, name: string, adapters: AdapterRegistry) {
+  const target = config.targets[name]!;
+  if (target.delivery !== "package" || !semver.validRange(target.version)) return;
+  const registered = registeredAdapter(adapters, target.adapter ?? name);
+  if (!registered) return;
+  const selected = resolveTargetAdapter(registered, targetSpecFromConfig(name, target));
+  const profile = selected.adapter?.directAgentPlugin;
+  if (hasFatal(selected.diagnostics) || profile?.specVersion !== "1.1.0") return;
+  const reading = readingOf(target.version);
+  const requested = targetSpans(target.version, reading);
+  const evidence = profile.validatedOn.filter(
+    (record) => semver.valid(record.version) && reaches(requested, targetSpans(record.version, reading)),
+  );
+  if (
+    !evidence.length ||
+    !covers(
+      requested,
+      evidence.flatMap((record) => targetSpans(record.version, reading)),
+    )
+  )
+    return;
+  return { profile, evidence };
+}
+
+export function checkStandardClients(
+  plan: StandardPlan,
+  source: AgentPluginPackageV1_1,
+  config: HooknosticConfig,
+  target: string,
+  adapters: AdapterRegistry,
+): Diagnostic[] {
+  const diagnostics: Diagnostic[] = [];
+  for (const client of plan.clients) {
+    // Analysis has already required a route over the entire range.
+    const { profile, evidence } = directRoute(config, client.target, adapters)!;
+    client.scope = profile.scope;
+    client.evidence = evidence;
+    const problems = (source.hooks ?? []).flatMap(({ event, index }) =>
+      profile.events.includes(event)
+        ? []
+        : [`hooks.json#/hooks/${event}/${index}: no verified direct ${event} execution and result handling.`],
+    );
+    problems.push(...profile.problems(source));
+    if (!problems.length) client.route = "direct";
+    else client.problems = problems;
+    for (const problem of problems)
+      diagnostics.push({
+        code: "HN205",
+        severity: "error",
+        target,
+        message: `Agent Plugins ${source.specVersion} on "${client.target}" (${client.adapter} ${client.requestedVersion}): ${problem}`,
+      });
+  }
+  return diagnostics;
+}
+
 /** No compatibility floor or field acceptance can create a missing channel. */
 export function analyzeStandard(
   target: string,
   format: AgentPluginsTargetConfig,
   ir: PluginIR,
   config: HooknosticConfig,
+  adapters: AdapterRegistry,
 ): TargetAnalysis {
   const diagnostics: Diagnostic[] = [];
   const resolutions: CapabilityResolution[] = [];
@@ -161,12 +240,14 @@ export function analyzeStandard(
         severity: "error",
         message: `checkAgainst "${name}" must name a configured native package target.`,
       });
-    } else {
+    } else if (!directRoute(config, name, adapters)) {
       diagnostics.push({
         target,
         code: "HN205",
         severity: "error",
         message: `No verified direct Agent Plugins ${format.specVersion} route for "${name}" over ${client.version}.`,
+        remediation:
+          "Select a package client and range with direct evidence for every build. Native compatibility applies only to the native output.",
       });
     }
   }

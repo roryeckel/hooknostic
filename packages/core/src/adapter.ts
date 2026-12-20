@@ -1,6 +1,8 @@
 import type {
   AgentPluginComponentId,
   AgentPluginComponentSupport,
+  AgentPluginHookEvent,
+  AgentPluginPackageV1_1,
   AgentPluginProjectionProfile,
   AgentPluginProjector,
   ProjectComponents,
@@ -512,6 +514,19 @@ export interface ShimEntryOptions {
   hooks?: readonly HookIR[];
 }
 
+/** Direct consumption of an unchanged package. Native capabilities, native
+ * projections and the scheduled playback record cannot establish this route.
+ * Each record covers one exact build, under the stated conditions only. */
+export interface DirectAgentPluginProfile {
+  readonly specVersion: "1.1.0";
+  readonly scope: string;
+  readonly validatedOn: readonly (ValidationRecord & { id: string; method: "live-probe"; artifact: string })[];
+  /** All valid results for each listed event, including cross-plugin composition. */
+  readonly events: readonly AgentPluginHookEvent[];
+  /** Other limits of this route, checked against the final package. */
+  problems(source: AgentPluginPackageV1_1): string[];
+}
+
 export interface HarnessAdapter {
   readonly id: string;
   readonly adapterVersion: string;
@@ -701,6 +716,7 @@ export interface HarnessAdapter {
 
   /** Optional complete Agent Plugins package projector for this harness. */
   readonly agentPluginProjector?: AgentPluginProjector<TargetSpec>;
+  readonly directAgentPlugin?: DirectAgentPluginProfile;
 
   compile(
     plugin: PluginIR,

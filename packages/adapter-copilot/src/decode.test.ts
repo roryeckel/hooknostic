@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { type CapabilityProfile, rangeCoversVersion } from "@hooknostic/core";
+import { decodeStandardEvent } from "@hooknostic/runtime";
 import { loadFixture, loadFixtureFrom } from "@hooknostic/testkit";
 
 import { CopilotDecodeError, type CopilotEnrichment, decodeCopilot } from "./decode.js";
@@ -37,6 +38,18 @@ function hintFor(stem: string): string | undefined {
 function invocationFor(stem: string) {
   return { ...INVOCATION, harnessVersion: enrichmentFor(stem).harnessVersion ?? copilotHarness.referenceVersion };
 }
+
+describe("Copilot as an Agent Plugins client", () => {
+  it.each([
+    ["SessionStart", "session-start"],
+    ["UserPromptSubmit", "prompt-before"],
+  ])("delivers %s to the protocol decoder", (event, stem) => {
+    const fixture = (suffix: string) =>
+      loadFixture<Record<string, unknown>>("copilot", "agent-plugins-1.1", `${stem}.${suffix}.json`);
+    const raw = fixture("input");
+    expect(decodeStandardEvent(event, raw)).toEqual({ ...fixture("canonical"), raw });
+  });
+});
 
 describe("decodeCopilot", () => {
   it("decodes every captured input to its canonical fixture", () => {

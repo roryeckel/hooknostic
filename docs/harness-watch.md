@@ -93,7 +93,10 @@ The surface lane writes nothing to the repository: its committed snapshots
 are refreshed only by reviewed human PRs.
 
 Automation never moves `referenceVersion`, `fixtureDir`, `recommendedRange`,
-or profile `range`. A build outside every profile range exits the record
+or profile `range`. Copilot's [direct Agent Plugins checks](../.capture/agent-plugins-copilot/README.md)
+add three loopback drives on newer builds. Only reviewed per-build evidence
+enables `checkAgainst`; a rolling record cannot enable it.
+A build outside every profile range exits the record
 script with code 3 and files a **range-extension issue** instead — range
 extension is a human decision backed by real captures (harness-capture
 skill). Unrelated narrow records (a router-log, a scoped live-probe) never

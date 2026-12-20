@@ -81,7 +81,7 @@ import {
   sdkReleaseSkew,
 } from "./sdk-resolution.js";
 import { type AuthoredProjectSkill, planProjectSkillPolicies } from "./skill-policy.js";
-import { standardArtifacts, standardEntry, type StandardPlan, standardPlan } from "./standard.js";
+import { checkStandardClients, standardArtifacts, standardEntry, type StandardPlan, standardPlan } from "./standard.js";
 
 export const HOOKNOSTIC_VERSION = "0.16.0";
 
@@ -144,7 +144,7 @@ export type BuildTargetReport = TargetIdentity & {
   mcpServers?: McpServerCommand[];
   status: "success" | "failed" | "skipped";
   standard?: StandardPlan & { authorExclusions?: AuthorExclusions; sourceFiles?: string[] };
-  agentCompatibility?: "not checked" | "unverified";
+  agentCompatibility?: "not checked" | "unverified" | "checked";
   output: string;
   capabilities: Record<SupportLevel, number>;
   /**
@@ -1570,6 +1570,15 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
               output.directories,
             ),
           );
+          if (!hasTargetFatal() && output.package) {
+            plan.contentDigest = artifactDigest(output.files, output.directories);
+            if (plan.clients.length) {
+              diagnostics.push(...checkStandardClients(plan, output.package, config, id, options.registry));
+              const deferred =
+                components && options.executeMaterializers === false && materializationDeclarations.length > 0;
+              if (!hasTargetFatal() && !deferred) target.agentCompatibility = "checked";
+            }
+          }
           if (hasTargetFatal()) {
             target.status = "failed";
             continue;

@@ -1,9 +1,22 @@
 import { resolve } from "node:path";
 
-import type { AdapterRegistry, AgentPluginTargetReport, BuildReport, EvaluateOptions } from "@hooknostic/core";
+import type {
+  AdapterRegistry,
+  AgentPluginTargetReport,
+  BuildReport,
+  BuildTargetReport,
+  EvaluateOptions,
+} from "@hooknostic/core";
 import { buildProject, formatDiagnostics } from "@hooknostic/core";
 
 import type { CommandIO } from "./check.js";
+
+export function describeClients(target: BuildTargetReport): string[] {
+  return (target.standard?.clients ?? []).map(
+    (client) =>
+      `${client.target} (${client.adapter} ${client.requestedVersion}): ${client.route}${client.scope ? ` — ${client.scope}` : ""}`,
+  );
+}
 
 /** One-line Agent Plugin projection summary for human output. */
 export function describeProjection(projection: AgentPluginTargetReport): string {
@@ -73,6 +86,7 @@ export async function runBuild(options: BuildCommandOptions): Promise<number> {
         ? `${target.status === "success" ? "BUILT" : "FAIL "}  ${id} → ${target.output}  (Agent Plugins ${target.specVersion}) — agent compatibility: ${target.agentCompatibility}`
         : `${target.status === "success" ? "BUILT" : "FAIL "}  ${id} → ${target.output}  (${target.adapter}, harness ${target.requestedVersion}) — ${counts.exact} exact, ${counts.emulated} emulated, ${counts.approximate} approximate, ${counts.unsupported} unsupported`,
     );
+    for (const line of describeClients(target)) options.io.stdout(`         ${line}`);
     if (target.standard?.externalCommands.length)
       options.io.stdout(
         `         external commands: ${target.standard.externalCommands.join(", ")}${target.standard.node ? ` (generated runtime: Node ${target.standard.node})` : ""}`,

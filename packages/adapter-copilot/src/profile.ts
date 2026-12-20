@@ -565,8 +565,28 @@ const copilotLegacyToolCallIdValidationRecords: AgentPluginProjectionProfile["so
   }),
 ];
 
+// A direct read of a standard package is independent of the 1.0 projector
+// and the native hook matrix. Each observation covers just that build.
+export const portableHookEvidence = ["1.0.128", "1.0.129"].map((version) => ({
+  id: `copilot-portable-hooks-${version}`,
+  version,
+  date: "2026-12-19",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-copilot",
+  what: "Agent Plugins 1.1.0, Windows and Linux x64, -p, --plugin-dir and local and git marketplaces: the relocated, re-exported package delivered SessionStart once per new session and UserPromptSubmit on every submission. Contexts from two plugins reached the model, either denial prevented the request and its context on resume, nonzero output was discarded, and per-plugin data survived updates.",
+}));
+
 /** Records from the builds of {@link COPILOT_RANGE}; the newer profile cites them. */
 const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["validatedOn"] = [
+  {
+    id: "copilot-portable-hooks-absent",
+    version: "1.0.127",
+    date: "2026-12-19",
+    method: "live-probe",
+    artifact: ".capture/agent-plugins-copilot",
+    what: "On Windows and Linux x64, -p with --plugin-dir ran none of the re-exported Agent Plugins 1.1.0 SessionStart or UserPromptSubmit commands. The prompt the guard would deny reached the model.",
+  },
+  ...portableHookEvidence,
   {
     version: "1.0.111",
     date: "2026-12-08",

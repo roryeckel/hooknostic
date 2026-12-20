@@ -12,7 +12,7 @@ import type {
 } from "@hooknostic/core";
 import { buildProject, formatDiagnostics, hasFatal } from "@hooknostic/core";
 
-import { describeMcpCommands, describeProjection } from "./build.js";
+import { describeClients, describeMcpCommands, describeProjection } from "./build.js";
 
 export interface CommandIO {
   stdout(text: string): void;
@@ -143,7 +143,9 @@ export async function runCheck(options: CheckOptions): Promise<number> {
         ? `${ok ? "PASS" : "FAIL"}  ${id}  (Agent Plugins ${target.specVersion}) — agent compatibility: ${result.report.targets[id]?.agentCompatibility}`
         : `${ok ? "PASS" : "FAIL"}  ${id}  (${target.adapter}, harness ${target.requestedVersion}) — ${summary}`,
     );
-    const projection = result.report.targets[id]?.projection;
+    const built = result.report.targets[id];
+    if (built) for (const line of describeClients(built)) options.io.stdout(`      ${line}`);
+    const projection = built?.projection;
     if (projection !== undefined) options.io.stdout(`      ${describeProjection(projection)}`);
     const exclusions = result.report.targets[id]?.project?.authorExclusions;
     if (exclusions)
