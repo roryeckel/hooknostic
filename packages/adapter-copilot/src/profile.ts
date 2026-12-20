@@ -291,9 +291,30 @@ export const COPILOT_RANGE = ">=1.0.111 <2";
  */
 export const COPILOT_PROMPT_CONTEXT_RANGE = COPILOT_RANGE;
 
+const buildsWithBothDrives = ["1.0.128", "1.0.129"];
+
+function nativeReentryProbe(version: string) {
+  const overlay = buildsWithBothDrives.includes(version);
+  const scope = overlay
+    ? "Windows and Linux x64 via --plugin-dir and local and git marketplaces"
+    : "Linux x64 via --plugin-dir";
+  return {
+    id: `copilot-native-reentry-${version}`,
+    version,
+    date: "2026-12-20",
+    method: "live-probe" as const,
+    artifact: ".capture/agent-plugins-copilot",
+    what:
+      `${scope}, -p with one native plugin: userPromptSubmitted ran again on its own agentStop reason. Context reached the continuation. A block prevented it without leaking the instruction or context on resume. Submitting the same text externally produced identical input except for timestamp.` +
+      (overlay
+        ? " Adding portable SessionStart and UserPromptSubmit commands by hand did not change this; neither ran on the continuation."
+        : ""),
+  };
+}
+
 // A native-only control per profile. Earlier builds need no 1.1 support to
 // demonstrate what their userPromptSubmitted payload carries.
-function nativePromptProbe(version: string) {
+function nativePromptProbe(version: string, reentryBuilds = [version]) {
   const record = {
     id: `copilot-delegated-prompt-${version}`,
     version,
@@ -310,13 +331,14 @@ function nativePromptProbe(version: string) {
   };
   return {
     record,
+    reentry: reentryBuilds.map(nativeReentryProbe),
     fields: { "prompt.before.correlation.agentId": entry, "prompt.before.correlation.parentAgentId": entry },
   };
 }
 
 const legacyPrompt = nativePromptProbe("1.0.101");
 const legacyWithIdsPrompt = nativePromptProbe("1.0.106");
-const currentPrompt = nativePromptProbe("1.0.129");
+const currentPrompt = nativePromptProbe("1.0.129", buildsWithBothDrives);
 
 /**
  * Facts from the builds of {@link COPILOT_LEGACY_RANGE}. One home for the
@@ -471,6 +493,7 @@ const copilotLegacyValidationRecords: AgentPluginProjectionProfile["source"]["va
   subagentStopBlock("1.0.101"),
   stopFlagProbe("1.0.101"),
   legacyPrompt.record,
+  ...legacyPrompt.reentry,
   toolCallIdProbe(
     "1.0.105",
     "No preToolUse or postToolUse payload carried a tool call id, in either format, as on 1.0.101; the next build, 1.0.106, does.",
@@ -566,6 +589,7 @@ const copilotLegacyToolCallIdValidationRecords: AgentPluginProjectionProfile["so
   stopPreventProbe("1.0.110"),
   stopFlagProbe("1.0.106"),
   legacyWithIdsPrompt.record,
+  ...legacyWithIdsPrompt.reentry,
   {
     id: "copilot-permission-request-ids-1.0.110",
     version: "1.0.110",
@@ -609,7 +633,6 @@ const copilotLegacyToolCallIdValidationRecords: AgentPluginProjectionProfile["so
 
 // A direct read of a standard package is independent of the 1.0 projector
 // and the native hook matrix. Each observation covers just that build.
-const buildsWithBothDrives = ["1.0.128", "1.0.129"];
 const delegationControls = buildsWithBothDrives.map((version) => ({
   id: `copilot-portable-delegation-${version}`,
   version,
@@ -723,6 +746,7 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
   ...mixedStopEvidence,
   ...directoryNameControls,
   currentPrompt.record,
+  ...currentPrompt.reentry,
   ...delegationControls,
   {
     version: "1.0.128",
@@ -1063,7 +1087,8 @@ function copilotMatrix(
   probe: ReturnType<typeof nativePromptProbe>,
   promptContext: CapabilityEntry = legacyPromptContext,
 ): CapabilityProfile["matrix"] {
-  const evidence = [{ record: probe.record.id }];
+  const reentry = probe.reentry.map(({ id }) => ({ record: id }));
+  const evidence = [{ record: probe.record.id }, ...reentry];
   return {
     "session.start.observe": { level: "exact" },
     "session.start.context.add": { level: "exact" },
@@ -1088,13 +1113,13 @@ function copilotMatrix(
       level: "exact",
       evidence,
       rationale:
-        "Fires once per submitted prompt, before userPromptTransformed and the first model request. Internal task delegation also fires userPromptSubmitted with the child and parent IDs. Blocking that prompt can prevent the child request while the parent continues.",
+        "Fires before userPromptTransformed and the first model request. Internal task delegation also fires userPromptSubmitted with the child and parent IDs. Blocking that prompt can prevent the child request while the parent continues. In -p, even a plugin's own preventStop reason reaches its native prompt hook. No field distinguishes that instruction from a user submission.",
     },
     "prompt.before.block": {
       level: "exact",
       evidence,
       rationale:
-        '{decision: "block", reason} on exit 0 prevented the receiving agent from processing the prompt and showed the reason. A delegated task can be blocked while the parent continues. Exit 2 alone did not stop the turn, so the adapter never relies on it.',
+        '{decision: "block", reason} on exit 0 prevented the receiving agent from processing the prompt and showed the reason. A delegated task can be blocked while the parent continues. In -p a guard can also block its own plugin\'s requested continuation. Exit 2 alone did not stop the turn, so the adapter never relies on it.',
     },
     "prompt.before.context.add": { ...promptContext, evidence },
 
@@ -1157,9 +1182,9 @@ function copilotMatrix(
     "turn.stop.observe": { level: "exact" },
     "turn.stop.prevent": {
       level: "approximate",
-      evidence: [{ scenario: "stop-prevent" }],
+      evidence: [{ scenario: "stop-prevent" }, ...reentry],
       rationale:
-        'On the top-level turn\'s agentStop, decision "block" with a reason forces another turn. Copilot also fires agentStop ' +
+        'On the top-level turn\'s agentStop, decision "block" with a reason requests another turn. In -p the reason goes through userPromptSubmitted, where even the same plugin can block it. Copilot also fires agentStop ' +
         "when a subagent finishes, with the subagent's " +
         "agentId, agentType and parentAgentId, and the decoder maps it to turn.stop with correlation.agentId and parentAgentId " +
         "set. A block there is ignored: no turn is added and the reason reaches no model request (1.0.101 and 1.0.123, Windows " +
@@ -1269,7 +1294,7 @@ function currentMatrix(): CapabilityProfile["matrix"] {
     "On 1.0.111 and 1.0.123 a run of top-level blocks drew nine blocks and eight continuations, then the turn ended, with stop_hook_active on every call after the first (stop-prevent-probe.mjs).",
   );
   const prompt = matrix["prompt.before.observe"]!;
-  prompt.rationale += ` On ${siblingStopControls.map((record) => record.version).join(" and ")} in -p, userPromptSubmitted also receives another plugin's Agent Plugins Stop reason. No field distinguishes it from a user submission. A native guard can block the continuation.`;
+  prompt.rationale += ` On ${siblingStopControls.map((record) => record.version).join(" and ")} in -p, the guard can also block another plugin's Agent Plugins Stop reason.`;
   return citing(
     matrix,
     [...siblingStopControls, ...delegationControls].map(({ id }) => ({ record: id })),

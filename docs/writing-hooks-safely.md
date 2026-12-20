@@ -573,6 +573,12 @@ the IDs when supplied. Missing IDs don't prove the prompt came from a user.
 
 ### Copilot can pass continuation instructions to a native prompt guard
 
+Suppose a native `turn.stop` hook returns `preventStop("Review the release")`.
+In Copilot's `-p` mode, [even that plugin's own `prompt.before` hook](../.capture/agent-plugins-copilot/README.md#can-a-plugins-own-prompt-guard-block-preventstop)
+can receive those words and block the follow-up. This happens with just
+one native plugin installed. `continuationActive` is a field on `turn.stop`;
+the prompt guard doesn't get it.
+
 On Copilot CLI 1.0.128 and 1.0.129 in `-p` mode, a native `prompt.before`
 hook received [another plugin's `Stop` reason](../.capture/agent-plugins-copilot/README.md#can-a-siblings-stop-reach-a-native-guard)
 even when its own package excluded `Stop`. Calling `block` prevented

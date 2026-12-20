@@ -22,6 +22,8 @@ and `--stop-companion both`. Omit `--stop-companion` and add
 assembled continuation counterexample below. Use `--probe-sibling-stop`
 instead to test a continuation from a second package after excluding the
 first package's `Stop`. Other independent controls on the named command:
+`--probe-native-stop solo` or `--probe-native-stop overlay` for a
+[native continuation](#can-a-plugins-own-prompt-guard-block-preventstop),
 `--probe-names` for installation identity and `--probe-delegation standard`
 or `--probe-delegation mixed` for [delegated prompts](#can-a-guard-identify-a-delegated-prompt).
 For the negative control install 1.0.127 and
@@ -260,6 +262,38 @@ allows a client-specific hook to prevent a continuation. An exclusion
 controls registrations in one package. It cannot prevent native hooks
 from seeing instructions from other packages. Filtering a repeated
 string would also skip a real prompt.
+
+### Can a plugin's own prompt guard block preventStop?
+
+**Live probe, 2026-12-20.** Repeat the four [sibling scenarios](#can-a-siblings-stop-reach-a-native-guard)
+with the same native prompt chain. This time that plugin's own native
+`turn.stop` returns `preventStop(reason)` on the initial response to
+`Describe` and `Intercept`. Neither installation has a portable `Stop`.
+
+- `--probe-native-stop solo` installs just one native package built from
+  a 1.0 manifest, with `compatibility.minimum: "approximate"` for native
+  prevention. There is no portable command.
+- `--probe-native-stop overlay` copies a 1.1 manifest, `hooks.json` and
+  script onto that native output after compilation. It adds a second,
+  re-imported plugin. Each has just `SessionStart` and `UserPromptSubmit`
+  as portable events. This experimental combination tests the client,
+  not a supported compiler route.
+
+On Copilot CLI 1.0.128 and 1.0.129, Windows and Linux x64, `-p` via
+directory, local and git marketplaces, both cases produced the same
+native behavior. `Describe` delivered the instruction to `userPromptSubmitted`
+and the model received both ordered context additions on the follow-up.
+`agentStop` saw `false`, then `true`. `Intercept` blocked the continuation
+after the first response. On `Abstain`, neither the blocked instruction,
+reason nor context reached the model. `Repeat` submitted the identical
+instruction externally and was blocked before any model request. Only
+`timestamp` differed between those two native prompt inputs. In the
+overlay, both portable prompt handlers ran on the external replay and
+neither ran on the continuation.
+
+The `solo` directory control on Linux x64 also passed on 1.0.101 and
+1.0.106. A native prompt hook can block the same plugin's requested
+follow-up even on clients that don't need to read a 1.1 package.
 
 ### What if two plugins have the same name?
 
