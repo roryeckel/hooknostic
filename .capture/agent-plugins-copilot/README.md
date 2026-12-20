@@ -15,7 +15,9 @@ node --experimental-strip-types .capture/agent-plugins-copilot/drive.mjs --prefi
 
 On Windows install `@github/copilot-win32-x64` instead. Repeat for `--route local`
 and `--route git`, and for 1.0.128. For each positive case run a second
-drive with `--named-version 1.0.129` (use the installed version). For the negative control install 1.0.127 and
+drive with `--named-version 1.0.129` (use the installed version). Add
+`--probe-mixed-stop` to that named command for the **separate**, manually
+assembled continuation counterexample below. For the negative control install 1.0.127 and
 use `--route dir --negative`. The runner checks the binary location and prints
 its version and a fresh run folder. `captured/` contains command observations;
 each `<verb>.json` holds only that invocation's rows, model traffic and result.
@@ -30,7 +32,7 @@ drives ran with only loopback up in a private network namespace.
 The packaged CLI builds one mixed plugin and one authored-only plugin.
 Move each output, build again from `components.root` alone, compare the
 complete file lists and bytes, then load only the second copies. Both
-declare `SessionStart` and `UserPromptSubmit` Node commands; the mixed
+declare `SessionStart`, `UserPromptSubmit` and `Stop` Node commands; the mixed
 package also generates one dispatcher per event. Record stdin through EOF,
 process directories, roots, data paths and random markers. Check model
 messages, including history, rather than trusting a successful exit.
@@ -59,10 +61,32 @@ on both systems passed these checks:
   `${PLUGIN_DATA}` matched the environment, differed between plugins and
   retained each owner's file across the update.
 
+### Continuations in a standard package
+
+`Stop` has no prompt. A file outside the installed packages tells the
+handlers which test step is running. Both builds on both systems passed
+on all three routes:
+
+- On `Describe`, both plugins and the generated TypeScript command returned
+  distinct reasons. Exactly one more model request contained all three
+  once each. Each command received the same `Stop` input, first with
+  `continuation_active: false`, then `true`. The TypeScript hook saw both
+  values. Neither portable prompt nor session handlers ran again.
+- The denied prompts produced no `Stop`. `Later` on resume started with
+  `false`. Only the other plugin's reason arrived; the first command's
+  valid-looking output on exit 1 was absent from the continuation and
+  later requests.
+- `Fail` (both authored commands exit 1) and `Abstain` (all silent)
+  each produced one model request and no continuation. `Updated` continued
+  once with only the updated plugin's reason.
+
+The [boundary probe](../agent-plugins-boundaries/README.md) separately
+covers consecutive requests and client limits on `--plugin-dir`.
+
 ### Named package with native TypeScript hooks
 
-`--named-version` builds the first plugin for Copilot with the same authors'
-commands and TypeScript source. Check its root registrations contain just
+`--named-version` builds the first plugin for Copilot with the session
+and prompt handlers only. Check its root registrations contain just
 the authored commands, and the native file contains one entry per event.
 Move the result. For the second plugin, deliver the portable export as a
 named package without an entry, comparing all the bytes before installation.
@@ -80,6 +104,22 @@ On **1.0.128 and 1.0.129**, Windows and Linux x64, all three routes:
   (other package) each yielded their reason, exit 1 and zero requests.
   The next successful submission had none of those prompts or contexts.
   The nonzero, abstention, state and update controls also passed.
+
+### Why the mixed route excludes Stop
+
+`--probe-mixed-stop` adds an authored `Stop` to each named package **after**
+compilation, then runs `Describe`. This is a client experiment, not an
+output accepted by the compiler. On both builds, both systems and all
+three routes, the two reasons reached one continuation. Copilot also called
+native `userPromptSubmitted` a second time with those reasons joined by a
+blank line. The two additions from the native dispatcher reached the model
+again. Portable `UserPromptSubmit` ran only for the original submission.
+
+This additional native invocation has no equivalent in an all-standard
+package. It is not evidence of a duplicate portable registration. The
+checked `Stop` route excludes packages with a native dispatcher, including
+a session-only companion for which there is no separate proof. A package
+check cannot inspect the other plugins a user has installed.
 
 These observations support a **scoped** direct check for those exact builds.
 They do not establish general client conformance, interactive behavior,

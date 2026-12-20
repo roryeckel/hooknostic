@@ -10,9 +10,9 @@ const scriptPath = /^(?:runtime\/)?[\w.-]+\.mjs$/;
 export const directAgentPlugin: DirectAgentPluginProfile = {
   specVersion: "1.1.0",
   scope:
-    "Windows/Linux x64, headless -p, --plugin-dir or local/git marketplace, Node on PATH; root sessions and text prompts only; hook-only packages with packaged Node scripts",
+    "Windows/Linux x64, headless -p, --plugin-dir or local/git marketplace, Node on PATH; root sessions and text prompts, Stop after normal root responses only without native hooks in the package; hook-only packages with packaged Node scripts",
   validatedOn: portableHookEvidence,
-  events: ["SessionStart", "UserPromptSubmit"],
+  events: ["SessionStart", "UserPromptSubmit", "Stop"],
   nativeCompanion: {
     events: ["session.start", "prompt.before"],
     registration: copilotHooksPath("package"),
@@ -31,6 +31,12 @@ export const directAgentPlugin: DirectAgentPluginProfile = {
     }
     for (const { event, index, handler } of source.hooks ?? []) {
       const pointer = `hooks.json#/hooks/${event}/${index}`;
+      // --probe-mixed-stop: native userPromptSubmitted runs again on the
+      // combined reasons. No narrower companion has independent evidence.
+      if (event === "Stop" && nativeFiles?.size)
+        problems.push(
+          `${pointer}: Stop is verified only without native hooks in the package. Copilot sends continuation reasons through native prompt hooks again. Use a standard export with checkAgainst.`,
+        );
       if (handler.extensions) problems.push(`${pointer}: unverified handler extensions.`);
       const [script, ...args] = handler.args ?? [];
       const prefix = "${PLUGIN_ROOT}/";
