@@ -804,6 +804,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
   // whatever the targets.
   const skew = projectSdkReleaseSkew(configDir, options.evaluate);
   if (skew !== undefined) diagnostics.push(skew);
+  let components: AgentPluginPackage | undefined;
   const packages = new Map<string, AgentPluginPackage>();
   const sources = new Map<string, ProjectComponents>();
   const exclusions = new Map<string, AuthorExclusions>();
@@ -866,9 +867,13 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
             match.name = skill[1]!;
           }
         }
-        record.matches.sort(
-          (a, b) => a.path.localeCompare(b.path) || (a.nativePath ?? "").localeCompare(b.nativePath ?? ""),
-        );
+        // Match the 1.1 inventory order even when a native target consumes
+        // the package or a format target upgrades a 1.0 source.
+        const compare =
+          target.format || components?.specVersion === "1.1.0"
+            ? (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+            : (a: string, b: string) => a.localeCompare(b);
+        record.matches.sort((a, b) => compare(a.path, b.path) || compare(a.nativePath ?? "", b.nativePath ?? ""));
         details.authorExclusions = exclusions.get(id)!;
         details.sourceFiles = inventories.get(id) ?? [];
       }
@@ -922,7 +927,6 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       });
     }
   }
-  let components: AgentPluginPackage | undefined;
   let materializedTrees: MaterializedPackageTree[] = [];
   const targetTrees = (id: string) =>
     materializedTrees
@@ -1010,6 +1014,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         ),
       );
       if (!loaded.package) return fail();
+      components = loaded.package;
       // An opaque command may import dependencies shipped by a previous build.
       // Require author intent after event selection, without traversing the skipped tree.
       if (loaded.package.specVersion === "1.1.0" && loaded.package.hooks?.length) {
@@ -1074,7 +1079,6 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         return fail();
       }
       if (hasFatal(diagnostics)) return fail();
-      components = loaded.package;
       packages.set(id, components);
       if (!standard && !direct && !bridge) sources.set(id, packageComponents(components));
       inventories.set(id, components.files.map((file) => file.path).sort());

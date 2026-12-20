@@ -732,6 +732,32 @@ describe("Agent Plugins 1.1 export", () => {
     expect(result.report.components!.contentDigest).toBe(all.package!.contentDigest);
   });
 
+  it("reports 1.1 omissions in source inventory order for exports and named packages", async () => {
+    const patterns = ["**/*.txt"];
+    const root = await project({
+      components: { root: "plugin", excludeFor: { portable: patterns, editor: patterns } },
+      targets: { portable, editor: editor(verified[0]!) },
+    });
+    const dir = await plugin(root, [commandOnly]);
+    await mkdir(join(dir, "notes"));
+    for (const path of ["ä.txt", "Z.txt", "notes/a.txt", "notes.txt"]) await writeFile(join(dir, path), "notes");
+    const result = await buildProject({
+      configPath: join(root, config),
+      registry: { copilot: copilotAdapter() },
+      dryRun: true,
+    });
+    expect(result.ok, JSON.stringify(result.report.diagnostics)).toBe(true);
+    const { portable: exported, editor: named } = result.report.targets;
+    for (const report of [exported!.standard!, named!.projection!]) {
+      expect(report.authorExclusions!.matches.map((match) => match.path)).toEqual([
+        "Z.txt",
+        "notes.txt",
+        "notes/a.txt",
+        "ä.txt",
+      ]);
+    }
+  });
+
   // Node on Linux takes its default collation from the launch environment.
   it.runIf(process.platform === "linux")(
     "keeps the export digest across build locales",
