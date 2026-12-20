@@ -1,4 +1,4 @@
-# Agent Plugins 1.1: tool, stop and prompt translation boundaries
+# Agent Plugins 1.1: portable delivery and native translation boundaries
 
 ## Which tools and stops reach a portable handler on Copilot?
 
@@ -181,3 +181,63 @@ portable guarantee on the tested route. Combining commands *inside*
 each plugin still leaves the other plugin's context outside its control.
 This is a counterexample to that translation, not a claim about every
 possible integration or about Codex's own native contract.
+
+## Can a native Codex plugin host SessionStart?
+
+**Live probe, 2026-12-19.** On Codex CLI 0.179.0 and 0.180.0-alpha.8,
+Windows and Linux x64, the native hook gets enough information to
+distinguish startup from resume. The hook and a native stdio server in
+the same installation do **not** get the same state bindings.
+
+### Reproduce the session controls
+
+Use the `prefix`, `binary` and `scratch` from the Codex prompt drive above.
+Run both arms separately. Each uses a fresh Codex home, drops inherited
+`PLUGIN_ROOT` and `PLUGIN_DATA`, and serves Responses on loopback.
+
+```sh
+node --experimental-strip-types .capture/agent-plugins-boundaries/codex.mjs --prefix "$prefix" --binary "$binary" --scratch "$scratch" --sessions hooks
+node --experimental-strip-types .capture/agent-plugins-boundaries/codex.mjs --prefix "$prefix" --binary "$binary" --scratch "$scratch" --sessions mcp
+```
+
+Install `state@instance-a` and `state@instance-b` together. Both packages
+are named `state`. Each `SessionStart` generates a fresh context token, so
+replayed history cannot stand in for a new result. The second arm adds a
+native `.mcp.json` stdio server per package with `cwd: "."`, no Hooknostic
+launcher and a literal `${PLUGIN_DATA}` argument. The runner saves the
+raw inputs and model requests in its printed run folder.
+
+| Step | What the hooks saw | What reached the first model request |
+| --- | --- | --- |
+| New `exec` | `startup` with one common session id | Both tokens as developer messages |
+| Resume by id | `resume` with that same id | Both fresh tokens |
+| Reinstall A at 1.0.1, new `exec` with delegation | `startup` with a new id; both plugins saw `SubagentStart` and `SubagentStop`, no extra `SessionStart` | Both startup tokens |
+| New `exec`, A writes valid context then exits 1 | Both saw `startup` | Only B's token; A's was absent from the entire input |
+
+The model asks `spawn_agent` for a nested task. It calls `wait_agent`
+with the returned id and verifies the child's answer via the tool result.
+The native hooks in both plugins carry the same child id as that result.
+See the [captured inputs](../../fixtures/codex/0.148/README.md).
+
+### Installation state
+
+- Native hook process directory and event `cwd`: the project.
+  `PLUGIN_ROOT` matched each hook script's installed directory. Only A's
+  root changed after reinstalling it from its updated marketplace source.
+- The two hooks received different absolute `PLUGIN_DATA` paths under
+  the isolated home. **Neither directory existed** when the first hooks
+  ran. Each hook created its directory and wrote its own random marker.
+  Both paths and marker contents survived resume and the update.
+- The two stdio processes ran in the corresponding install roots but
+  received neither reserved variable. Their argument stayed literal.
+  [The current launcher](../../packages/core/src/mcp-launcher.ts) falls
+  back to a directory keyed by plugin name when it has no inherited
+  binding. That key alone cannot distinguish these installations.
+
+A candidate bridge for [§7.3.4](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#734-sessionstart)
+would run only on root startup here, create the supplied directory before
+launching a child and switch its working directory to the plugin root
+while preserving the event's `cwd`. Packages with stdio servers still
+need a common per-installation binding under [§9.1](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#91-subprocess-environment).
+These are native controls. They do not test portable child limits, the
+interactive UI, other session sources or other marketplace routes.

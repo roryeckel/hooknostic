@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "event": "agent.start",
+  "harness": { "id": "codex", "nativeEvent": "SubagentStart" },
+  "session": {
+    "id": "01a29178-1035-7761-914b-1712d22008eb",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-hooks-dIAuuH\\project"
+  },
+  "correlation": {
+    "turnId": "01a29178-11da-7e51-b839-a128f5610766",
+    "agentId": "01a29178-11bc-7a51-b624-5f4bdee895c0"
+  },
+  "agent": { "id": "01a29178-11bc-7a51-b624-5f4bdee895c0", "type": "default" }
+}

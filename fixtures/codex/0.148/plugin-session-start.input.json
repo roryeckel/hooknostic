@@ -1,0 +1,9 @@
+{
+  "session_id": "01a29178-0b7b-7860-b887-30c4930af38d",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-hooks-dIAuuH\\project.homes\\codex\\codex-home\\sessions\\2026\\12\\19\\rollout-2026-12-19T21-21-33-01a29178-0b7b-7860-b887-30c4930af38d.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-hooks-dIAuuH\\project",
+  "hook_event_name": "SessionStart",
+  "model": "hooknostic-playback",
+  "permission_mode": "default",
+  "source": "startup"
+}
