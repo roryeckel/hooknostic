@@ -352,6 +352,26 @@ describe("Copilot turn.stop.lastMessage", () => {
 });
 
 describe("Copilot stop prevention", () => {
+  const reentryControls = (profile: (typeof copilotCapabilityProfiles)[number]) =>
+    profile.source.validatedOn.filter((record) => record.id?.startsWith("copilot-native-reentry-"));
+
+  it.each(copilotCapabilityProfiles)(
+    "accounts for a prompt guard blocking its own continuation on $range",
+    (profile) => {
+      const prompt = profile.matrix["prompt.before.observe"]!;
+      expect(profile.matrix["turn.stop.prevent"]?.rationale).toMatch(/userPromptSubmitted.*block/);
+      expect(prompt.rationale).toMatch(/preventStop.*user submission/);
+      // A sibling's portable Stop cannot establish what happens in a native plugin alone.
+      const controls = reentryControls(profile);
+      expect(controls.length).toBeGreaterThan(0);
+      for (const { id, method } of controls) {
+        expect(method).toBe("live-probe");
+        for (const cell of [prompt, profile.matrix["prompt.before.block"]!])
+          expect(cell.evidence).toContainEqual({ record: id });
+      }
+    },
+  );
+
   // Copilot fires agentStop for a finished subagent too, and ignores a block
   // there (the stop-prevent playback drive), so turn.stop.prevent cannot be
   // exact: a hook is told to check correlation.agentId, which the decoder sets
@@ -414,7 +434,7 @@ describe("Copilot stop prevention", () => {
       expect(
         (cell?.evidence ?? []).map((item) => ("record" in item ? item.record : `scenario:${item.scenario}`)),
         profile.range,
-      ).toEqual(["scenario:stop-prevent", ...want.records]);
+      ).toEqual(["scenario:stop-prevent", ...reentryControls(profile).map(({ id }) => id), ...want.records]);
       expect(cell?.rationale, profile.range).toMatch(
         want.level === "approximate" ? /subagent finishes[\s\S]*correlation\.agentId[\s\S]*ignored/ : /^Not observed/,
       );

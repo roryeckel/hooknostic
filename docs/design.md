@@ -1645,8 +1645,10 @@ The same hook can target native Claude Code, Codex and Copilot CLI by
 including those target names in `targets.include`. The native boolean
 `stop_hook_active` supplies the value. Copilot also sends `turn.stop`
 for a child, where the flag is unreliable and the decoder omits it.
-Its native `turn.stop.prevent` is approximate: a block there only works
-on the root. See [the controls](../.capture/copilot/README.md#root-and-child-continuation-flags).
+Its native `turn.stop.prevent` is approximate: a block there only requests
+a follow-up on the [root](../.capture/copilot/README.md#root-and-child-continuation-flags).
+In `-p`, even [the same plugin's native prompt guard](../.capture/agent-plugins-copilot/README.md#can-a-plugins-own-prompt-guard-block-preventstop)
+can see the instruction and prevent the follow-up.
 
 `preventStop()` sends `hooknostic: continue working`. An explicit empty
 string produces HN401 and lets later hooks run. A valid instruction ends

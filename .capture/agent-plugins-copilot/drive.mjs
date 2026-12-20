@@ -21,7 +21,6 @@ import { toolActions, verifyTools } from "./tools.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const schema = "https://agent-plugins.org/schemas/1.1.0/";
-const names = ["mixed-export", "other-plugin"];
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
 function json(path, value) {
   mkdirSync(dirname(path), { recursive: true });
@@ -52,12 +51,12 @@ function assemble(
   market,
   sink,
   markers,
-  { namedVersion, probeMixedStop, probeSiblingStop, stopCompanion, sharedName, delegation },
+  { names, namedVersion, probeMixedStop, probeSiblingStop, probeNativeStop, stopCompanion, sharedName, delegation },
 ) {
   const checkAgainst = delegation === "standard" ? namedVersion : undefined;
-  const nativeOnly = delegation === "native";
-  const promptIds = delegation === "mixed" || nativeOnly;
-  const nativeStop = stopCompanion === "stop" || stopCompanion === "both";
+  const promptIds = delegation === "mixed" || delegation === "native";
+  const nativeStop = Boolean(probeNativeStop) || stopCompanion === "stop" || stopCompanion === "both";
+  const intercept = probeSiblingStop || Boolean(probeNativeStop);
   const session = stopCompanion !== "stop";
   const helpers = copilotLaunch(run, { home: join(run, "build-home"), caseRoot: join(run, "build-tmp") });
   for (const [i, folder] of names.entries()) {
@@ -157,6 +156,11 @@ function assemble(
             id:"continue",fields:["continuationActive"],capabilities:{prevent:"required"},run(e,ctx){
               record("stop",e,ctx);
               const step=readFileSync(${JSON.stringify(join(run, "step"))},"utf8");
+              if(${Boolean(probeNativeStop)}) {
+                if(e.continuationActive===false && (step==="Describe" || step==="Intercept"))
+                  return preventStop("${markers.stopb}"+step);
+                return;
+              }
               if(e.continuationActive===false && (step==="Describe" || (${nativeStop} && step==="Abstain")))
                 return preventStop("${markers.stopts}"+step);
             }
@@ -164,11 +168,11 @@ function assemble(
           ...(${Boolean(stopCompanion)} ? [] : [
           hook("prompt.before",{id:"first",fields:${JSON.stringify(promptIds ? ["correlation.agentId", "correlation.parentAgentId"] : [])},capabilities:{"context.add":"required"},run(e,ctx){
             record("ts",e,ctx);
-            if(${probeSiblingStop} && e.prompt==="${markers.stopb}Intercept")return addContext("${markers.forbidden}");
+            if(${intercept} && e.prompt==="${markers.stopb}Intercept")return addContext("${markers.forbidden}");
             if(!e.prompt.startsWith("Abstain"))return addContext(/^(Sibling|Own)/.test(e.prompt)?"${markers.forbidden}":"${markers.first}");
           }}),
           hook("prompt.before",{id:"gate",capabilities:{block:"required"},run(e){
-            if(${probeSiblingStop} && e.prompt==="${markers.stopb}Intercept")return block("${markers.reason}");
+            if(${intercept} && e.prompt==="${markers.stopb}Intercept")return block("${markers.reason}");
             if(e.prompt.startsWith("Deny"))return block("${markers.reason}");
           }}),
           hook("prompt.before",{id:"last",capabilities:{"context.add":"required"},run(e){
@@ -182,9 +186,8 @@ function assemble(
       `,
       );
     }
-    if (nativeOnly) {
-      // One native package for the field controls, including clients that
-      // predate 1.1. Keep the portable commands out of its source tree.
+    if (i === 0 && (delegation === "native" || probeNativeStop)) {
+      // Compile the native chain alone, with no portable commands in its source.
       json(join(cwd, "native/plugin.json"), {
         ...read(join(dir, "plugin.json")),
         $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
@@ -195,13 +198,18 @@ function assemble(
         {
           components: { root: "native" },
           entry: "entry.ts",
-          compatibility: { minimum: "emulated" },
+          compatibility: { minimum: nativeStop ? "approximate" : "emulated" },
         },
         namedVersion,
       );
+      if (probeNativeStop === "overlay") {
+        // Experimental layout, not a supported compiler output. Does adding
+        // only portable starts and prompts change the native round trip?
+        cpSync(dir, output, { recursive: true });
+      }
       mkdirSync(join(market, "plugins"), { recursive: true });
       renameSync(output, join(market, "plugins", folder));
-      return;
+      continue;
     }
     const mixed = namedVersion && !checkAgainst && i === 0;
     const components = { root: "plugin" };
@@ -324,13 +332,12 @@ async function serve(run, market) {
   };
 }
 
-// Two independently accepted packages. The first excludes its own Stop.
-// Submit the exact text of the second's blocked continuation again as a
-// real user request: a native guard must not identify it by its content.
-export function verifySiblingStop({ rows, requests, result, markers, prompt }, verb, session, project) {
+// Submit the exact text of a blocked continuation as a real user request.
+// The reason comes from either a portable sibling or the guard's own plugin.
+export function verifyPromptReentry({ rows, requests, result, markers, prompt }, verb, session, project, source) {
   const reason = markers.stopb + verb;
   const blockedReason = markers.stopb + "Intercept";
-  // [native prompts, portable stops, model requests, exit code]
+  // [native prompts, stop flags, model requests, exit code]
   const [prompts, flags, turns, code] = {
     Describe: [[prompt, reason], [false, true], 2, 0],
     Intercept: [[prompt, reason], [false], 1, 1],
@@ -338,7 +345,7 @@ export function verifySiblingStop({ rows, requests, result, markers, prompt }, v
     Repeat: [[blockedReason], [], 0, 1],
   }[verb];
   const start = verb === "Describe";
-  assert.equal(prompt, prompts[0]);
+  if (verb === "Repeat") assert.equal(prompt, blockedReason);
   const native = rows.filter((row) => row.kind === "ts");
   assert.deepEqual(native.map((row) => row.input.prompt).sort(), prompts.sort());
   for (const { input, harness } of native) {
@@ -350,14 +357,33 @@ export function verifySiblingStop({ rows, requests, result, markers, prompt }, v
   assert.equal(starts.length, 1);
   assert.equal(starts[0].input.source, start ? "new" : "resume");
   assert.equal(starts[0].input.sessionId, session);
+  const stops = rows.filter((row) => row.kind === "stop");
+  const nativeFlags = source === "sibling" ? [] : flags;
+  assert.deepEqual(
+    stops.map((row) => row.active),
+    nativeFlags,
+  );
+  assert.deepEqual(
+    stops.map((row) => row.input.stop_hook_active),
+    nativeFlags,
+  );
+  for (const { root, input, harness } of stops) {
+    assert.equal(root, starts[0].root);
+    assert.equal(input.sessionId, session);
+    assert.equal(input.cwd, project);
+    assert.deepEqual(harness, { id: "copilot", nativeEvent: "agentStop" });
+  }
   const portable = rows.filter((row) => row.kind === "a" || row.kind === "b");
-  assert.equal(rows.length, native.length + starts.length + portable.length);
-  const expected = [
-    ...(start ? ["a:SessionStart", "b:SessionStart"] : []),
-    "a:UserPromptSubmit",
-    "b:UserPromptSubmit",
-    ...flags.map((active) => `b:Stop:${active}`),
-  ];
+  assert.equal(rows.length, native.length + starts.length + stops.length + portable.length);
+  const expected =
+    source === "solo"
+      ? []
+      : [
+          ...(start ? ["a:SessionStart", "b:SessionStart"] : []),
+          "a:UserPromptSubmit",
+          "b:UserPromptSubmit",
+          ...(source === "sibling" ? flags.map((active) => `b:Stop:${active}`) : []),
+        ];
   const observed = portable.map(({ kind, input }) => {
     const { hook_event_name: event } = input;
     assert.equal(input.session_id, session);
@@ -435,14 +461,24 @@ export async function drive({
   namedVersion,
   probeMixedStop = false,
   probeSiblingStop = false,
+  probeNativeStop,
   stopCompanion,
   probePluginNames = false,
   delegation,
 }) {
   assert(["dir", "local", "git"].includes(route));
   assert(!(negative && namedVersion));
-  const probes = [probeMixedStop, probeSiblingStop, stopCompanion, probePluginNames, delegation].filter(Boolean);
+  const probes = [
+    probeMixedStop,
+    probeSiblingStop,
+    probeNativeStop,
+    stopCompanion,
+    probePluginNames,
+    delegation,
+  ].filter(Boolean);
   assert(!probes.length || (namedVersion && probes.length === 1));
+  if (probeNativeStop !== undefined) assert(["solo", "overlay"].includes(probeNativeStop));
+  const reentry = probeSiblingStop ? "sibling" : probeNativeStop;
   if (stopCompanion !== undefined) assert(["session", "stop", "both"].includes(stopCompanion));
   if (delegation !== undefined) assert(["standard", "mixed", "native"].includes(delegation));
   if (delegation === "native") assert.equal(route, "dir");
@@ -478,10 +514,14 @@ export async function drive({
   mkdirSync(project);
   mkdirSync(sink);
   const sharedName = probePluginNames ? "same-name" : undefined;
+  const names =
+    delegation === "native" || probeNativeStop === "solo" ? ["mixed-export"] : ["mixed-export", "other-plugin"];
   assemble(run, market, sink, markers, {
+    names,
     namedVersion,
     probeMixedStop,
     probeSiblingStop,
+    probeNativeStop,
     stopCompanion,
     sharedName,
     delegation,
@@ -513,7 +553,7 @@ export async function drive({
     assert(offlineIndicators(logs).offlineMode, `Missing offline mode confirmation: ${result.stderr}`);
     return result;
   };
-  const roots = (delegation === "native" ? names.slice(0, 1) : names).map((name) => join(market, "plugins", name));
+  const roots = names.map((name) => join(market, "plugins", name));
   const control = async (label, prompt, { session, dirs = route === "dir" ? roots : [], actions = [] } = {}) => {
     const seen = new Set(readdirSync(sink));
     const server = await startModelPlayback("openai-chat", "rewrite", [...actions, { kind: "text", text: "done" }]);
@@ -553,7 +593,7 @@ export async function drive({
     const denied = [];
     const seen = new Set();
     const state = new Map();
-    const verbs = probeSiblingStop
+    const verbs = reentry
       ? ["Describe", "Intercept", "Abstain", "Repeat"]
       : negative
         ? ["Deny"]
@@ -587,7 +627,7 @@ export async function drive({
       // Stop has no prompt. Tell the test handlers which reply to send
       // outside the package so copied and live installs see the same step.
       writeFileSync(join(run, "step"), verb);
-      const stopped = !namedVersion || probeMixedStop || probeSiblingStop || Boolean(stopCompanion);
+      const stopped = !namedVersion || probeMixedStop || reentry || Boolean(stopCompanion);
       const more =
         (stopped && ["Describe", "Later", "Updated"].includes(verb)) ||
         (verb === "Abstain" && (stopCompanion === "stop" || stopCompanion === "both"));
@@ -642,10 +682,12 @@ export async function drive({
           continue;
         }
         const start = !session;
-        session ??= rows.find((row) => row.kind === "a")?.input.session_id;
+        session ??= reentry
+          ? rows.find((row) => row.kind === "session")?.input.sessionId
+          : rows.find((row) => row.kind === "a")?.input.session_id;
         assert(session);
-        if (probeSiblingStop) {
-          verifySiblingStop(capture, verb, session, project);
+        if (reentry) {
+          verifyPromptReentry(capture, verb, session, project, reentry);
           continue;
         }
         let portable = rows.filter((row) => row.input.hook_event_name);
@@ -792,6 +834,7 @@ if (import.meta.main) {
       "named-version": namedVersion,
       "probe-mixed-stop": probeMixedStop,
       "probe-sibling-stop": probeSiblingStop,
+      "probe-native-stop": probeNativeStop,
       "probe-names": probePluginNames,
       "probe-delegation": delegation,
       "stop-companion": stopCompanion,
@@ -805,6 +848,7 @@ if (import.meta.main) {
       "named-version": { type: "string" },
       "probe-mixed-stop": { type: "boolean" },
       "probe-sibling-stop": { type: "boolean" },
+      "probe-native-stop": { type: "string" },
       "probe-names": { type: "boolean" },
       "probe-delegation": { type: "string" },
       "stop-companion": { type: "string" },
@@ -828,6 +872,7 @@ if (import.meta.main) {
     namedVersion,
     probeMixedStop,
     probeSiblingStop,
+    probeNativeStop,
     stopCompanion,
     probePluginNames,
     delegation,
