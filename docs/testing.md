@@ -168,6 +168,12 @@ states the split. When the lane verifies a build of 1.0.111 or later
 (`HOOKNOSTIC_PLAYBACK_VERSION`), one more drive builds the artifact for that
 build and requires `prompt.before` context to arrive through native
 `additionalContext`, as a system reminder; the reference build predates it.
+From the first recorded direct Agent Plugins 1.1 build the Copilot lane
+also runs the [portable package drive](../.capture/agent-plugins-copilot/README.md)
+on all three routes. It compares re-exported bytes, checks protocol inputs
+and observes command counts, context, denial, resume and update behavior.
+The copied install and update use a loopback git marketplace.
+
 Every Copilot run also checks the Claude-settings exclusion (ADR-0033): in a
 project whose `.claude/settings.json` holds the entry the Claude project
 integration generates, a hand-written sibling must not run and the scripted

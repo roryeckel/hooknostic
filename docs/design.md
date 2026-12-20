@@ -1461,17 +1461,37 @@ no harness version. The received standard input survives as `event.raw`.
   `check` and `build` never run authored handlers to test availability.
 
 Without `checkAgainst`, the report says `agent compatibility: not checked`.
-`checkAgainst: ["editor"]` requires direct-consumption evidence for the
-entire range of a configured native package target, without selecting it
-for output. This increment rejects all such requests with HN205: no direct
-client profile is enabled yet. A native build checks its own distinct artifact.
+To check the **same directory** against a client, add `checkAgainst: ["editor"]`
+and configure `editor` as a native package target. Run `hooknostic check
+--target portable` or `hooknostic build --target portable`. This uses the
+client's adapter and entire requested range without selecting `editor` for
+output or changing which hooks apply. With a 1.1 source, set
+`components.targets: ["portable"]` if you also build the native target with
+just the entry. A native build checks its own distinct artifact.
+
+The first [direct client profile](../.capture/agent-plugins-copilot/README.md)
+covers Copilot CLI 1.0.128 and 1.0.129 on Windows and Linux x64 for headless
+`-p` root sessions and text prompts, via `--plugin-dir`, a local marketplace
+or a git marketplace. Pin the client's `version` to one of those builds or
+their exact union. A caret range includes unverified builds. The profile
+checks hook-only packages with `SessionStart` and `UserPromptSubmit`, no
+extensions, and `.mjs` modules at the root or under `runtime/` (filenames
+with ASCII letters, digits, dots, underscores and hyphens). Commands use
+`node` with a packaged `${PLUGIN_ROOT}/…mjs` script and optionally the event
+name or `${PLUGIN_DATA}`. Node must be on the client's PATH. This verifies
+delivery under the reported conditions, not the behavior of your code.
+An uncovered build, missing route, additional component or unverified
+handler fails with HN205, even if a native projection could support it.
+
 Format targets use neither `adapter`, `version`, `delivery` nor native
 packaging options and have no `sync` or `verify` placement.
 
 Selecting a format target produces build report schema 3 (`check --json`:
 schema 2). Its `format` and `specVersion` replace `adapter` and
 `requestedVersion`. `standard` records command pointers, ordered hook ids,
-requirements, external commands and requested clients. Native-only selections
+requirements, external commands, the output digest and requested clients.
+`standard.clients` records the direct route's scope, evidence and any
+package-specific problems. Native-only selections
 keep build schema 2 and check schema 1. All selected outputs commit together.
 
 ### 13.2 Native projection

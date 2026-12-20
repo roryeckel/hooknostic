@@ -237,7 +237,7 @@ export function analyzeCapabilities(
     const targetConfig = Object.hasOwn(config.targets, targetId) ? config.targets[targetId] : undefined;
     if (!targetConfig) continue;
     if (targetConfig.format === "agent-plugins") {
-      const analyzed = analyzeStandard(targetId, targetConfig, ir, config);
+      const analyzed = analyzeStandard(targetId, targetConfig, ir, config, adapters);
       targets[targetId] = analyzed;
       diagnostics.push(...analyzed.diagnostics);
       continue;

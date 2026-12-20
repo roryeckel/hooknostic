@@ -41,6 +41,8 @@ import {
   stubCommandLookupIn,
 } from "@hooknostic/testkit";
 
+// @ts-expect-error The shared package capture driver is plain JavaScript.
+import { drive as drivePortableCopilot } from "../../../.capture/agent-plugins-copilot/drive.mjs";
 // @ts-expect-error The shared read-only npm registry fixture is plain JavaScript.
 import { startRegistry } from "../../../.capture/opencode-v2/registry.mjs";
 // @ts-expect-error The Copilot account check is plain JavaScript.
@@ -6073,6 +6075,34 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
     expect(ids("tool.before")).toEqual(["call_hkn_first", "call_hkn_second"]);
     expect(ids("tool.after")).toEqual(["call_hkn_first", "call_hkn_second"]);
   });
+
+  // Watch newer builds too, without widening the checked range. The reference
+  // build predates portable execution. The drive checks the actual wire inputs
+  // for drift as well as observing the decisions and contexts by effect.
+  const directFloor = adapter?.directAgentPlugin?.validatedOn.map((record) => record.version).sort(semver.compare)[0];
+  const version = playbackVersion ?? adapter?.harness.referenceVersion;
+  for (const route of ["dir", "local", "git"]) {
+    it.skipIf(
+      adapter?.id !== "copilot" ||
+        !directFloor ||
+        !version ||
+        !semver.valid(version) ||
+        semver.lt(version, directFloor),
+    )(
+      `executes re-exported Agent Plugins hooks once across plugins, resume and update (${route})`,
+      { timeout: 240_000 },
+      async () => {
+        const run = await mkdtemp(join(tmpdir(), "hooknostic-portable-"));
+        tempDirs.push(run);
+        await drivePortableCopilot({
+          run,
+          exe: "copilot",
+          route,
+          playback: { playbackLaunch, runLaunched, startModelPlayback },
+        });
+      },
+    );
+  }
 
   // From 1.0.111 Copilot delivers userPromptSubmitted additionalContext from
   // every hook, and the profile holding those builds rates
