@@ -23,6 +23,7 @@ interface ClaudePayload {
   error?: string;
   agent_type?: string;
   last_assistant_message?: string;
+  stop_hook_active?: unknown;
   model?: unknown;
   [key: string]: unknown;
 }
@@ -144,6 +145,7 @@ function decodeClaudeEvent(nativeEvent: unknown, invocation: InvocationContext):
       return {
         ...base,
         event: "turn.stop",
+        ...(typeof payload.stop_hook_active === "boolean" ? { continuationActive: payload.stop_hook_active } : {}),
         ...(typeof payload.last_assistant_message === "string" ? { lastMessage: payload.last_assistant_message } : {}),
       };
     default:

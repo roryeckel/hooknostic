@@ -155,9 +155,14 @@ A successful run is a **live-probe** for only the installed version and harness:
 - a blocked shell call does not execute, proven by the absent marker;
 - context injected by a hook reaches the model side, proven by the marker
   inside the scripted server's recorded requests;
-- a prevented stop produces a second model turn, proven by the served turn
-  count — the loop terminator is the harness's own `stop_hook_active` flag
-  read through the raw-event escape hatch, exactly as a portable hook must;
+- on Claude Code, Codex and Copilot, the tool call and its completion take
+  two agent requests. Only the third carries the stop hook's reason.
+  Both `turn.stop` events must reach the generated hook, first with
+  `continuationActive: false`, then `true`. The hook checks the raw flag
+  separately to bound the run even if the decoder drops it. See the
+  [mixed installation controls](../agent-plugins-boundaries/README.md#native-and-translated-stop-in-one-package)
+  and [Copilot's child controls](../copilot/README.md#root-and-child-continuation-flags)
+  for a request by a different hook;
 - for Claude, an interactive permission prompt reaches the hook (pty lane) and
   a denied command does not execute;
 - for Claude, a nonzero shell exit reaches `tool.error`;

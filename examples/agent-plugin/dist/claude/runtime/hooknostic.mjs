@@ -8719,6 +8719,7 @@ function decodeClaudeEvent(nativeEvent, invocation) {
       return {
         ...base,
         event: "turn.stop",
+        ...typeof payload.stop_hook_active === "boolean" ? { continuationActive: payload.stop_hook_active } : {},
         ...typeof payload.last_assistant_message === "string" ? { lastMessage: payload.last_assistant_message } : {}
       };
     default:

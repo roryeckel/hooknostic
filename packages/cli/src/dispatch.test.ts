@@ -935,6 +935,30 @@ export default definePlugin({
     }
   });
 
+  it.each(["claude", "codex", "copilot"])(
+    "dispatches a %s stop review only on an explicit first response",
+    async (target) => {
+      const dir = await project(
+        `
+      import { definePlugin, hook, preventStop } from "@hooknostic/sdk";
+      export default definePlugin({ name: "review", hooks: [
+        hook("turn.stop", { id: "review", fields: ["continuationActive"], capabilities: {prevent: "required"},
+          run: e => e.continuationActive === false ? preventStop("review") : undefined })
+      ]});`,
+        target === "copilot"
+          ? `{ copilot: { version: ${JSON.stringify(copilotHarness.recommendedRange)}, delivery: "project",
+             output: "./dist/copilot", compatibility: { minimum: "approximate" } } }`
+          : TARGETS,
+      );
+      const results = await dispatched(dir, target, [
+        { event: "turn.stop", continuationActive: false },
+        { event: "turn.stop", continuationActive: true },
+        { event: "turn.stop" },
+      ]);
+      expect(results.map((r) => r.effects.map((item) => item.effect.kind))).toEqual([["preventStop"], [], []]);
+    },
+  );
+
   it("refuses a field the target's decoder never produces, and admits one it derives", async () => {
     // ADR-0027: the consumer case -- a turn.stop test carried a lastMessage to a
     // target whose decoder could not produce one, and passed.
@@ -955,9 +979,8 @@ export default definePlugin({
     expect(await refused("claude", [{ event: "turn.stop", correlation: { toolCallId: "t" } }])).toEqual([
       'event 1: turn.stop has no field "correlation.toolCallId"',
     ]);
-    // A Stop wire field on the format target is no evidence for a native decoder.
-    expect(await refused("claude", [{ event: "turn.stop", continuationActive: false }])).toEqual([
-      `event 1: turn.stop.continuationActive is never produced by the claude decoder for this target's version range; omit it (see ${inspectHint("claude", claudeHarness.recommendedRange, "turn.stop.continuationActive")})`,
+    expect(await refused("opencode", [{ event: "turn.stop", continuationActive: false }])).toEqual([
+      `event 1: turn.stop.continuationActive is never produced by the opencode decoder for this target's version range; omit it (see ${inspectHint("opencode", opencodeHarness.recommendedRange, "turn.stop.continuationActive")})`,
     ]);
     expect(await refused("codex", [{ event: "session.start", correlation: { turnId: "t" } }])).toEqual([
       `event 1: session.start.correlation.turnId is never produced by the codex decoder for this target's version range; omit it (see ${inspectHint("codex", codexHarness.recommendedRange, "session.start.correlation.turnId")})`,

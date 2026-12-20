@@ -1608,10 +1608,18 @@ const review = hook("turn.stop", {
 ```
 
 `continuationActive` applies to the current work, regardless of which hook
-requested it. It is optional in the SDK. For a format target, `dispatch`
+requested it. It is optional in the SDK. Test for `=== false` to avoid
+requesting work when the flag is unknown. For a format target, `dispatch`
 requires `true` or `false` alongside `session.id` and `session.cwd`. The
 wire supplies neither `lastMessage` nor a continuation count. This event
 does not signal a subagent stop, cancellation or session end.
+
+The same hook can target native Claude Code, Codex and Copilot CLI by
+including those target names in `targets.include`. The native boolean
+`stop_hook_active` supplies the value. Copilot also sends `turn.stop`
+for a child, where the flag is unreliable and the decoder omits it.
+Its native `turn.stop.prevent` is approximate: a block there only works
+on the root. See [the controls](../.capture/copilot/README.md#root-and-child-continuation-flags).
 
 `preventStop()` sends `hooknostic: continue working`. An explicit empty
 string produces HN401 and lets later hooks run. A valid instruction ends

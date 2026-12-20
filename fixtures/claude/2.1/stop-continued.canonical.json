@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "event": "turn.stop",
+  "continuationActive": true,
   "harness": { "id": "claude", "nativeEvent": "Stop" },
   "session": {
     "id": "4dbb6ebf-d831-436a-a7d2-e8c8b8288820",

@@ -11,5 +11,6 @@
   },
   "correlation": {},
   "event": "turn.stop",
+  "continuationActive": false,
   "lastMessage": "HKN-ST-b05969-preamble-tool-text-1-final"
 }

@@ -561,11 +561,16 @@ so no result arrived at all. `hooknostic inspect <target>` prints the
 `preventStop` keeps the agent working, and when that turn ends the stop hook runs
 again. If the hook prevents every time, the session never ends.
 
-- Claude Code and Codex mark a stop that follows a prevented one with
-  `stop_hook_active: true` in the native payload (`event.raw`).
+- On Claude Code, Codex, Copilot CLI and Agent Plugins 1.1, declare
+  `fields: ["continuationActive"]` on `turn.stop`. To ask only on the
+  initial response, check `event.continuationActive === false`.
+  `true` means a hook already requested this work, possibly in another
+  plugin. An absent flag means unknown. Copilot's child `turn.stop` omits
+  it because the client can report `false` even after a continuation.
+  See the [review hook](design.md#continuing-after-a-response).
 - OpenCode has no such flag and no cap on consecutive prevents.
 
-Give every preventing stop hook its own terminating condition: stop preventing after a
+Give every preventing stop hook its own terminating condition. For example, stop preventing after a
 fixed number of attempts, or once the thing it was waiting for has changed, and keep
 that state somewhere that survives between dispatches (a file, since a command hook is
 a fresh process each time).

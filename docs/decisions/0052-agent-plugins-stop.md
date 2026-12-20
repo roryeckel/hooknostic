@@ -39,3 +39,22 @@ nor account for other plugins.
 
 This defines an encoding. Checked delivery still requires evidence for the
 event and its results on the requested builds and delivery routes.
+
+## Native `Stop` (2026-12-20)
+
+Claude Code and Codex report the same distinction in `stop_hook_active`.
+On `turn.stop`, copy a boolean value to `continuationActive` and leave the
+field absent otherwise. A malformed native flag neither implies a fresh
+response nor invalidates an otherwise usable native event. `SubagentStop`
+remains `agent.stop`. The [native and translated stop controls](../../.capture/agent-plugins-boundaries/README.md#native-and-translated-stop-in-one-package)
+check both channels in the same session, including when only another
+plugin asked. Only the [command host](0056-agent-plugins-stop-bridge.md)
+applies the one-follow-up limit. It still requires an actual boolean
+before it can produce the required portable input.
+
+Copilot CLI exposes the same boolean on a root `agentStop`. Its
+[child controls](../../.capture/copilot/README.md#root-and-child-continuation-flags)
+show why the mapping stops there: on continued work a child's `agentStop`
+still said `false` while `subagentStop` said `true`. Leave the field absent
+on the child's `turn.stop`. The client's separate `subagentStop` remains
+`agent.stop`. The original payload is available in `raw` in both cases.

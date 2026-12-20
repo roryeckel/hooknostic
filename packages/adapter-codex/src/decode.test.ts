@@ -69,6 +69,16 @@ const MODEL_REQUEST_CASES = [
 ] as const;
 
 describe("decodeCodex fixtures", () => {
+  it("leaves a missing or malformed continuation flag unknown", () => {
+    const stop = loadFixture<Record<string, unknown>>("codex", "0.148", "stop.input.json");
+    delete stop.stop_hook_active;
+    for (const input of [stop, { ...stop, stop_hook_active: "false" }, { ...stop, stop_hook_active: 0 }]) {
+      const decoded = decodeCodex(input, INVOCATION);
+      expect(decoded).not.toHaveProperty("continuationActive");
+      expect(decoded.raw).toBe(input);
+    }
+  });
+
   for (const name of CASES) {
     // As the shipped decoder decodes for the recommended range, the one the
     // contract reads this directory against: model on the tool events, which

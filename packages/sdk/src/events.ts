@@ -183,8 +183,8 @@ export interface TurnStopEvent extends BaseHookEvent {
   lastMessage?: string;
   /**
    * Whether this response is already fulfilling a hook-requested continuation.
-   * Reported by Agent Plugins 1.1. Absence means unknown, not false. This
-   * identifies neither the requesting hook nor a count of previous turns.
+   * Absence means unknown, not false. This identifies neither the
+   * requesting hook nor a count of previous turns.
    */
   continuationActive?: boolean;
 }

@@ -668,6 +668,13 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
         ...stopPromptControls,
         ...sessionCompanionEvidence,
         ...stopCompanionEvidence,
+        ...["2.1.238", "2.1.353"].map((version) => ({
+          version,
+          date: "2026-12-20",
+          method: "live-probe" as const,
+          artifact: "packages/cli/test/harness-playback.test.ts",
+          what: "Offline Linux x64, -p, stop-prevent: only the third model request carried the hook's reason. Stop reported stop_hook_active false then true, decoded as continuationActive.",
+        })),
         {
           id: "claude-child-tools-2.1.238",
           version: "2.1.238",
@@ -721,6 +728,11 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "agent.stop.correlation.turnId": { level: "exact" },
       "agent.stop.correlation.agentId": { level: "exact" },
       "turn.stop.lastMessage": { level: "exact" },
+      "turn.stop.continuationActive": {
+        level: "exact",
+        rationale: "Native Stop's boolean stop_hook_active, including continuations requested by other hooks.",
+        evidence: [{ record: "claude-stop-continuation-2.1.353" }, { scenario: "stop-prevent" }],
+      },
       "turn.stop.correlation.turnId": { level: "exact" },
       "tool.before.model.id": claudeModelField("PreToolUse"),
       "tool.after.model.id": claudeModelField("PostToolUse"),
@@ -824,10 +836,10 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "agent.stop.notify": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
 
       "turn.stop.observe": { level: "exact" },
-      // Not the stop-prevent scenario: on Claude Code its drive accepts the two
-      // model requests its script produces without any prevention. The probe
-      // counts Stop dispatches against an exit-2 control.
-      "turn.stop.prevent": { level: "exact", evidence: [{ record: "claude-output-stop-2.1.250" }] },
+      "turn.stop.prevent": {
+        level: "exact",
+        evidence: [{ record: "claude-output-stop-2.1.250" }, { scenario: "stop-prevent" }],
+      },
       "turn.stop.notify": { level: "exact" },
     },
   },

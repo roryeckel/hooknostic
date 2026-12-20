@@ -129,6 +129,12 @@ the playback
 test: it must require the reason in a later request, or run a no-prevention
 control. That is outside this record.
 
+**Update, 2026-12-20:** the [continuation field work](0052-agent-plugins-stop.md#native-stop-2026-12-20)
+closed this gap on Claude Code, Codex and Copilot. The drive now requires
+the reason in the third agent request only, and two root stops carrying
+`false` then `true`. Copilot also compares a blocked child `agentStop`
+with a baseline. The drive still gives partial evidence on Pi and OpenCode v1.
+
 ## Decision
 
 1. **Evidence confidence is separate from fidelity.** A level says what the

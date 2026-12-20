@@ -4,7 +4,7 @@
 // dependency, the parser core's rangeCoversVersion uses.
 import semver from "semver";
 
-import type { CapabilityProfile, ValidationRecord } from "@hooknostic/core";
+import type { CapabilityEvidence, CapabilityProfile, ValidationRecord } from "@hooknostic/core";
 import type { HookEventName } from "@hooknostic/sdk";
 
 /**
@@ -189,6 +189,43 @@ const legacyChildTools = childTools("0.148.0");
 const laterChildTools = childTools("0.179.0", "0.180.0-alpha.8");
 const toolCwdChildTools = childTools("0.175.0", "0.177.4");
 
+function stopFlagProbe(version: string) {
+  return {
+    version,
+    date: "2026-12-20",
+    method: "live-probe" as const,
+    artifact: "packages/cli/test/harness-playback.test.ts",
+    what: "Offline Linux x64, exec, stop-prevent: only the third model request carried the hook's reason. Stop reported stop_hook_active false then true, decoded as continuationActive.",
+  };
+}
+
+// A separate project control for the two pinned builds, independent of
+// which builds the reference and scheduled lanes happen to exercise.
+const projectStopControls = ["0.175.0", "0.177.4"].map((version) => ({
+  id: `codex-project-stop-${version}`,
+  version,
+  date: "2026-12-20",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-boundaries",
+  what: "Offline Linux x64, exec, --sessions stop-flag: a native project Stop block added one request over the abstaining control. Only the extra request carried the reason token. The two Stop inputs carried stop_hook_active false then true.",
+}));
+const projectStopEvidence = projectStopControls.map(({ id }) => ({ record: id }));
+
+// Cite the retained Stop input in each profile. The stop-prevent drive
+// checks both values, including the response that follows the block.
+function continuationFlag(
+  record: string,
+  controls: readonly CapabilityEvidence[] = [{ scenario: "stop-prevent" }],
+): CapabilityProfile["fields"] {
+  return {
+    "turn.stop.continuationActive": {
+      level: "exact",
+      rationale: "Native Stop's boolean stop_hook_active, including continuations requested by other hooks.",
+      evidence: [{ record }, ...controls],
+    },
+  };
+}
+
 // Optional event fields (ADR-0027): exactly what the fixtures in
 // fixtures/codex/0.148 carry, captured or schema-derived as its README
 // records per fixture. turn_id is absent from SessionStart and SessionEnd,
@@ -343,12 +380,7 @@ const CODEX_MATRIX: CapabilityProfile["matrix"] = {
   "agent.stop.prevent": { level: "exact" },
 
   "turn.stop.observe": { level: "exact" },
-  // The probe counts Stop dispatches: a JSON block gave two, the second
-  // with stop_hook_active, and the exit-2 control one. The stop-prevent
-  // drive cannot show it here: it accepts the two requests its script makes.
-  // The legacy profile cites that record (ADR-0043); a citation names a
-  // record of its own profile, so this shared cell carries none.
-  "turn.stop.prevent": { level: "exact" },
+  "turn.stop.prevent": { level: "exact", evidence: [{ scenario: "stop-prevent" }] },
 
   // The legacy profile's evidence, from 0.148.0; the model-request profile
   // restates both cells from 0.171.0 and 0.175.0.
@@ -922,10 +954,16 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
             "model), and no provider; decoded for this range they carry it as model.id (ADR-0049).",
         },
         ...legacyChildTools.records,
+        stopFlagProbe("0.148.0"),
       ],
       notes: CODEX_NOTES,
     },
-    fields: { ...CODEX_FIELDS, ...CODEX_LEGACY_MODEL, ...legacyChildTools.fields },
+    fields: {
+      ...CODEX_FIELDS,
+      ...CODEX_LEGACY_MODEL,
+      ...legacyChildTools.fields,
+      ...continuationFlag("codex-model-0.148.0"),
+    },
     matrix: {
       ...CODEX_MATRIX,
       // The shared cells, citing this profile's records (ADR-0043).
@@ -933,7 +971,10 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
         ...CODEX_MATRIX["session.start.notify"]!,
         evidence: [{ record: "codex-session-start-0.148.0" }, { record: "codex-session-start-0.166.0" }],
       },
-      "turn.stop.prevent": { level: "exact", evidence: [{ record: "codex-output-stop-0.148.0" }] },
+      "turn.stop.prevent": {
+        level: "exact",
+        evidence: [{ record: "codex-output-stop-0.148.0" }, { scenario: "stop-prevent" }],
+      },
     },
   },
   {
@@ -1105,13 +1146,20 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
         },
         ...toolBridgeControls,
         ...laterChildTools.records,
+        stopFlagProbe("0.179.0"),
+        stopFlagProbe("0.180.0-alpha.8"),
       ],
       notes: [
         ...CODEX_NOTES,
         "https://github.com/openai/codex/pull/55144 (PreModelRequest/PostModelRequest; read 2026-12-08)",
       ],
     },
-    fields: { ...CODEX_MODEL_REQUEST_FIELDS, ...CODEX_LATER_MODEL, ...laterChildTools.fields },
+    fields: {
+      ...CODEX_MODEL_REQUEST_FIELDS,
+      ...CODEX_LATER_MODEL,
+      ...laterChildTools.fields,
+      ...continuationFlag("codex-plugin-stop-inputs"),
+    },
     matrix: CODEX_MODEL_REQUEST_MATRIX,
   },
   {
@@ -1362,6 +1410,9 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
             "no model on 0.177.4.",
         },
         ...toolCwdChildTools.records,
+        ...projectStopControls,
+        stopFlagProbe("0.175.0"),
+        stopFlagProbe("0.177.4"),
       ],
       notes: [
         ...CODEX_NOTES,
@@ -1374,6 +1425,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
       ...CODEX_MODEL_REQUEST_FIELDS,
       ...CODEX_TOOL_CWD_MODEL,
       ...toolCwdChildTools.fields,
+      ...continuationFlag("codex-model-0.175.0", projectStopEvidence),
       "tool.before.tool.cwd": {
         level: "exact",
         rationale: TOOL_CWD,
@@ -1401,6 +1453,9 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
         ],
       },
     },
-    matrix: CODEX_MODEL_REQUEST_MATRIX,
+    matrix: {
+      ...CODEX_MODEL_REQUEST_MATRIX,
+      "turn.stop.prevent": { level: "exact", evidence: projectStopEvidence },
+    },
   },
 ]);

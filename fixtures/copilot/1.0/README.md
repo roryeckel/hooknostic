@@ -25,6 +25,12 @@ for the procedure and the effect probes.
 - `declined.json` — captured inputs the adapter declines, with the expected
   error.
 
+Root `turn-stop` canonicals take `continuationActive` directly from
+`stop_hook_active`, even without a settled transcript. The field is absent
+on the child stops (`turn-stop-pascal`, `turn-stop-subagent` and
+`turn-stop-subagent-transcript`): a [continued child](../../../.capture/copilot/README.md#root-and-child-continuation-flags)
+can still send `false` there.
+
 **One redaction.** The capturing machine's Windows account name is replaced with
 `user` throughout. Drive letters, backslash escaping, the container's `/work`
 path, and every other path shape stay as captured, because the shape is evidence.

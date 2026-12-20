@@ -68,7 +68,7 @@ function compile({ run, capture, json }, client, version, name, control) {
     export default definePlugin({name, hooks: [
       hook("session.start", {id:"start", capabilities:{"context.add":"required"}, run:context}),
       hook("prompt.before", {id:"prompt", capabilities:{"context.add":"required"}, run:context}),
-      hook("turn.stop", {id:"stop", fields:["lastMessage"], capabilities:{prevent:"required"},
+      hook("turn.stop", {id:"stop", fields:["lastMessage","continuationActive"], capabilities:{prevent:"required"},
         run(e, ctx) {
           const token = record(e, ctx.plugin.root);
           if (e.lastMessage === "error") throw Error("intentional stop failure");
@@ -197,6 +197,7 @@ export function verifyTurn(
           assert(i >= 0);
           seen.push(e.lastMessage);
           assert.equal(e.raw.stop_hook_active, i > 0);
+          assert.equal(e.continuationActive, i > 0);
           request = ["ask", "again"].includes(e.lastMessage) ? i + 1 : -1;
         }
       } else {

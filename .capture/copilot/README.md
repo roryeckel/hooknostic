@@ -1420,16 +1420,14 @@ user ([Account isolation](#account-isolation)).
 
 Question: on a given build, does a native `agentStop` block hold for the
 top-level turn, is it ignored for a subagent, and does an eight-block guard
-end a run of blocks? This is what `turn.stop.prevent` is rated on, observed by
-a capture probe of its own. The playback drives give partial prevention
-evidence only (`scripts/capability-evidence-drives.mjs`):
-- `stop-prevent` needs a third request, but not that it carries the reason;
+end a run of blocks? This capture checks the guard count as well as the
+effect of a single block. In playback (`scripts/capability-evidence-drives.mjs`):
+- `stop-prevent` requires the reason in the third request only and checks
+  the ignored subagent block against a session without a block;
 - `stop-notify` is partial evidence for `turn.stop.prevent`, as the drive
   table lists it. Its native control session shows a top-level block forcing
   one turn that carries its reason, and it runs an explore subagent for its
   separate `subagentStop` control. It does not test the eight-block guard.
-
-Neither decides the cell, and a playback record is not citable (ADR-0043).
 
 Method: five headless sessions over the loopback model (`claude-sonnet-4.5`,
 completions). Each has one native `agentStop` hook that appends every payload
@@ -1506,6 +1504,29 @@ account or policy fetch. Records `copilot-stop-prevent-1.0.111` and `-1.0.123`
 (`live-probe`, this README) report these runs, and the 1.0.111 and later
 profile's `turn.stop.prevent` cites them at `approximate`, and states this
 count in its own rationale.
+
+### Root and child continuation flags
+
+**Live probe, 2026-12-20.** Copilot CLI 1.0.101, 1.0.106, 1.0.128 and
+1.0.129, Linux x64 (Ubuntu under WSL2), `-p`, loopback only. Run the
+[playback suite](../harness-playback/README.md) with each build, selecting
+`-t 'preventing the first stop|stop-time notifications'`. The generated
+hook traces both the raw `stop_hook_active` and the optional SDK field.
+
+- In `stop-prevent`, the script makes a tool call and completes it.
+  Only the third agent request contained the generated hook's reason.
+  The two root `agentStop` invocations reported `false`, then `true`.
+- In `stop-notify`, the reply-only control instead has a **different**
+  native entry request the continuation. The generated hook saw the
+  same root transition.
+- The `subagentStop` control adds exactly one child request with the
+  requested reason. The child's two `subagentStop` payloads carried
+  `false`, then `true`, but the child's `agentStop` carried `false`
+  **both times**. All four events carried the child's id.
+
+Copy the boolean only on a root `agentStop`. On the child's `turn.stop`
+it would misidentify continued work as an initial response. Its separate
+`agent.stop` retains the flag in `raw`.
 
 ### Stop transcript (`stop-transcript-probe.mjs`)
 

@@ -10,5 +10,6 @@
     "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\hkn-stop-transcript\\runs\\copilot-stop-transcript-KEQ98V\\empty-final\\project"
   },
   "correlation": {},
-  "event": "turn.stop"
+  "event": "turn.stop",
+  "continuationActive": false
 }

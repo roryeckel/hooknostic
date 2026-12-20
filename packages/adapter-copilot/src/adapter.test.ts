@@ -414,7 +414,7 @@ describe("Copilot stop prevention", () => {
       expect(
         (cell?.evidence ?? []).map((item) => ("record" in item ? item.record : `scenario:${item.scenario}`)),
         profile.range,
-      ).toEqual(want.records);
+      ).toEqual(["scenario:stop-prevent", ...want.records]);
       expect(cell?.rationale, profile.range).toMatch(
         want.level === "approximate" ? /subagent finishes[\s\S]*correlation\.agentId[\s\S]*ignored/ : /^Not observed/,
       );
