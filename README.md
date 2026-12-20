@@ -24,7 +24,7 @@ a manifest, Agent Skills, MCP servers, and namespaced client extensions. Hooknos
 validates that format and projects it into native harness artifacts. The source package
 stays unchanged. Portable TypeScript hooks can accompany it, or be used on their own.
 
-To [export Agent Plugins 1.1](docs/design.md#131-standalone-agent-plugins-11-export),
+To [export Agent Plugins 1.1](docs/tutorials/05-portable-hooks.md),
 use a format target. Combine existing `hooks.json` commands with TypeScript
 hooks for all five events, or use either source alone. See the examples for
 [tool guards](docs/design.md#tool-hooks-in-a-standard-package) and
@@ -69,7 +69,7 @@ schemas from `@hooknostic/sdk/schemas` also needs `zod@^4.6.7`.
 
 | Your goal | Workflow | Start here |
 | --- | --- | --- |
-| Export a standard package | Build a `format: "agent-plugins"` target without picking an agent | [Agent Plugins 1.1 export](docs/design.md#131-standalone-agent-plugins-11-export) |
+| Export a standard package | Combine a `hooks.json` command with TypeScript, try two prompts and reload the output | [Agent Plugins 1.1 walkthrough](docs/tutorials/05-portable-hooks.md) |
 | Distribute a plugin | Author an Agent Plugins package, `check`, `build`, then install native output through a marketplace or package manager | [Combined package and marketplace tutorial](docs/tutorials/04-packaging-with-agent-plugins.md) |
 | Maintain a repository | Keep portable hooks, skills, and MCP; `init --local`, `sync --dry-run`, `sync`, then `verify` | [Repository integration](docs/project-integration.md) |
 | Write portable hooks | Author one TypeScript entry and choose package or project delivery | [First hook walkthrough](docs/getting-started.md) |

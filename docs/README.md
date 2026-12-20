@@ -7,7 +7,8 @@ Pick your path:
 
 ## Choose a workflow
 
-- [Distribute a standards-based package](tutorials/04-packaging-with-agent-plugins.md): Agent Plugins 1.0 → native Claude/Codex marketplace plugins or OpenCode/Pi packages. The tutorial walks through Claude/Codex marketplace installation; see [Pi installation](installing-artifacts.md#pi) for its npm route.
+- [Ship a standard hooks package](tutorials/05-portable-hooks.md): combine Agent Plugins 1.1 commands with TypeScript, then check the package against a client.
+- [Distribute a native package](tutorials/04-packaging-with-agent-plugins.md): Agent Plugins 1.0 → native Claude/Codex marketplace plugins or OpenCode/Pi packages. The tutorial walks through Claude/Codex marketplace installation; see [Pi installation](installing-artifacts.md#pi) for its npm route.
 - [Maintain a repository](project-integration.md): direct hooks, skills, and MCP with init, sync, and verify.
 - [Configuration and commands](configuration.md): source forms, delivery, policies, and build reports.
 
@@ -29,6 +30,7 @@ Step-by-step walkthroughs, each built on a runnable project in [`examples/`](../
 | [2. Rewriting tool input](tutorials/02-rewriting-tool-input.md) | Required vs optional capabilities; feature detection; graceful degradation | [`examples/rewrite-shell`](../examples/rewrite-shell/) |
 | [3. Injecting context](tutorials/03-injecting-context.md) | Adding model-visible context; when a target can't do what you want; per-target policies | [`examples/context-injection`](../examples/context-injection/) |
 | [4. Packaging with Agent Plugins](tutorials/04-packaging-with-agent-plugins.md) | Combined hooks, skills, bundled MCP, and Claude/Codex marketplace installation | [`examples/agent-plugin`](../examples/agent-plugin/) |
+| [5. Ship portable hooks](tutorials/05-portable-hooks.md) | Mix authored and TypeScript hooks, simulate a denial, re-import the package and check delivery | [`examples/portable-hooks`](../examples/portable-hooks/) |
 
 ## 🛠 Guides
 
@@ -57,6 +59,7 @@ Step-by-step walkthroughs, each built on a runnable project in [`examples/`](../
 ## How the pieces fit
 
 ```text
+hooks or Agent Plugins 1.1 ──── check / build ── standard hooks package
 hooks + Agent Plugins package ── check / build ── native distributable packages
 hooks + direct skills / MCP ──── sync ─────────── native project integration
                                 verify ───────── drift detection

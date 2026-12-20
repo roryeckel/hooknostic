@@ -8,7 +8,8 @@ The same default configuration delivers hooks and skills to Pi with a named MCP 
 [Agent Plugins 1.0](https://agent-plugins.org/specification) standardizes the manifest,
 Agent Skills, MCP servers, and namespaced client extensions. Hooknostic reads that source
 unchanged and translates it to each harness's native layout. Portable TypeScript hooks
-are optional; they complement the standard, whose v1 portable components exclude hooks.
+are optional; they complement 1.0, which has no portable hook declarations.
+To ship a standard `hooks.json`, see [Tutorial 5 — Agent Plugins 1.1](05-portable-hooks.md).
 
 ## Build the existing example
 

@@ -62,6 +62,8 @@ Read these when you want to know *why* something works the way it does, not just
 | [0054 — Checking generated groups](0054-agent-plugins-generated-groups.md) | When can a client run a generated tool group but not an opaque command on the same event? |
 | [0055 — Hosting portable commands](0055-agent-plugins-command-host.md) | Who opts in to native translation, and how are independent commands budgeted? |
 | [0056 — One translated continuation per chain](0056-agent-plugins-stop-bridge.md) | When do translated `Stop` commands still run but receive no further follow-up? |
+| [0057 — Installation-name uniqueness](0057-agent-plugins-installation-assumption.md) | When must an installer keep plugin names unique for translated hooks to run? |
+| [0058 — Portable prompt origin](0058-agent-plugins-prompt-origin.md) | Why can a checked prompt hook receive a task the user never typed? |
 
 Each record is immutable once accepted; a change of course gets a new record that
 supersedes the old one rather than a silent edit.

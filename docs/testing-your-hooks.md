@@ -28,10 +28,17 @@ npx hooknostic dispatch --config examples/basic/hooknostic.config.ts --target cl
 Without `--events`, events are read from stdin. Each input line is one event,
 and each output line answers the input line with the same number.
 
+## Agent Plugins 1.1 exports
+
+For a `format: "agent-plugins"` target, supply `session.id` and an absolute
+`session.cwd` on every event. `dispatch` runs the TypeScript hooks and
+prints the standard command's reply in `native`. It doesn't run authored
+commands in `hooks.json`. Try [the two sample prompts](tutorials/05-portable-hooks.md#try-both-prompts).
+
 ## Events
 
-An event is a JSON object in the shape your hooks receive, with the envelope
-filled in for you:
+For native targets, an event is a JSON object in the shape your hooks
+receive, with the envelope filled in for you:
 
 | Field | Default |
 | --- | --- |

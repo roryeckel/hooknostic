@@ -45,7 +45,8 @@ object's prototype instead of adding an entry, and fails with HN501 in either re
   chain apply. Omit the assumption for Codex.
 - `format: "agent-plugins"`: standard package output. Use `specVersion: "1.1.0"` and
   `output` in place of the agent settings. Optional `checkAgainst` names configured
-  package targets to check against the same bytes.
+  package targets to check against the same bytes. Try the
+  [portable hooks walkthrough](tutorials/05-portable-hooks.md).
 - `delivery: "project"`: project artifacts. Direct components and synchronization use
   `project: { root: "." }`. Only one synchronized target per adapter is allowed.
 - Build ranges select the adapter behavior; installed versions do not change compilation.

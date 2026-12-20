@@ -3,6 +3,9 @@
 Compile portable hooks, skills, and MCP servers into native packages or repository
 integrations for Claude Code, Codex, GitHub Copilot CLI, OpenCode, and Pi. Agent Plugins 1.0
 packages can be projected for Claude, Codex, and Copilot marketplace distribution.
+To ship [Agent Plugins 1.1 hooks](https://github.com/roryeckel/hooknostic/blob/master/docs/tutorials/05-portable-hooks.md),
+combine `hooks.json` commands with TypeScript or use either source alone.
+Set `format: "agent-plugins"` on a target to export a portable package.
 Requires Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`.
 
 In a pnpm project, install with pnpm as [Getting started](https://github.com/roryeckel/hooknostic/blob/master/docs/getting-started.md#1-install-the-authoring-and-cli-packages)
