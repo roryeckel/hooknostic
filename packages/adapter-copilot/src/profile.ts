@@ -598,6 +598,15 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
   },
   ...portableHookEvidence,
   ...mixedHookEvidence,
+  // Separate, narrower probes. No direct package route is derived from these records.
+  ...["1.0.128", "1.0.129"].map((version) => ({
+    id: `copilot-portable-boundaries-${version}`,
+    version,
+    date: "2026-12-19",
+    method: "live-probe" as const,
+    artifact: ".capture/agent-plugins-boundaries",
+    what: "Agent Plugins 1.1, Windows and Linux x64, -p with --plugin-dir: PreToolUse saw native rewrites; denials and explicit policy beat allow. One patch combined four operations, glob and task lacked profiles, a failed read reached PostToolUse. Delegation triggered another UserPromptSubmit. Both stop reasons reached one continuation, up to eight continuations; API failure and Linux SIGINT issued no Stop. Exploratory only.",
+  })),
   {
     version: "1.0.111",
     date: "2026-12-08",

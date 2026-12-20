@@ -1,0 +1,152 @@
+# Agent Plugins 1.1: tool, stop and prompt translation boundaries
+
+## Which tools and stops reach a portable handler on Copilot?
+
+**Live probe, 2026-12-19.** Copilot CLI 1.0.128 and 1.0.129, Windows
+and Linux x64 (Ubuntu under WSL2), Node 24.20.0. Headless `-p` with
+`--plugin-dir`. The question is where an authored
+[Agent Plugins 1.1.0 command](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#73-hooks)
+actually runs, what it sees, and what happens to its reply.
+
+### Reproduce
+
+Run `pnpm run bundle` at the workspace root. Use an empty absolute npm
+prefix per build, and a scratch folder outside the checkout. For Linux:
+
+```sh
+npm install --prefix "$prefix" --ignore-scripts --no-save --package-lock=false @github/copilot-linux-x64@1.0.129
+node --experimental-strip-types .capture/agent-plugins-boundaries/drive.mjs --prefix "$prefix" --scratch "$scratch"
+```
+
+Repeat with 1.0.128. On Windows use `@github/copilot-win32-x64`.
+`--only patch` runs a single case; `--only cross` includes its resume.
+The runner prints its new folder. Each case keeps the project, the CLI
+outputs, one `captured/` record per invocation, and `<step>.json` with
+the request bodies, process result and just that step's records. Keep
+these raw files local. The isolated launch uses `COPILOT_OFFLINE=true`;
+each invocation must leave new offline-mode evidence and pass the
+account check. The Linux runs had only loopback up.
+
+The packaged CLI exports a 1.1 source declaring two Node commands on
+all five events. `cross` splits the two commands across plugins, each
+built separately. `rewrite` also builds a native plugin separately and
+copies just its dispatcher and registration into the export, by hand.
+That assembly tests the client, not a compiler route. The loopback
+model scripts the arguments. `patch` uses the Copilot Responses server;
+the other scripts use chat completions. [The verifier](verify.mjs)
+checks the files on disk, the handler inputs and the model requests.
+It does not require one command to run before the other.
+
+### Observations
+
+Both builds on both platforms agreed:
+
+- `duplicate`: declaring the same command twice produced two invocations
+  and two copies of each of its session and prompt markers. The other
+  command ran once.
+- `permission`: without blanket permission, only the call with a
+  successful `allow` wrote its file. Neither abstention nor an `allow`
+  printed before exit 1 released the call. `policy`: an explicit
+  `--deny-tool shell` prevented that same allowed write.
+- `rewrite`: both `PreToolUse` commands saw the rewritten command in
+  `tool_input` and the `shell` profile. The new target appeared instead
+  of the original. On the next call, one handler denied the rewritten
+  destination despite the other's `allow`. Native denial also prevailed
+  over portable `allow`. Both reasons reached the model. A nonzero
+  denial did not prevent a permitted write; the nonzero post context
+  was discarded while its sibling arrived.
+- `patch`: a single `apply_patch` produced one pre/post pair per
+  handler, with one call id. The `file.modify` profile described a
+  write, edit, move and delete. The edit and the move shared the same
+  source. All four effects were visible on disk.
+- `read`: a missing file yielded `PostToolUse`, with both a native
+  failure result and a `file.read` error. `glob` had no profile at
+  either boundary. Completed calls retained their id, name and input.
+- `subagent`: the `task` call lacked a profile. The child's `view`
+  had `file.read`. Both post contexts reached the corresponding
+  requesting agent. The same session id covered both agents. There
+  was just one root stop, but a second `UserPromptSubmit` carried the
+  internal delegation prompt, contrary to the recommendation in §7.3.5.
+- `cross`: one plugin's denial beat another's `allow`. A denied call
+  had no post event. Both plugins' stop reasons reached a **single**
+  next request. `continuation_active` went false, true. A new external
+  prompt on resume reset it to false, then true again, with no new
+  `SessionStart`.
+- `limit`: both handlers asked for ten continuations at most. Nine
+  stops produced eight continuations carrying both current reasons;
+  the ninth request to continue was not honored. This is an observed
+  limit, not a portable constant. `failedStop`: two nonzero replies
+  produced no continuation.
+- `fault`: HTTP 400 produced exit 1 and no stop. `interrupt` (Linux
+  only): SIGINT to the live client while its model request was pending
+  produced exit 130 and no stop.
+
+### Consequences
+
+An optional profile cannot establish complete coverage for a guard
+filtered by tool kind. A mixed mutation is one decision, and a completed
+tool result can describe failure. The stop flag identifies continuation
+work, not which hook requested it or how many turns remain.
+
+These are observations about authored commands in this mode. They do
+not establish SDK mappings, interactive or marketplace behavior for
+these events, other tools, sandbox or organization policy, or a checked
+route. The [installation and dispatch probe](../agent-plugins-copilot/README.md)
+is the evidence for checked session and prompt delivery.
+
+## Can two native Codex plugins implement portable prompt denial?
+
+**Live probe, 2026-12-19.** Codex CLI 0.179.0 and 0.180.0-alpha.8,
+Windows and Linux x64. [The prompt rule](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#735-userpromptsubmit)
+forbids automatically delivering either the denied submission **or any
+context from that occurrence** to the model, even on a later turn.
+This tests a proposed translation using native hooks. It does not ask
+Codex to install a 1.1 manifest.
+
+### Reproduce
+
+Use the same workspace and scratch setup, with a new prefix for each
+build. On Linux:
+
+```sh
+npm install --prefix "$prefix" --ignore-scripts --no-save --package-lock=false @openai/codex@0.179.0
+binary="$prefix/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"
+node --experimental-strip-types .capture/agent-plugins-boundaries/codex.mjs --prefix "$prefix" --scratch "$scratch" --binary "$binary"
+```
+
+On Windows the relative binary path is
+`node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe`.
+The runner uses fresh homes, a local marketplace, two native plugins and
+the loopback Responses model. Hook trust is bypassed for these synthetic
+packages in the scratch project. The playback helper disables account
+skills in the temporary config; on Windows the profile itself can still
+be read. The Linux runs had only loopback up.
+
+### Observation and consequence
+
+Each plugin installs one native `UserPromptSubmit` hook. Each writes a
+random context marker, except on a prompt naming it as the blocker.
+Then it returns `decision: "block"` and its sibling writes a marker
+reserved for that denial. Neither denied-turn marker is in the prompts.
+Both hooks ran on all five submissions in the same session:
+
+| Step | Model requests | Denied-turn markers in developer messages |
+| --- | ---: | --- |
+| New session | 1 | None; both normal contexts arrived |
+| A blocks | 0 | — |
+| Resume with a new prompt | 1 | B's context from the preceding denial |
+| B blocks | 0 | — |
+| Resume with another prompt | 1 | A's and B's contexts from the denials |
+
+All five `exec` processes exited 0. Neither denied prompt reached the
+model. The verifier checks the marker in the actual request input, not
+local history or CLI output. The hook environment included `PLUGIN_ROOT`
+matching each installed directory and distinct `PLUGIN_DATA` paths;
+the process directory was the project. No install update or MCP sharing
+was exercised.
+
+An independent native registration per plugin cannot implement this
+portable guarantee on the tested route. Combining commands *inside*
+each plugin still leaves the other plugin's context outside its control.
+This is a counterexample to that translation, not a claim about every
+possible integration or about Codex's own native contract.
