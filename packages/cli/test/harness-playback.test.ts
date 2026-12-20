@@ -45,6 +45,8 @@ import {
 import { driveBridge } from "../../../.capture/agent-plugins-boundaries/codex-bridge.mjs";
 // @ts-expect-error The shared native package probe is plain JavaScript.
 import { codexProbe } from "../../../.capture/agent-plugins-boundaries/codex-probe.mjs";
+// @ts-expect-error The shared native package probe is plain JavaScript.
+import { driveStopBridge } from "../../../.capture/agent-plugins-boundaries/codex-stop-bridge.mjs";
 // @ts-expect-error The shared package capture driver is plain JavaScript.
 import { drive as drivePortableCopilot } from "../../../.capture/agent-plugins-copilot/drive.mjs";
 // @ts-expect-error The shared read-only npm registry fixture is plain JavaScript.
@@ -4870,39 +4872,44 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
   // Watch later clients with a verified package. Passing playback alone
   // never extends the range the compiler accepts.
   const bridgeClient = playbackVersion ?? adapter?.harness.referenceVersion;
-  for (const mixed of [false, true]) {
-    const bridge = adapter?.sessionBridge;
-    const builds = (mixed ? bridge?.nativeCompanion : bridge)?.validatedOn
-      .map((record) => record.version)
-      .sort(semver.compare);
-    it.skipIf(
-      adapter?.id !== "codex" ||
-        !builds?.[0] ||
-        !bridgeClient ||
-        !semver.valid(bridgeClient) ||
-        semver.lt(bridgeClient, builds[0]),
-    )(
-      mixed
-        ? "hosts translated SessionStart beside native session and prompt hooks"
-        : "hosts translated Agent Plugins SessionStart across installs, resume, delegation and update",
-      async () => {
-        const run = await mkdtemp(join(tmpdir(), "hooknostic-bridge-"));
-        tempDirs.push(run);
-        const project = join(run, "project");
-        await mkdir(project);
-        const probe = await codexProbe({
-          run,
-          launch: codexLaunch(project),
-          exe: "codex",
-          playbackQuiet,
-          runLaunched,
-          startModelPlayback,
-        });
-        expect(probe.version.split(" ").at(-1)).toBe(bridgeClient);
-        await driveBridge(probe, builds!.find((v) => v === bridgeClient) ?? builds!.at(-1), mixed);
-      },
-      240_000,
-    );
+  for (const [event, drive] of [
+    ["SessionStart", driveBridge],
+    ["Stop", driveStopBridge],
+  ] as const) {
+    for (const mixed of [false, true]) {
+      const bridge = adapter?.sessionBridge?.events[event];
+      const builds = (mixed ? bridge?.nativeCompanion : bridge)?.validatedOn
+        .map((record) => record.version)
+        .sort(semver.compare);
+      it.skipIf(
+        adapter?.id !== "codex" ||
+          !builds?.[0] ||
+          !bridgeClient ||
+          !semver.valid(bridgeClient) ||
+          semver.lt(bridgeClient, builds[0]),
+      )(
+        mixed
+          ? `hosts translated ${event} beside native session and prompt hooks`
+          : `hosts translated Agent Plugins ${event} across installs, resume, delegation and update`,
+        async () => {
+          const run = await mkdtemp(join(tmpdir(), "hooknostic-bridge-"));
+          tempDirs.push(run);
+          const project = join(run, "project");
+          await mkdir(project);
+          const probe = await codexProbe({
+            run,
+            launch: codexLaunch(project),
+            exe: "codex",
+            playbackQuiet,
+            runLaunched,
+            startModelPlayback,
+          });
+          expect(probe.version.split(" ").at(-1)).toBe(bridgeClient);
+          await drive(probe, builds!.find((v) => v === bridgeClient) ?? builds!.at(-1), mixed);
+        },
+        240_000,
+      );
+    }
   }
 
   // The Codex half of the same claim the Claude lane above establishes, and the

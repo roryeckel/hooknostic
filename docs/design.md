@@ -1689,10 +1689,10 @@ JSON pointers, native hook ids and the evidence for each. A successful
 `editor` check applies to `dist/editor`; add `checkAgainst: ["editor"]`
 to `portable` to check `dist/portable` as well.
 
-#### Translating SessionStart for Codex
+#### Translating SessionStart and Stop for Codex
 
-Use this when you have a 1.1 package with `SessionStart` commands and
-want to install it through a local Codex marketplace. The input can be an
+Use this when you have a 1.1 package with `SessionStart`, `Stop` or both
+and want to install it through a local Codex marketplace. The input can be an
 earlier standalone export, including a bundled TypeScript group. The
 consumer needs only that directory. No `entry` or project SDK is needed.
 
@@ -1717,7 +1717,19 @@ portable package lives under `portable/` inside the installation. Each
 command sees that directory as its working directory and `PLUGIN_ROOT`,
 the project's absolute path as input `cwd`, and the installation's
 persistent directory as `PLUGIN_DATA`. The bridge creates that directory.
-On resume the native event fires again but the portable commands do not.
+On resume the native start fires again but portable `SessionStart` does not.
+
+`Stop` runs after a normal root response, even an empty one. On the first
+response, all successful `continue` reasons from all installations go into
+**one follow-up**. Each reason is enclosed in bracket lines so that even
+whitespace-only text survives. A continuation runs the commands again with
+`continuation_active: true`. They can observe that response and update state,
+but the bridge will not ask for another pass. The flag covers requests from
+other hooks too. A new external prompt resets it, including on resume.
+Independent native hooks can still request work. The bridge reports an
+unhonored request on stderr; `codex exec` did not display that notice in
+the [installation probes](../.capture/agent-plugins-boundaries/README.md#translated-stop).
+See [ADR-0056](decisions/0056-agent-plugins-stop-bridge.md).
 
 The [tested route](../.capture/agent-plugins-boundaries/README.md#translated-packages)
 covers Codex CLI 0.179.0 and 0.180.0-alpha.8, Windows and Linux x64,
@@ -1745,9 +1757,12 @@ adding its original entry again requests a second execution.
 Translation is `emulated`. `check` and `build` fail without explicit
 opt-in or if any requested build lacks evidence. `checkAgainst` always
 requires the client to read the unchanged standard package. Use
-`hooknostic inspect editor --config hooknostic.config.ts --component agent-plugin.hooks.SessionStart`
+`hooknostic inspect editor --config hooknostic.config.ts --component agent-plugin.hooks.Stop`
 to see the conditions; `check --json` and `build --json` include
 `projection.bridge` with the route, command pointers, limits and evidence.
+`nativeTimeoutSecondsByEvent` gives each registration's deadline;
+`nativeTimeoutSeconds` is the longest. When `Stop` is selected,
+`maxConsecutiveContinuations` is `1`.
 `native` lists selected entry hooks; `nativeEvidence` records the separate
 checks for running them alongside the bridge.
 `deferred` means a diagnostic run skipped a materializer. A build validates
@@ -1756,10 +1771,10 @@ the resulting package before committing it.
 The defaults are `hookBridge: { timeoutMs: 5000, maxOutputBytes: 1048576 }`
 per child. The byte limit counts stdout and stderr together. Each wave
 of up to four children gets the timeout plus five seconds for possible
-tree termination; the native deadline adds `runtime.processAllowanceMs`
-once and rounds up to seconds. These are separate from `runtime.timeoutMs`
+tree termination. Each event's deadline counts only its own waves, adds
+`runtime.processAllowanceMs` once and rounds up to seconds. These are separate from `runtime.timeoutMs`
 and `runtime.contextCharLimit` inside an exported group. Each failed child
-loses only its own reply. Codex receives every successful context and can
+loses only its own reply. Codex receives the combined output and can
 present large output as a preview with a path to the complete text.
 See [ADR-0055](decisions/0055-agent-plugins-command-host.md).
 
@@ -1772,7 +1787,7 @@ file tree safely, and defines a target-neutral projector contract. Projectors be
 adapters and carry versioned component support profiles. The [loader](../packages/agent-plugin/README.md)
 selects an exact release by manifest schema. Only a 1.1 package has a portable
 `hooks.json` component. Native package builds require [direct delivery](#named-agent-plugins-11-packages)
-or [explicit translation](#translating-sessionstart-for-codex) for 1.1 input.
+or [explicit translation](#translating-sessionstart-and-stop-for-codex) for 1.1 input.
 The 1.0 projector never handles it, even under warning policies.
 
 ```

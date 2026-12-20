@@ -1014,7 +1014,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
           location: { file: "plugin.json" },
           message: `Agent Plugins ${loaded.package.specVersion} requires a format target, verified direct consumption or an explicit verified package hookBridge.`,
           ...(config.targets[id]!.delivery === "package" && adapterFor(id)?.sessionBridge
-            ? { remediation: "For a supported SessionStart package, opt in with hookBridge: {} on this target." }
+            ? { remediation: "For a supported hook package, opt in with hookBridge: {} on this target." }
             : {}),
         });
         return fail();

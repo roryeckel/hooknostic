@@ -20,10 +20,14 @@ export function describePackageHooks(target: BuildTargetReport): string[] {
     lines.push(
       `Agent Plugins ${hooks.specVersion}: ${hooks.route}, ${hooks.authored.length} authored commands, ${hooks.native.length} native hooks${hooks.scope ? ` — ${hooks.scope}` : ""}`,
     );
-  if (bridge)
+  if (bridge) {
+    const deadlines = Object.entries(bridge.nativeTimeoutSecondsByEvent)
+      .map(([event, seconds]) => `${event} ${seconds} s`)
+      .join(", ");
     lines.push(
-      `hookBridge: ${bridge.timeoutMs} ms, ${bridge.maxOutputBytes} combined stdout/stderr bytes per command, ${bridge.concurrency} concurrent, ${bridge.nativeTimeoutSeconds} s native timeout; Node ${bridge.node}`,
+      `hookBridge: ${bridge.timeoutMs} ms, ${bridge.maxOutputBytes} combined stdout/stderr bytes per command, ${bridge.concurrency} concurrent${deadlines ? `, native timeout: ${deadlines}` : ""}; Node ${bridge.node}`,
     );
+  }
   for (const client of target.standard?.clients ?? [])
     lines.push(
       `${client.target} (${client.adapter} ${client.requestedVersion}): ${client.route}${client.scope ? ` — ${client.scope}` : ""}`,

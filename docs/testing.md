@@ -150,6 +150,10 @@ on prompt denial and on a failed native guard process under `onHookError: "block
 The manual [native Stop controls](../.capture/agent-plugins-boundaries/README.md#can-codex-combine-stop-requests)
 check cross-plugin reasons, repeated continuations, resume, delegation,
 an empty response, invocation failures, model failure and Linux interruption.
+The [translated Stop drives](../.capture/agent-plugins-boundaries/README.md#translated-stop)
+in playback require a single combined follow-up, even when every installed
+TypeScript group asks again. They also verify the resumed prompt, the
+failure-only case and the absence of a root stop on delegated completion.
 
 The Claude, Codex, OpenCode v1, Pi and Copilot playback lanes also configure and
 call the in-repository stdio MCP fixture server. The dedicated MCP drive requires

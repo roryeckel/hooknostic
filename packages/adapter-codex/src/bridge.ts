@@ -5,7 +5,12 @@ import { contentsText } from "@hooknostic/agent-plugin";
 import type { AgentPluginSessionBridge, GeneratedArtifact } from "@hooknostic/core";
 
 import { CODEX_PLUGIN_HOOKS_PATH, CODEX_PLUGIN_MANIFEST_PATH, CODEX_PLUGIN_RUNTIME_PATH } from "./generate.js";
-import { sessionBridgeEvidence, sessionCompanionEvidence } from "./profile.js";
+import {
+  sessionBridgeEvidence,
+  sessionCompanionEvidence,
+  stopBridgeEvidence,
+  stopCompanionEvidence,
+} from "./profile.js";
 import { wellFormed } from "./well-formed.js";
 
 const scriptPath = /^(?:runtime\/)?[\w.-]+\.mjs$/;
@@ -36,15 +41,30 @@ function companion(files: readonly GeneratedArtifact[]) {
 export const sessionBridge: AgentPluginSessionBridge = {
   specVersion: "1.1.0",
   scope:
-    "Windows/Linux x64, codex exec, local marketplace, Node on PATH; new root sessions only, packaged SessionStart .mjs scripts at the root or under runtime/. Codex may present large context as a preview with a full-output file.",
-  validatedOn: sessionBridgeEvidence,
-  nativeCompanion: {
-    events: ["session.start", "prompt.before"],
-    registration: CODEX_PLUGIN_HOOKS_PATH,
-    validatedOn: sessionCompanionEvidence,
+    "Windows/Linux x64, codex exec, local marketplace, Node on PATH; packaged .mjs scripts at the root or under runtime/. Codex may present large output as a preview with a full-output file.",
+  events: {
+    SessionStart: {
+      scope: "SessionStart runs for new root sessions only.",
+      validatedOn: sessionBridgeEvidence,
+      nativeCompanion: {
+        events: ["session.start", "prompt.before"],
+        registration: CODEX_PLUGIN_HOOKS_PATH,
+        validatedOn: sessionCompanionEvidence,
+      },
+    },
+    Stop: {
+      scope:
+        "Stop runs on normal root responses, including continuations. Translated commands can request one follow-up per chain across plugins.",
+      validatedOn: stopBridgeEvidence,
+      nativeCompanion: {
+        events: ["session.start", "prompt.before"],
+        registration: CODEX_PLUGIN_HOOKS_PATH,
+        validatedOn: stopCompanionEvidence,
+      },
+    },
   },
   packageRoot,
-  problems(source, plan, deferredRoots) {
+  problems(source, deferredRoots) {
     const problems: string[] = [];
     const paths = new Set(source.files.map((file) => file.path));
     if (source.manifest.extensions) problems.push("plugin.json: unverified manifest extensions with hookBridge.");
@@ -54,10 +74,10 @@ export const sessionBridge: AgentPluginSessionBridge = {
         `${path}: Codex hookBridge requires a hook-only package of .mjs scripts at the root or under runtime/.`,
       );
     }
-    for (const { index, handler } of source.hooks ?? []) {
-      const pointer = `hooks.json#/hooks/SessionStart/${index}`;
+    for (const { event, index, handler } of source.hooks ?? []) {
+      const pointer = `hooks.json#/hooks/${event}/${index}`;
       if (handler.extensions) problems.push(`${pointer}: unverified handler extensions with hookBridge.`);
-      const args = plan.commands[index]!;
+      const args = handler.args ?? [];
       const script = args[0];
       const path = script?.startsWith(prefix) ? script.slice(prefix.length) : "";
       if (!scriptPath.test(path) || (!paths.has(path) && !deferredRoots.some((root) => path.startsWith(`${root}/`))))
@@ -73,7 +93,7 @@ export const sessionBridge: AgentPluginSessionBridge = {
     return `import { runSessionBridge } from ${JSON.stringify(shim.replaceAll("\\", "/"))};
 await runSessionBridge(${JSON.stringify(plan)}, ${JSON.stringify(packageRoot)});`;
   },
-  compile(manifest, timeout, bundle, compiled) {
+  compile(manifest, deadlines, bundle, compiled) {
     // As in the native 1.0 projector. Keep the entire 1.1 manifest available
     // to the scripts, including URLs with no established native equivalent.
     const native = {
@@ -92,8 +112,10 @@ await runSessionBridge(${JSON.stringify(plan)}, ${JSON.stringify(packageRoot)});
     const path = nativeHooks ? companionPath : CODEX_PLUGIN_RUNTIME_PATH;
     const command = `node "\${PLUGIN_ROOT}/${path}"`;
     const document = nativeHooks?.document ?? { hooks: {} };
-    const groups = (document.hooks.SessionStart ??= [{ hooks: [] }]);
-    groups[0]!.hooks.push({ type: "command", command, timeout });
+    for (const [event, timeout] of Object.entries(deadlines)) {
+      const groups = (document.hooks[event] ??= [{ hooks: [] }]);
+      groups[0]!.hooks.push({ type: "command", command, timeout });
+    }
     return [
       { path: CODEX_PLUGIN_MANIFEST_PATH, contents: JSON.stringify(native, null, 2) + "\n" },
       { path: CODEX_PLUGIN_HOOKS_PATH, contents: JSON.stringify(document, null, 2) + "\n" },

@@ -13,8 +13,10 @@ import { hooknosticConfigSchema } from "@hooknostic/sdk/schemas";
 
 const cli = fileURLToPath(new URL("../bin/hooknostic.mjs", import.meta.url));
 const registry = { codex: codexAdapter(), copilot: copilotAdapter() };
-const versions = registry.codex.sessionBridge!.validatedOn.map((record) => record.version);
-const companion = registry.codex.sessionBridge!.nativeCompanion!;
+const start = registry.codex.sessionBridge!.events.SessionStart!;
+const stop = registry.codex.sessionBridge!.events.Stop!;
+const versions = start.validatedOn.map((record) => record.version);
+const companion = start.nativeCompanion!;
 const together = companion.validatedOn.map((record) => record.version).join(" || ");
 const editor = { adapter: "codex", version: versions.join(" || "), delivery: "package", output: "native" };
 const translated = { ...editor, hookBridge: {} };
@@ -49,7 +51,7 @@ async function fixture() {
   return { root, input, configPath, config, hooks, build, command };
 }
 
-describe("Agent Plugins SessionStart bridge", () => {
+describe("Agent Plugins session bridge", () => {
   it("accepts only bounded limits on a selected native package", () => {
     const parse = (target: object, components: object = { root: "input" }) =>
       hooknosticConfigSchema.safeParse({
@@ -233,8 +235,10 @@ describe("Agent Plugins SessionStart bridge", () => {
         expect.objectContaining({ code: "HN205", message: expect.stringContaining(reason) }),
       );
     };
-    await hooks({ Stop: [script], SessionStart: [script] });
-    await reject("Stop/0");
+    await hooks({ UserPromptSubmit: [script], SessionStart: [script] });
+    await reject("UserPromptSubmit/0");
+    await hooks({ Stop: [script, { command: "node", args: ["-e", ""] }], SessionStart: [script] });
+    await reject("Stop/1");
     for (const unsupported of [
       { command: "python" },
       { command: "node", args: ["-e", ""] },
@@ -397,7 +401,10 @@ describe("Agent Plugins SessionStart bridge", () => {
     for (const validatedOn of [partial, [rolling, ...partial]]) {
       const limited = {
         ...codex,
-        sessionBridge: { ...codex.sessionBridge!, nativeCompanion: { ...companion, validatedOn } },
+        sessionBridge: {
+          ...codex.sessionBridge!,
+          events: { SessionStart: { ...start, nativeCompanion: { ...companion, validatedOn } } },
+        },
       };
       const result = await build({ registry: { codex: limited } });
       expect(result.report.diagnostics).toContainEqual(
@@ -406,6 +413,184 @@ describe("Agent Plugins SessionStart bridge", () => {
       expect(result.report.targets.editor?.projection?.bridge?.route).toBe("unavailable");
       await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
     }
+  });
+
+  it("budgets Stop independently and forwards all successful reasons only on the initial response", async () => {
+    const { root, input, command, hooks, config } = await fixture();
+    const version = stop.validatedOn.map((r) => r.version).join(" || ");
+    const args = (reason: string) => ({ command: "node", args: ["${PLUGIN_ROOT}/again.mjs", reason] });
+    const commands = [args("one"), args(" \n\u0085 "), args("exit"), args("wrong"), args("one")];
+    await hooks({ Stop: commands, SessionStart: [script] });
+    await config({
+      components: { root: "input" },
+      targets: { editor: { ...translated, version } },
+      runtime: { onHookError: "block", processAllowanceMs: 3001 },
+    });
+    await writeFile(join(input, "start.mjs"), `process.stdout.write('{"additional_context":"start"}')`);
+    await writeFile(
+      join(input, "again.mjs"),
+      `import {readFileSync,writeFileSync} from "node:fs";
+       import {randomUUID} from "node:crypto";
+       import {join} from "node:path";
+       const input=JSON.parse(readFileSync(0,"utf8"));
+       writeFileSync(join(process.env.PLUGIN_DATA,randomUUID()+".json"),JSON.stringify(input));
+       const reason=process.argv[2];
+       if(reason==="exit")process.exitCode=1;
+       process.stdout.write(JSON.stringify(reason==="wrong"?{additional_context:"wrong"}:{decision:"continue",reason}));`,
+    );
+    const inspect = (range: string) =>
+      JSON.parse(
+        command(
+          "inspect",
+          "codex",
+          "--version",
+          range,
+          "--component",
+          "agent-plugin.hooks.Stop",
+          "--delivery",
+          "package",
+          "--json",
+        ),
+      ).components[0];
+    expect(inspect(version)).toMatchObject({
+      level: "emulated",
+      maxConsecutiveContinuations: 1,
+      rationale: expect.stringContaining("one follow-up"),
+      evidence: stop.validatedOn,
+    });
+    expect(inspect(`${version} || ${registry.codex.harness.referenceVersion}`).level).toBe("unsupported");
+    expect(command("check")).toContain("one follow-up");
+    const report = JSON.parse(command("build", "--json")).targets.editor.projection;
+    expect(report.bridge).toMatchObject({
+      route: "translated",
+      maxConsecutiveContinuations: 1,
+      nativeTimeoutSecondsByEvent: { SessionStart: 14, Stop: 24 },
+      evidence: expect.arrayContaining([...start.validatedOn, ...stop.validatedOn]),
+    });
+    expect(report.components).toMatchObject({
+      "agent-plugin.hooks.Stop": { support: "emulated", discovered: 5, emitted: 5 },
+      "agent-plugin.hooks.SessionStart": { discovered: 1, emitted: 1 },
+    });
+    const dir = join(root, "relocated");
+    await rename(join(root, "native"), dir);
+    const registration = JSON.parse(await readFile(join(dir, "hooks.json"), "utf8")).hooks;
+    const entry = { type: "command", command: 'node "${PLUGIN_ROOT}/hooknostic/hooknostic.mjs"' };
+    expect(registration).toEqual({
+      SessionStart: [{ hooks: [{ ...entry, timeout: 14 }] }],
+      Stop: [{ hooks: [{ ...entry, timeout: 24 }] }],
+    });
+    const data = join(root, "persistent");
+    const invoke = (event: object) =>
+      spawnSync(process.execPath, [join(dir, "hooknostic/hooknostic.mjs")], {
+        cwd: root,
+        input: JSON.stringify({
+          session_id: "opaque",
+          cwd: root,
+          hook_event_name: "Stop",
+          last_assistant_message: null,
+          turn_id: "internal",
+          ...event,
+        }),
+        encoding: "utf8",
+        env: { ...process.env, PLUGIN_ROOT: dir, PLUGIN_DATA: data },
+        timeout: 20_000,
+      });
+    for (const bad of [
+      {},
+      { stop_hook_active: "false" },
+      { stop_hook_active: false, hook_event_name: "SubagentStop" },
+      { stop_hook_active: false, agent_id: "child" },
+    ])
+      expect(invoke(bad).stdout).toBe("");
+    await expect(readdir(data)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(
+      JSON.parse(invoke({ hook_event_name: "SessionStart", source: "startup" }).stdout).hookSpecificOutput
+        .additionalContext,
+    ).toBe("start");
+    for (const active of [false, true]) {
+      const result = invoke({ stop_hook_active: active });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain("Stop/2: exit 1");
+      expect(result.stderr).toContain("Stop/3: invalid reply");
+      if (active) {
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toContain("one follow-up");
+      } else {
+        expect(JSON.parse(result.stdout)).toEqual({
+          decision: "block",
+          reason: "[\none\n]\n[\n \n\u0085 \n]\n[\none\n]",
+        });
+        expect(result.stderr).not.toContain("one follow-up");
+      }
+      const files = await readdir(data);
+      expect(files).toHaveLength(5);
+      for (const file of files) {
+        const path = join(data, file);
+        expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+          hook_event_name: "Stop",
+          session_id: "opaque",
+          cwd: root,
+          continuation_active: active,
+        });
+        await rm(path);
+      }
+    }
+  }, 60_000);
+
+  it("requires separate Stop and companion evidence before admitting a Stop package", async () => {
+    const { root, config, build, hooks } = await fixture();
+    const codex = registry.codex;
+    const bridge = codex.sessionBridge!;
+    const version = stop.validatedOn.map((r) => r.version).join(" || ");
+    const configure = (entry?: string) =>
+      config({ entry, components: { root: "input" }, targets: { editor: { ...translated, version } } });
+    await configure();
+    await hooks({ Stop: [script] });
+    const attempt = (events: typeof bridge.events) =>
+      build({ registry: { codex: { ...codex, sessionBridge: { ...bridge, events } } } });
+    const incomplete = { ...stop, validatedOn: stop.validatedOn.slice(1) };
+    for (const events of [{ SessionStart: start }, { ...bridge.events, Stop: incomplete }]) {
+      const result = await attempt(events);
+      expect(result.ok).toBe(false);
+      expect(result.report.diagnostics).toContainEqual(
+        expect.objectContaining({ code: "HN205", message: expect.stringContaining("Stop/0") }),
+      );
+    }
+    const result = await attempt({ Stop: stop });
+    expect(result.ok, JSON.stringify(result.report.diagnostics)).toBe(true);
+    expect(Object.keys(JSON.parse(await readFile(join(root, "native/hooks.json"), "utf8")).hooks)).toEqual(["Stop"]);
+    expect(result.report.targets.editor?.projection?.components["agent-plugin.hooks.SessionStart"]).toBeUndefined();
+    await configure("entry.ts");
+    const source = (event: string) =>
+      writeFile(
+        join(root, "entry.ts"),
+        `export default {name:"session",hooks:[{id:"native",event:"${event}",capabilities:{},run:()=>undefined}]};`,
+      );
+    await source("session.start");
+    await hooks({ SessionStart: [script], Stop: [script] });
+    for (const event of ["SessionStart", "Stop"] as const) {
+      const profile = bridge.events[event]!;
+      const native = profile.nativeCompanion!;
+      const lacking = await attempt({
+        ...bridge.events,
+        [event]: {
+          ...profile,
+          nativeCompanion: { ...native, validatedOn: native.validatedOn.slice(1) },
+        },
+      });
+      expect(lacking.report.diagnostics).toContainEqual(
+        expect.objectContaining({ code: "HN205", message: expect.stringContaining("native dispatcher") }),
+      );
+    }
+    const mixed = await build();
+    expect(mixed.report.targets.editor?.projection?.bridge).toMatchObject({
+      route: "translated",
+      nativeEvidence: expect.arrayContaining([...companion.validatedOn, ...stop.nativeCompanion!.validatedOn]),
+    });
+    await source("turn.stop");
+    expect((await build()).report.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN205", message: expect.stringContaining("turn.stop") }),
+    );
   });
 
   it("preflights before providers and rechecks actual files before replacing any output", async () => {
