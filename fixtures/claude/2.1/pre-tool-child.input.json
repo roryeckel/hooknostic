@@ -1,0 +1,16 @@
+{
+  "session_id": "8da3131f-afad-4145-84e8-9cb72666aa2c",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project.homes\\claude\\claude-config\\projects\\C--Users-user-AppData-Local-Temp-opencode-ap11-NyGFLq-runs-claude-tools-vZO2Lt-project\\8da3131f-afad-4145-84e8-9cb72666aa2c.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project",
+  "prompt_id": "66cac3f7-c103-4c20-8eb5-c5bb036caf75",
+  "permission_mode": "default",
+  "agent_id": "ac28b02a5e2c8f3bf",
+  "agent_type": "general-purpose",
+  "effort": { "level": "high" },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project\\shared-original.txt"
+  },
+  "tool_use_id": "toolu_probe_1"
+}

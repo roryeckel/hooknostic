@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "event": "tool.before",
+  "harness": { "id": "claude", "nativeEvent": "PreToolUse" },
+  "session": {
+    "id": "8da3131f-afad-4145-84e8-9cb72666aa2c",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project"
+  },
+  "correlation": {
+    "turnId": "66cac3f7-c103-4c20-8eb5-c5bb036caf75",
+    "toolCallId": "toolu_probe_1",
+    "agentId": "ac28b02a5e2c8f3bf"
+  },
+  "tool": {
+    "kind": "file.read",
+    "nativeName": "Read",
+    "input": {
+      "file_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project\\shared-original.txt"
+    },
+    "file": {
+      "paths": ["C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project\\shared-original.txt"],
+      "pathKey": "file_path"
+    }
+  }
+}

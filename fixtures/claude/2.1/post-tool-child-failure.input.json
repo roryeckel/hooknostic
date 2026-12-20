@@ -1,0 +1,19 @@
+{
+  "session_id": "9d965d8c-b389-49b4-a916-f67325037a0e",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project.homes\\claude\\claude-config\\projects\\C--Users-user-AppData-Local-Temp-opencode-ap11-NyGFLq-runs-claude-tools-vZO2Lt-project\\9d965d8c-b389-49b4-a916-f67325037a0e.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project",
+  "prompt_id": "c2039672-3404-4683-a125-08ee5ccb66a7",
+  "permission_mode": "default",
+  "agent_id": "a798d12db5dab9461",
+  "agent_type": "general-purpose",
+  "effort": { "level": "high" },
+  "hook_event_name": "PostToolUseFailure",
+  "tool_name": "Read",
+  "tool_input": {
+    "file_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project\\childError-original.txt"
+  },
+  "tool_use_id": "toolu_child_1",
+  "error": "File does not exist. Note: your current working directory is C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project.",
+  "is_interrupt": false,
+  "duration_ms": 4
+}

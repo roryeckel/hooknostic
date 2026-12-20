@@ -2,9 +2,11 @@ import type { AgentPluginSessionBridge } from "@hooknostic/core";
 import { nodeBridgeEntry, nodeBridgeProblems } from "@hooknostic/core";
 
 import { claudeHookRuntimePath } from "./generate.js";
-import { promptBridgeControls, sessionBridgeEvidence, stopBridgeEvidence } from "./profile.js";
+import { promptBridgeControls, sessionBridgeEvidence, stopBridgeEvidence, toolBridgeControls } from "./profile.js";
 
 const packageRoot = "portable";
+const toolScope = "In claude -p with two uniquely named local marketplace plugins (Windows/Linux x64),";
+const toolIdLimit = "A parent and child also shared a tool_use_id in one session.";
 
 /** The outer plugin owns the native registration. Nothing in the inner
  * package is registered a second time (.capture/agent-plugins-boundaries). */
@@ -18,6 +20,14 @@ export const sessionBridge: AgentPluginSessionBridge = {
       rationale:
         "With two uniquely named local marketplace plugins (Windows/Linux x64, claude -p), a fast denial interrupted the sibling prompt hook. Independent bridges cannot guarantee invocation of later commands (§7.3.3).",
       validatedOn: promptBridgeControls,
+    },
+    PreToolUse: {
+      rationale: `${toolScope} both saw only the original Read path, so neither could check a sibling's rewrite before execution (§7.3.6). ${toolIdLimit}`,
+      validatedOn: toolBridgeControls,
+    },
+    PostToolUse: {
+      rationale: `${toolScope} both saw only the original Read text, while the model received a sibling's replacement (§7.3.7). ${toolIdLimit}`,
+      validatedOn: toolBridgeControls,
     },
   },
   events: {

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
+import { installControls, names } from "./claude-controls.mjs";
 import { read } from "./session-package.mjs";
 
-const names = ["harbor", "control"];
 const modes = ["json", "exit2"];
 const session = (step) => JSON.parse(step.result.stdout).session_id;
 
@@ -23,26 +23,11 @@ function cases() {
   return steps;
 }
 
-export async function driveClaudePrompts({ run, version, project, json, plugin, list, turn, turns, capture }) {
-  const market = join(run, "market");
+export async function driveClaudePrompts(probe) {
+  const { run, version, project, json, turn, turns, capture } = probe;
   const finished = join(run, "finished");
   mkdirSync(finished);
-  for (const key of names) {
-    const root = join(market, key);
-    json(join(root, ".claude-plugin/plugin.json"), { name: key, version: "1.0.0", description: "Prompt control" });
-    json(join(root, "probe.json"), { run, key });
-    copyFileSync(new URL("./claude-prompt-hook.mjs", import.meta.url), join(root, "record.mjs"));
-    const hook = { type: "command", command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/record.mjs"], timeout: 10 };
-    json(join(root, "hooks/hooks.json"), { hooks: { UserPromptSubmit: [{ hooks: [hook] }] } });
-  }
-  json(join(market, ".claude-plugin/marketplace.json"), {
-    name: "tests",
-    owner: { name: "Hooknostic" },
-    plugins: names.map((name) => ({ name, source: `./${name}`, description: "Prompt control" })),
-  });
-  await plugin(["marketplace", "add", market]);
-  for (const name of names) await plugin(["install", `${name}@tests`, "--scope", "user"]);
-  const installed = await list();
+  const installed = await installControls(probe, "claude-prompt-hook.mjs", ["UserPromptSubmit"]);
   let resume;
   for (const plan of cases()) {
     json(join(run, "plan.json"), plan);

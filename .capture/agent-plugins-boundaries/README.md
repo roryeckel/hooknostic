@@ -763,3 +763,57 @@ and the per-turn records local.
 These observations qualify `Stop` under the [same installation
 condition](../../docs/decisions/0057-agent-plugins-installation-assumption.md)
 as `SessionStart`, with [one follow-up per chain](../../docs/decisions/0056-agent-plugins-stop-bridge.md).
+
+## Can Claude translate tool events?
+
+**Live probes, 2026-12-20.** Claude Code 2.1.238 and 2.1.353 on Windows
+and Linux x64 (Ubuntu under WSL2), Node 24.20.0. Use the
+[installation setup](#reproduce-the-installation-controls) for each
+build. Linux had only loopback up.
+
+```sh
+node --experimental-strip-types .capture/agent-plugins-boundaries/claude.mjs --prefix "$prefix" --scratch "$scratch" --tools
+```
+
+The [driver](claude-tools.mjs) installs two uniquely named plugins in
+one local marketplace at user scope. Both register the same
+[recorder](claude-tools-hook.mjs) for `PreToolUse`, `PostToolUse`,
+`PostToolUseFailure`, `SubagentStart` and `SubagentStop`. The loopback
+model scripts the `Agent` and `Read` calls and chooses their ids.
+Each run produced 62 native hook records in ten `claude -p` sessions
+with 26 agent requests, excluding auxiliary requests. Keep `tools.json`
+and the raw per-session records local.
+
+- **Input.** Two text files have different random contents. In `inputA`
+  and `inputB` one plugin returned `updatedInput` pointing at the second
+  file. Each plugin received one pre hook for the original path. Both
+  post hooks identified the second file and its contents, and the model
+  received that text. Neither plugin could inspect the changed path
+  before execution. In `original` the first file's text reached the
+  model. In `deny` the model received the denial reason instead, with
+  neither a success nor a failure hook.
+- **Result.** In `outputA` and `outputB` both post hooks received the
+  first file's original text. One returned `updatedToolOutput` with a
+  third value. The model received that value instead. Swapping which
+  plugin supplied the replacement did not let its sibling see it.
+  Missing files did reach both `PostToolUseFailure` hooks on root and
+  delegated reads. Their error text reached the model. Both post hooks'
+  context tokens reached the first request continuing the relevant agent
+  on success and on failure.
+- **Correlation.** The parent waited for `Agent` while the child called
+  `Read`. Its first request contained no parent call id. In `distinct`
+  both calls retained their different model ids. In `shared` they had
+  the same `session_id`, `prompt_id` and `tool_use_id`. Only the child
+  call carried `agent_id`, matching `SubagentStart`, `SubagentStop`,
+  the parent tool response and the model-visible hand-back. The child
+  failure in `childError` also carried its agent's id. See the
+  [retained inputs](../../fixtures/claude/2.1/README.md).
+
+An independent pre hook misses the final input required by
+[§7.3.6](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#736-pretooluse).
+An independent post hook cannot see a sibling's replacement for the
+[completed result](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#737-posttooluse).
+Passing through the native id would also violate session uniqueness.
+Neither event qualifies for translation. The optional native
+`correlation.agentId` identifies the delegated agent; it does not turn
+`correlation.toolCallId` into a session-unique key.

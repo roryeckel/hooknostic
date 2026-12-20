@@ -103,6 +103,9 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | 2.1.353 | 2026-12-20 | live-probe | `.capture/agent-plugins-boundaries` | Windows and Linux x64, claude -p, two uniquely named local marketplace plugins: both UserPromptSubmit hooks started. When the faster one denied (JSON block or exit 2), the other never reached its two-second marker under a ten-second deadline. Both finished on allow and on a slow denial. No denied submission or prompt context reached the model on resume. |
 | 2.1.353 | 2026-12-20 | captured | `fixtures/claude/2.1` | Native marketplace Stop on Windows: stop-empty has no last_assistant_message. In stop-continued both ids remain the same, stop_hook_active changes from false to true and the new response text is present. |
 | 2.1.353 | 2026-12-20 | live-probe | `.capture/agent-plugins-boundaries` | Windows and Linux x64, claude -p: two uniquely named local marketplace plugins hosted relocated Agent Plugins 1.1 Stop commands. All successful reasons reached one follow-up. Both saw the continuation flag change from false to true, including after delegation. A new submission on resume reset it. No continuation on failures alone; no native Stop on HTTP 400 or a Linux SIGINT during the request. |
+| 2.1.238 | 2026-12-20 | captured | `fixtures/claude/2.1` | Windows, local marketplace: the parent Agent and child Read pre hooks shared session, prompt and call ids. Only Read carried agent_id. The same id was on its PostToolUse. A second child's missing file produced PostToolUseFailure with that child's id. |
+| 2.1.238 | 2026-12-20 | live-probe | `.capture/agent-plugins-boundaries` | Windows and Linux x64, claude -p, two uniquely named local marketplace plugins: both PreToolUse hooks saw the original Read path when a sibling changed it. Both PostToolUse hooks saw the original text when a sibling replaced it for the model. A parent Agent and its child's Read kept the same model-supplied tool_use_id in one session. Only the child's tool hooks carried its agent_id, including PostToolUseFailure. |
+| 2.1.353 | 2026-12-20 | live-probe | `.capture/agent-plugins-boundaries` | Windows and Linux x64, claude -p, two uniquely named local marketplace plugins: both PreToolUse hooks saw the original Read path when a sibling changed it. Both PostToolUse hooks saw the original text when a sibling replaced it for the model. A parent Agent and its child's Read kept the same model-supplied tool_use_id in one session. Only the child's tool hooks carried its agent_id, including PostToolUseFailure. |
 | 2.1.347 | 2026-12-14 | live-probe | `.capture/harness-playback` | scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified |
 
 #### Optional event fields
@@ -114,12 +117,15 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | `session.end.correlation.turnId` | exact | — |
 | `prompt.before.correlation.turnId` | exact | — |
 | `tool.before.correlation.turnId` | exact | — |
-| `tool.before.correlation.toolCallId` | exact | — |
+| `tool.before.correlation.toolCallId` | exact | The native tool_use_id. A parent and child can have the same id in one session. |
+| `tool.before.correlation.agentId` | exact | Native agent_id on the delegated call. Absent on the root agent's calls. |
 | `tool.after.correlation.turnId` | exact | — |
-| `tool.after.correlation.toolCallId` | exact | — |
+| `tool.after.correlation.toolCallId` | exact | The native tool_use_id. A parent and child can have the same id in one session. |
+| `tool.after.correlation.agentId` | exact | Native agent_id on the delegated call. Absent on the root agent's calls. |
 | `tool.error.error.message` | exact | — |
 | `tool.error.correlation.turnId` | exact | — |
-| `tool.error.correlation.toolCallId` | exact | — |
+| `tool.error.correlation.toolCallId` | exact | The native tool_use_id. A parent and child can have the same id in one session. |
+| `tool.error.correlation.agentId` | exact | Native agent_id on the delegated call. Absent on the root agent's calls. |
 | `permission.request.correlation.turnId` | exact | — |
 | `context.compact.before.trigger` | exact | — |
 | `context.compact.before.correlation.turnId` | exact | — |

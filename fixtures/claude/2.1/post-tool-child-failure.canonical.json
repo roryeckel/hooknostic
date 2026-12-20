@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "event": "tool.error",
+  "harness": { "id": "claude", "nativeEvent": "PostToolUseFailure" },
+  "session": {
+    "id": "9d965d8c-b389-49b4-a916-f67325037a0e",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project"
+  },
+  "correlation": {
+    "turnId": "c2039672-3404-4683-a125-08ee5ccb66a7",
+    "toolCallId": "toolu_child_1",
+    "agentId": "a798d12db5dab9461"
+  },
+  "tool": {
+    "kind": "file.read",
+    "nativeName": "Read",
+    "input": {
+      "file_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project\\childError-original.txt"
+    },
+    "file": {
+      "paths": ["C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project\\childError-original.txt"],
+      "pathKey": "file_path"
+    }
+  },
+  "error": {
+    "message": "File does not exist. Note: your current working directory is C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project."
+  }
+}

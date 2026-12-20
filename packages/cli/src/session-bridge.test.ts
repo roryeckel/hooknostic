@@ -143,31 +143,40 @@ describe("Agent Plugins session bridge", () => {
     );
   }, 30_000);
 
-  it("explains why unique Claude plugin names alone cannot guarantee prompt delivery", async () => {
-    const { config, hooks, build, command } = await fixture();
-    const version = registry.claude.sessionBridge!.counterexamples!.UserPromptSubmit!.validatedOn[0]!.version;
-    const args = ["inspect", "claude", "--component", "agent-plugin.hooks.UserPromptSubmit", "--json", "--version"];
-    const reason = /denial.*sibling.*later commands/i;
-    const row = JSON.parse(command(...args, version)).components[0];
-    expect(row).toMatchObject({
-      level: "unsupported",
-      rationale: expect.stringMatching(reason),
-      counterEvidence: [{ version, method: "live-probe", what: expect.stringContaining("UserPromptSubmit") }],
-    });
-    expect(row).not.toHaveProperty("evidence");
-    const wider = `${version} || ${registry.claude.harness.referenceVersion}`;
-    expect(JSON.parse(command(...args, wider)).components[0]).not.toHaveProperty("counterEvidence");
-    await hooks({ SessionStart: [script], UserPromptSubmit: [script] });
-    for (const target of [claude, unique]) {
-      await config({ components: { root: "input" }, targets: { editor: { ...target, version } } });
-      const result = await build();
-      expect(result.ok).toBe(false);
-      const diagnostic = result.report.diagnostics.find((d) => d.code === ("hookBridge" in target ? "HN205" : "HN503"));
-      expect(diagnostic?.rationale).toMatch(reason);
-      expect(`${diagnostic?.message} ${diagnostic?.rationale}`).toContain("UserPromptSubmit/0");
-      expect(diagnostic?.remediation ?? "").not.toContain("assumeUniquePluginName");
-    }
-  }, 30_000);
+  it.each([
+    ["UserPromptSubmit", /denial.*sibling.*later commands/i],
+    ["PreToolUse", /original.*rewrit.*tool_use_id/i],
+    ["PostToolUse", /original.*replacement.*tool_use_id/i],
+  ] as const)(
+    "explains why unique Claude plugin names alone cannot guarantee %s",
+    async (event, reason) => {
+      const { config, hooks, build, command } = await fixture();
+      const args = ["inspect", "claude", "--component", `agent-plugin.hooks.${event}`, "--json", "--version"];
+      const row = JSON.parse(command(...args, claude.version)).components[0];
+      expect(row).toMatchObject({
+        level: "unsupported",
+        rationale: expect.stringMatching(reason),
+        counterEvidence: [{ version: claude.version, method: "live-probe", what: expect.stringContaining(event) }],
+      });
+      expect(row).not.toHaveProperty("evidence");
+      expect(JSON.parse(command(...args, registry.claude.harness.recommendedRange)).components[0]).not.toHaveProperty(
+        "counterEvidence",
+      );
+      await hooks({ SessionStart: [script], [event]: [script] });
+      for (const target of [claude, unique]) {
+        await config({ components: { root: "input" }, targets: { editor: target } });
+        const result = await build();
+        expect(result.ok).toBe(false);
+        const diagnostic = result.report.diagnostics.find(
+          (d) => d.code === ("hookBridge" in target ? "HN205" : "HN503"),
+        );
+        expect(diagnostic?.rationale).toMatch(reason);
+        expect(`${diagnostic?.message} ${diagnostic?.rationale}`).toContain(`${event}/0`);
+        expect(diagnostic?.remediation ?? "").not.toContain("assumeUniquePluginName");
+      }
+    },
+    30_000,
+  );
 
   it("ships a Claude registration that starts new roots and forks only, with native data and the relocated package", async () => {
     const { root, input, config, command, hooks } = await fixture();

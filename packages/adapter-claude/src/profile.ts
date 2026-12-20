@@ -51,6 +51,26 @@ export const stopBridgeEvidence = [
   },
 ];
 
+export const toolBridgeControls = ["2.1.238", "2.1.353"].map((version) => ({
+  id: `claude-tool-controls-${version}`,
+  version,
+  date: "2026-12-20",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-boundaries",
+  what: "Windows and Linux x64, claude -p, two uniquely named local marketplace plugins: both PreToolUse hooks saw the original Read path when a sibling changed it. Both PostToolUse hooks saw the original text when a sibling replaced it for the model. A parent Agent and its child's Read kept the same model-supplied tool_use_id in one session. Only the child's tool hooks carried its agent_id, including PostToolUseFailure.",
+}));
+
+const toolCallId = {
+  level: "exact" as const,
+  rationale: "The native tool_use_id. A parent and child can have the same id in one session.",
+  evidence: toolBridgeControls.map(({ id }) => ({ record: id })),
+};
+const toolAgentId = {
+  level: "exact" as const,
+  rationale: "Native agent_id on the delegated call. Absent on the root agent's calls.",
+  evidence: [{ record: "claude-child-tools-2.1.238" }],
+};
+
 /**
  * `model.id` on an event captured carrying it (ADR-0049, decision 6), from the
  * hook named `source`: stdin's top-level `model`, verbatim. Scoped to
@@ -597,6 +617,15 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "Native marketplace Stop on Windows: stop-empty has no last_assistant_message. In stop-continued both ids remain the same, stop_hook_active changes from false to true and the new response text is present.",
         },
         ...stopBridgeEvidence,
+        {
+          id: "claude-child-tools-2.1.238",
+          version: "2.1.238",
+          date: "2026-12-20",
+          method: "captured",
+          artifact: "fixtures/claude/2.1",
+          what: "Windows, local marketplace: the parent Agent and child Read pre hooks shared session, prompt and call ids. Only Read carried agent_id. The same id was on its PostToolUse. A second child's missing file produced PostToolUseFailure with that child's id.",
+        },
+        ...toolBridgeControls,
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",
@@ -608,9 +637,8 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
     },
     // Optional event fields (ADR-0027): exactly what the captured fixtures in
     // fixtures/claude/2.1 carry. prompt_id is on every payload except
-    // SessionStart; agent_id is claimed only where a fixture shows it (the
-    // subagent events), not on events fired inside a subagent, which no
-    // capture has recorded. PermissionRequest carries no tool_use_id
+    // SessionStart; agent_id is on subagent events and delegated tool calls.
+    // PermissionRequest carries no tool_use_id
     // (captured on 2.1.238 and 2.1.337, .capture/claude-hook-surface), so its
     // toolCallId is not claimed.
     fields: {
@@ -619,12 +647,15 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
       "session.end.correlation.turnId": { level: "exact" },
       "prompt.before.correlation.turnId": { level: "exact" },
       "tool.before.correlation.turnId": { level: "exact" },
-      "tool.before.correlation.toolCallId": { level: "exact" },
+      "tool.before.correlation.toolCallId": toolCallId,
+      "tool.before.correlation.agentId": toolAgentId,
       "tool.after.correlation.turnId": { level: "exact" },
-      "tool.after.correlation.toolCallId": { level: "exact" },
+      "tool.after.correlation.toolCallId": toolCallId,
+      "tool.after.correlation.agentId": toolAgentId,
       "tool.error.error.message": { level: "exact" },
       "tool.error.correlation.turnId": { level: "exact" },
-      "tool.error.correlation.toolCallId": { level: "exact" },
+      "tool.error.correlation.toolCallId": toolCallId,
+      "tool.error.correlation.agentId": toolAgentId,
       "permission.request.correlation.turnId": { level: "exact" },
       "context.compact.before.trigger": { level: "exact" },
       "context.compact.before.correlation.turnId": { level: "exact" },
