@@ -137,6 +137,13 @@ that only a policy other than `never` would show. A change that honours `ask` on
 interactive TUI would leave it green; that surface is covered only by rerunning
 the manual `.capture/codex-hook-ask` drive with `--surface tui`.
 
+For Agent Plugins 1.1 translation, the separate [Codex marketplace
+controls](../.capture/agent-plugins-boundaries/README.md#can-a-native-codex-plugin-host-sessionstart)
+compare native `SessionStart` on startup, resume and delegation. They
+check markers across an update of one of two same-name installations,
+with and without stdio servers. The default drive in the same script
+checks for sibling context from a denied prompt on resume.
+
 The Claude, Codex, OpenCode v1, Pi and Copilot playback lanes also configure and
 call the in-repository stdio MCP fixture server. The dedicated MCP drive requires
 its tool to reach both `tool.before` and `tool.after` as normalized `mcp`

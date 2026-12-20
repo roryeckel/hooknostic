@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "event": "session.start",
+  "harness": { "id": "codex", "nativeEvent": "SessionStart" },
+  "session": {
+    "id": "01a29178-0b7b-7860-b887-30c4930af38d",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-hooks-dIAuuH\\project"
+  },
+  "correlation": {},
+  "how": "resume"
+}

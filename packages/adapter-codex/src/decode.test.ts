@@ -21,6 +21,8 @@ const INVOCATION = { targetId: "codex", harnessVersion: codexHarness.referenceVe
 
 const CASES = [
   "session-start",
+  "plugin-session-start",
+  "plugin-session-resume",
   "session-end",
   "prompt-submit",
   "pre-tool-bash",
@@ -41,6 +43,8 @@ const CASES = [
   "permission-request-workdir",
   "subagent-start",
   "subagent-stop",
+  "plugin-subagent-start",
+  "plugin-subagent-stop",
   "pre-compact",
   "pre-compact-auto",
   "post-compact-auto",

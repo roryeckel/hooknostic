@@ -949,6 +949,22 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           artifact: ".capture/agent-plugins-boundaries",
           what: "Windows and Linux x64, exec and resume, two native marketplace plugins: either UserPromptSubmit block prevented the request, but the sibling's additionalContext from the denied submission reached the next request as a developer message. Independent native plugin registrations cannot provide Agent Plugins 1.1 prompt discard across plugins.",
         })),
+        {
+          id: "codex-plugin-session-inputs",
+          version: "0.179.0",
+          date: "2026-12-19",
+          method: "captured",
+          artifact: "fixtures/codex/0.148",
+          what: "Native marketplace plugin on Windows: SessionStart on startup and resume with the same session_id, plus SubagentStart and SubagentStop with the root session_id and a distinct agent_id in a new session.",
+        },
+        ...["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+          id: `codex-plugin-session-state-${version}`,
+          version,
+          date: "2026-12-19",
+          method: "live-probe" as const,
+          artifact: ".capture/agent-plugins-boundaries",
+          what: "Windows and Linux x64, exec and resume: two same-name installations from distinct local marketplaces each contributed SessionStart context on startup and resume, not a second start for the delegated task. One hook's nonzero exit lost only its own context. Hooks received distinct PLUGIN_DATA paths, initially absent; markers in the hook-created directories survived updating one package. Native stdio servers received neither reserved variable and saw literal ${PLUGIN_DATA} in argv.",
+        })),
       ],
       notes: [
         ...CODEX_NOTES,

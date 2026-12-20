@@ -1,0 +1,14 @@
+{
+  "session_id": "01a29178-1035-7761-914b-1712d22008eb",
+  "turn_id": "01a29178-11da-7e51-b839-a128f5610766",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-hooks-dIAuuH\\project.homes\\codex\\codex-home\\sessions\\2026\\12\\19\\rollout-2026-12-19T21-21-34-01a29178-1035-7761-914b-1712d22008eb.jsonl",
+  "agent_transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-hooks-dIAuuH\\project.homes\\codex\\codex-home\\sessions\\2026\\12\\19\\rollout-2026-12-19T21-21-34-01a29178-11bc-7a51-b624-5f4bdee895c0.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-hooks-dIAuuH\\project",
+  "hook_event_name": "SubagentStop",
+  "model": "hooknostic-playback",
+  "permission_mode": "default",
+  "stop_hook_active": false,
+  "agent_id": "01a29178-11bc-7a51-b624-5f4bdee895c0",
+  "agent_type": "default",
+  "last_assistant_message": "child-finished"
+}
