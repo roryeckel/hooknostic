@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "harness": {
+    "id": "copilot",
+    "version": "1.0.128",
+    "nativeEvent": "userPromptSubmitted"
+  },
+  "session": {
+    "id": "5993e70d-4897-45fb-b73a-07bb8fffc5ce",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\compiler-57AHqf\\project"
+  },
+  "correlation": {
+    "agentId": "5993e70d-4897-45fb-b73a-07bb8fffc5ce",
+    "parentAgentId": "59900727-293c-40e4-b90a-b38b8bdc14a1"
+  },
+  "event": "prompt.before",
+  "prompt": "Own task 9c4c2fac-89dd-47ca-9fa1-76c972c58295"
+}

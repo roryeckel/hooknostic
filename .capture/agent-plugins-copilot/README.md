@@ -21,8 +21,10 @@ and `--stop-companion both`. Omit `--stop-companion` and add
 `--probe-mixed-stop` to that named command for the **separate**, manually
 assembled continuation counterexample below. Use `--probe-sibling-stop`
 instead to test a continuation from a second package after excluding the
-first package's `Stop`. Use `--probe-names` instead for the independent
-installation-name control. For the negative control install 1.0.127 and
+first package's `Stop`. Other independent controls on the named command:
+`--probe-names` for installation identity and `--probe-delegation standard`
+or `--probe-delegation mixed` for [delegated prompts](#can-a-guard-identify-a-delegated-prompt).
+For the negative control install 1.0.127 and
 use `--route dir --negative`. The runner checks the binary location and prints
 its version and a fresh run folder. `captured/` contains command observations;
 each `<verb>.json` holds only that invocation's rows, model traffic and result.
@@ -139,6 +141,48 @@ On **1.0.128 and 1.0.129**, Windows and Linux x64, all three routes:
   (other package) each yielded their reason, exit 1 and zero requests.
   The next successful submission had none of those prompts or contexts.
   The nonzero, abstention, state and update controls also passed.
+
+### Can a guard identify a delegated prompt?
+
+**Live probe, 2026-12-20.** Copilot CLI 1.0.128 and 1.0.129, Windows and
+Linux x64, headless `-p`, all three installation routes. In
+[`--probe-delegation standard`](delegation.mjs), build both plugins with
+`checkAgainst` at the installed version, then move and re-export them. In
+`mixed`, the first plugin instead runs its TypeScript hooks natively.
+Both have authored portable guards. Neither registers tool or stop hooks.
+
+Script an `explore` task. Resume the parent session with the exact task
+text as an external prompt, then resume again with fresh text.
+
+- `Open`: the child received the task and all three handlers' context.
+  Its answer reached the parent as the tool result. The external replay
+  received the same context additions.
+- `Own`, `Sibling`, `Deny`: either authored guard or the TypeScript
+  dispatcher could block the task. All three ran. No child request reached
+  the model. The parent received a tool result with no answer and went on
+  to finish its turn (exit 0). The external replay was blocked before any
+  model request (exit 1). Each denial printed the corresponding reason.
+  On resume the task remained only in the parent's original tool call.
+  Neither the withheld context nor a denied user message appeared.
+
+The [portable input](../../fixtures/copilot/agent-plugins-1.1/prompt-delegated.input.json)
+was identical for the task and the external replay, including the root
+session ID. [§7.3.5](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#735-userpromptsubmit)
+says internal delegation **SHOULD NOT** trigger `UserPromptSubmit`. It
+requires that external submissions do trigger it. Matching on content
+cannot tell them apart.
+
+The [native input](../../fixtures/copilot/1.0/prompt-before-delegated.input.json)
+for that same task carried `agentId` (the child's `sessionId`) and
+`parentAgentId` (the parent's `sessionId`). The native dispatcher declared
+both correlation fields and received those exact values. Neither ID appeared
+on root submissions. Also repeat with `--route dir --probe-delegation native`
+and the corresponding `--named-version` on Linux x64, builds 1.0.101,
+1.0.106 and 1.0.129. This installs one native 1.0 package alone. `Open`
+and `Deny` gave the same native ID and denial results on all three
+profiles, independent of whether the client can read 1.1. The two ordered
+additions followed the prompt as text on 1.0.101 and 1.0.106, and in a
+system reminder on 1.0.129.
 
 ### Native session and stop hooks alongside portable Stop
 
