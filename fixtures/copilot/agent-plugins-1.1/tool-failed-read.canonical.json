@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "event": "tool.after",
+  "harness": {
+    "id": "agent-plugins",
+    "nativeEvent": "PostToolUse"
+  },
+  "session": {
+    "id": "05cf9e23-09cd-46e9-b111-972584b35165",
+    "cwd": "/home/user/hooknostic-export.5o2Aj9JX/runs/compiler-6VrkBS/project"
+  },
+  "correlation": {
+    "toolCallId": "missing"
+  },
+  "tool": {
+    "nativeName": "view",
+    "kind": "file.read",
+    "input": {
+      "path": "missing.txt"
+    },
+    "profile": {
+      "name": "file.read",
+      "input": {
+        "path": "/home/user/hooknostic-export.5o2Aj9JX/runs/compiler-6VrkBS/project/missing.txt"
+      },
+      "result": {
+        "error": "Path /home/user/hooknostic-export.5o2Aj9JX/runs/compiler-6VrkBS/project/missing.txt does not exist. Please provide a valid path."
+      }
+    }
+  },
+  "output": {
+    "resultType": "failure",
+    "textResultForLlm": "Path /home/user/hooknostic-export.5o2Aj9JX/runs/compiler-6VrkBS/project/missing.txt does not exist. Please provide a valid path.",
+    "error": "Path does not exist",
+    "toolTelemetry": {
+      "properties": {
+        "command": "view",
+        "options": "{\"truncateBasedOn\":\"tokenCount\",\"truncateStyle\":\"middle\"}",
+        "inputs": "[\"path\",\"command\"]",
+        "resolvedPathAgainstCwd": "true",
+        "fileExtension": "[\".txt\"]",
+        "view_failure_category": "not_found",
+        "view_failure_stage": "metadata",
+        "viewType": "unknown"
+      },
+      "metrics": {
+        "resultLength": 127,
+        "resultForLlmLength": 127,
+        "context_token_limit": 128000,
+        "context_current_tokens": 14647,
+        "large_output_threshold_bytes": 20480
+      },
+      "restrictedProperties": {}
+    },
+    "sessionLog": ""
+  }
+}
