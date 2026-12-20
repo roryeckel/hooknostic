@@ -10,7 +10,7 @@ export * from "./effects.js";
 export * from "./events.js";
 export * from "./fields.js";
 export * from "./hook.js";
-// By name: json.ts also holds findNonJsonPathWithSlotChecks, which is internal.
+// By name: json.ts also holds internal slot checks and the wire-only object reader.
 export type { JsonPrimitive, JsonValue } from "./json.js";
 export { copyJsonValue, findNonJsonPath, isJsonValue } from "./json.js";
 export * from "./model.js";

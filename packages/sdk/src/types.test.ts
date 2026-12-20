@@ -208,6 +208,31 @@ describe("compile-time hook contracts", () => {
     expect(h.id).toBe("redact-output");
   });
 
+  it("narrows a reported tool profile without allowing a handler to edit it", () => {
+    const guard = hook("tool.before", {
+      id: "moves",
+      fields: ["tool.profile"],
+      capabilities: { block: "required" },
+      run({ tool }) {
+        const profile = tool.profile;
+        if (!profile) return block("unclassified");
+        // @ts-expect-error the client-reported profile is read-only
+        tool.profile = profile;
+        if (profile.name !== "file.modify") return;
+        // @ts-expect-error no dropping operations from a later guard's view
+        profile.input.operations.pop();
+        for (const op of profile.input.operations) {
+          if (op.kind === "move") {
+            // @ts-expect-error the endpoints of a move are read-only too
+            op.to = op.from;
+            return block(`${op.from} -> ${op.to}`);
+          }
+        }
+      },
+    });
+    expect(guard.fields).toEqual(["tool.before.tool.profile"]);
+  });
+
   it("only allows tool matchers on tool-scoped events", () => {
     const ok = hook("tool.before", {
       id: "match-shell",

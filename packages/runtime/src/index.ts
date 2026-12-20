@@ -3,6 +3,7 @@ export * from "./command-io.js";
 export * from "./plugin-root.js";
 export {
   standardEvents,
+  standardFields,
   standardCapabilities,
   decodeStandardEvent,
   dispatchStandardEvent,

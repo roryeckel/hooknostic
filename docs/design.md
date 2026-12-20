@@ -281,6 +281,10 @@ interface ToolInvocation {
   // `envelope` (stated beside the call; a rewrite drops it) or `none`.
   // Absent means not established, never "the session's directory".
   cwd?: string;
+
+  // Agent Plugins 1.1 only: a partial view reported for this call, when
+  // recognized and valid. See §13.1 and ADR-0051.
+  readonly profile?: ToolProfile;
 }
 ```
 
@@ -1435,6 +1439,10 @@ no harness version. The received standard input survives as `event.raw`.
   and can add context or deny with a nonempty reason. No opinion emits zero
   bytes. `dispatch` simulates the TypeScript group only: supply `session.id`,
   absolute `session.cwd` and, for a prompt, `prompt`.
+- `tool.before` maps to `PreToolUse` and can deny the pending call with
+  `block(reason)`. `tool.after` maps to `PostToolUse` and can add context
+  to a completed result, including a reported failure. See
+  [tool hooks](#tool-hooks-in-a-standard-package) for matcher restrictions.
 - Hooks apply by default. Scope a native-only hook with `targets.exclude:
   ["portable"]` or include only the named native targets. A missing event,
   required effect or declared field fails export even with a warning policy.
@@ -1495,6 +1503,55 @@ requirements, external commands, the output digest and requested clients.
 `standard.clients` records the direct route's scope, evidence and any
 package-specific problems. Native-only selections
 keep build schema 2 and check schema 1. All selected outputs commit together.
+
+#### Tool hooks in a standard package
+
+The client can omit `tool_profile`. A guard filtered by kind could miss a
+call before it gets to check for missing data. Write the policy in an
+unfiltered handler. For example, this guard permits only a recognized file
+read or a file modification containing no move or delete. It blocks every
+other call, including an unclassified one:
+
+```ts
+hook("tool.before", {
+  id: "review-files",
+  targets: { include: ["portable"] },
+  fields: ["tool.profile"],
+  capabilities: { block: "required" },
+  run({ tool }) {
+    const profile = tool.profile;
+    if (profile?.name === "file.read") return;
+    if (profile?.name !== "file.modify") return block("Expected a recognized file operation.");
+    for (const op of profile.input.operations) {
+      if (op.kind === "move") return block(`Review the move from ${op.from} to ${op.to}.`);
+      if (op.kind === "delete") return block(`Review deletion of ${op.path}.`);
+    }
+  },
+});
+```
+
+Returning nothing expresses no opinion. A denial covers the entire call.
+`match.kind` fails export even on observers. A hook that only observes or
+adds context can explicitly use `match.nativeName`; the build warns that
+the name is client-specific. A guard cannot use it, even with optional
+`block`. The wire has no result for input or output replacement, a request
+for approval, pre-tool context or `blockContinuation`.
+
+`tool.profile` is read-only. Narrow it by `name`: `shell`, `file.read`,
+`file.modify`, `mcp`, `web.fetch` or `web.search`. Read `input` and, for a
+completed call, `result` in the [standard's spelling](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#736-pretooluse).
+For example, `profile.result?.exit_code` on a shell call can be nonzero.
+Absent, unknown or malformed profiles leave the view undefined. The
+client's own `tool.nativeName`, `tool.input`, `output` and `raw` survive.
+The format supplies no `tool.cwd` or native shell, file or MCP argument
+mapping. [ADR-0051](decisions/0051-agent-plugins-tool-profiles.md) explains why.
+
+For `dispatch`, supply `correlation.toolCallId`, `tool.nativeName` and
+`tool.input` as well as the session. Add `output` for `tool.after`. To
+simulate a recognized call, include `tool.profile` with a result only on
+`tool.after`. Omit `tool.kind`; the decoder assigns it. A supplied `raw`
+must agree with the event. Declare `fields: ["correlation.toolCallId"]`
+when reading the id in a hook.
 
 #### Named Agent Plugins 1.1 packages
 

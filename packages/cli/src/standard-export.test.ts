@@ -103,10 +103,15 @@ async function plugin(root: string, handlers: unknown[], version = "1.1.0") {
   return dir;
 }
 
-function run(root: string, event: string, prompt?: string) {
+function run(root: string, event: string, payload?: string | object) {
   const result = spawnSync(process.execPath, ["runtime/hooknostic.mjs", event], {
     cwd: root,
-    input: JSON.stringify({ hook_event_name: event, session_id: "s", cwd: root, prompt }),
+    input: JSON.stringify({
+      hook_event_name: event,
+      session_id: "s",
+      cwd: root,
+      ...(typeof payload === "string" ? { prompt: payload } : payload),
+    }),
     encoding: "utf8",
     timeout: 15_000,
   });
@@ -115,6 +120,146 @@ function run(root: string, event: string, prompt?: string) {
 }
 
 describe("Agent Plugins 1.1 export", () => {
+  it("exports tool guards without a classifier and dispatches the same completed call as the moved command", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    await source(
+      root,
+      `
+      import { hook, definePlugin, block, addContext } from "@hooknostic/sdk";
+      export default definePlugin({ name: "review", hooks: [
+        hook("tool.before", { id:"guard", fields:["tool.profile","correlation.toolCallId"], capabilities:{block:"required"},
+          run:({tool,correlation}) => {
+            if (!tool.profile) return block("unknown " + correlation.toolCallId);
+            if (tool.profile.name === "file.modify" && tool.profile.input.operations.some(op=>op.kind === "move" && op.to === "/b"))
+              return block("whole call");
+          }}),
+        hook("tool.after", {id:"named", match:{nativeName:["Read"]}, fields:["tool.profile","correlation.toolCallId"],
+          capabilities:{"context.add":"required"}, run:({tool,output,correlation}) => {
+            const profile = tool.profile;
+            if (profile?.name !== "file.read" || !profile.result || !("error" in profile.result)) return;
+            if (output && typeof output === "object" && "native" in output)
+              return addContext([correlation.toolCallId, profile.result.error, output.native].join(":"));
+          }}),
+      ]});`,
+    );
+    const report = JSON.parse(command(root, "build", "--json"));
+    expect(report.targets.portable.standard.groups).toMatchObject([
+      { event: "PreToolUse", hookIds: ["guard"] },
+      { event: "PostToolUse", hookIds: ["named"] },
+    ]);
+    expect(report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        hookId: "named",
+        severity: "warn",
+        message: expect.stringContaining("client-specific"),
+      }),
+    );
+    const moved = join(await project({}), "relocated");
+    await rename(join(root, "dist"), moved);
+    const call = { tool_use_id: "c", tool_name: "Read", tool_input: { source: "opaque" } };
+    expect(run(moved, "PreToolUse", call)).toEqual({ decision: "deny", reason: "unknown c" });
+    const profile = { name: "file.read", input: { path: "/a" } };
+    expect(run(moved, "PreToolUse", { ...call, tool_profile: profile })).toBe("");
+    const operations = [
+      { kind: "edit", path: "/a" },
+      { kind: "move", from: "/a", to: "/b" },
+    ];
+    expect(run(moved, "PreToolUse", { ...call, tool_profile: { name: "file.modify", input: { operations } } })).toEqual(
+      { decision: "deny", reason: "whole call" },
+    );
+    const completed = {
+      ...call,
+      tool_result: { native: "failed" },
+      tool_profile: { ...profile, result: { error: "missing" } },
+    };
+    const reply = run(moved, "PostToolUse", completed);
+    expect(reply).toEqual({ additional_context: "c:missing:failed" });
+    expect(run(moved, "PostToolUse", { ...completed, tool_name: "read" })).toBe("");
+    const fixture = {
+      event: "tool.after",
+      session: { id: "s", cwd: moved },
+      correlation: { toolCallId: "c" },
+      tool: { nativeName: "Read", input: call.tool_input, profile: completed.tool_profile },
+      output: completed.tool_result,
+      raw: { hook_event_name: "PostToolUse", session_id: "s", cwd: moved, ...completed, extra: 1 },
+    };
+    await writeFile(join(root, "call.jsonl"), JSON.stringify(fixture));
+    expect(JSON.parse(command(root, "dispatch", "--target", "portable", "--events", "call.jsonl")).native.body).toEqual(
+      reply,
+    );
+    for (const field of ["tool.before.tool.profile", "tool.after.correlation.toolCallId"]) {
+      const inspection = JSON.parse(command(root, "inspect", "portable", "--field", field, "--json"));
+      expect(inspection.encodings[field]).toBe("exact");
+      expect(inspection.mappings.map((row: { wire: string }) => row.wire)).toContain("PostToolUse");
+    }
+  }, 60_000);
+
+  it("rejects invented tool views and conflicting native inputs before simulating the chain", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    await source(
+      root,
+      `import {hook,definePlugin} from "@hooknostic/sdk";export default definePlugin({
+      name:"review",hooks:[hook("tool.before",{id:"see",run:()=>undefined})]})`,
+    );
+    const base = {
+      event: "tool.before",
+      session: { id: "s", cwd: "/here" },
+      correlation: { toolCallId: "t" },
+      tool: { nativeName: "test", input: [1] },
+    };
+    const raw = {
+      hook_event_name: "PreToolUse",
+      session_id: "s",
+      cwd: "/here",
+      tool_use_id: "t",
+      tool_name: "test",
+      tool_input: [2],
+    };
+    await writeFile(
+      join(root, "bad.jsonl"),
+      [
+        { ...base, tool: { ...base.tool, kind: "shell" } },
+        { ...base, raw },
+        { ...base, tool: { ...base.tool, profile: { name: "shell", input: {} } } },
+        { ...base, correlation: { turnId: "invented" } },
+      ]
+        .map((event) => JSON.stringify(event))
+        .join("\n"),
+    );
+    const result = spawnSync(process.execPath, [cli, "dispatch", "--target", "portable", "--events", "bad.jsonl"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/event 1: .*kind/);
+    expect(result.stderr).toMatch(/event 2: .*raw/);
+    expect(result.stderr).toMatch(/event 3: .*profile/);
+    expect(result.stderr).toMatch(/event 4: .*correlation/);
+  }, 30_000);
+
+  it("does not turn a generated tool command into a verified direct route", async () => {
+    const root = await project({
+      entry: "entry.ts",
+      targets: { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified[0]!) },
+    });
+    await source(
+      root,
+      `import {hook,definePlugin} from "@hooknostic/sdk";export default definePlugin({
+      name:"review",hooks:[hook("tool.before",{id:"gate",capabilities:{block:"required"},run:()=>undefined})]})`,
+    );
+    const result = await buildProject({
+      configPath: join(root, config),
+      registry: { copilot: copilotAdapter() },
+      targets: ["portable"],
+      dryRun: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.report.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN205", message: expect.stringContaining("hooks.json#/hooks/PreToolUse/0") }),
+    );
+  });
+
   it("inspects, diagnoses and simulates a format target without probing a same-named adapter", async () => {
     const root = await project({ entry: "entry.ts", targets: { portable } });
     await source(root);
@@ -751,7 +896,11 @@ describe("Agent Plugins 1.1 export", () => {
   });
 
   it.each([
-    ["tool.before", 'match:{kind:"shell"}, capabilities:{block:"required"}', "tool.before"],
+    ["tool.before", 'match:{kind:"shell"}, capabilities:{block:"required"}', "match.kind"],
+    ["tool.after", 'match:{kind:["file.read"]}', "match.kind"],
+    ["tool.before", 'match:{nativeName:"Read"}, capabilities:{block:"optional"}', "match.nativeName"],
+    ["tool.before", 'capabilities:{"input.replace":"required"}', "tool.before.input.replace"],
+    ["tool.after", 'capabilities:{"output.replace":"required"}', "tool.after.output.replace"],
     ["session.start", 'capabilities:{notify:"required"}', "session.start.notify"],
     ["prompt.before", 'fields:["model.id"]', "model.id"],
     ["prompt.before", 'targets:{exclude:["portable"]}', "no applicable"],

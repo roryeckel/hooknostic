@@ -19,8 +19,9 @@ export const OPTIONAL_EVENT_FIELDS = {
   "prompt.before": [...MODEL_FIELDS],
   "model.request.before": [...MODEL_FIELDS],
   // tool.cwd: the call's working directory, where established (ADR-0045).
-  "tool.before": ["tool.cwd", ...MODEL_FIELDS],
-  "tool.after": ["tool.cwd", ...MODEL_FIELDS],
+  // tool.profile: the client's optional Agent Plugins projection (ADR-0051).
+  "tool.before": ["tool.cwd", "tool.profile", ...MODEL_FIELDS],
+  "tool.after": ["tool.cwd", "tool.profile", ...MODEL_FIELDS],
   "tool.error": ["error.message", "tool.cwd", ...MODEL_FIELDS],
   "permission.request": ["tool.cwd", ...MODEL_FIELDS],
   "context.compact.before": ["trigger", ...MODEL_FIELDS],

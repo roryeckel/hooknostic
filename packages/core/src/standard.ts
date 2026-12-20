@@ -10,7 +10,7 @@ import {
   type AgentPluginPackageV1_1,
   serializeAgentPlugin,
 } from "@hooknostic/agent-plugin";
-import { standardCapabilities, standardEvents } from "@hooknostic/runtime";
+import { standardCapabilities, standardEvents, standardFields } from "@hooknostic/runtime";
 import type { AgentPluginsTargetConfig, CapabilityId, HooknosticConfig, SupportLevel } from "@hooknostic/sdk";
 import { hookAppliesToTarget, observeCapability } from "@hooknostic/sdk";
 
@@ -204,6 +204,33 @@ export function analyzeStandard(
   for (const hook of ir.hooks) {
     if (!hookAppliesToTarget(hook, target)) continue;
     const at = { hookId: hook.id, event: hook.event, target };
+    if (hook.event === "tool.before" || hook.event === "tool.after") {
+      // Never filter a guard before it gets to choose how to handle an
+      // unclassified call. An optional block still makes this a guard.
+      const byKind = hook.match?.kind !== undefined;
+      const byName = hook.match?.nativeName !== undefined;
+      const observer = Object.keys(hook.capabilities).every(
+        (key) => key.endsWith(".observe") || key.endsWith(".context.add"),
+      );
+      if (byKind || (byName && !observer)) {
+        diagnostics.push({
+          ...at,
+          code: "HN202",
+          severity: "error",
+          message: byKind
+            ? `Cannot export ${hook.event} hook "${hook.id}" with match.kind: tool_profile can be absent and file.modify can mix operations.`
+            : `Cannot export ${hook.event} guard "${hook.id}" with match.nativeName: tool names are client-specific.`,
+          remediation: "Remove the matcher and handle absent tool.profile in the hook, or scope it to a native target.",
+        });
+      } else if (byName) {
+        diagnostics.push({
+          ...at,
+          code: "HN101",
+          severity: "warn",
+          message: `${hook.event} hook "${hook.id}" uses match.nativeName: only exact, client-specific tool names match.`,
+        });
+      }
+    }
     const record = (capability: CapabilityId, requested: CapabilityResolution["requested"]) => {
       const support = standardCapabilities[capability] ?? "unsupported";
       counts[support]++;
@@ -227,6 +254,7 @@ export function analyzeStandard(
     for (const [capability, requested] of Object.entries(hook.capabilities))
       record(capability as CapabilityId, requested);
     for (const field of hook.fields ?? []) {
+      if (standardFields.has(field)) continue;
       fields.push({ id: `agent-plugins:${field}`, hookId: hook.id, field, support: "unsupported", accepted: false });
       diagnostics.push({
         ...at,
