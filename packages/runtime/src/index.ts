@@ -11,4 +11,10 @@ export {
   runStandardCommand,
 } from "./agent-plugins.js";
 export { aggregateStandardReplies } from "./agent-plugins-results.js";
+export {
+  hostStandardSession,
+  STANDARD_COMMAND_CONCURRENCY,
+  standardCommandBudgetMs,
+  type StandardSessionPlan,
+} from "./agent-plugins-host.js";
 export { debugEnabled, errorMessage, formatInternalError, isInstance, reportInternalError } from "./report.js";

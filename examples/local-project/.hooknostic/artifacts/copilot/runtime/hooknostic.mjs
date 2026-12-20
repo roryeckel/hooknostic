@@ -649,10 +649,18 @@ var init_plugin = __esm({
   }
 });
 
+// ../../packages/sdk/dist/process-tree.js
+var init_process_tree = __esm({
+  "../../packages/sdk/dist/process-tree.js"() {
+    "use strict";
+  }
+});
+
 // ../../packages/sdk/dist/process.js
 var init_process = __esm({
   "../../packages/sdk/dist/process.js"() {
     "use strict";
+    init_process_tree();
   }
 });
 
