@@ -766,6 +766,7 @@ describe("Agent Plugins 1.1 export", () => {
   const older = captures.find((record) => record.id === "copilot-portable-hooks-absent")!.version;
   const editor = (version: string) => ({ adapter: "copilot", version, delivery: "package", output: "editor" });
   const commandOnly = { command: "node", args: declaration.args };
+  const directoryScope = /--plugin-dir.*distinct.*plugin\.json.*name.*first/i;
 
   it("reports the skipped guard direct control only on the covered Copilot build", async () => {
     const root = await project({});
@@ -813,6 +814,8 @@ describe("Agent Plugins 1.1 export", () => {
         },
       });
       expect(report.targets.portable.agentCompatibility).toBe("checked");
+      for (const route of [report.targets.editor.projection.direct, report.targets.portable.standard.clients[0]])
+        expect(route.scope).toMatch(directoryScope);
       expect(report.targets.portable.standard).not.toHaveProperty("authorExclusions");
     }
     const read = async (name: string) => JSON.parse(await readFile(join(root, name, "hooks.json"), "utf8")).hooks;
@@ -934,6 +937,7 @@ describe("Agent Plugins 1.1 export", () => {
       },
     ]);
     expect(info.components[0].rationale).toMatch(/native prompt hooks.*block.*another plugin's Stop/i);
+    expect(info.components[0].rationale).toMatch(directoryScope);
     await writeFile(
       join(root, config),
       `export default ${JSON.stringify({ components: { root: "dist" }, targets: { editor: targets.editor } })}`,
