@@ -422,7 +422,7 @@ root but preserves its private data. Both drives run in offline playback.
 - `updated`: the follow-up delegated work. The child completed and the
   parent waited. There was no portable stop for the child or during the
   wait. All commands saw true on the parent's second response. The
-  [recorder](codex-stop-command.mjs) checks the installed manifest; the
+  [recorder](stop-command.mjs) checks the installed manifest; the
   verifier compares session, cwd, installation bindings and all wire fields
   on each call, including those inside the generated group.
 - `stop-mixed` repeats these turns with the native dispatcher from the
@@ -693,3 +693,73 @@ portable commands. [§7.3.3](https://github.com/agentplugins/agent-plugins-spec/
 requires invoking every applicable handler across enabled plugins, even
 when a sibling has already denied the request. Unique plugin names alone
 therefore do not qualify this translation.
+
+## Translated Claude Stop
+
+**Live probes, 2026-12-20.** Claude Code 2.1.353, Windows and Linux x64
+(Ubuntu under WSL2), Node 24.20.0. Use the [installation setup](#reproduce-the-installation-controls)
+with a fresh user configuration and a loopback model. Linux had only
+loopback up.
+
+```sh
+node --experimental-strip-types .capture/agent-plugins-boundaries/claude.mjs --prefix "$prefix" --scratch "$scratch" --stop
+```
+
+### Native Stop controls
+
+We first installed two uniquely named native plugins, `harbor@tests` and
+`control@tests`, in a local marketplace. Both recorded `Stop` stdin and
+returned JSON `decision: "block"` with distinct random reasons only
+when `stop_hook_active` was false. Their reasons reached one next agent
+request, even with one reply delayed by two seconds. Both then saw
+`true`. Either plugin alone could request the continuation. The other's
+flag still changed. An external request on same-id resume reset it.
+
+The loopback model sent two empty text responses and then `done`.
+Claude made a second request before either stop hook ran. After the
+second empty response the hooks ran without `last_assistant_message`.
+Both reasons reached request three. Compare the captured Windows
+[empty](../../fixtures/claude/2.1/stop-empty.input.json) and
+[continued](../../fixtures/claude/2.1/stop-continued.input.json) inputs.
+Both plugins received identical input at each boundary. Neither the
+session id nor the prompt id changed between them.
+
+Both plugins' identical bracketed reasons, including duplicate lines
+and a whitespace-only contribution, reached the follow-up. With
+1,048,000 bytes of padding in one reason, Claude sent a preview and a
+path. The file contained the entire reason byte for byte on both hosts.
+This is a sample of client context management, not a size guarantee.
+
+### Installed exports
+
+The [driver](claude-stop-bridge.mjs) and offline playback build the
+[same portable inputs](stop-package.mjs) as the Codex `Stop` tests.
+Each plugin has eight authored commands and one exported TypeScript
+group. The production CLI builds the relocated exports without an entry
+or SDK in the second project. Only `control` has `SessionStart` until
+`harbor` updates. The native wrapper runs `Stop` in both. We checked
+both installations, the package roots, child working directories,
+per-installation saved state and exact portable inputs. Keep `stop.json`
+and the per-turn records local.
+
+- New session: 37 records, including one start and both groups of nine
+  commands per plugin, once with each flag. After the two empty responses
+  the third request carried both plugins' reasons.
+- Resume: 36 records, no new start. Only `control` asked on the initial
+  response. Both plugins saw `true` after the follow-up. On each
+  continuation both TypeScript groups wrote markers and asked again;
+  no additional request followed. The verifier checks the new feedback
+  message, not the earlier reasons retained in the transcript.
+- Failures only: 19 records, one model request. No contribution from
+  double JSON, exit 1, combined-output overflow or a reply followed by
+  a timeout. Neither silence nor failure requested a continuation.
+- HTTP 400 on both hosts and SIGINT during a Linux model request: the
+  start marker reached the model endpoint in each case. No stop ran.
+- After updating `harbor`: 38 records, two starts. The follow-up called
+  `Agent`. The verifier checks the child request and matching successful
+  tool result. No extra stop ran for the child or while awaiting the tool;
+  the next root stop still carried `true`.
+
+These observations qualify `Stop` under the [same installation
+condition](../../docs/decisions/0057-agent-plugins-installation-assumption.md)
+as `SessionStart`, with [one follow-up per chain](../../docs/decisions/0056-agent-plugins-stop-bridge.md).

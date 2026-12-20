@@ -1,0 +1,15 @@
+{
+  "session_id": "4dbb6ebf-d831-436a-a7d2-e8c8b8288820",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-boundary-xnApvV\\project.homes\\claude\\claude-config\\projects\\C--Users-user-AppData-Local-Temp-opencode-ap11-NyGFLq-runs-claude-boundary-xnApvV-project\\4dbb6ebf-d831-436a-a7d2-e8c8b8288820.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-boundary-xnApvV\\project",
+  "prompt_id": "ae84de11-8e67-4465-b887-f490d5e25772",
+  "permission_mode": "default",
+  "effort": { "level": "high" },
+  "model": "hooknostic-playback",
+  "context_window": { "context_window_size": 1000000 },
+  "hook_event_name": "Stop",
+  "stop_hook_active": true,
+  "last_assistant_message": "done",
+  "background_tasks": [],
+  "session_crons": []
+}

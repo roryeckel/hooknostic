@@ -2,7 +2,7 @@ import type { AgentPluginSessionBridge } from "@hooknostic/core";
 import { nodeBridgeEntry, nodeBridgeProblems } from "@hooknostic/core";
 
 import { claudeHookRuntimePath } from "./generate.js";
-import { promptBridgeControls, sessionBridgeEvidence } from "./profile.js";
+import { promptBridgeControls, sessionBridgeEvidence, stopBridgeEvidence } from "./profile.js";
 
 const packageRoot = "portable";
 
@@ -25,6 +25,11 @@ export const sessionBridge: AgentPluginSessionBridge = {
       scope:
         "SessionStart runs on startup and --fork-session, not on same-session resume or delegation. Claude may show a preview with a path to the full context.",
       validatedOn: sessionBridgeEvidence,
+    },
+    Stop: {
+      scope:
+        "Stop runs on normal root responses, including continuations. Translated commands can request one follow-up per chain across plugins. Claude may present large reasons as a preview with a path to the full text.",
+      validatedOn: stopBridgeEvidence,
     },
   },
   packageRoot,

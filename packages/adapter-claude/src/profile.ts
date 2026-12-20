@@ -40,6 +40,17 @@ export const promptBridgeControls = [
   },
 ];
 
+export const stopBridgeEvidence = [
+  {
+    id: "claude-stop-bridge-2.1.353",
+    version: "2.1.353",
+    date: "2026-12-20",
+    method: "live-probe" as const,
+    artifact: ".capture/agent-plugins-boundaries",
+    what: "Windows and Linux x64, claude -p: two uniquely named local marketplace plugins hosted relocated Agent Plugins 1.1 Stop commands. All successful reasons reached one follow-up. Both saw the continuation flag change from false to true, including after delegation. A new submission on resume reset it. No continuation on failures alone; no native Stop on HTTP 400 or a Linux SIGINT during the request.",
+  },
+];
+
 /**
  * `model.id` on an event captured carrying it (ADR-0049, decision 6), from the
  * hook named `source`: stdin's top-level `model`, verbatim. Scoped to
@@ -577,6 +588,15 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
         },
         ...sessionBridgeEvidence,
         ...promptBridgeControls,
+        {
+          id: "claude-stop-continuation-2.1.353",
+          version: "2.1.353",
+          date: "2026-12-20",
+          method: "captured",
+          artifact: "fixtures/claude/2.1",
+          what: "Native marketplace Stop on Windows: stop-empty has no last_assistant_message. In stop-continued both ids remain the same, stop_hook_active changes from false to true and the new response text is present.",
+        },
+        ...stopBridgeEvidence,
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",

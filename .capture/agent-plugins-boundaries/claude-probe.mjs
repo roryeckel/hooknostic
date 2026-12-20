@@ -5,6 +5,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { loopbackSettings } from "../claude-launch.mjs";
+import { failingModel } from "./failing-model.mjs";
 import { read } from "./session-package.mjs";
 
 function json(file, value) {
@@ -22,8 +23,8 @@ export async function claudeProbe({ run, launch, exe, runLaunched, startModelPla
     hasCompletedOnboarding: true,
     customApiKeyResponses: { approved: [model], rejected: [] },
   });
-  const invoke = (args, url = "http://127.0.0.1:1") =>
-    runLaunched(launch, exe, args, { extra: loopbackSettings(url, model), timeoutMs: 60_000 });
+  const invoke = (args, url = "http://127.0.0.1:1", onSpawn) =>
+    runLaunched(launch, exe, args, { extra: loopbackSettings(url, model), timeoutMs: 60_000, onSpawn });
   const info = await invoke(["--version"]);
   assert.equal(info.code, 0, info.stderr);
   const version = info.stdout.trim();
@@ -38,10 +39,14 @@ export async function claudeProbe({ run, launch, exe, runLaunched, startModelPla
   }
   const list = async () => JSON.parse((await plugin(["list", "--json"])).stdout);
   const turns = {};
-  async function turn(label, { args = [], resume, script = [{ kind: "text", text: "done" }] } = {}) {
+  async function turn(label, { args = [], resume, script = [{ kind: "text", text: "done" }], failure } = {}) {
     const prior = new Set(readdirSync(capture));
     const prompt = `Read this statement ${randomUUID()}`;
-    const server = await startModelPlayback("anthropic-messages", "rewrite", script);
+    let child;
+    const interrupt = () => child?.exitCode === null && child.signalCode === null && child.kill("SIGINT");
+    const server = failure
+      ? await failingModel(failure === "interrupt" ? interrupt : undefined)
+      : await startModelPlayback("anthropic-messages", "rewrite", script);
     try {
       const result = await invoke(
         [
@@ -57,6 +62,9 @@ export async function claudeProbe({ run, launch, exe, runLaunched, startModelPla
           ...(resume ? ["--resume", resume] : []),
         ],
         server.baseUrl,
+        (_, handle) => {
+          child = handle;
+        },
       );
       const rows = readdirSync(capture)
         .filter((name) => !prior.has(name))
@@ -65,7 +73,7 @@ export async function claudeProbe({ run, launch, exe, runLaunched, startModelPla
       json(join(run, `${label}.json`), record);
       console.log(`${label}: exit ${result.code}, ${rows.length} records, ${server.requests.length} requests`);
       turns[label] = record;
-      assert.equal(result.code, 0, result.stderr);
+      assert.equal(result.code, failure === "fault" ? 1 : 0, result.stderr);
       assert.deepEqual(server.errors, []);
       return JSON.parse(result.stdout).session_id;
     } finally {

@@ -161,6 +161,11 @@ the first build in Claude's `sessionBridgeEvidence`, playback installs two
 uniquely named [translated packages](../.capture/agent-plugins-boundaries/README.md#translated-claude-sessionstart).
 It checks the first request on startup and fork, no new invocations on
 same-id resume or delegation, failure isolation and state across an update.
+The [Claude `Stop` drive](../.capture/agent-plugins-boundaries/README.md#translated-claude-stop)
+uses its own version evidence and the same portable input as Codex.
+It checks the combined reasons, the one-follow-up limit, the flag on a
+new submission and after delegation, and no `Stop` on a model error or
+Linux interruption.
 Use `HOOKNOSTIC_PLAYBACK_VERSION` to drive that build when the reference
 predates it. A successful watch run does not qualify a new build.
 

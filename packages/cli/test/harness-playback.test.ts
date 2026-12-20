@@ -46,6 +46,8 @@ import { driveClaudeBridge } from "../../../.capture/agent-plugins-boundaries/cl
 // @ts-expect-error The shared native package probe is plain JavaScript.
 import { claudeProbe } from "../../../.capture/agent-plugins-boundaries/claude-probe.mjs";
 // @ts-expect-error The shared native package probe is plain JavaScript.
+import { driveClaudeStopBridge } from "../../../.capture/agent-plugins-boundaries/claude-stop-bridge.mjs";
+// @ts-expect-error The shared native package probe is plain JavaScript.
 import { driveBridge } from "../../../.capture/agent-plugins-boundaries/codex-bridge.mjs";
 // @ts-expect-error The shared native package probe is plain JavaScript.
 import { codexProbe } from "../../../.capture/agent-plugins-boundaries/codex-probe.mjs";
@@ -4876,34 +4878,37 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
   // Watch later clients with a verified package. Passing playback alone
   // never extends the range the compiler accepts.
   const bridgeClient = playbackVersion ?? adapter?.harness.referenceVersion;
-  const claudeBuilds = adapter?.sessionBridge?.events.SessionStart?.validatedOn
-    .map((r) => r.version)
-    .sort(semver.compare);
-  it.skipIf(
-    adapter?.id !== "claude" ||
-      !claudeBuilds?.[0] ||
-      !bridgeClient ||
-      !semver.valid(bridgeClient) ||
-      semver.lt(bridgeClient, claudeBuilds[0]),
-  )(
-    "Claude hosts translated SessionStart on startup and fork, not resume or delegation",
-    async () => {
-      const run = await mkdtemp(join(tmpdir(), "hooknostic-claude-bridge-"));
-      tempDirs.push(run);
-      const project = join(run, "project");
-      await mkdir(project);
-      const probe = await claudeProbe({
-        run,
-        launch: await claudeLaunch(project),
-        exe: "claude",
-        runLaunched,
-        startModelPlayback,
-      });
-      expect(probe.version.split(" ")[0]).toBe(bridgeClient);
-      await driveClaudeBridge(probe, claudeBuilds!.find((v) => v === bridgeClient) ?? claudeBuilds!.at(-1));
-    },
-    180_000,
-  );
+  for (const [event, drive, title] of [
+    ["SessionStart", driveClaudeBridge, "on startup and fork, not resume or delegation"],
+    ["Stop", driveClaudeStopBridge, "with one follow-up across plugins, resume, delegation and update"],
+  ] as const) {
+    const claudeBuilds = adapter?.sessionBridge?.events[event]?.validatedOn.map((r) => r.version).sort(semver.compare);
+    it.skipIf(
+      adapter?.id !== "claude" ||
+        !claudeBuilds?.[0] ||
+        !bridgeClient ||
+        !semver.valid(bridgeClient) ||
+        semver.lt(bridgeClient, claudeBuilds[0]),
+    )(
+      `Claude hosts translated ${event} ${title}`,
+      async () => {
+        const run = await mkdtemp(join(tmpdir(), "hooknostic-claude-bridge-"));
+        tempDirs.push(run);
+        const project = join(run, "project");
+        await mkdir(project);
+        const probe = await claudeProbe({
+          run,
+          launch: await claudeLaunch(project),
+          exe: "claude",
+          runLaunched,
+          startModelPlayback,
+        });
+        expect(probe.version.split(" ")[0]).toBe(bridgeClient);
+        await drive(probe, claudeBuilds!.find((v) => v === bridgeClient) ?? claudeBuilds!.at(-1));
+      },
+      180_000,
+    );
+  }
   for (const [event, drive] of [
     ["SessionStart", driveBridge],
     ["Stop", driveStopBridge],
