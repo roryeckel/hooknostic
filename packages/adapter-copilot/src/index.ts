@@ -27,7 +27,7 @@ import {
 } from "./generate.js";
 import { copilotHarness } from "./harness.js";
 import { copilotHookEntryProblem } from "./hook-entries.js";
-import { copilotCapabilityProfiles } from "./profile.js";
+import { copilotCapabilityProfiles, discoveryControls } from "./profile.js";
 import { projectComponentProfiles, projectComponents, projectIntegration } from "./project.js";
 import { copilotAgentPluginProjector } from "./project-agent-plugin.js";
 import { copilotSkillPolicy } from "./skill-policy.js";
@@ -190,6 +190,13 @@ export function copilotAdapter(): HarnessAdapter {
     },
     agentPluginProjector: copilotAgentPluginProjector,
     directAgentPlugin,
+    directAgentPluginControl: {
+      specVersion: "1.1.0",
+      scope: ["SessionStart", "UserPromptSubmit"],
+      rationale:
+        "On Windows and Linux x64, Copilot -p with --plugin-dir ran no standard SessionStart or UserPromptSubmit command. The prompt the guard would deny reached the model.",
+      validatedOn: discoveryControls,
+    },
     // Copilot spawns `node <artifact> <nativeEvent>` per hook event.
     shimExecution: "command",
 

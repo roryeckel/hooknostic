@@ -1,3 +1,4 @@
+import type { AgentPluginPackage } from "@hooknostic/agent-plugin";
 import type { CapabilityId, EventFieldId, HooknosticConfig, RequirementLevel, SupportLevel } from "@hooknostic/sdk";
 import { ALL_EVENT_FIELD_IDS, isCapabilityId, meetsMinimum, observeCapability } from "@hooknostic/sdk";
 
@@ -163,6 +164,7 @@ export function analyzeCapabilities(
   config: HooknosticConfig,
   adapters: AdapterRegistry,
   selectedTargets?: readonly string[],
+  packages?: ReadonlyMap<string, AgentPluginPackage>,
 ): AnalysisResult {
   const diagnostics: Diagnostic[] = [];
   const targets: Record<string, TargetAnalysis> = {};
@@ -237,7 +239,7 @@ export function analyzeCapabilities(
     const targetConfig = Object.hasOwn(config.targets, targetId) ? config.targets[targetId] : undefined;
     if (!targetConfig) continue;
     if (targetConfig.format === "agent-plugins") {
-      const analyzed = analyzeStandard(targetId, targetConfig, ir, config, adapters);
+      const analyzed = analyzeStandard(targetId, targetConfig, ir, config, adapters, packages?.get(targetId));
       targets[targetId] = analyzed;
       diagnostics.push(...analyzed.diagnostics);
       continue;

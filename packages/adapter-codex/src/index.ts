@@ -19,7 +19,7 @@ import { sessionBridge } from "./bridge.js";
 import { decodeCodex } from "./decode.js";
 import { CODEX_NATIVE_EVENT, codexHookRuntimePath, generateCodexArtifacts } from "./generate.js";
 import { codexHarness } from "./harness.js";
-import { codexCapabilityProfiles } from "./profile.js";
+import { codexCapabilityProfiles, manifestControls } from "./profile.js";
 import { projectComponentProfiles, projectComponents, projectIntegration } from "./project.js";
 import { codexAgentPluginProjector } from "./project-agent-plugin.js";
 import { codexSkillPolicy } from "./skill-policy.js";
@@ -150,6 +150,13 @@ export function codexAdapter(): HarnessAdapter {
     },
     projectMcpOptions: { startupTimeoutMs: true },
     agentPluginProjector: codexAgentPluginProjector,
+    directAgentPluginControl: {
+      specVersion: "1.1.0",
+      scope: "manifest",
+      rationale:
+        'On Windows and Linux x64, Codex plugin add from a local marketplace rejected the bare 1.1.0 manifest with "missing or invalid plugin.json". Changing only its schema to 1.0.0 let it install.',
+      validatedOn: manifestControls,
+    },
     sessionBridge,
     // Codex spawns `node <artifact>` per hook event.
     shimExecution: "command",

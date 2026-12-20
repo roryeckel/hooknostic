@@ -1500,6 +1500,17 @@ delivery under the reported conditions, not the behavior of your code.
 An uncovered build, missing route, additional component or unverified
 handler fails with HN205, even if a native projection could support it.
 
+When a probe covers the requested builds and a selected event, `check`
+and `build` explain what went wrong with direct delivery. For example,
+[Copilot's older build](../.capture/agent-plugins-copilot/README.md)
+skipped the prompt guard. [Codex rejected the manifest](../.capture/agent-plugins-boundaries/README.md#will-codex-install-a-standard-11-manifest)
+before it could see any hooks. `inspect --component agent-plugin.hooks.SessionStart`
+shows the direct result even where a separate native build can translate
+the event. Its JSON names the direct controls as `directCounterEvidence`,
+separate from `evidence` for a working route and `counterEvidence` for
+failed translation. A range that also includes untested builds gets no
+such explanation.
+
 Successful installation alone is insufficient. In the
 [Claude Code probes](../.capture/agent-plugins-boundaries/README.md#which-claude-code-installations-run-hooks)
 the marketplace listed the standard export as enabled, but its session,

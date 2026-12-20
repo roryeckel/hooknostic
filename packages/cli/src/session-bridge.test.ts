@@ -59,6 +59,82 @@ async function fixture() {
 }
 
 describe("Agent Plugins session bridge", () => {
+  it.each([
+    ["codex", translated, /local marketplace.*missing or invalid plugin\.json.*1\.0/i],
+    ["claude", unique, /local marketplace.*none.*SessionStart.*UserPromptSubmit.*Stop/i],
+  ] as const)(
+    "distinguishes direct discovery failures from a verified %s bridge",
+    async (client, editor, observed) => {
+      const { build, command, config } = await fixture();
+      const args = ["inspect", editor.adapter, "--component", "agent-plugin.hooks.SessionStart", "--json"];
+      const inspect = (...options: string[]) => JSON.parse(command(...args, ...options)).components[0];
+      const versions = editor.version.split(" || ");
+      const row = inspect("--version", editor.version);
+      expect(row).toMatchObject({
+        level: "emulated",
+        rationale: expect.stringMatching(observed),
+        directCounterEvidence: versions.map((version) => ({ version, method: "live-probe" })),
+      });
+      expect(row.evidence).toEqual(registry[client].sessionBridge!.events.SessionStart!.validatedOn);
+      for (const other of [
+        inspect("--version", registry[client].harness.recommendedRange),
+        inspect("--version", editor.version, "--delivery", "project"),
+      ])
+        expect(other).not.toHaveProperty("directCounterEvidence");
+      await config({
+        components: { root: "input" },
+        targets: { editor, portable: { ...portable, checkAgainst: ["editor"] } },
+      });
+      const result = await build({ targets: ["portable"] });
+      expect(result.ok).toBe(false);
+      expect(result.report.targets.portable?.standard?.clients[0]?.route).toBe("unavailable");
+      expect(result.report.diagnostics).toContainEqual(
+        expect.objectContaining({ code: "HN205", rationale: expect.stringMatching(observed) }),
+      );
+      await config({ components: { root: "input" }, targets: { editor: { ...editor, hookBridge: undefined } } });
+      expect((await build()).report.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: "HN503",
+          rationale: expect.stringMatching(observed),
+          remediation: expect.stringContaining("hookBridge"),
+        }),
+      );
+    },
+    30_000,
+  );
+
+  it("limits direct controls to the tested events and keeps translation evidence independent", async () => {
+    const { command, hooks, config, build } = await fixture();
+    const inspect = (event: string) =>
+      JSON.parse(
+        command(
+          "inspect",
+          "claude",
+          "--version",
+          claude.version,
+          "--component",
+          `agent-plugin.hooks.${event}`,
+          "--json",
+        ),
+      ).components[0];
+    expect(inspect("UserPromptSubmit")).toMatchObject({
+      level: "unsupported",
+      directCounterEvidence: [{ id: expect.stringContaining("installations") }],
+      counterEvidence: [{ what: expect.stringContaining("denial") }],
+    });
+    expect(inspect("PreToolUse")).not.toHaveProperty("directCounterEvidence");
+    await hooks({ SessionStart: [script], PreToolUse: [script] });
+    await config({
+      components: { root: "input", excludeHookEventsFor: { portable: ["SessionStart"] } },
+      targets: { editor: unique, portable: { ...portable, checkAgainst: ["editor"] } },
+    });
+    const unchecked = await build({ targets: ["portable"] });
+    expect(unchecked.ok).toBe(false);
+    const rejection = unchecked.report.diagnostics.find((d) => d.code === "HN205");
+    expect(rejection?.message).toContain("No verified direct");
+    expect(rejection).not.toHaveProperty("rationale");
+  });
+
   it("requires the Claude installation assumption on this target and recommends it only for eligible input", async () => {
     const { config, build, input } = await fixture();
     const attempt = async (target: object) => {

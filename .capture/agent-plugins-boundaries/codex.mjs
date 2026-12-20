@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 import { freshRunFolder } from "../../scripts/drive-capture-session-utils.mjs";
 import { assertScratchInstall, npmGlobalModules, reportProfileLimit } from "../../scripts/isolated-launch.mjs";
 import { driveBridge, driveBridgeSizes } from "./codex-bridge.mjs";
-import { codexProbe } from "./codex-probe.mjs";
+import { codexProbe, driveManifests } from "./codex-probe.mjs";
 import { driveSessions } from "./codex-sessions.mjs";
 import { driveStopBridge } from "./codex-stop-bridge.mjs";
 import { driveStopFlag, driveStops } from "./codex-stop.mjs";
@@ -27,6 +27,7 @@ const {
   },
 });
 const modes = [
+  "manifests",
   "hooks",
   "mcp",
   "bridge",
@@ -72,7 +73,9 @@ const probe = await codexProbe({
   execOptions: sessions === "tools" || sessions === "tool-ids" ? toolOptions : [],
 });
 const { capture, install, json, turn, version } = probe;
-if (sessions === "bridge" || sessions === "mixed") {
+if (sessions === "manifests") {
+  await driveManifests(probe);
+} else if (sessions === "bridge" || sessions === "mixed") {
   await driveBridge(probe, version.split(" ").at(-1), sessions === "mixed");
 } else if (sessions === "sizes") {
   await driveBridgeSizes(probe, version.split(" ").at(-1));

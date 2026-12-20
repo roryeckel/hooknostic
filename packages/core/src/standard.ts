@@ -25,7 +25,7 @@ import {
 } from "./adapter.js";
 import type { CapabilityResolution, TargetAnalysis } from "./analysis.js";
 import { type Diagnostic, hasFatal } from "./diagnostics.js";
-import type { PluginIR } from "./ir.js";
+import type { HookIR, PluginIR } from "./ir.js";
 import { dispatcherRuntimePolicy, effectiveCompatibility, effectiveRuntime } from "./policy.js";
 import { covers, reaches, readingOf, targetSpans } from "./version-spans.js";
 
@@ -59,6 +59,10 @@ export interface StandardPlan {
   node?: string;
 }
 
+function standardEvent(event: HookIR["event"]) {
+  return Object.hasOwn(standardEvents, event) ? standardEvents[event as keyof typeof standardEvents] : undefined;
+}
+
 export function standardPlan(
   ir: PluginIR,
   config: HooknosticConfig,
@@ -68,8 +72,8 @@ export function standardPlan(
   const id = analysis.target;
   const byEvent = new Map<AgentPluginHookEvent, string[]>();
   for (const hook of ir.hooks) {
-    if (!hookAppliesToTarget(hook, id) || !Object.hasOwn(standardEvents, hook.event)) continue;
-    const event = standardEvents[hook.event as keyof typeof standardEvents];
+    const event = standardEvent(hook.event);
+    if (!event || !hookAppliesToTarget(hook, id)) continue;
     const ids = byEvent.get(event) ?? [];
     ids.push(hook.id);
     byEvent.set(event, ids);
@@ -146,16 +150,30 @@ export function resolveDirectAgentPlugin(adapter: HarnessAdapter, version: strin
   return { profile, evidence, generatedEvidence };
 }
 
+/** Explain a missing direct route only for the events the control tested.
+ * A rejected manifest stops discovery before the client sees any event. */
+export function directAgentPluginCounterexample(
+  adapter: HarnessAdapter,
+  version: string,
+  events: readonly AgentPluginHookEvent[],
+) {
+  const control = adapter.directAgentPluginControl;
+  if (control?.specVersion !== "1.1.0") return;
+  if (control.scope !== "manifest" && !control.scope.some((event) => events.includes(event))) return;
+  const directCounterEvidence = packageEvidence(control.validatedOn, version);
+  if (directCounterEvidence) return { rationale: control.rationale, directCounterEvidence };
+}
+
 // Resolve only the implementation for the referenced package. Never compile
 // that target or borrow its native version range, matrix or hook selection.
-function directRoute(config: HooknosticConfig, name: string, adapters: AdapterRegistry) {
+function directClient(config: HooknosticConfig, name: string, adapters: AdapterRegistry) {
   const target = config.targets[name]!;
   if (target.delivery !== "package" || !semver.validRange(target.version)) return;
   const registered = registeredAdapter(adapters, target.adapter ?? name);
   if (!registered) return;
   const selected = resolveTargetAdapter(registered, targetSpecFromConfig(name, target));
   if (hasFatal(selected.diagnostics) || !selected.adapter) return;
-  return resolveDirectAgentPlugin(selected.adapter, target.version);
+  return { adapter: selected.adapter, route: resolveDirectAgentPlugin(selected.adapter, target.version) };
 }
 
 export function directProblems(
@@ -210,7 +228,7 @@ export function checkStandardClients(
   const diagnostics: Diagnostic[] = [];
   for (const client of plan.clients) {
     // Analysis has already required a route over the entire range.
-    const { profile, evidence, generatedEvidence } = directRoute(config, client.target, adapters)!;
+    const { profile, evidence, generatedEvidence } = directClient(config, client.target, adapters)!.route!;
     client.scope = profile.scope;
     client.evidence = evidence;
     const rule = profile.generatedOnly;
@@ -239,14 +257,18 @@ export function analyzeStandard(
   ir: PluginIR,
   config: HooknosticConfig,
   adapters: AdapterRegistry,
+  source?: AgentPluginPackage,
 ): TargetAnalysis {
   const diagnostics: Diagnostic[] = [];
   const resolutions: CapabilityResolution[] = [];
   const counts: Record<SupportLevel, number> = { exact: 0, emulated: 0, approximate: 0, unsupported: 0 };
   const fields: TargetAnalysis["fields"] = [];
   const { optionalUnavailable } = effectiveCompatibility(config, target);
+  const events = source?.specVersion === "1.1.0" ? (source.hooks ?? []).map((hook) => hook.event) : [];
   for (const hook of ir.hooks) {
     if (!hookAppliesToTarget(hook, target)) continue;
+    const event = standardEvent(hook.event);
+    if (event) events.push(event);
     const at = { hookId: hook.id, event: hook.event, target };
     if (hook.event === "tool.before" || hook.event === "tool.after") {
       // Never filter a guard before it gets to choose how to handle an
@@ -339,12 +361,16 @@ export function analyzeStandard(
         severity: "error",
         message: `checkAgainst "${name}" must name a configured native package target.`,
       });
-    } else if (!directRoute(config, name, adapters)) {
+    } else {
+      const selected = directClient(config, name, adapters);
+      if (selected?.route) continue;
+      const control = selected && directAgentPluginCounterexample(selected.adapter, client.version, events);
       diagnostics.push({
         target,
         code: "HN205",
         severity: "error",
         message: `No verified direct Agent Plugins ${format.specVersion} route for "${name}" over ${client.version}.`,
+        ...(control && { rationale: control.rationale }),
         remediation:
           "Select a package client and range with direct evidence for every build. Native compatibility applies only to the native output.",
       });
