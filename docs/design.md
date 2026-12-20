@@ -1699,6 +1699,9 @@ execution alongside portable session and prompt handlers. A portable
 [mixed probe](../.capture/agent-plugins-copilot/README.md#why-the-mixed-route-excludes-stop),
 Copilot sent the continuation instructions through the native prompt
 handler again. The portable prompt handler ran only for the user request.
+Even after excluding your own `Stop`, a native prompt hook can add context
+to or block [another plugin's continuation](../.capture/agent-plugins-copilot/README.md#can-a-siblings-stop-reach-a-native-guard).
+There was no origin field on that native prompt.
 To keep all three events together, build the standard package with
 `checkAgainst: ["editor"]` or deliver that export to `editor` without an
 entry. An authored native registration, another component,

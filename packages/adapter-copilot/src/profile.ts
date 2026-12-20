@@ -619,6 +619,15 @@ export const generatedToolEvidence = buildsWithBothDrives.map((version) => ({
   what: "Agent Plugins 1.1, Windows and Linux x64, headless -p via --plugin-dir and local and git marketplaces: generated PreToolUse denial beat a sibling allow and covered unprofiled root and child searches. PostToolUse contexts reached the requesting agent, including after a failed read; nonzero output was discarded. The SessionStart, UserPromptSubmit, Stop, resume and update controls passed in the same run.",
 }));
 
+const siblingStopControls = buildsWithBothDrives.map((version) => ({
+  id: `copilot-sibling-stop-${version}`,
+  version,
+  date: "2026-12-20",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-copilot",
+  what: "Windows and Linux x64, -p via --plugin-dir and local and git marketplaces: after excluding its own Stop, a native prompt hook still saw another plugin's portable continuation. Context reached the follow-up. A block prevented it without leaking the reason or context on resume. Repeating the reason as user input produced the same native payload apart from timestamp. Only external submissions triggered portable UserPromptSubmit.",
+}));
+
 export const discoveryControls = [
   {
     id: "copilot-portable-hooks-absent",
@@ -654,6 +663,7 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     what: "Agent Plugins 1.1, Windows and Linux x64, -p with --plugin-dir: when independent parent and child responses supplied the same id, two pending calls shared session_id and tool_use_id in both plugins. Distinct ids survived the control. A child's denial and post contexts reached that child's next request.",
   })),
   ...generatedToolEvidence,
+  ...siblingStopControls,
   {
     version: "1.0.111",
     date: "2026-12-08",
@@ -1169,7 +1179,7 @@ function legacyToolCallIdMatrix(): CapabilityProfile["matrix"] {
  * validated build, with the guard count it verified there.
  */
 function currentMatrix(): CapabilityProfile["matrix"] {
-  return withStopGuard(
+  const matrix = withStopGuard(
     citing(
       citing(
         copilotMatrix({
@@ -1184,6 +1194,13 @@ function currentMatrix(): CapabilityProfile["matrix"] {
       ["tool.before.input.replace"],
     ),
     "On 1.0.111 and 1.0.123 a run of top-level blocks drew nine blocks and eight continuations, then the turn ended, with stop_hook_active on every call after the first (stop-prevent-probe.mjs).",
+  );
+  const prompt = matrix["prompt.before.observe"]!;
+  prompt.rationale += ` On ${siblingStopControls.map((record) => record.version).join(" and ")} in -p, userPromptSubmitted also receives another plugin's Agent Plugins Stop reason. No field distinguishes it from a user submission. A native guard can block the continuation.`;
+  return citing(
+    matrix,
+    siblingStopControls.map(({ id }) => ({ record: id })),
+    ["prompt.before.observe", "prompt.before.block", "prompt.before.context.add"],
   );
 }
 

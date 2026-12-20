@@ -556,6 +556,17 @@ observed, and on 2.0.17 `run --standalone` exited before a background command fi
 so no result arrived at all. `hooknostic inspect <target>` prints the
 `tool.after.observe` and `tool.after.output.replace` ratings with their rationales.
 
+## Copilot can pass continuation instructions to a native prompt guard
+
+On Copilot CLI 1.0.128 and 1.0.129 in `-p` mode, a native `prompt.before`
+hook received [another plugin's `Stop` reason](../.capture/agent-plugins-copilot/README.md#can-a-siblings-stop-reach-a-native-guard)
+even when its own package excluded `Stop`. Calling `block` prevented
+the follow-up. The same text submitted by the user looked identical
+apart from the timestamp. Don't skip a guard based on matching text.
+For a hook that should run only on external submissions, use the
+[standard export](design.md#131-standalone-agent-plugins-11-export)
+for these root text sessions.
+
 ## A stop hook that prevents must know when to stop
 
 `preventStop` keeps the agent working, and when that turn ends the stop hook runs
