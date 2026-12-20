@@ -941,6 +941,14 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
             "carry it as model.id (ADR-0049). The key lists of .capture/codex-tool-cwd also record model on this build's " +
             "SessionStart, UserPromptSubmit and Stop, without values, which back no rating.",
         },
+        ...["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+          id: `codex-plugin-prompt-resume-${version}`,
+          version,
+          date: "2026-12-19",
+          method: "live-probe" as const,
+          artifact: ".capture/agent-plugins-boundaries",
+          what: "Windows and Linux x64, exec and resume, two native marketplace plugins: either UserPromptSubmit block prevented the request, but the sibling's additionalContext from the denied submission reached the next request as a developer message. Independent native plugin registrations cannot provide Agent Plugins 1.1 prompt discard across plugins.",
+        })),
       ],
       notes: [
         ...CODEX_NOTES,
