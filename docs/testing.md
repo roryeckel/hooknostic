@@ -147,6 +147,9 @@ builds the playback lane installs translated exports alone and
 [alongside native hooks](../.capture/agent-plugins-boundaries/README.md#mixed-native-and-translated-hooks).
 It checks the model requests on allowed turns and requires zero requests
 on prompt denial and on a failed native guard process under `onHookError: "block"`.
+The manual [native Stop controls](../.capture/agent-plugins-boundaries/README.md#can-codex-combine-stop-requests)
+check cross-plugin reasons, repeated continuations, resume, delegation,
+an empty response, invocation failures, model failure and Linux interruption.
 
 The Claude, Codex, OpenCode v1, Pi and Copilot playback lanes also configure and
 call the in-repository stdio MCP fixture server. The dedicated MCP drive requires

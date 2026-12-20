@@ -2036,7 +2036,7 @@ export function runProcess(
      * caller that follows its process tree (the handle says whether its exit
      * has been seen).
      */
-    onSpawn?: (pid: number, child: { exitCode: number | null; signalCode: NodeJS.Signals | null }) => void;
+    onSpawn?: (pid: number, child: Pick<ChildProcessWithoutNullStreams, "exitCode" | "signalCode" | "kill">) => void;
     /**
      * The process listing a timeout report reads (a test's own); by default
      * {@link listWindowsProcesses} on Windows and none elsewhere. Whatever it
@@ -2410,6 +2410,7 @@ export async function runLaunched(
     cwd?: string;
     input?: string;
     timeoutMs?: number;
+    onSpawn?: Parameters<typeof runProcess>[2]["onSpawn"];
     extra?: Record<string, string | undefined>;
     workRoot?: string;
   } = {},
@@ -2421,6 +2422,7 @@ export async function runLaunched(
     cwd,
     env,
     ...(options.input === undefined ? {} : { input: options.input }),
+    ...(options.onSpawn === undefined ? {} : { onSpawn: options.onSpawn }),
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
   });
 }

@@ -1,0 +1,11 @@
+{
+  "session_id": "01a291b0-52c9-7da1-93d0-51e8976a2655",
+  "turn_id": "01a291b0-52e3-7bf1-b01f-afa1bb06884d",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-stop-amlraQ\\project.homes\\codex\\codex-home\\sessions\\2026\\12\\19\\rollout-2026-12-19T22-23-01-01a291b0-52c9-7da1-93d0-51e8976a2655.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-stop-amlraQ\\project",
+  "hook_event_name": "Stop",
+  "model": "hooknostic-playback",
+  "permission_mode": "default",
+  "stop_hook_active": true,
+  "last_assistant_message": "done"
+}

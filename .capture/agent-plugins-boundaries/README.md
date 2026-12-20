@@ -324,3 +324,62 @@ prompt guard to A. `verifyCompanion` checks the native calls and effects;
   process that exits 1. Both bridges still ran and B received the
   prompt. With `onHookError: "block"`, no model request was made.
   This tests a native prompt guard, not translation of `UserPromptSubmit`.
+
+## Can Codex combine Stop requests?
+
+Native controls for [§7.3.8](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#738-stop).
+Use the same scratch prefix and binary as the session drives:
+
+```sh
+node --experimental-strip-types .capture/agent-plugins-boundaries/codex.mjs --prefix "$prefix" --binary "$binary" --scratch "$scratch" --sessions stop
+```
+
+**Live probe, 2026-12-19.** Codex CLI 0.179.0 and 0.180.0-alpha.8,
+Windows and Linux x64, headless `exec` with two same-name installations
+from separate local marketplaces. Linux had only loopback up. Both
+plugins initially register only a native `Stop` command. Each reads a
+scratch counter of its own, independent of the client's continuation
+flag. [The verifier](codex-stop.mjs) checks each hook input and the
+model requests themselves. With distinct reasons it checks the first
+request to contain each token; with identical reasons it checks only
+the new message, so history cannot satisfy the assertion.
+
+- `many`: both plugins requested 12 consecutive continuations. There
+  were 13 model requests. Each follow-up received **both** new reasons,
+  including whitespace inside a pair of brackets. All 26 hook calls
+  shared the session and turn ids. Each plugin saw `stop_hook_active`
+  false, then true 12 times.
+- `same`: both plugins returned `hooknostic: continue working` at every
+  stop for 64 rounds. The model always answered `complete`. Each of the
+  64 follow-ups carried two copies of the instruction. It was the
+  **probe** that stopped requesting more work. A repeating handler
+  cannot rely on Codex catching this loop. A higher limit is unmeasured.
+- `resume`: a new external prompt on the same session reset the flag
+  to false. A wrote a reason and exited 1. Only B's reason reached
+  the next request. Both hooks then saw true. `failed`: both exited 1
+  after writing their decisions; there was no second request.
+- `empty`: the model returned empty text. `Stop` ran with
+  `last_assistant_message: null`. Both reasons reached one follow-up,
+  which answered `done`. The [two inputs](../../fixtures/codex/0.148/README.md)
+  are captured from A on Windows. Requiring response text would skip a
+  real boundary.
+- `blank`: Codex rejected both nonempty whitespace-only reasons, including
+  U+0085. `wrapped`: enclosing that content between bracket lines preserved
+  it twice in one follow-up. `literal`: Codex escaped the angle brackets
+  of `</hook_prompt>` as `&lt;/hook_prompt&gt;` in the model request.
+  CRLF, tab, NUL, emoji and U+0085 survived inside the framing.
+  `large`: both reasons with 60,000 bytes of padding reached the client.
+  Each resulting preview named a file whose text matched the full reason.
+- `fault`: an intentional HTTP 400 ended the process with exit 1 and no
+  stop. `interrupt` (Linux only): the server sent SIGINT to the running
+  client while its first request was pending. Codex reported `turn
+  interrupted`, exited 1 and ran no stop.
+- `nested`: after an update added native session, prompt and subagent
+  registrations, the continuation delegated work and waited for the
+  child's reply. Each plugin saw just the original and delegated prompt,
+  a separate `SubagentStop` with the child's id and false flag, then a
+  second root `Stop` with true. Neither the continuation reasons nor
+  the child's completion triggered an extra root prompt or stop.
+
+These are native `decision: "block"` controls. They do not establish
+delivery of a portable `Stop` command or a continuation budget for one.

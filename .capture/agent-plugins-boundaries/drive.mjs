@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
 import { register } from "node:module";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -13,6 +12,7 @@ import { assertScratchInstall, npmGlobalModules } from "../../scripts/isolated-l
 import { COPILOT_DROP, copilotLaunch, runInLaunch } from "../copilot/isolation.mjs";
 import { startResponsesPlayback } from "../copilot/responses-playback.mjs";
 import { offlineIndicators } from "../copilot/stop-transcript.mjs";
+import { failingModel } from "./failing-model.mjs";
 import { verify } from "./verify.mjs";
 
 const {
@@ -144,37 +144,6 @@ const scripts = {
   fault: [],
   ...(process.platform === "linux" ? { interrupt: [] } : {}),
 };
-
-// Abort only after the client has submitted a real model request. An API
-// error and a user interruption are distinct from a normal end of turn.
-async function failingModel(interrupt) {
-  const requests = [];
-  const server = createServer(async (request, response) => {
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    if (request.url.split("?")[0].endsWith("/models")) {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(
-        JSON.stringify({ object: "list", data: [{ id: "hooknostic-playback", object: "model", owned_by: "local" }] }),
-      );
-      return;
-    }
-    requests.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-    if (interrupt && requests.length === 1 && interrupt()) return;
-    response.writeHead(400, { "content-type": "application/json" });
-    response.end(JSON.stringify({ error: { message: "intentional API failure", type: "invalid_request_error" } }));
-  });
-  await new Promise((done, fail) => server.once("error", fail).listen(0, "127.0.0.1", done));
-  return {
-    baseUrl: `http://127.0.0.1:${server.address().port}`,
-    requests,
-    errors: [],
-    close() {
-      server.close();
-      server.closeAllConnections();
-    },
-  };
-}
 
 async function drive(mode) {
   const root = join(run, mode);

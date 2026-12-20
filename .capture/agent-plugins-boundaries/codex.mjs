@@ -1,4 +1,4 @@
-// Can Codex-native plugin hooks implement the portable prompt or session contract?
+// Native marketplace controls and translated package drives. See README.md.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -11,6 +11,7 @@ import { assertScratchInstall, npmGlobalModules, reportProfileLimit } from "../.
 import { driveBridge, driveBridgeSizes } from "./codex-bridge.mjs";
 import { codexProbe } from "./codex-probe.mjs";
 import { driveSessions } from "./codex-sessions.mjs";
+import { driveStops } from "./codex-stop.mjs";
 
 const {
   values: { prefix, binary, scratch, sessions },
@@ -23,8 +24,8 @@ const {
   },
 });
 assert(
-  prefix && binary && scratch && (!sessions || ["hooks", "mcp", "bridge", "sizes", "mixed"].includes(sessions)),
-  "Usage: codex.mjs --prefix <npm prefix> --binary <native executable> --scratch <dir> [--sessions hooks|mcp|bridge|sizes|mixed]",
+  prefix && binary && scratch && (!sessions || ["hooks", "mcp", "bridge", "sizes", "mixed", "stop"].includes(sessions)),
+  "Usage: codex.mjs --prefix <npm prefix> --binary <native executable> --scratch <dir> [--sessions hooks|mcp|bridge|sizes|mixed|stop]",
 );
 const exe = resolve(binary);
 assertScratchInstall(exe, resolve(prefix), npmGlobalModules());
@@ -47,6 +48,8 @@ if (sessions === "bridge" || sessions === "mixed") {
   await driveBridge(probe, version.split(" ").at(-1), sessions === "mixed");
 } else if (sessions === "sizes") {
   await driveBridgeSizes(probe, version.split(" ").at(-1));
+} else if (sessions === "stop") {
+  await driveStops(probe);
 } else if (sessions) {
   await driveSessions(probe, sessions);
 } else {
