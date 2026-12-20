@@ -3,15 +3,16 @@ import { randomUUID } from "node:crypto";
 import { cpSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 
+import { blockedTurns, plugins as names, verifyMixed } from "./claude-mixed.mjs";
+import { writeCompanion } from "./native-entry.mjs";
 import { build, kinds, literal, read, schema, sessionPackage } from "./session-package.mjs";
 
-const names = { a: "harbor", b: "control" };
 const keys = Object.keys(names);
 const blocks = (request) => request.messages.flatMap((m) => m.content);
 const agents = (turn) => turn.requests.filter((r) => r.tools?.length);
 const session = (turn) => JSON.parse(turn.result.stdout).session_id;
 
-export async function driveClaudeBridge(probe, version) {
+export async function driveClaudeBridge(probe, version, mixed = false) {
   const { run, project, config, capture, json, plugin, list, turn, turns } = probe;
   const market = join(run, "local market");
   const markers = { a: randomUUID(), b: randomUUID() };
@@ -25,7 +26,11 @@ export async function driveClaudeBridge(probe, version) {
   function compile(key, release) {
     const name = names[key];
     const consumer = sessionPackage({ work: join(run, key), json, capture, name, key, release, markers });
-    const report = build(consumer, { components: { root: "input" }, targets: { editor: target } });
+    const report = build(consumer, {
+      ...(mixed && writeCompanion(consumer, key, release, capture)),
+      components: { root: "input" },
+      targets: { editor: target },
+    });
     const bridge = report.targets.editor.projection.bridge;
     assert.equal(bridge.route, "translated");
     assert.equal(bridge.assumeUniquePluginName, true);
@@ -56,13 +61,16 @@ export async function driveClaudeBridge(probe, version) {
       { kind: "text", text: "done" },
     ],
   });
-  const records = { version: probe.version, run, project, config, markers, before, after, turns };
+  if (mixed) await blockedTurns(turn, market, first);
+  const records = { version: probe.version, run, project, config, markers, before, after, turns, mixed };
   json(join(run, "bridge.json"), records);
   verifyClaudeBridge(records);
-  assert.equal(readdirSync(capture).length, 3 * keys.length * kinds.length);
+  assert.equal(readdirSync(capture).length, Object.values(turns).flatMap((step) => step.rows).length);
 }
 
-export function verifyClaudeBridge({ run, project, config, markers, before, after, turns }) {
+export function verifyClaudeBridge(records) {
+  const { run, project, config, markers, before, after } = records;
+  const turns = records.mixed ? verifyMixed(records, false) : records.turns;
   const ids = new Set();
   const tokens = new Set();
   for (const label of ["first", "resume", "fork", "updated"]) {

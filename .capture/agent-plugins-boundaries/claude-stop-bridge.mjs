@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
-import { cpSync, writeFileSync } from "node:fs";
+import { cpSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { blockedTurns, plugins as names, verifyMixed } from "./claude-mixed.mjs";
+import { writeCompanion } from "./native-entry.mjs";
 import { build, read } from "./session-package.mjs";
 import { commands, stopPackage, verifyStopGroup } from "./stop-package.mjs";
 
-const names = { a: "harbor", b: "control" };
 const keys = Object.keys(names);
 const blocks = (request) => request.messages.flatMap((m) => m.content);
 const answer = (text) => ({ kind: "text", text });
 
-export async function driveClaudeStopBridge(probe, version) {
+export async function driveClaudeStopBridge(probe, version, mixed = false) {
   const { run, project, config, capture, json, plugin, list, turn, turns } = probe;
   const market = join(run, "local market");
   const control = join(run, "mode");
@@ -25,7 +26,11 @@ export async function driveClaudeStopBridge(probe, version) {
       output: "native",
       hookBridge: { assumeUniquePluginName: true },
     };
-    const report = build(consumer, { components: { root: "input" }, targets: { editor } });
+    const report = build(consumer, {
+      ...(mixed && writeCompanion(consumer, key, release, capture)),
+      components: { root: "input" },
+      targets: { editor },
+    });
     const bridge = report.targets.editor.projection.bridge;
     assert.equal(bridge.route, "translated");
     assert.equal(bridge.maxConsecutiveContinuations, 1);
@@ -61,12 +66,16 @@ export async function driveClaudeStopBridge(probe, version) {
   await drive("updated", {
     script: [answer("initial"), { kind: "tool", toolName: "Agent" }, answer("child"), answer("done")],
   });
-  const records = { version: probe.version, run, project, config, before, after, turns };
+  if (mixed) await blockedTurns(drive, market, first);
+  const records = { version: probe.version, run, project, config, before, after, turns, mixed };
   json(join(run, "stop.json"), records);
   verifyClaudeStopBridge(records);
+  assert.equal(readdirSync(capture).length, Object.values(turns).flatMap((step) => step.rows).length);
 }
 
-export function verifyClaudeStopBridge({ run, project, config, before, after, turns }) {
+export function verifyClaudeStopBridge(records) {
+  const { run, project, config, before, after } = records;
+  const turns = records.mixed ? verifyMixed(records, true) : records.turns;
   const ids = new Set();
   const tokens = new Set();
   for (const failure of process.platform === "linux" ? ["fault", "interrupt"] : ["fault"]) {

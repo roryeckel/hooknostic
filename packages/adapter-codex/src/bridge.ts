@@ -1,6 +1,5 @@
-import { contentsText } from "@hooknostic/agent-plugin";
-import type { AgentPluginSessionBridge, GeneratedArtifact } from "@hooknostic/core";
-import { nodeBridgeEntry, nodeBridgeProblems } from "@hooknostic/core";
+import type { AgentPluginSessionBridge } from "@hooknostic/core";
+import { nodeBridgeCompanion, nodeBridgeEntry, nodeBridgeProblems } from "@hooknostic/core";
 
 import { CODEX_PLUGIN_HOOKS_PATH, CODEX_PLUGIN_MANIFEST_PATH, CODEX_PLUGIN_RUNTIME_PATH } from "./generate.js";
 import {
@@ -16,24 +15,6 @@ const packageRoot = "portable";
 const companionPath = "hooknostic/bridge.mjs";
 const controlScope = "In codex exec with two local marketplace plugins (Windows/Linux x64),";
 const toolIdLimit = "Codex also reused tool_use_id within a session.";
-
-// Only the adapter's own generated document can reach this merge. Keep the
-// native dispatcher's deadlines and failure policy, including prompt guards.
-function companion(files: readonly GeneratedArtifact[]) {
-  const runtime = files.find((file) => file.path === CODEX_PLUGIN_RUNTIME_PATH);
-  const registration = files.find((file) => file.path === CODEX_PLUGIN_HOOKS_PATH);
-  if (
-    !runtime ||
-    !registration ||
-    files.length !== 3 ||
-    !files.some((file) => file.path === CODEX_PLUGIN_MANIFEST_PATH)
-  )
-    throw new Error("Expected the compiled native Codex plugin beside hookBridge.");
-  const document = JSON.parse(contentsText(registration.contents)) as {
-    hooks: Record<string, { hooks: unknown[] }[]>;
-  };
-  return { runtime, document };
-}
 
 /** The nested package owns its files and cwd. Only the outer registration
  * is discoverable by Codex (.capture/agent-plugins-boundaries). */
@@ -98,7 +79,13 @@ export const sessionBridge: AgentPluginSessionBridge = {
       hooks: `./${CODEX_PLUGIN_HOOKS_PATH}`,
       ...(manifest.displayName === undefined ? {} : { interface: { displayName: manifest.displayName } }),
     };
-    const nativeHooks = compiled && companion(compiled);
+    const nativeHooks =
+      compiled &&
+      nodeBridgeCompanion(compiled, {
+        manifest: CODEX_PLUGIN_MANIFEST_PATH,
+        registration: CODEX_PLUGIN_HOOKS_PATH,
+        runtime: CODEX_PLUGIN_RUNTIME_PATH,
+      });
     const path = nativeHooks ? companionPath : CODEX_PLUGIN_RUNTIME_PATH;
     const command = `node "\${PLUGIN_ROOT}/${path}"`;
     const document = nativeHooks?.document ?? { hooks: {} };

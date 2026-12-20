@@ -4878,73 +4878,39 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
   // Watch later clients with a verified package. Passing playback alone
   // never extends the range the compiler accepts.
   const bridgeClient = playbackVersion ?? adapter?.harness.referenceVersion;
-  for (const [event, drive, title] of [
-    ["SessionStart", driveClaudeBridge, "on startup and fork, not resume or delegation"],
-    ["Stop", driveClaudeStopBridge, "with one follow-up across plugins, resume, delegation and update"],
+  for (const [client, event, drive, title] of [
+    ["claude", "SessionStart", driveClaudeBridge, "on startup and fork, not resume or delegation"],
+    ["claude", "Stop", driveClaudeStopBridge, "with one follow-up across plugins, resume, delegation and update"],
+    ["codex", "SessionStart", driveBridge, "across installs, resume, delegation and update"],
+    ["codex", "Stop", driveStopBridge, "across installs, resume, delegation and update"],
   ] as const) {
-    const claudeBuilds = adapter?.sessionBridge?.events[event]?.validatedOn.map((r) => r.version).sort(semver.compare);
-    it.skipIf(
-      adapter?.id !== "claude" ||
-        !claudeBuilds?.[0] ||
-        !bridgeClient ||
-        !semver.valid(bridgeClient) ||
-        semver.lt(bridgeClient, claudeBuilds[0]),
-    )(
-      `Claude hosts translated ${event} ${title}`,
-      async () => {
-        const run = await mkdtemp(join(tmpdir(), "hooknostic-claude-bridge-"));
-        tempDirs.push(run);
-        const project = join(run, "project");
-        await mkdir(project);
-        const probe = await claudeProbe({
-          run,
-          launch: await claudeLaunch(project),
-          exe: "claude",
-          runLaunched,
-          startModelPlayback,
-        });
-        expect(probe.version.split(" ")[0]).toBe(bridgeClient);
-        await drive(probe, claudeBuilds!.find((v) => v === bridgeClient) ?? claudeBuilds!.at(-1));
-      },
-      180_000,
-    );
-  }
-  for (const [event, drive] of [
-    ["SessionStart", driveBridge],
-    ["Stop", driveStopBridge],
-  ] as const) {
+    const claude = client === "claude";
     for (const mixed of [false, true]) {
       const bridge = adapter?.sessionBridge?.events[event];
       const builds = (mixed ? bridge?.nativeCompanion : bridge)?.validatedOn
         .map((record) => record.version)
         .sort(semver.compare);
       it.skipIf(
-        adapter?.id !== "codex" ||
+        adapter?.id !== client ||
           !builds?.[0] ||
           !bridgeClient ||
           !semver.valid(bridgeClient) ||
           semver.lt(bridgeClient, builds[0]),
       )(
-        mixed
-          ? `hosts translated ${event} beside native session and prompt hooks`
-          : `hosts translated Agent Plugins ${event} across installs, resume, delegation and update`,
+        `${claude ? "Claude " : ""}hosts translated ${event} ${mixed ? "beside native session and prompt hooks" : title}`,
         async () => {
           const run = await mkdtemp(join(tmpdir(), "hooknostic-bridge-"));
           tempDirs.push(run);
           const project = join(run, "project");
           await mkdir(project);
-          const probe = await codexProbe({
-            run,
-            launch: codexLaunch(project),
-            exe: "codex",
-            playbackQuiet,
-            runLaunched,
-            startModelPlayback,
-          });
-          expect(probe.version.split(" ").at(-1)).toBe(bridgeClient);
+          const options = { run, exe: client, runLaunched, startModelPlayback };
+          const probe = claude
+            ? await claudeProbe({ ...options, launch: await claudeLaunch(project) })
+            : await codexProbe({ ...options, launch: codexLaunch(project), playbackQuiet });
+          expect(probe.version.split(" ").at(claude ? 0 : -1)).toBe(bridgeClient);
           await drive(probe, builds!.find((v) => v === bridgeClient) ?? builds!.at(-1), mixed);
         },
-        240_000,
+        claude ? 180_000 : 240_000,
       );
     }
   }

@@ -1844,12 +1844,25 @@ Supply a hook-only package of `node` commands with a first argument like
 `${PLUGIN_ROOT}/start.mjs` or `${PLUGIN_ROOT}/runtime/hooknostic.mjs`.
 The same script, argument and per-command limits as for Codex apply.
 An earlier export containing a TypeScript dispatcher works as a command.
-Select only `SessionStart` and `Stop` commands, with no accompanying native
-entry hooks, extensions, skills, icons or MCP servers. If present, `author`
+Select only `SessionStart` and `Stop` commands, with no extensions, skills,
+icons or MCP servers. If present, `author`
 needs a nonempty `name`. The outer `.claude-plugin/plugin.json` carries
 the native identity. The complete standard package under `portable/`
 supplies `PLUGIN_ROOT` and the child working directory. `PLUGIN_DATA`
 uses the directory Claude assigned this installation.
+
+You can add `entry: "./hooks.ts"` with `session.start` and `prompt.before`
+hooks targeting `editor`. These [native hooks](../.capture/agent-plugins-boundaries/README.md#native-hooks-alongside-claude-translation)
+see `ctx.harness.id === "claude"` and the installed `portable/` directory
+as `ctx.plugin.root`. A native start also runs on same-session resume.
+A native prompt guard sees the external submission, not the continuation
+reasons or a delegated task. It can block the submission before a model
+request or `Stop`. The native dispatcher keeps its own chain order,
+deadlines and error policy. There is no ordering guarantee relative to
+translated commands. Use target selectors to exclude other entry events,
+including `turn.stop`, or hooks already bundled in an imported export.
+`projection.bridge.native` lists selected entry hooks; `nativeEvidence`
+reports the separate coexistence checks for each translated event.
 
 `hookBridge: {}` alone fails. `inspect --json` reports
 `requiresUniquePluginName: true`; `check` and `build` report the condition

@@ -208,7 +208,9 @@ hooks have more budget than that between them warns HN111
 For a [translated `SessionStart` or `Stop` package](design.md#translating-sessionstart-and-stop-for-claude-code),
 use the local marketplace layout below. Point `source` at the **outer**
 directory with `.claude-plugin/plugin.json` and `hooks/hooks.json`. Keep
-`portable/` inside it. Set the marketplace entry's `name` to the standard
+both `portable/` and `runtime/` inside it. With native TypeScript hooks,
+`runtime/hooknostic.mjs` runs those hooks and `runtime/bridge.mjs` hosts
+the portable commands. Set the marketplace entry's `name` to the standard
 manifest name. The verified route uses a user installation and `claude -p`.
 For the example names below, from the marketplace root:
 

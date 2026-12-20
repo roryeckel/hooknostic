@@ -764,6 +764,57 @@ These observations qualify `Stop` under the [same installation
 condition](../../docs/decisions/0057-agent-plugins-installation-assumption.md)
 as `SessionStart`, with [one follow-up per chain](../../docs/decisions/0056-agent-plugins-stop-bridge.md).
 
+## Native hooks alongside Claude translation
+
+**Live probes, 2026-12-20.** Claude Code 2.1.353 on Windows and Linux
+x64 (Ubuntu under WSL2), Node 24.20.0, user-scope local marketplace,
+`claude -p`. Use the [installation setup](#reproduce-the-installation-controls).
+Linux had only loopback up.
+
+```sh
+node --experimental-strip-types .capture/agent-plugins-boundaries/claude.mjs --prefix "$prefix" --scratch "$scratch" --bridge --mixed
+node --experimental-strip-types .capture/agent-plugins-boundaries/claude.mjs --prefix "$prefix" --scratch "$scratch" --stop --mixed
+```
+
+Can a second project add its own TypeScript hooks to a relocated export?
+In the initial controls two plugins each registered two exec-form Node
+commands in one `SessionStart` group. Both immediate native tokens and
+both delayed portable tokens reached the first request. Removing one
+native runtime blocked the prompt under `onFailure: "block"`. The
+other runtime and both translated starts still ran.
+
+The two drives and offline playback use the production compiler for
+both builds. The second project gets its own SDK and the [same native
+entry](native-entry.mjs) as the Codex control. `harbor` starts with two
+ordered `session.start` hooks. `control` has a `prompt.before` guard.
+Updating `harbor` adds its own prompt guard. Both plugins use the same
+relative paths, `runtime/hooknostic.mjs` for the native dispatcher and
+`runtime/bridge.mjs` for the command host. The [verifier](claude-mixed.mjs)
+checks the native events, installed `portable/` roots, manifest versions
+and actual model requests before replaying the portable checks above.
+
+- With translated `SessionStart`, startup and fork each recorded 14
+  authored starts plus two native calls. Resume recorded only the two
+  native calls. After update, both guards saw the external submission
+  and contributed context alongside the ordered native start context
+  and the independent portable contexts. Delegation added no hook calls.
+- With translated `Stop`, `harbor` initially had only portable `Stop`,
+  `control` both portable events. The update added a portable start to
+  `harbor`. All 126 stop invocations passed the same checks as without
+  native hooks. Neither the combined continuation reasons nor the
+  delegated task ran another prompt guard.
+- On both drives, `control` denied a resumed prompt and `harbor` denied
+  a fresh one. The submitter got the denying guard's token. Replacing
+  just `harbor`'s native dispatcher with an exit-1 program produced an
+  explicit `onFailure` block. No model requests or stops occurred in
+  any of these cases. Every selected portable start ran on the new
+  sessions. As in the [prompt controls](#does-claude-wait-for-both-prompt-hooks),
+  a sibling native guard may be interrupted on denial.
+
+This qualifies native `session.start` and `prompt.before` alongside the
+two translated events under the existing installation assumption. It
+does not qualify portable `UserPromptSubmit` or native `turn.stop`.
+
 ## Can Claude translate tool events?
 
 **Live probes, 2026-12-20.** Claude Code 2.1.238 and 2.1.353 on Windows

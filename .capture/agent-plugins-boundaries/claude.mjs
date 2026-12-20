@@ -18,12 +18,13 @@ import { driveClaudeTools } from "./claude-tools.mjs";
 import { verifyInstallations } from "./claude-verify.mjs";
 
 const {
-  values: { prefix, scratch, ...modes },
+  values: { prefix, scratch, mixed, ...modes },
 } = parseArgs({
   options: {
     prefix: { type: "string" },
     scratch: { type: "string" },
     bridge: { type: "boolean" },
+    mixed: { type: "boolean" },
     sizes: { type: "boolean" },
     prompts: { type: "boolean" },
     stop: { type: "boolean" },
@@ -32,8 +33,8 @@ const {
 });
 const selected = Object.keys(modes).filter((key) => modes[key]);
 assert(
-  prefix && scratch && selected.length <= 1,
-  "Usage: claude.mjs --prefix <npm prefix> --scratch <dir> [--bridge | --sizes | --prompts | --stop | --tools]",
+  prefix && scratch && selected.length <= 1 && (!mixed || modes.bridge || modes.stop),
+  "Usage: claude.mjs --prefix <npm prefix> --scratch <dir> [--bridge [--mixed] | --sizes | --prompts | --stop [--mixed] | --tools]",
 );
 const exe = resolve(
   prefix,
@@ -43,7 +44,7 @@ assertScratchInstall(exe, resolve(prefix), npmGlobalModules());
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { playbackLaunch, runLaunched, startModelPlayback } = await import("../../packages/cli/test/harness-playback.ts");
 const mode = selected[0] ?? "installations";
-const run = freshRunFolder(resolve(scratch), `claude-${mode}`);
+const run = freshRunFolder(resolve(scratch), `claude-${mode}${mixed ? "-mixed" : ""}`);
 console.log(run);
 const project = join(run, "project");
 mkdirSync(project);
@@ -54,10 +55,10 @@ const launch = playbackLaunch(project, "claude", {
 });
 reportProfileLimit("claude", project);
 const probe = await claudeProbe({ run, launch, exe, runLaunched, startModelPlayback });
-if (modes.bridge) await driveClaudeBridge(probe, probe.version.split(" ")[0]);
+if (modes.bridge) await driveClaudeBridge(probe, probe.version.split(" ")[0], mixed);
 else if (modes.sizes) await driveClaudeSizes(probe, probe.version.split(" ")[0]);
 else if (modes.prompts) await driveClaudePrompts(probe);
-else if (modes.stop) await driveClaudeStopBridge(probe, probe.version.split(" ")[0]);
+else if (modes.stop) await driveClaudeStopBridge(probe, probe.version.split(" ")[0], mixed);
 else if (modes.tools) await driveClaudeTools(probe);
 else await installations();
 
