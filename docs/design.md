@@ -315,7 +315,7 @@ to exist merely because the event exists. Initial family (event-scoped equivalen
   `event.tool.shell` is defined)
 - Add model-visible context — `addContext(text)`
 - Replace/redact tool output — `replaceOutput(output)`
-- Prevent agent/turn stop — `preventStop(reason)`
+- Prevent agent/turn stop — `preventStop(reason?)`
 - Block continuation after a completed tool event — `blockContinuation(reason)`
 - Show the user a message without changing control flow — `notify(message)`
 
@@ -1443,6 +1443,9 @@ no harness version. The received standard input survives as `event.raw`.
   `block(reason)`. `tool.after` maps to `PostToolUse` and can add context
   to a completed result, including a reported failure. See
   [tool hooks](#tool-hooks-in-a-standard-package) for matcher restrictions.
+- `turn.stop` maps to `Stop` and can [request a continuation](#continuing-after-a-response)
+  after a normal root response. The client reports whether the current work
+  is already a continuation.
 - Hooks apply by default. Scope a native-only hook with `targets.exclude:
   ["portable"]` or include only the named native targets. A missing event,
   required effect or declared field fails export even with a warning policy.
@@ -1552,6 +1555,40 @@ simulate a recognized call, include `tool.profile` with a result only on
 `tool.after`. Omit `tool.kind`; the decoder assigns it. A supplied `raw`
 must agree with the event. Declare `fields: ["correlation.toolCallId"]`
 when reading the id in a hook.
+
+#### Continuing after a response
+
+At `Stop`, the root agent has finished a response and would yield control.
+Use `preventStop` to ask it to continue. For example, request one review
+pass, then abstain when the client reports that a hook already requested
+the current work:
+
+```ts
+import { hook, preventStop } from "@hooknostic/sdk";
+
+const review = hook("turn.stop", {
+  id: "review",
+  targets: { include: ["portable"] },
+  fields: ["continuationActive"],
+  capabilities: { prevent: "required" },
+  run({ continuationActive }) {
+    if (continuationActive === false) return preventStop("Check the changes against the original request.");
+  },
+});
+```
+
+`continuationActive` applies to the current work, regardless of which hook
+requested it. It is optional in the SDK. For a format target, `dispatch`
+requires `true` or `false` alongside `session.id` and `session.cwd`. The
+wire supplies neither `lastMessage` nor a continuation count. This event
+does not signal a subagent stop, cancellation or session end.
+
+`preventStop()` sends `hooknostic: continue working`. An explicit empty
+string produces HN401 and lets later hooks run. A valid instruction ends
+the TypeScript group. The client combines successful reasons from independent
+commands into **one** continuation request, subject to its own limits.
+The response already produced stays in place. See
+[ADR-0052](decisions/0052-agent-plugins-stop.md).
 
 #### Named Agent Plugins 1.1 packages
 

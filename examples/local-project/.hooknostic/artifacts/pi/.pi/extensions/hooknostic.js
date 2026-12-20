@@ -142,7 +142,7 @@ var OPTIONAL_EVENT_FIELDS = {
   "context.compact.after": [...MODEL_FIELDS],
   "agent.start": ["agent.id", "agent.type", ...MODEL_FIELDS],
   "agent.stop": ["agent.id", "agent.type", "lastMessage", ...MODEL_FIELDS],
-  "turn.stop": ["lastMessage", ...MODEL_FIELDS]
+  "turn.stop": ["lastMessage", "continuationActive", ...MODEL_FIELDS]
 };
 var CORRELATION_FIELDS = ["correlation.turnId", "correlation.agentId", "correlation.parentAgentId"];
 var TOOL_CORRELATION_FIELD = "correlation.toolCallId";

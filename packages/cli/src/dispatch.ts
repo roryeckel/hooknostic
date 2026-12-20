@@ -162,7 +162,11 @@ const EVENT_FIELDS: Record<HookEventName, Readonly<Record<string, FieldCheck>>> 
   "context.compact.after": {},
   "agent.start": { agent: objectOfOptionalStrings(["id", "type"]) },
   "agent.stop": { agent: objectOfOptionalStrings(["id", "type"]), lastMessage: optionalString },
-  "turn.stop": { lastMessage: optionalString },
+  "turn.stop": {
+    lastMessage: optionalString,
+    continuationActive: (value) =>
+      value === undefined || typeof value === "boolean" ? undefined : "must be a boolean when present",
+  },
 };
 
 /**
@@ -428,6 +432,7 @@ function completeStandardEvent(value: unknown) {
   const isTool = value.event === "tool.before" || value.event === "tool.after";
   const fields = ["schemaVersion", "event", "session", "harness", "correlation", "raw"];
   if (value.event === "prompt.before") fields.push("prompt");
+  if (value.event === "turn.stop") fields.push("continuationActive");
   if (isTool) fields.push("tool");
   if (value.event === "tool.after") fields.push("output");
   const extra = Object.keys(value).find((key) => !fields.includes(key));
@@ -454,6 +459,7 @@ function completeStandardEvent(value: unknown) {
     session_id: value.session.id,
     cwd: value.session.cwd,
     ...(value.event === "prompt.before" ? { prompt: value.prompt } : {}),
+    ...(value.event === "turn.stop" ? { continuation_active: value.continuationActive } : {}),
   };
   let profile: unknown;
   if (isTool) {

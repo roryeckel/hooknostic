@@ -4,13 +4,9 @@ import { buffer } from "node:stream/consumers";
 import type {
   EventFieldId,
   HookDefinition,
-  HookEventName,
+  HookEventMap,
   HookResult,
-  PromptBeforeEvent,
   RuntimePolicy,
-  SessionStartEvent,
-  ToolAfterEvent,
-  ToolBeforeEvent,
   ToolInvocation,
 } from "@hooknostic/sdk";
 import { readToolProfile } from "@hooknostic/sdk/schemas";
@@ -28,18 +24,20 @@ import { debugEnabled, formatInternalError } from "./report.js";
 
 export { pluginRootFrom } from "./plugin-root.js";
 
-/** Agent Plugins 1.1.0 §§7.3.4–7. Encoding support only, independent of client behavior. */
+/** Agent Plugins 1.1.0 §§7.3.4–8. Encoding support only, independent of client behavior. */
 export const standardEvents = {
   "session.start": "SessionStart",
   "prompt.before": "UserPromptSubmit",
   "tool.before": "PreToolUse",
   "tool.after": "PostToolUse",
-} as const satisfies Partial<Record<HookEventName, string>>;
+  "turn.stop": "Stop",
+} as const satisfies Partial<Record<keyof HookEventMap, string>>;
 export const standardFields: ReadonlySet<EventFieldId> = new Set<EventFieldId>([
   "tool.before.correlation.toolCallId",
   "tool.after.correlation.toolCallId",
   "tool.before.tool.profile",
   "tool.after.tool.profile",
+  "turn.stop.continuationActive",
 ]);
 export const standardCapabilities: CapabilityLevels = {
   "session.start.observe": "exact",
@@ -51,9 +49,11 @@ export const standardCapabilities: CapabilityLevels = {
   "tool.before.block": "exact",
   "tool.after.observe": "exact",
   "tool.after.context.add": "exact",
+  "turn.stop.observe": "exact",
+  "turn.stop.prevent": "exact",
 };
 
-type StandardInput = SessionStartEvent | PromptBeforeEvent | ToolBeforeEvent | ToolAfterEvent;
+type StandardInput = HookEventMap[keyof typeof standardEvents];
 interface StandardOptions {
   targetId: string;
   pluginRoot: string;
@@ -82,6 +82,10 @@ export function decodeStandardEvent(expected: string | undefined, raw: unknown):
     raw,
   };
   if (expected === standardEvents["session.start"]) return { ...base, event: "session.start" };
+  if (expected === standardEvents["turn.stop"]) {
+    if (typeof input.continuation_active !== "boolean") throw new Error("Expected a boolean continuation_active.");
+    return { ...base, event: "turn.stop", continuationActive: input.continuation_active };
+  }
   if (expected === standardEvents["tool.before"] || expected === standardEvents["tool.after"]) {
     const { tool_name, tool_use_id, tool_input, tool_profile, tool_result } = input;
     if (typeof tool_use_id !== "string" || !tool_use_id) throw new Error("Expected a nonempty tool_use_id.");
@@ -116,8 +120,13 @@ export function dispatchStandardEvent(
     capabilities: standardCapabilities,
     plugin: { root: options.pluginRoot },
     ...(options.policy === undefined ? {} : { policy: options.policy }),
-    validateEffect: (effect) =>
-      effect.kind === "block" && !effect.reason ? "Agent Plugins requires a nonempty denial reason." : undefined,
+    validateEffect: (effect) => {
+      if (effect.kind === "block" && !effect.reason) return "Agent Plugins requires a nonempty denial reason.";
+      // Only omission gets the default. Refuse an empty instruction before
+      // the terminal effect could suppress a later hook (ADR-0052).
+      if (effect.kind === "preventStop" && effect.reason === "")
+        return "Agent Plugins requires a nonempty continuation reason.";
+    },
   });
 }
 
@@ -125,6 +134,8 @@ export function dispatchStandardEvent(
 export function encodeStandardReply(result: HookResult): StandardReply | undefined {
   const terminal = terminalEffect(result);
   if (terminal?.kind === "block") return { decision: "deny", reason: terminal.reason };
+  if (terminal?.kind === "preventStop")
+    return { decision: "continue", reason: terminal.reason ?? "hooknostic: continue working" };
   const context = contextAdditions(result).filter(Boolean).join("\n");
   return context ? { additional_context: context } : undefined;
 }

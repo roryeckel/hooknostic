@@ -26,9 +26,10 @@ stays unchanged. Portable TypeScript hooks can accompany it, or be used on their
 
 To [export Agent Plugins 1.1](docs/design.md#131-standalone-agent-plugins-11-export),
 use a format target. Combine existing `hooks.json` commands with TypeScript
-session, prompt and [tool hooks](docs/design.md#tool-hooks-in-a-standard-package),
-or use either source alone. This checks the package
-format independently of whether a particular agent runs the hooks.
+hooks for all five events, or use either source alone. See the examples for
+[tool guards](docs/design.md#tool-hooks-in-a-standard-package) and
+[continuations](docs/design.md#continuing-after-a-response). This checks the
+package format independently of whether a particular agent runs the hooks.
 For [verified Copilot builds](docs/design.md#named-agent-plugins-11-packages),
 you can also deliver 1.1 commands directly beside native TypeScript hooks.
 Native projection of skills, MCP and extensions still requires 1.0 input.
