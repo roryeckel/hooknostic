@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "event": "tool.before",
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "PreToolUse"
+  },
+  "session": {
+    "id": "01a291d1-2656-7520-a671-677ec4d4b304",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-tools-tM2UHJ\\project"
+  },
+  "correlation": {
+    "turnId": "01a291d1-2873-7920-b2c0-df29af21be58",
+    "toolCallId": "call_parent_1",
+    "agentId": "01a291d1-2858-7830-ae11-8b8c31e1ac75"
+  },
+  "tool": {
+    "kind": "shell",
+    "nativeName": "Bash",
+    "input": { "command": "echo child" },
+    "shell": { "command": "echo child", "commandKey": "command" }
+  },
+  "model": { "id": "hooknostic-playback" }
+}

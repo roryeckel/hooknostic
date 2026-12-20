@@ -13,6 +13,7 @@ import { codexProbe } from "./codex-probe.mjs";
 import { driveSessions } from "./codex-sessions.mjs";
 import { driveStopBridge } from "./codex-stop-bridge.mjs";
 import { driveStops } from "./codex-stop.mjs";
+import { driveChildIds, driveTools } from "./codex-tools.mjs";
 
 const {
   values: { prefix, binary, scratch, sessions },
@@ -24,7 +25,7 @@ const {
     sessions: { type: "string" },
   },
 });
-const modes = ["hooks", "mcp", "bridge", "sizes", "mixed", "stop", "stop-bridge", "stop-mixed"];
+const modes = ["hooks", "mcp", "bridge", "sizes", "mixed", "stop", "stop-bridge", "stop-mixed", "tools", "tool-ids"];
 assert(
   prefix && binary && scratch && (!sessions || modes.includes(sessions)),
   `Usage: codex.mjs --prefix <npm prefix> --binary <native executable> --scratch <dir> [--sessions ${modes.join("|")}]`,
@@ -44,7 +45,18 @@ const launch = playbackLaunch(project, "codex", {
 });
 reportProfileLimit("codex", project);
 writeCodexAccountSkillRules({ codexHome: launch.values.CODEX_HOME, projectDir: project, root: launch.root });
-const probe = await codexProbe({ run, launch, exe, playbackQuiet, runLaunched, startModelPlayback });
+// Match codexPlaybackOptions for the fixed local marker commands. An
+// unrelated sandbox launch failure cannot establish a hook's deny effect.
+const toolOptions = ["-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"'];
+const probe = await codexProbe({
+  run,
+  launch,
+  exe,
+  playbackQuiet,
+  runLaunched,
+  startModelPlayback,
+  execOptions: sessions === "tools" || sessions === "tool-ids" ? toolOptions : [],
+});
 const { capture, install, json, turn, version } = probe;
 if (sessions === "bridge" || sessions === "mixed") {
   await driveBridge(probe, version.split(" ").at(-1), sessions === "mixed");
@@ -54,6 +66,10 @@ if (sessions === "bridge" || sessions === "mixed") {
   await driveStops(probe);
 } else if (sessions === "stop-bridge" || sessions === "stop-mixed") {
   await driveStopBridge(probe, version.split(" ").at(-1), sessions === "stop-mixed");
+} else if (sessions === "tools") {
+  await driveTools(probe);
+} else if (sessions === "tool-ids") {
+  await driveChildIds(probe);
 } else if (sessions) {
   await driveSessions(probe, sessions);
 } else {

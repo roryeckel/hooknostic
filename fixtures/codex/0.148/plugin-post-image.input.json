@@ -1,0 +1,21 @@
+{
+  "session_id": "01a291d1-138c-7e92-952d-840d660e7833",
+  "turn_id": "01a291d1-13b5-7163-bb91-6f7da5859cd8",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-tools-tM2UHJ\\project.homes\\codex\\codex-home\\sessions\\2026\\12\\19\\rollout-2026-12-19T22-58-48-01a291d1-138c-7e92-952d-840d660e7833.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-tools-tM2UHJ\\project",
+  "hook_event_name": "PostToolUse",
+  "model": "hooknostic-playback",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "view_image",
+  "tool_input": {
+    "path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-tools-tM2UHJ\\project\\present.png"
+  },
+  "tool_response": [
+    {
+      "type": "input_image",
+      "image_url": "data:application/octet-stream;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "detail": "high"
+    }
+  ],
+  "tool_use_id": "image"
+}

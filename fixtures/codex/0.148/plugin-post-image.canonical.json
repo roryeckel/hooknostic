@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "event": "tool.after",
+  "harness": {
+    "id": "codex",
+    "nativeEvent": "PostToolUse"
+  },
+  "session": {
+    "id": "01a291d1-138c-7e92-952d-840d660e7833",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-tools-tM2UHJ\\project"
+  },
+  "correlation": {
+    "turnId": "01a291d1-13b5-7163-bb91-6f7da5859cd8",
+    "toolCallId": "image"
+  },
+  "tool": {
+    "kind": "file.read",
+    "nativeName": "view_image",
+    "input": {
+      "path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-tools-tM2UHJ\\project\\present.png"
+    },
+    "file": {
+      "paths": [
+        "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-tools-tM2UHJ\\project\\present.png"
+      ],
+      "pathKey": "path"
+    }
+  },
+  "output": [
+    {
+      "type": "input_image",
+      "image_url": "data:application/octet-stream;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "detail": "high"
+    }
+  ],
+  "model": { "id": "hooknostic-playback" }
+}

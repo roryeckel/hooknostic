@@ -1743,6 +1743,12 @@ icons, MCP and pre-existing native registrations are outside this route.
 To select just the authored starts for `editor`, use `excludeHookEventsFor`
 as above.
 
+The [native tool probes](../.capture/agent-plugins-boundaries/README.md#can-codex-translate-tool-events)
+show why the bridge rejects `PreToolUse` and `PostToolUse`. A plugin saw
+the original command even when a sibling rewrote it before execution.
+A missing image returned an error to the model without firing a post hook.
+The native call id could also repeat within one session.
+
 You can also set `entry: "./hooks.ts"` in the same config. On these
 builds, `session.start` and `prompt.before` hooks targeting `editor` run
 in the normal Codex dispatcher. They see `ctx.harness.id === "codex"` and

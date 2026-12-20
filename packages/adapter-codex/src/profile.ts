@@ -156,6 +156,39 @@ const CODEX_NOTES: string[] = [
   "openai/codex#40511 (rust-v0.150.0, not in 0.149.0): a vendor-only Interrupt hook event for interrupted turns, not generated or decoded here",
 ];
 
+const TOOL_CALL_ID = {
+  level: "exact",
+  rationale:
+    "The native tool_use_id, not a session-unique key. On 0.179.0 and 0.180.0-alpha.8 a parent and child that " +
+    "returned the same call id both kept it, as did separate calls across resume (.capture/agent-plugins-boundaries).",
+} as const;
+
+// The decoder already copies agent_id when present. Each profile cites its
+// own delegated calls; no inference from a parent call id or a tool name.
+function childTools(...versions: string[]) {
+  const records = versions.map((version) => ({
+    id: `codex-child-tools-${version}`,
+    version,
+    date: "2026-12-19",
+    method: "live-probe" as const,
+    artifact: ".capture/agent-plugins-boundaries",
+    what: "Linux x64, exec with project hooks: the child's Bash PreToolUse and PostToolUse carried the agent_id from SubagentStart and SubagentStop. The parent's spawn and wait calls carried none. Both agents shared the session_id.",
+  }));
+  const agentId = {
+    level: "exact" as const,
+    rationale: "Native agent_id on the delegated call. Absent on the root agent's calls.",
+    evidence: records.map(({ id }) => ({ record: id })),
+  };
+  return {
+    records,
+    fields: { "tool.before.correlation.agentId": agentId, "tool.after.correlation.agentId": agentId },
+  };
+}
+
+const legacyChildTools = childTools("0.148.0");
+const laterChildTools = childTools("0.179.0", "0.180.0-alpha.8");
+const toolCwdChildTools = childTools("0.175.0", "0.177.4");
+
 // Optional event fields (ADR-0027): exactly what the fixtures in
 // fixtures/codex/0.148 carry, captured or schema-derived as its README
 // records per fixture. turn_id is absent from SessionStart and SessionEnd,
@@ -166,9 +199,9 @@ const CODEX_FIELDS: CapabilityProfile["fields"] = {
   "session.end.reason": { level: "exact" },
   "prompt.before.correlation.turnId": { level: "exact" },
   "tool.before.correlation.turnId": { level: "exact" },
-  "tool.before.correlation.toolCallId": { level: "exact" },
+  "tool.before.correlation.toolCallId": TOOL_CALL_ID,
   "tool.after.correlation.turnId": { level: "exact" },
-  "tool.after.correlation.toolCallId": { level: "exact" },
+  "tool.after.correlation.toolCallId": TOOL_CALL_ID,
   "permission.request.correlation.turnId": { level: "exact" },
   "context.compact.before.trigger": { level: "exact" },
   "context.compact.before.correlation.turnId": { level: "exact" },
@@ -246,7 +279,9 @@ const CODEX_MATRIX: CapabilityProfile["matrix"] = {
   "tool.before.input.replace": {
     level: "exact",
     rationale:
-      'vendor protocol requires permissionDecision "allow" alongside updatedInput, so a rewrite also resolves the permission decision.',
+      'vendor protocol requires permissionDecision "allow" alongside updatedInput, so a rewrite also resolves the permission decision. ' +
+      "In two native marketplace plugins on 0.179.0 and 0.180.0-alpha.8, both pre hooks saw the original command. " +
+      "Only the post hooks saw the rewrite (.capture/agent-plugins-boundaries).",
   },
   "tool.before.context.add": { level: "exact", rationale: CONTEXT_SPILL },
 
@@ -254,7 +289,9 @@ const CODEX_MATRIX: CapabilityProfile["matrix"] = {
     level: "exact",
     rationale:
       "An apply_patch heredoc run through the shell, which Codex intercepts and applies itself, dispatched no PostToolUse on " +
-      "0.174.0; 0.175.0 dispatches it as apply_patch, not as the shell call (.capture/codex-tool-cwd).",
+      "0.174.0; 0.175.0 dispatches it as apply_patch, not as the shell call (.capture/codex-tool-cwd). " +
+      "On 0.179.0 and 0.180.0-alpha.8, a nonzero shell exit reached PostToolUse but a missing image returned " +
+      "an error to the model without PostToolUse (.capture/agent-plugins-boundaries).",
   },
   // The output parser strictly rejects updatedMCPToolOutput from a
   // PostToolUse hook (fails open, run status Failed; captured live on
@@ -846,10 +883,11 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
             'top-level model string, the configured name ("gpt-5.3-codex-spark", or "hooknostic-playback" over the loopback ' +
             "model), and no provider; decoded for this range they carry it as model.id (ADR-0049).",
         },
+        ...legacyChildTools.records,
       ],
       notes: CODEX_NOTES,
     },
-    fields: { ...CODEX_FIELDS, ...CODEX_LEGACY_MODEL },
+    fields: { ...CODEX_FIELDS, ...CODEX_LEGACY_MODEL, ...legacyChildTools.fields },
     matrix: {
       ...CODEX_MATRIX,
       // The shared cells, citing this profile's records (ADR-0043).
@@ -1024,13 +1062,30 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           artifact: ".capture/agent-plugins-boundaries",
           what: "Windows and Linux x64, exec and local marketplaces: both plugins' Stop reasons reached one next request for 12 rounds of distinct reasons and 64 rounds of identical ones, bounded by the probe. A new user request reset stop_hook_active; delegation preserved it on the parent. Nonzero replies and bare whitespace reasons caused no continuation. No Stop on HTTP 400 or on Linux SIGINT during a request.",
         })),
+        {
+          id: "codex-plugin-tool-inputs",
+          version: "0.179.0",
+          date: "2026-12-19",
+          method: "captured",
+          artifact: "fixtures/codex/0.148",
+          what: "Windows marketplace: spawn_agent and the child's Bash call shared session_id and tool_use_id but had different turn ids. Only the child carried agent_id, both before and after the call. A successful view_image supplied an array in tool_response.",
+        },
+        ...["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+          id: `codex-plugin-tool-controls-${version}`,
+          version,
+          date: "2026-12-19",
+          method: "live-probe" as const,
+          artifact: ".capture/agent-plugins-boundaries",
+          what: "Windows and Linux x64, exec and local marketplaces: both PreToolUse hooks saw the original command when either plugin rewrote it. Only the replacement marker was written. A sibling denial prevented execution. A missing image returned an error without PostToolUse. Reused model call ids survived delegation and resume. Independent native plugins cannot provide Agent Plugins 1.1 tool boundaries.",
+        })),
+        ...laterChildTools.records,
       ],
       notes: [
         ...CODEX_NOTES,
         "https://github.com/openai/codex/pull/55144 (PreModelRequest/PostModelRequest; read 2026-12-08)",
       ],
     },
-    fields: { ...CODEX_MODEL_REQUEST_FIELDS, ...CODEX_LATER_MODEL },
+    fields: { ...CODEX_MODEL_REQUEST_FIELDS, ...CODEX_LATER_MODEL, ...laterChildTools.fields },
     matrix: CODEX_MODEL_REQUEST_MATRIX,
   },
   {
@@ -1280,6 +1335,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
             "0.177.4 SessionStart, UserPromptSubmit, Stop or PreModelRequest payload was retained, so those events carry " +
             "no model on 0.177.4.",
         },
+        ...toolCwdChildTools.records,
       ],
       notes: [
         ...CODEX_NOTES,
@@ -1291,6 +1347,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
     fields: {
       ...CODEX_MODEL_REQUEST_FIELDS,
       ...CODEX_TOOL_CWD_MODEL,
+      ...toolCwdChildTools.fields,
       "tool.before.tool.cwd": {
         level: "exact",
         rationale: TOOL_CWD,
