@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,8 @@ import { hooknosticConfigSchema } from "@hooknostic/sdk/schemas";
 const cli = fileURLToPath(new URL("../bin/hooknostic.mjs", import.meta.url));
 const registry = { codex: codexAdapter(), copilot: copilotAdapter() };
 const versions = registry.codex.sessionBridge!.validatedOn.map((record) => record.version);
+const companion = registry.codex.sessionBridge!.nativeCompanion!;
+const together = companion.validatedOn.map((record) => record.version).join(" || ");
 const editor = { adapter: "codex", version: versions.join(" || "), delivery: "package", output: "native" };
 const translated = { ...editor, hookBridge: {} };
 const portable = { format: "agent-plugins", specVersion: "1.1.0", output: "portable" };
@@ -270,7 +272,7 @@ describe("Agent Plugins SessionStart bridge", () => {
       await writeFile(
         join(root, "entry.ts"),
         `export default {name:"session",hooks:[{
-        event:"session.start",id:"native",capabilities:{},targets:{include:${JSON.stringify(include)}},run:()=>undefined
+        event:"tool.before",id:"native",capabilities:{},targets:{include:${JSON.stringify(include)}},run:()=>undefined
       }]};`,
       );
       return build({ targets: ["editor"] });
@@ -280,7 +282,130 @@ describe("Agent Plugins SessionStart bridge", () => {
     );
     const result = await entry(["portable"]);
     expect(result.ok, JSON.stringify(result.report.diagnostics)).toBe(true);
-    expect(result.report.targets.editor?.projection?.bridge?.route).toBe("translated");
+    expect(result.report.targets.editor?.projection?.bridge).toMatchObject({ route: "translated", native: [] });
+    expect(result.report.targets.editor?.artifacts).not.toContain("hooknostic/bridge.mjs");
+  });
+
+  it("keeps native guards, deadlines and package roots independent of the translated chain", async () => {
+    const { root, config, command } = await fixture();
+    const sdk = fileURLToPath(new URL("../../sdk/", import.meta.url));
+    const installed = join(root, "node_modules/@hooknostic/sdk");
+    await mkdir(installed, { recursive: true });
+    for (const path of ["dist", "package.json", "LICENSE"])
+      await cp(join(sdk, path), join(installed, path), { recursive: true });
+    await writeFile(
+      join(root, "entry.ts"),
+      `
+      import {definePlugin,hook,addContext,block} from "@hooknostic/sdk";
+      export default definePlugin({name:"session",hooks:[
+        hook("session.start",{id:"root",timeoutMs:1000,fields:["how"],capabilities:{"context.add":"required"},
+          run:(event,ctx)=>addContext([event.how,ctx.harness.id,ctx.plugin.root].join(":"))}),
+        hook("session.start",{id:"next",timeoutMs:1001,capabilities:{"context.add":"required"},
+          run:()=>addContext("next")}),
+        hook("prompt.before",{id:"guard",timeoutMs:2222,capabilities:{block:"required"},
+          run:()=>block("denied")}),
+        hook("tool.before",{id:"elsewhere",targets:{include:["portable"]},capabilities:{},run:()=>undefined})
+      ]});`,
+    );
+    await config({
+      entry: "entry.ts",
+      components: { root: "input" },
+      runtime: { onHookError: "block", processAllowanceMs: 3000 },
+      targets: { editor: { ...translated, version: together }, portable },
+    });
+    const inspect = JSON.parse(
+      command(
+        "inspect",
+        "editor",
+        "--config",
+        "hooknostic.config.ts",
+        "--component",
+        "agent-plugin.hooks.SessionStart",
+        "--json",
+      ),
+    );
+    expect(inspect.components[0]).toMatchObject({
+      nativeEvidence: companion.validatedOn,
+      rationale: expect.stringContaining("session.start, prompt.before"),
+    });
+    const built = JSON.parse(command("build", "--target", "editor", "--json"));
+    expect(built.targets.editor.projection.bridge).toMatchObject({
+      route: "translated",
+      nativeEvidence: companion.validatedOn,
+      native: [
+        { hookId: "root", event: "session.start" },
+        { hookId: "next", event: "session.start" },
+        { hookId: "guard", event: "prompt.before" },
+      ],
+    });
+    const hooks = JSON.parse(await readFile(join(root, "native/hooks.json"), "utf8")).hooks;
+    const native = { type: "command", command: 'node "${PLUGIN_ROOT}/hooknostic/hooknostic.mjs"', timeout: 6 };
+    expect(hooks).toEqual({
+      SessionStart: [
+        { hooks: [native, { type: "command", command: 'node "${PLUGIN_ROOT}/hooknostic/bridge.mjs"', timeout: 13 }] },
+      ],
+      UserPromptSubmit: [{ hooks: [{ ...native, onFailure: "block" }] }],
+    });
+    const reply = (dir: string) => ({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext: `resume:codex:${join(dir, "portable")}\nnext`,
+      },
+    });
+    await writeFile(join(root, "events.jsonl"), JSON.stringify({ event: "session.start", how: "resume" }));
+    const simulated = JSON.parse(command("dispatch", "--target", "editor", "--events", "events.jsonl"));
+    expect(simulated.native.body).toEqual(reply(join(root, "native")));
+    const moved = join(root, "moved");
+    await rename(join(root, "native"), moved);
+    const invoke = (event: object) => {
+      const run = spawnSync(process.execPath, [join(moved, "hooknostic/hooknostic.mjs")], {
+        cwd: root,
+        encoding: "utf8",
+        input: JSON.stringify({ session_id: "s", cwd: root, ...event }),
+        timeout: 20_000,
+      });
+      expect(run.status, run.stderr).toBe(0);
+      return JSON.parse(run.stdout);
+    };
+    expect(invoke({ hook_event_name: "SessionStart", source: "resume" })).toEqual(reply(await realpath(moved)));
+    expect(invoke({ hook_event_name: "UserPromptSubmit", prompt: "why" })).toMatchObject({
+      decision: "block",
+      reason: "denied",
+    });
+  }, 60_000);
+
+  it("requires independent coexistence evidence for the whole range before running a provider", async () => {
+    const { root, configPath, build } = await fixture();
+    const codex = registry.codex;
+    await writeFile(
+      join(root, "entry.ts"),
+      `export default {name:"session",hooks:[
+      {id:"start",event:"session.start",capabilities:{},run:()=>undefined}
+    ]};`,
+    );
+    const marker = join(root, "ran");
+    await writeFile(
+      configPath,
+      `
+      const provider={id:"fixture",plan({outputDir}){
+        return {command:process.execPath,args:["-e","require('fs').writeFileSync(process.argv[1],'ran')",${JSON.stringify(marker)}]};
+      }};
+      export default {entry:"entry.ts",components:{root:"input",materialize:[{provider,inputs:{},into:"runtime"}]},targets:${JSON.stringify({ editor: { ...translated, version: together } })}};`,
+    );
+    const partial = companion.validatedOn.slice(1);
+    const rolling = { ...companion.validatedOn[0], id: undefined, artifact: ".capture/harness-playback" };
+    for (const validatedOn of [partial, [rolling, ...partial]]) {
+      const limited = {
+        ...codex,
+        sessionBridge: { ...codex.sessionBridge!, nativeCompanion: { ...companion, validatedOn } },
+      };
+      const result = await build({ registry: { codex: limited } });
+      expect(result.report.diagnostics).toContainEqual(
+        expect.objectContaining({ code: "HN205", message: expect.stringContaining("No verified native dispatcher") }),
+      );
+      expect(result.report.targets.editor?.projection?.bridge?.route).toBe("unavailable");
+      await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    }
   });
 
   it("preflights before providers and rechecks actual files before replacing any output", async () => {

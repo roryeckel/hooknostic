@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { writeFileInside } from "../../scripts/isolated-launch.mjs";
+
 function json(file, data) {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(data, null, 2));
@@ -13,6 +15,9 @@ export async function codexProbe({ run, launch, exe, playbackQuiet, runLaunched,
   const project = launch.project;
   const capture = join(run, "captured");
   mkdirSync(capture);
+  // These marketplaces are local. Codex's unrelated catalog fetch can
+  // leave git-remote-https holding the playback pipes after Codex exits.
+  writeFileInside(launch.values.GIT_CONFIG_GLOBAL, '[protocol "https"]\n\tallow = never\n', launch.root);
   const invoke = (args) => runLaunched(launch, exe, args, { timeoutMs: 90_000 });
   async function checked(args) {
     const result = await invoke(args);

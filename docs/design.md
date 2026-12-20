@@ -1712,7 +1712,7 @@ export default {
 ```
 
 Point the marketplace entry at `dist/editor`. Codex loads its native
-`.codex-plugin/plugin.json` and one `SessionStart` registration. The
+`.codex-plugin/plugin.json` and a single native `hooks.json`. The
 portable package lives under `portable/` inside the installation. Each
 command sees that directory as its working directory and `PLUGIN_ROOT`,
 the project's absolute path as input `cwd`, and the installation's
@@ -1726,10 +1726,21 @@ covers Codex CLI 0.179.0 and 0.180.0-alpha.8, Windows and Linux x64,
 Additional arguments are passed separately, with only the two reserved
 placeholders expanded once. The selected package must have at least one
 command and contain only the two standard documents and `.mjs` files at
-the root or under `runtime/`. Extensions, other events, skills, icons,
-MCP, native registrations and a TypeScript entry targeting `editor` are
-outside this route. To select just the authored starts for `editor`, use
-`excludeHookEventsFor` as above. Scope any entry hooks separately.
+the root or under `runtime/`. Extensions, other portable events, skills,
+icons, MCP and pre-existing native registrations are outside this route.
+To select just the authored starts for `editor`, use `excludeHookEventsFor`
+as above.
+
+You can also set `entry: "./hooks.ts"` in the same config. On these
+builds, `session.start` and `prompt.before` hooks targeting `editor` run
+in the normal Codex dispatcher. They see `ctx.harness.id === "codex"` and
+`ctx.plugin.root` points at the installed `portable/` directory. Native
+starts also see resume; native prompts can see delegated tasks. Both
+keep their own handler order, deadlines and error policy. There is no
+ordering guarantee between the dispatcher and the translated commands.
+Use TypeScript target selectors to scope out other entry events or a hook
+you already included in a previous export. An imported command is opaque:
+adding its original entry again requests a second execution.
 
 Translation is `emulated`. `check` and `build` fail without explicit
 opt-in or if any requested build lacks evidence. `checkAgainst` always
@@ -1737,6 +1748,8 @@ requires the client to read the unchanged standard package. Use
 `hooknostic inspect editor --config hooknostic.config.ts --component agent-plugin.hooks.SessionStart`
 to see the conditions; `check --json` and `build --json` include
 `projection.bridge` with the route, command pointers, limits and evidence.
+`native` lists selected entry hooks; `nativeEvidence` records the separate
+checks for running them alongside the bridge.
 `deferred` means a diagnostic run skipped a materializer. A build validates
 the resulting package before committing it.
 
@@ -1758,9 +1771,9 @@ Hooknostic treats Agent Plugins as a peer and read-only source format
 file tree safely, and defines a target-neutral projector contract. Projectors belong to
 adapters and carry versioned component support profiles. The [loader](../packages/agent-plugin/README.md)
 selects an exact release by manifest schema. Only a 1.1 package has a portable
-`hooks.json` component. Outside [direct package delivery](#named-agent-plugins-11-packages),
-native builds reject 1.1 input with HN503 before projection or materialization,
-even under warning policies.
+`hooks.json` component. Native package builds require [direct delivery](#named-agent-plugins-11-packages)
+or [explicit translation](#translating-sessionstart-for-codex) for 1.1 input.
+The 1.0 projector never handles it, even under warning policies.
 
 ```
 my-plugin/

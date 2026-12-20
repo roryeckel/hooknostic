@@ -1,5 +1,5 @@
 import { type AgentPluginFile, type AgentPluginPackageV1_1, serializeAgentPlugin } from "@hooknostic/agent-plugin";
-import { hookAppliesToTarget, type HooknosticConfig } from "@hooknostic/sdk";
+import type { HooknosticConfig } from "@hooknostic/sdk";
 
 import type { DirectAgentPluginProfile, GeneratedArtifact, HarnessAdapter, TargetSpec } from "./adapter.js";
 import { diagnosticsFromAgentPluginIssues } from "./agent-plugin.js";
@@ -7,22 +7,15 @@ import type { AgentPluginTargetReport } from "./build.js";
 import type { Diagnostic } from "./diagnostics.js";
 import { hasFatal } from "./diagnostics.js";
 import type { PluginIR } from "./ir.js";
-import {
-  authoredCommands,
-  directProblems,
-  packageEvidence,
-  resolveDirectAgentPlugin,
-  type StandardPlan,
-} from "./standard.js";
+import { nativeCompanion, type NativeCompanionReport } from "./native-companion.js";
+import { authoredCommands, directProblems, resolveDirectAgentPlugin, type StandardPlan } from "./standard.js";
 
-export interface DirectPackageReport {
+export interface DirectPackageReport extends NativeCompanionReport {
   specVersion: "1.1.0";
   route: StandardPlan["clients"][number]["route"];
   scope?: string;
   evidence?: DirectAgentPluginProfile["validatedOn"];
-  nativeEvidence?: DirectAgentPluginProfile["validatedOn"];
   authored: StandardPlan["authored"];
-  native: { hookId: string; event: PluginIR["hooks"][number]["event"] }[];
 }
 
 /** One plan per named package. Authored commands are never folded into the
@@ -36,14 +29,12 @@ export function planDirectPackage(
   deferredRoots: readonly string[],
 ) {
   const route = resolveDirectAgentPlugin(adapter, target.version);
-  const native = (entry?.hooks ?? [])
-    .filter((hook) => hookAppliesToTarget(hook, target.id))
-    .map(({ id, event }) => ({ hookId: id, event }));
+  const selected = nativeCompanion(entry, adapter, target, route?.profile.nativeCompanion);
   const direct: DirectPackageReport = {
     specVersion: source.specVersion,
     route: "unavailable",
     authored: authoredCommands(source),
-    native,
+    ...selected.report,
     ...(route ? { scope: route.profile.scope, evidence: route.evidence } : {}),
   };
   const report: AgentPluginTargetReport = { status: "failed", components: {}, omissions: [], direct };
@@ -56,27 +47,11 @@ export function planDirectPackage(
   }
   if (components.runtimePackage || Object.keys(components.mcpEnvironment ?? {}).length)
     reject("Direct Agent Plugins delivery cannot install runtimePackage or forward mcpEnvironment.");
-  const companion = route.profile.nativeCompanion;
-  const runtime = adapter.hookRuntimePath?.("package");
-  if (native.length) {
-    const evidence = companion && packageEvidence(companion.validatedOn, target.version);
-    if (!evidence || !runtime) reject(`No verified native dispatcher alongside portable hooks over ${target.version}.`);
-    else direct.nativeEvidence = evidence;
-    for (const { hookId, event } of native) {
-      if (!companion?.events.includes(event))
-        reject(
-          `No verified native ${event} dispatcher beside Agent Plugins ${source.specVersion} handlers for hook "${hookId}".`,
-        );
-    }
-  }
+  for (const problem of selected.problems) reject(problem);
   // Before invoking a provider, check the same inventory with the native
   // paths reserved. Only a script in a provider's destination can be missing.
   if (deferredRoots.length && !hasFatal(diagnostics)) {
-    const nativeFiles = new Set<string>();
-    if (native.length && companion && runtime) {
-      nativeFiles.add(companion.registration);
-      nativeFiles.add(runtime);
-    }
+    const nativeFiles = selected.files;
     const draft = serializeAgentPlugin({
       source,
       ...(entry ? { entry } : {}),

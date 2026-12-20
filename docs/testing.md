@@ -142,7 +142,11 @@ controls](../.capture/agent-plugins-boundaries/README.md#can-a-native-codex-plug
 compare native `SessionStart` on startup, resume and delegation. They
 check markers across an update of one of two same-name installations,
 with and without stdio servers. The default drive in the same script
-checks for sibling context from a denied prompt on resume.
+checks for sibling context from a denied prompt on resume. On qualified
+builds the playback lane installs translated exports alone and
+[alongside native hooks](../.capture/agent-plugins-boundaries/README.md#mixed-native-and-translated-hooks).
+It checks the model requests on allowed turns and requires zero requests
+on prompt denial and on a failed native guard process under `onHookError: "block"`.
 
 The Claude, Codex, OpenCode v1, Pi and Copilot playback lanes also configure and
 call the in-repository stdio MCP fixture server. The dedicated MCP drive requires

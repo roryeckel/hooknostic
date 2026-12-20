@@ -74,3 +74,13 @@ display name. Privacy and terms URLs remain in the inner manifest. This
 route is hook-only. A separately authored native dispatcher needs evidence
 of coexistence before it may share the registration. An exported group
 already inside the package runs like any other command.
+
+The [mixed installation control](../../.capture/agent-plugins-boundaries/README.md#mixed-native-and-translated-hooks)
+establishes coexistence for native `session.start` and `prompt.before`.
+Check the selected entry hooks and the whole requested range against
+`sessionCompanionEvidence`, independently of `sessionBridgeEvidence`.
+Merge the two compiler-owned registrations in the outer `hooks.json`.
+Each process keeps its own timeout and failure policy. Native hooks see
+the same package files as the hosted commands through `ctx.plugin.root`
+([ADR-0020](0020-hook-plugin-root.md)). Their lifecycle stays native, including
+resume and delegated prompts.

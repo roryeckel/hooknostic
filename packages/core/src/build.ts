@@ -34,6 +34,7 @@ import { errorMessage } from "@hooknostic/runtime";
 import {
   type HooknosticConfig,
   meetsMinimum,
+  type NativeTargetConfig,
   type PackageMaterializationConfig,
   type ProjectMcpTargetOverride,
   type SupportLevel,
@@ -402,15 +403,17 @@ function materializedSourceCollisionProblems(
  */
 function hookPluginRootOffset(
   adapter: HarnessAdapter,
-  delivery: TargetSpec["delivery"],
+  target: NativeTargetConfig,
   outputDir: string,
   packageRoot: string,
 ): string | undefined {
-  const runtime = adapter.hookRuntimePath?.(delivery);
+  const runtime = adapter.hookRuntimePath?.(target.delivery);
   if (runtime === undefined) return undefined;
-  if (delivery === "package") {
-    const projected = adapter.agentPluginProjector?.packageRoot ?? ".";
-    return posix.relative(posix.dirname(runtime), projected) || ".";
+  if (target.delivery === "package") {
+    const projected = target.hookBridge
+      ? adapter.sessionBridge?.packageRoot
+      : adapter.agentPluginProjector?.packageRoot;
+    return posix.relative(posix.dirname(runtime), projected ?? ".") || ".";
   }
   return relative(dirname(resolve(outputDir, runtime)), packageRoot).replaceAll("\\", "/") || ".";
 }
@@ -431,7 +434,7 @@ export function hookPluginRoot(
   if (!(config.components!.targets ?? Object.keys(config.targets)).includes(targetId)) return undefined;
   const runtime = adapter.hookRuntimePath?.(target.delivery);
   const outputDir = resolve(configDir, target.output);
-  const offset = hookPluginRootOffset(adapter, target.delivery, outputDir, resolve(configDir, root));
+  const offset = hookPluginRootOffset(adapter, target, outputDir, resolve(configDir, root));
   if (runtime === undefined || offset === undefined) return undefined;
   // What pluginRootFrom computes from inside the runtime artifact.
   return resolve(dirname(resolve(outputDir, runtime)), offset);
@@ -1668,7 +1671,8 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         }
         const adapter = adapterFor(id)!;
         const spec: TargetSpec = targetSpecFromConfig(id, targetConfig);
-        if (entryPath !== undefined && !target.projection?.bridge && target.projection?.direct?.native.length !== 0) {
+        const packageHooks = target.projection?.bridge ?? target.projection?.direct;
+        if (entryPath !== undefined && packageHooks?.native.length !== 0) {
           if (!adapter.shimEntry)
             throw new Error(`adapter ${JSON.stringify(adapter.id)} does not provide a shim entry`);
           phase = "bundling";
@@ -1680,7 +1684,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
             (config.components.targets ?? Object.keys(config.targets)).includes(id)
               ? hookPluginRootOffset(
                   adapter,
-                  targetConfig.delivery,
+                  targetConfig,
                   outputFor(id)!.outputDir,
                   resolve(configDir, config.components.root),
                 )
@@ -1727,6 +1731,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
               adapter.sessionBridge!,
               spec,
               report,
+              hookArtifacts,
               materializedFiles(),
               deferredRoots,
             );

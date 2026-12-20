@@ -259,7 +259,9 @@ Live probes, 2026-12-19, Codex CLI 0.179.0 and 0.180.0-alpha.8,
 Windows and Linux x64, `codex exec` and local marketplaces. Linux used
 a loopback-only network namespace. No interactive or remote installation
 claim. On Windows a Git process occasionally held the test pipes after
-Codex exited; the incomplete drive was rerun in a fresh directory.
+Codex exited; the incomplete drive was rerun in a fresh directory. The
+shared probe now disables Git HTTPS in its scratch gitconfig to keep the
+unrelated catalog refresh out of these local marketplace checks.
 
 `bridge` creates two same-name packages. Each starts with seven commands
 and a TypeScript entry with two handlers. The production CLI exports
@@ -290,3 +292,35 @@ omitted the middle and named a file under the scratch home. `verifySize`
 compared the file with the complete expected text. All 16 files matched
 across platforms and builds. These samples establish the client's
 presentation behavior, not a cutoff or a guarantee of model visibility.
+
+### Mixed native and translated hooks
+
+Can a new TypeScript dispatcher keep its normal Codex lifecycle and protect
+prompts in the same installation? Use the same prerequisites as `bridge`:
+
+```sh
+node --experimental-strip-types .capture/agent-plugins-boundaries/codex.mjs --prefix "$prefix" --binary "$binary" --scratch "$scratch" --sessions mixed
+```
+
+Live probes, 2026-12-19, Codex CLI 0.179.0 and 0.180.0-alpha.8 on Windows
+and Linux x64. Same launch and installation conditions as `bridge`. The
+second build now also has an SDK and a new entry. A starts with two
+`session.start` hooks, B with a `prompt.before` guard. The update adds a
+prompt guard to A. `verifyCompanion` checks the native calls and effects;
+`verifyBridge` checks the portable calls from the same turns.
+
+- On startup A contributed one ordered pair of contexts, B one prompt
+  context. Resume ran those same native hooks but no portable command.
+  Each native call identified Codex and read the installed version from
+  the same `portable/` directory as the corresponding child processes.
+- After the update both guards saw the root prompt and the delegated
+  task, with the same session id and a child agent id on the latter.
+  Only the child's request contained the child markers. The parent
+  completed its wait. No extra start ran.
+- A denied a fresh prompt and B denied a resumed prompt. Both guards
+  ran each time. Neither turn made a model request. The two bridges
+  still launched their scripts on the fresh turn only.
+- In release 1.0.2 the drive replaced A's native dispatcher with a
+  process that exits 1. Both bridges still ran and B received the
+  prompt. With `onHookError: "block"`, no model request was made.
+  This tests a native prompt guard, not translation of `UserPromptSubmit`.

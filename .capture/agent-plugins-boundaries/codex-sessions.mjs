@@ -5,7 +5,7 @@ import { copyFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const keys = ["a", "b"];
-const task = "Complete the short nested task.";
+export const task = "Complete the short nested task.";
 const finished = "child-finished";
 const events = ["SessionStart", "SubagentStart", "SubagentStop"];
 
@@ -153,8 +153,17 @@ export function verifySessions({ first, resume, updated, failure }, project, mod
   }
 }
 
+export function delegatedRequest(requests) {
+  // Native prompt context can follow the child's user message.
+  const matches = requests.filter((r) =>
+    r.input.some((m) => m.role === "user" && m.content?.some((part) => part.text === task)),
+  );
+  assert.equal(matches.length, 1);
+  return matches[0];
+}
+
 export function verifyDelegation(requests) {
-  assert(requests.some((r) => r.input.at(-1)?.content?.some((part) => part.text === task)));
+  delegatedRequest(requests);
   const output = requests.at(-1).input.find((m) => m.type === "function_call_output" && m.call_id === "wait");
   const { status, timed_out } = JSON.parse(output.output);
   assert.equal(timed_out, false);
