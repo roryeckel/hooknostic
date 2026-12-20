@@ -254,6 +254,48 @@ describe("Agent Plugins 1.1 export", () => {
     expect(result.package).not.toHaveProperty("hooks");
   });
 
+  it("keeps the source digest when target exclusions split the same inventory", async () => {
+    const root = await project({
+      components: { root: "plugin", excludeFor: { portable: ["data.mjs"], second: ["data"] } },
+      targets: { portable, second: { ...portable, output: "second" } },
+    });
+    const dir = await plugin(root, [declaration]);
+    await mkdir(join(dir, "data"));
+    await writeFile(join(dir, "data/notes"), "nested");
+    await writeFile(join(dir, "data.mjs"), "export {};");
+    await writeFile(join(dir, "Z.txt"), "other");
+    const all = await loadAgentPlugin({ root: dir });
+    const result = await buildProject({ configPath: join(root, config), registry: {}, dryRun: true });
+    expect(result.ok, JSON.stringify(result.report.diagnostics)).toBe(true);
+    expect(result.report.components!.sourceFiles).toEqual(all.package!.files.map((file) => file.path).sort());
+    expect(result.report.components!.contentDigest).toBe(all.package!.contentDigest);
+  });
+
+  // Node on Linux takes its default collation from the launch environment.
+  it.runIf(process.platform === "linux")(
+    "keeps the export digest across build locales",
+    async () => {
+      const root = await project({ components: { root: "plugin" }, targets: { portable } });
+      const dir = await plugin(root, [declaration]);
+      // In English ä sorts near a; in Swedish it follows z.
+      await writeFile(join(dir, "ä.txt"), "notes");
+      const build = (locale: string) => {
+        const result = spawnSync(process.execPath, [cli, "build", "--json"], {
+          cwd: root,
+          env: { ...process.env, LANG: locale, LC_ALL: locale },
+          encoding: "utf8",
+          timeout: 15_000,
+        });
+        expect(result.status, result.stderr).toBe(0);
+        return JSON.parse(result.stdout).targets.portable.standard.contentDigest;
+      };
+      const digest = build("en_US.UTF-8");
+      expect(digest).toMatch(/^sha256:/);
+      expect(build("sv_SE.UTF-8")).toBe(digest);
+    },
+    30_000,
+  );
+
   it("fails both check and build on a skipped guard, even under warn policies", async () => {
     const root = await project({
       components: { root: "plugin", onInvalid: "warn", onUnsupported: "warn" },
