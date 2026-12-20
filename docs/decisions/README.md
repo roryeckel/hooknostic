@@ -59,6 +59,7 @@ Read these when you want to know *why* something works the way it does, not just
 | [0051 — Agent Plugins tool profiles](0051-agent-plugins-tool-profiles.md) | How can a guard see every tool call when a client may omit the profile or combine operations? |
 | [0052 — Agent Plugins stop continuations](0052-agent-plugins-stop.md) | What does `preventStop()` send, and how can a hook tell when the agent is already continuing? |
 | [0053 — Agent Plugins event selection](0053-agent-plugins-event-selection.md) | How can one package omit an authored event while keeping a guard in the same file? |
+| [0054 — Checking generated groups](0054-agent-plugins-generated-groups.md) | When can a client run a generated tool group but not an opaque command on the same event? |
 
 Each record is immutable once accepted; a change of course gets a new record that
 supersedes the old one rather than a silent edit.

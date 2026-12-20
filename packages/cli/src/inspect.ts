@@ -358,14 +358,25 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
         ? AGENT_PLUGIN_HOOK_EVENTS
         : []
   ).map((event) => {
-    const supported = direct !== undefined && direct.profile.events.includes(event);
+    const component = `agent-plugin.hooks.${event}`;
+    if (direct?.profile.events.includes(event))
+      return {
+        component,
+        level: "exact",
+        rationale: `Direct Agent Plugins ${direct.profile.specVersion} under these conditions: ${direct.profile.scope}. Run check to verify the package.`,
+        evidence: direct.evidence,
+      };
+    if (direct?.generatedEvidence && direct.profile.generatedOnly?.events.includes(event))
+      return {
+        component,
+        level: "unsupported",
+        rationale: `No verified authored ${event} route. ${direct.profile.scope}. ${direct.profile.generatedOnly.scope}`,
+        generatedEvidence: direct.generatedEvidence,
+      };
     return {
-      component: `agent-plugin.hooks.${event}`,
-      level: supported ? "exact" : "unsupported",
-      rationale: supported
-        ? `Direct Agent Plugins ${direct.profile.specVersion} under these conditions: ${direct.profile.scope}. Run check to verify the package.`
-        : `No verified direct ${event} route for this delivery and version range.`,
-      ...(supported ? { evidence: direct.evidence } : {}),
+      component,
+      level: "unsupported",
+      rationale: `No verified direct ${event} route for this delivery and version range.`,
     };
   });
 

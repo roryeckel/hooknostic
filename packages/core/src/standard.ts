@@ -50,6 +50,7 @@ export interface StandardPlan {
     route: "unavailable" | "direct" | "deferred";
     scope?: string;
     evidence?: DirectAgentPluginProfile["validatedOn"];
+    generatedEvidence?: DirectAgentPluginProfile["validatedOn"];
     problems?: string[];
   }[];
   contentDigest?: string;
@@ -132,7 +133,9 @@ export function resolveDirectAgentPlugin(adapter: HarnessAdapter, version: strin
   const profile = adapter.directAgentPlugin;
   if (profile?.specVersion !== "1.1.0") return;
   const evidence = directEvidence(profile.validatedOn, version);
-  if (evidence) return { profile, evidence };
+  if (!evidence) return;
+  const generatedEvidence = profile.generatedOnly && directEvidence(profile.generatedOnly.validatedOn, version);
+  return { profile, evidence, generatedEvidence };
 }
 
 // Resolve only the implementation for the referenced package. Never compile
@@ -151,17 +154,45 @@ export function directProblems(
   profile: DirectAgentPluginProfile,
   source: AgentPluginPackageV1_1,
   inventory: DirectPackageInventory = {},
+  generated?: { plan: StandardPlan; ir: PluginIR; verified: boolean },
 ) {
-  const problems = (source.hooks ?? []).flatMap(({ event, index }) =>
-    profile.events.includes(event)
-      ? []
-      : [`hooks.json#/hooks/${event}/${index}: no verified direct ${event} execution and result handling.`],
-  );
+  const problems: string[] = [];
+  const rule = profile.generatedOnly;
+  for (const { event, index } of source.hooks ?? []) {
+    if (profile.events.includes(event)) continue;
+    const pointer = `hooks.json#/hooks/${event}/${index}`;
+    if (!rule?.events.includes(event)) {
+      problems.push(`${pointer}: no verified direct ${event} execution and result handling.`);
+      continue;
+    }
+    // Match this build's append position in the validated output. Neither
+    // argv nor an earlier build report establishes ownership (ADR-0054).
+    const group = generated?.plan.groups.find((g) => g.pointer === pointer && g.event === event);
+    if (!group) {
+      problems.push(`${pointer}: cannot verify an authored or re-imported command's dependencies. ${rule.scope}`);
+      continue;
+    }
+    if (!generated?.verified) {
+      problems.push(`${pointer}: no generated ${event} evidence for the entire requested range.`);
+      continue;
+    }
+    const ids = new Set(group.hookIds);
+    for (const hook of generated.ir.hooks) {
+      if (!ids.has(hook.id)) continue;
+      for (const field of hook.fields ?? [])
+        if (!rule.fields.includes(field))
+          problems.push(`${pointer}: hook "${hook.id}" requires ${field}. ${rule.scope}`);
+    }
+    for (const { hookId, capability, support } of generated.plan.requirements)
+      if (ids.has(hookId) && support !== "unsupported" && !rule.capabilities.includes(capability))
+        problems.push(`${pointer}: no verified generated ${capability} for hook "${hookId}".`);
+  }
   return problems.concat(profile.problems(source, inventory));
 }
 
 export function checkStandardClients(
   plan: StandardPlan,
+  ir: PluginIR,
   source: AgentPluginPackageV1_1,
   config: HooknosticConfig,
   target: string,
@@ -171,10 +202,15 @@ export function checkStandardClients(
   const diagnostics: Diagnostic[] = [];
   for (const client of plan.clients) {
     // Analysis has already required a route over the entire range.
-    const { profile, evidence } = directRoute(config, client.target, adapters)!;
+    const { profile, evidence, generatedEvidence } = directRoute(config, client.target, adapters)!;
     client.scope = profile.scope;
     client.evidence = evidence;
-    const problems = directProblems(profile, source, { deferredRoots });
+    const rule = profile.generatedOnly;
+    if (rule && generatedEvidence && plan.groups.some(({ event }) => rule.events.includes(event))) {
+      client.scope += `. ${rule.scope}`;
+      client.generatedEvidence = generatedEvidence;
+    }
+    const problems = directProblems(profile, source, { deferredRoots }, { plan, ir, verified: !!generatedEvidence });
     client.route = problems.length ? "unavailable" : deferredRoots.length ? "deferred" : "direct";
     if (problems.length) client.problems = problems;
     for (const problem of problems)
