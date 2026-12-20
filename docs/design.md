@@ -1862,6 +1862,15 @@ a fast denial interrupted the other plugin's hook before it finished.
 That could prevent the next batch of commands from starting. Claude
 still blocked the prompt and kept its context out of later requests.
 
+The [Claude tool controls](../.capture/agent-plugins-boundaries/README.md#can-claude-translate-tool-events)
+also rule out independent translation of `PreToolUse` and `PostToolUse`.
+Both plugins saw the original path before a `Read` even when a sibling
+changed the path. Both saw the original text after a `Read` even when a
+sibling replaced the text the model received. A parent and child can also
+share a call id within one session. Native TypeScript hooks on `tool.before`,
+`tool.after` and `tool.error` can declare `correlation.agentId` to read
+the child's id when present. Root calls omit it.
+
 ### 13.2 Native projection
 
 Hooknostic treats Agent Plugins as a peer and read-only source format

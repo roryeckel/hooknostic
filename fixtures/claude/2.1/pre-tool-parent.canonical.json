@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "event": "tool.before",
+  "harness": { "id": "claude", "nativeEvent": "PreToolUse" },
+  "session": {
+    "id": "8da3131f-afad-4145-84e8-9cb72666aa2c",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-tools-vZO2Lt\\project"
+  },
+  "correlation": { "turnId": "66cac3f7-c103-4c20-8eb5-c5bb036caf75", "toolCallId": "toolu_probe_1" },
+  "tool": {
+    "kind": "agent",
+    "nativeName": "Agent",
+    "input": {
+      "description": "Playback subagent probe",
+      "prompt": "Say the single word ready, then stop.",
+      "subagent_type": "general-purpose",
+      "run_in_background": false
+    }
+  }
+}
