@@ -1,0 +1,15 @@
+{
+  "session_id": "01a291d1-2656-7520-a671-677ec4d4b304",
+  "turn_id": "01a291d1-2873-7920-b2c0-df29af21be58",
+  "agent_id": "01a291d1-2858-7830-ae11-8b8c31e1ac75",
+  "agent_type": "default",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-tools-tM2UHJ\\project.homes\\codex\\codex-home\\sessions\\2026\\12\\19\\rollout-2026-12-19T22-58-53-01a291d1-2858-7830-ae11-8b8c31e1ac75.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-tools-tM2UHJ\\project",
+  "hook_event_name": "PostToolUse",
+  "model": "hooknostic-playback",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "Bash",
+  "tool_input": { "command": "echo child" },
+  "tool_response": "child\r\n",
+  "tool_use_id": "call_parent_1"
+}

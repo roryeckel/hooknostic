@@ -12,7 +12,15 @@ function json(file, data) {
   writeFileSync(file, JSON.stringify(data, null, 2));
 }
 
-export async function codexProbe({ run, launch, exe, playbackQuiet, runLaunched, startModelPlayback }) {
+export async function codexProbe({
+  run,
+  launch,
+  exe,
+  playbackQuiet,
+  runLaunched,
+  startModelPlayback,
+  execOptions = [],
+}) {
   const project = launch.project;
   const capture = join(run, "captured");
   mkdirSync(capture);
@@ -44,6 +52,7 @@ export async function codexProbe({ run, launch, exe, playbackQuiet, runLaunched,
           "--skip-git-repo-check",
           "--dangerously-bypass-hook-trust",
           ...playbackQuiet.codexArgs,
+          ...execOptions,
           "-c",
           'model="hooknostic-playback"',
           "-c",

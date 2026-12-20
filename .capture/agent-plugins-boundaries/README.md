@@ -430,3 +430,76 @@ root but preserves its private data. Both drives run in offline playback.
   hooks. The child's context stayed in its own request. A denied prompt
   after the update ran both starts but made no model request and produced
   no `Stop`. No native `turn.stop` companion is qualified here.
+
+## Can Codex translate tool events?
+
+Use the [Codex setup above](#can-two-native-codex-plugins-implement-portable-prompt-denial):
+
+```sh
+node --experimental-strip-types .capture/agent-plugins-boundaries/codex.mjs --prefix "$prefix" --binary "$binary" --scratch "$scratch" --sessions tools
+```
+
+**Live probes, 2026-12-19.** Codex CLI 0.179.0 and 0.180.0-alpha.8,
+Windows and Linux x64, `exec` and `exec resume`. Linux had loopback
+only. The [drive](codex-tools.mjs) installs a [recorder](codex-tools-hook.mjs)
+from each of two local marketplaces. The loopback model scripts the
+calls and ids. As in the playback lane, the fixed scratch commands run
+with `approval_policy="never"` and `sandbox_mode="danger-full-access"`.
+These runs test hook decisions, not discretionary approval or sandbox
+behavior. Each run made 30 model requests and recorded 60 invocations.
+
+- **Which command was checked?** In `rewrite-a` and `rewrite-b`, one
+  plugin returned `allow` with `updatedInput`. Both plugins got one
+  `PreToolUse` each for the **original** `Bash` command. Only the replacement
+  created its marker. Both `PostToolUse` inputs described the replacement,
+  and its output reached the model. Swapping the plugins did not give the
+  observer a chance to deny the final input.
+- **Did denial work?** In `deny` and both `contest` cases the model got
+  the denying plugin's reason, neither marker existed and there was no
+  `PostToolUse`. In the contests the other plugin had returned a rewrite.
+- **Which failures reached the hooks?** A nonzero shell exit produced
+  `PostToolUse` with the marker text. A successful `view_image` gave both
+  hooks an array containing the PNG as `application/octet-stream`; the
+  model got the same bytes as `image/png`. With an absent file the same
+  tool still reached both pre hooks and returned a `function_call_output`
+  error naming the path to the model, but neither post hook ran. Where a
+  post hook ran, its fresh context token was present in the first request
+  continuing from that result, in the right agent.
+- **Is the id unique within the session?** `new` and `resume` executed
+  different marker commands with the same model id. Both pre/post pairs
+  kept that id in the same session. `distinct` and `shared` repeat the
+  question across agents. The parent spawned a child and waited for it.
+  The child's first request did not contain the parent call id. When the
+  child model independently used it for `echo child`, the child's call and
+  the parent's `spawn_agent` shared both `session_id` and `tool_use_id`.
+  Distinct model ids stayed distinct. The
+  [retained inputs](../../fixtures/codex/0.148/README.md) include both
+  post hooks from `shared` and the successful image read.
+
+Independent native registrations cannot meet
+[§7.3.6](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#736-pretooluse)
+after a sibling rewrite or cover the completed failure required by
+[§7.3.7](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#737-posttooluse).
+Passing through `tool_use_id` would also break session uniqueness. Even
+a different id scheme would leave both event gaps. Neither event qualifies
+for the bridge.
+
+### Which agent issued the call?
+
+```sh
+node --experimental-strip-types .capture/agent-plugins-boundaries/codex.mjs --prefix "$prefix" --binary "$binary" --scratch "$scratch" --sessions tool-ids
+```
+
+**Live probes, 2026-12-19.** The same delegated task with distinct ids,
+one project registration per event and no marketplace, on Linux x64
+(loopback only) with 0.148.0, 0.175.0, 0.177.4, 0.179.0 and 0.180.0-alpha.8.
+The last two also ran on Windows x64. Each run made five requests and
+recorded eight invocations. The `agent_id` on the child's `Bash` pre
+and post events matched `SubagentStart`, `SubagentStop`, the spawn
+result and the wait target. The parent's spawn and wait calls carried no
+`agent_id`. All eight events shared the root session id.
+
+The native decoder already copies this optional field to
+`correlation.agentId`. These controls back its rating in each profile.
+They do not give the portable protocol an agent id or make the native
+call id unique.
