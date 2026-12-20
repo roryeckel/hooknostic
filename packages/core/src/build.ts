@@ -106,6 +106,11 @@ export { mcpAmbientCommands, type McpServerCommand } from "@hooknostic/agent-plu
 
 export interface AuthorExclusions {
   patterns: string[];
+  /** Source occurrences only. The same pointer in the output may name a generated command. */
+  hookEvents?: {
+    requested: AgentPluginHookEvent[];
+    omitted: { event: AgentPluginHookEvent; pointer: string }[];
+  };
   matches: {
     path: string;
     component?: AgentPluginComponentId;
@@ -890,7 +895,14 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
   for (const id of selectedTargetIds) {
     if (!componentTargetIds.has(id) || !config.targets[id]) continue;
     const patterns = ownEntry(config.components?.excludeFor, id);
-    if (patterns !== undefined) exclusions.set(id, { patterns, matches: [] });
+    const requested = ownEntry(config.components?.excludeHookEventsFor, id);
+    if (patterns !== undefined || requested !== undefined) {
+      exclusions.set(id, {
+        patterns: patterns ?? [],
+        matches: [],
+        ...(requested === undefined ? {} : { hookEvents: { requested, omitted: [] } }),
+      });
+    }
   }
   let components: AgentPluginPackage | undefined;
   let materializedTrees: MaterializedPackageTree[] = [];
@@ -932,9 +944,16 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
     for (const id of selectedTargetIds) {
       if (!componentTargetIds.has(id) || !config.targets[id]) continue;
       const excludeFor = ownEntry(config.components.excludeFor, id);
+      const hookEvents = exclusions.get(id)?.hookEvents;
       const loaded = await loadAgentPlugin({
         ...(excludeFor === undefined ? {} : { excludeFor }),
         onExclude: (path) => recordExcluded(id, path),
+        ...(hookEvents && {
+          excludeHookEvents: hookEvents.requested,
+          onExcludeHook: (event, index) => {
+            hookEvents.omitted.push({ event, pointer: `hooks.json#/hooks/${event}/${index}` });
+          },
+        }),
         root: agentPluginRoot,
         ...(config.components.executableFiles === undefined
           ? {}

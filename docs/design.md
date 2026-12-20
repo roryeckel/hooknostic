@@ -1468,7 +1468,9 @@ no harness version. The received standard input survives as `event.raw`.
   Excluding just the old bundle also fails if its surviving command would
   run the new dispatcher a second time.
 - Exclude `hooks.json` via `components.excludeFor` to omit the authored file
-  for one target. An invalid selected handler always fails the build. For a
+  for one target, or use `components.excludeHookEventsFor` to omit specific
+  [authored events](decisions/0053-agent-plugins-event-selection.md).
+  An invalid selected handler always fails the build. For a
   `./` command, declare its path in `components.executableFiles` or provide
   it as a materialized executable. Bare commands are host requirements.
   `check` and `build` never run authored handlers to test availability.
@@ -1617,6 +1619,25 @@ keep `ctx.harness.id === "copilot"`. This matters on resume: Copilot's
 native `session.start` fires again with `how: "resume"`, while portable
 `SessionStart` runs only on a new session. Either source can deny a prompt.
 The order of the TypeScript chain is local to its dispatcher.
+
+If the source also declares `Stop`, you can keep it in `portable` and omit
+only its authored commands from `editor`:
+
+```ts
+import type { ComponentConfig } from "@hooknostic/sdk";
+
+const components = {
+  root: "./plugin",
+  excludeHookEventsFor: { editor: ["Stop"] },
+} satisfies ComponentConfig;
+```
+
+`check` and `build` list the omitted source pointers, including repeated
+commands. In JSON see `projection.authorExclusions.hookEvents` on a named
+target or `standard.authorExclusions.hookEvents` on a format target.
+`checkAgainst: ["editor"]` on `portable` still checks the full export.
+Scope any TypeScript `turn.stop` hook separately. Keep dependent handlers
+together if one initializes state the other needs.
 
 Omit `entry` to deliver just the authored commands, including an existing
 portable export. Its bundled commands are opaque. Adding a new dispatcher

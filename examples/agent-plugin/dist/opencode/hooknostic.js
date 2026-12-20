@@ -63,6 +63,13 @@ var DEFAULT_RUNTIME = {
   contextCharLimit: 16e3,
   notifyCharLimit: 2e3
 };
+var AGENT_PLUGIN_HOOK_EVENTS = [
+  "SessionStart",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PostToolUse",
+  "Stop"
+];
 
 // ../../packages/sdk/dist/effects.js
 function block(reason) {
@@ -7262,6 +7269,7 @@ var hooknosticConfigSchema = object({
     targets: array(string2().min(1)).min(1).optional(),
     exclude: array(string2().min(1)).optional(),
     excludeFor: namedRecord(string2().min(1), array(string2().min(1))).optional(),
+    excludeHookEventsFor: namedRecord(string2().min(1), array(_enum(AGENT_PLUGIN_HOOK_EVENTS)).refine((events) => new Set(events).size === events.length, "excludeHookEventsFor must not repeat an event")).optional(),
     executableFiles: array(string2().min(1)).optional(),
     mcpEnvironment: mcpEnvironmentSchema.optional(),
     runtimePackage: object({
@@ -7380,13 +7388,29 @@ var hooknosticConfigSchema = object({
         });
       }
     }
-    for (const target of Object.keys(config2.components.excludeFor ?? {})) {
-      if (!configured.has(target) || !seen.has(target)) {
-        context.addIssue({
-          code: "custom",
-          path: ["components", "excludeFor", target],
-          message: `exclusion target ${JSON.stringify(target)} must be configured and receive components`
-        });
+    if (config2.components.excludeHookEventsFor !== void 0 && config2.components.root === void 0) {
+      context.addIssue({
+        code: "custom",
+        path: ["components", "excludeHookEventsFor"],
+        message: "components.excludeHookEventsFor requires components.root"
+      });
+    }
+    for (const key of ["excludeFor", "excludeHookEventsFor"]) {
+      for (const target of Object.keys(config2.components[key] ?? {})) {
+        const recipient = config2.targets[target];
+        if (!configured.has(target) || !seen.has(target)) {
+          context.addIssue({
+            code: "custom",
+            path: ["components", key, target],
+            message: `exclusion target ${JSON.stringify(target)} must be configured and receive components`
+          });
+        } else if (key === "excludeHookEventsFor" && !recipient?.format && recipient?.delivery === "project") {
+          context.addIssue({
+            code: "custom",
+            path: ["components", key, target],
+            message: "components.excludeHookEventsFor requires a standard export or package delivery"
+          });
+        }
       }
     }
     for (const target of Object.keys(config2.components.mcpOverrides ?? {})) {

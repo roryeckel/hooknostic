@@ -160,6 +160,16 @@ export interface AgentPluginsTargetConfig {
 
 export type TargetConfig = NativeTargetConfig | AgentPluginsTargetConfig;
 
+/** Agent Plugins 1.1 wire names in hooks.json, independent of the SDK's HookEventName. */
+export const AGENT_PLUGIN_HOOK_EVENTS = [
+  "SessionStart",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PostToolUse",
+  "Stop",
+] as const;
+export type AgentPluginHookEvent = (typeof AGENT_PLUGIN_HOOK_EVENTS)[number];
+
 export interface PackageMaterializerFile {
   path: string;
   contents: Uint8Array;
@@ -328,6 +338,7 @@ interface ComponentPolicy<TTarget extends string> {
 }
 
 type DirectComponentPolicy<TTarget extends string> = {
+  excludeHookEventsFor?: never;
   /** Target-specific project delivery settings for a direct MCP source. */
   mcpOverrides?: Partial<Record<TTarget, ProjectMcpTargetOverride>>;
 };
@@ -339,6 +350,11 @@ export type ComponentConfig<TTarget extends string = string> = ComponentPolicy<T
         skills?: never;
         mcp?: never;
         mcpOverrides?: never;
+        /**
+         * Omit whole authored event arrays from a 1.1 hooks.json on these
+         * package targets. TypeScript hooks use their own target selectors.
+         */
+        excludeHookEventsFor?: Partial<Record<TTarget, AgentPluginHookEvent[]>>;
         /** Exact, case-sensitive POSIX package paths to emit as 0755; others use 0644. */
         executableFiles?: string[];
         /**

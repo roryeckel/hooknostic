@@ -58,6 +58,29 @@ it("keeps Agent Plugins exports distinct from native deliveries and checks each 
     expect(accepts(changes), JSON.stringify(changes)).toBe(false);
 });
 
+it("restricts authored event exclusions to wire names on configured package recipients", () => {
+  const editor = { adapter: "example", delivery: "package", version: "1.0.0", output: "editor" };
+  const accepts = (excludeHookEventsFor: object, source: object = { root: "." }) =>
+    hooknosticConfigSchema.safeParse({
+      entry: "entry.ts",
+      project: { root: "." },
+      components: { ...source, excludeHookEventsFor },
+      targets: {
+        editor,
+        local: { ...editor, delivery: "project", output: "local" },
+        portable: { format: "agent-plugins", specVersion: "1.1.0", output: "dist" },
+      },
+    }).success;
+  const rules = { editor: ["Stop"], portable: ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse"] };
+  expect(accepts(rules, { root: ".", targets: ["editor", "portable"] })).toBe(true);
+  expect(accepts(rules, { root: ".", targets: ["editor"] })).toBe(false);
+  expect(accepts({ local: ["Stop"] })).toBe(false);
+  expect(accepts({ example: ["Stop"] })).toBe(false);
+  expect(accepts({ portable: ["turn.stop"] })).toBe(false);
+  expect(accepts({ portable: ["Stop", "Stop"] })).toBe(false);
+  expect(accepts({}, { skills: ["skills"], targets: ["local"] })).toBe(false);
+});
+
 describe("support levels", () => {
   it("orders exact > emulated > approximate > unsupported", () => {
     expect(meetsMinimum("exact", "emulated")).toBe(true);
@@ -326,6 +349,14 @@ describe("canonical schemas", () => {
         record: "components.excludeFor",
         config: { components: { root: ".", excludeFor: ownProto(["x/**"]) }, targets: { claude: packageTarget } },
         path: ["components", "excludeFor", "__proto__"],
+      },
+      {
+        record: "components.excludeHookEventsFor",
+        config: {
+          components: { root: ".", excludeHookEventsFor: ownProto(["Stop"]) },
+          targets: { claude: packageTarget },
+        },
+        path: ["components", "excludeHookEventsFor", "__proto__"],
       },
       {
         record: "components.materialize[].inputs",

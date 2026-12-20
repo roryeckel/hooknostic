@@ -383,6 +383,25 @@ describe("compile-time config contracts", () => {
       components: { root: ".", excludeFor: { missing: [] } },
       targets: { claude },
     });
+    defineConfig({
+      components: { root: ".", excludeHookEventsFor: { editor: ["Stop", "PostToolUse"] } },
+      targets: { editor: claude },
+    });
+    defineConfig({
+      // @ts-expect-error use the configured target name, not its adapter
+      components: { root: ".", excludeHookEventsFor: { claude: ["Stop"] } },
+      targets: { editor: { ...claude, adapter: "claude" } },
+    });
+    defineConfig({
+      // @ts-expect-error authored events have wire names, not SDK event names
+      components: { root: ".", excludeHookEventsFor: { claude: ["turn.stop"] } },
+      targets: { claude },
+    });
+    defineConfig({
+      // @ts-expect-error direct skills have no authored hooks document
+      components: { skills: ["skills"], excludeHookEventsFor: { codex: ["Stop"] } },
+      targets: { codex },
+    });
     const direct = defineConfig({
       project: { root: "." },
       components: {

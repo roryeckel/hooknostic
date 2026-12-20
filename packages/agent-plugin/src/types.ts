@@ -149,6 +149,10 @@ export interface LoadAgentPluginOptions {
   /** Target-specific rules, applied before discovery; excluded executable declarations are ignored. */
   excludeFor?: string[];
   onExclude?: (path: string) => void;
+  /** Omit these 1.1 events before validating their handlers. Source bytes and digest stay intact. */
+  excludeHookEvents?: readonly AgentPluginHookEvent[];
+  /** Called once per omitted array element, including repeated or invalid handlers. */
+  onExcludeHook?: (event: AgentPluginHookEvent, index: number) => void;
   /** Exact, case-sensitive POSIX paths of included files to emit as 0755; others use 0644. */
   executableFiles?: string[];
   /**

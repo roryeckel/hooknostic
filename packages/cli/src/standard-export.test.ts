@@ -619,6 +619,107 @@ describe("Agent Plugins 1.1 export", () => {
   const editor = (version: string) => ({ adapter: "copilot", version, delivery: "package", output: "editor" });
   const commandOnly = { command: "node", args: declaration.args };
 
+  it("omits only the named target's authored Stop handlers and checks the unfiltered portable package", async () => {
+    const targets = { editor: editor(verified[0]!), portable: { ...portable, checkAgainst: ["editor"] } };
+    const root = await project({
+      entry: "entry.ts",
+      components: { root: "plugin", excludeHookEventsFor: { editor: ["Stop"] } },
+      targets,
+    });
+    await source(root);
+    const dir = await plugin(root, [commandOnly]);
+    const hooks = { UserPromptSubmit: [commandOnly], Stop: [commandOnly, commandOnly] };
+    await writeFile(join(dir, "hooks.json"), JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks }));
+    const omitted = [0, 1].map((index) => ({ event: "Stop", pointer: `hooks.json#/hooks/Stop/${index}` }));
+    const check = JSON.parse(command(root, "check", "--json"));
+    const build = JSON.parse(command(root, "build", "--json"));
+    for (const report of [check, build]) {
+      expect(report.targets.editor.projection).toMatchObject({
+        authorExclusions: { patterns: [], matches: [], hookEvents: { requested: ["Stop"], omitted } },
+        direct: { route: "direct", authored: [{ pointer: "hooks.json#/hooks/UserPromptSubmit/0" }] },
+      });
+      expect(report.targets.portable.agentCompatibility).toBe("checked");
+      expect(report.targets.portable.standard).not.toHaveProperty("authorExclusions");
+    }
+    const read = async (name: string) => JSON.parse(await readFile(join(root, name, "hooks.json"), "utf8")).hooks;
+    expect(await read("editor")).toEqual({ UserPromptSubmit: [commandOnly] });
+    expect((await read("dist")).Stop).toEqual(hooks.Stop);
+    expect(await read("plugin")).toEqual(hooks);
+    expect(build.components.contentDigest).toBe((await loadAgentPlugin({ root: dir })).package!.contentDigest);
+    expect(command(root, "check", "--target", "editor")).toContain("hooks.json#/hooks/Stop/1");
+  }, 60_000);
+
+  it("keeps the generated guard at index zero when every authored prompt is excluded", async () => {
+    const root = await project({
+      entry: "entry.ts",
+      components: {
+        root: "plugin",
+        excludeFor: { portable: ["review.mjs"] },
+        excludeHookEventsFor: { portable: ["UserPromptSubmit", "Stop"] },
+      },
+      targets: { portable },
+    });
+    await source(root);
+    await plugin(root, [null, { command: "./missing" }, { command: "external" }]);
+    const built = JSON.parse(command(root, "build", "--json")).targets.portable.standard;
+    expect(built.authorExclusions).toEqual({
+      patterns: ["review.mjs"],
+      matches: [{ path: "review.mjs", status: "omitted" }],
+      hookEvents: {
+        requested: ["UserPromptSubmit", "Stop"],
+        omitted: [0, 1, 2].map((index) => ({
+          event: "UserPromptSubmit",
+          pointer: `hooks.json#/hooks/UserPromptSubmit/${index}`,
+        })),
+      },
+    });
+    expect(built.authored).toEqual([]);
+    expect(built.externalCommands).toEqual(["node"]);
+    expect(built.groups[0].pointer).toBe("hooks.json#/hooks/UserPromptSubmit/0");
+    const output = join(root, "dist");
+    const hooks = JSON.parse(await readFile(join(output, "hooks.json"), "utf8")).hooks;
+    expect(hooks.UserPromptSubmit).toEqual([
+      { command: "node", args: ["${PLUGIN_ROOT}/runtime/hooknostic.mjs", "UserPromptSubmit"] },
+    ]);
+    expect(run(output, "UserPromptSubmit", "reject")).toMatchObject({ decision: "deny", reason: "denied" });
+    expect(command(root, "build")).toContain("hooks.json#/hooks/UserPromptSubmit/2");
+  }, 60_000);
+
+  it("checks every remaining event on the export even when the named target excludes it", async () => {
+    const root = await project({
+      components: {
+        root: "plugin",
+        excludeHookEventsFor: { editor: ["PreToolUse"], portable: ["Stop"] },
+        onInvalid: "warn",
+        onUnsupported: "warn",
+      },
+      targets: { editor: editor(verified[0]!), portable: { ...portable, checkAgainst: ["editor"] } },
+    });
+    const dir = await plugin(root, [commandOnly]);
+    await writeFile(
+      join(dir, "hooks.json"),
+      JSON.stringify({
+        $schema: `${schema}hooks.schema.json`,
+        hooks: { Stop: [null], UserPromptSubmit: [commandOnly], PreToolUse: [commandOnly] },
+      }),
+    );
+    const result = await buildProject({
+      configPath: join(root, config),
+      registry: { copilot: copilotAdapter() },
+      targets: ["portable"],
+    });
+    expect(result.ok).toBe(false);
+    expect(result.report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN205",
+        severity: "error",
+        message: expect.stringContaining("hooks.json#/hooks/PreToolUse/0"),
+      }),
+    );
+    expect(result.report.targets.portable?.standard?.clients[0]?.route).toBe("unavailable");
+    await expect(readFile(join(root, "dist/hooks.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("checks a standard Stop group and delivers the re-imported commands without a native dispatcher", async () => {
     const targets = { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified.join(" || ")) };
     const root = await project({ components: { root: "plugin" }, entry: "entry.ts", targets });

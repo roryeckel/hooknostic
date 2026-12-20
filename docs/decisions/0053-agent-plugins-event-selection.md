@@ -1,0 +1,40 @@
+# ADR-0053: Exclude authored hook events per package target
+
+## Status
+
+Chosen for Agent Plugins 1.1, 2026-12-19. This resolves the selection
+question in [proposed ADR-0042](https://github.com/roryeckel/hooknostic/pull/332)
+and extends [ADR-0038](0038-per-target-component-exclusions.md).
+
+## Context
+
+An author can ship a prompt guard and a `Stop` command in one portable
+package. A [mixed Copilot package](../../.capture/agent-plugins-copilot/README.md#why-the-mixed-route-excludes-stop)
+can deliver the guard alongside native hooks, but adding `Stop` would
+send continuation instructions through the native prompt chain again.
+Excluding `hooks.json` would lose the guard too. An inclusion list would
+silently skip any guard added to a new event later.
+
+## Decision
+
+`components.excludeHookEventsFor: { editor: ["Stop"] }` removes every
+authored `Stop` occurrence on `editor`. All other events remain selected.
+Use configured target names and exact 1.1 wire names. Selecting individual
+indices would make a reorder change which commands run.
+
+- Apply file exclusions first. Require a 1.1 source for a nonempty event
+  list. Check the document, event names and nonempty arrays, then omit
+  excluded occurrences before validating handlers and contained executables.
+  Unknown events and invalid retained commands still fail the build.
+- Apply TypeScript selectors independently. A re-imported dispatcher is an
+  authored command. `checkAgainst` checks the exporting target's actual
+  files, even when the referenced target has different rules.
+- Report requested events and omitted source pointers under
+  `authorExclusions.hookEvents`. An unmatched name has no occurrences.
+  File matches, adapter omissions and support counts describe different
+  decisions. The source digest covers the original inventoried bytes;
+  each package digest covers its own emitted files.
+
+Authors must keep events that share state together when needed. Excluding
+a declaration neither removes scripts nor disables providers. The remaining
+package must still qualify for its delivery route.

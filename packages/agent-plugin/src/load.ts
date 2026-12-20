@@ -862,6 +862,7 @@ export async function loadAgentPlugin(options: LoadAgentPluginOptions): Promise<
     inventoried,
     issues,
     options.deferredCommandRoots === undefined ? {} : { deferredRoots: options.deferredCommandRoots },
+    options,
   );
 }
 
@@ -871,6 +872,9 @@ export function readPackageInventory(
   inventoried: InventoryResult,
   issues: AgentPluginIssue[],
   commands: Parameters<typeof validateContainedCommands>[2],
+  // Source discovery only. The writer must validate every emitted command,
+  // including a generated group for an excluded authored event.
+  selection: Pick<LoadAgentPluginOptions, "excludeHookEvents" | "onExcludeHook"> = {},
 ): LoadAgentPluginResult {
   const manifestFile = inventoried.files.find((file) => file.path === "plugin.json");
   if (manifestFile === undefined) {
@@ -898,6 +902,16 @@ export function readPackageInventory(
   }
   const manifest = validateManifest(manifestValue, issues);
   if (manifest === undefined) return { issues };
+  if (manifest.$schema === AGENT_PLUGIN_MANIFEST_SCHEMA && selection.excludeHookEvents?.length) {
+    issue(
+      issues,
+      "error",
+      "hooks",
+      "components.excludeHookEventsFor requires an Agent Plugins 1.1 source.",
+      "plugin.json",
+    );
+    return { issues };
+  }
 
   const files = inventoried.files;
   // A 1.1 inventory can come from a depth-first walk or the package writer.
@@ -922,7 +936,7 @@ export function readPackageInventory(
     return { package: { ...common, specVersion: "1.0.0", manifest, ...packageMcp(AGENT_PLUGIN_MCP_SCHEMA) }, issues };
   }
   const mcp = packageMcp(AGENT_PLUGIN_MCP_SCHEMA_1_1);
-  const hooks = loadHooks(inventoried, issues);
+  const hooks = loadHooks(inventoried, issues, selection);
   if (hooks) issues.push(...validateContainedCommands(hooks, files, commands));
   return {
     package: {

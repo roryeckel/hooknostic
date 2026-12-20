@@ -19,9 +19,10 @@ targets receive components; hooks retain their configured target set.
 
 An agent target has a version range, `delivery`, and output directory. A target name
 defaults to its adapter id; set `adapter` explicitly for multiple named targets.
-A target name, and a name in `components.excludeFor`, `components.mcpOverrides` or a
-materializer's `inputs`, cannot be `__proto__`, because JavaScript treats that name as an
-object's prototype; such a configuration fails with HN501. An MCP server may be named
+A target name, and a name in `components.excludeFor`, `components.excludeHookEventsFor`,
+`components.mcpOverrides` or a materializer's `inputs`, cannot be `__proto__`.
+JavaScript treats that name as an object's prototype; such a configuration fails
+with HN501. An MCP server may be named
 `__proto__`, so a server of that name can have both `components.mcpEnvironment` entries
 and `components.mcpOverrides.<target>.servers` overrides. Write its key as a computed
 `["__proto__"]` key: an object literal entry written as `__proto__: {...}` sets the
@@ -185,6 +186,13 @@ avoid that shared destination. See [ADR-0037](decisions/0037-skill-context-token
   `<skill>/<path>`, and direct MCP uses `mcp.json` regardless of its filename.
   Rules also filter materialized output under `into`; they do not suppress
   providers or remove compiled hooks. Empty lists and unmatched globs are valid.
+- `components.excludeHookEventsFor` omits whole authored event arrays from a
+  1.1 `hooks.json` for a standard export or named package target receiving
+  `components.root`. For example, `excludeHookEventsFor: { editor: ["Stop"] }`
+  keeps the prompt guard on `editor` and leaves every other target alone.
+  Use each exact wire name at most once: `SessionStart`, `UserPromptSubmit`,
+  `PreToolUse`, `PostToolUse`, `Stop`. Scripts and TypeScript hooks have
+  their own selectors. See [event selection](decisions/0053-agent-plugins-event-selection.md).
 - `executableFiles` explicitly assigns portable executable permission; other files use 0644.
 - Packaged MCP declarations keep the standard's placeholder rules. Direct project
   sources have separate environment handling. `mcpEnvironment` declares ambient variable
