@@ -366,7 +366,8 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
       return {
         component,
         level: "emulated",
-        rationale: `Translated Agent Plugins ${bridge.specVersion} with hookBridge: {}. ${bridge.scope} ${bridge.profile.scope} Requires a named package build; checkAgainst requires direct consumption. Native entry hooks verified alongside: ${bridge.nativeEvidence ? bridge.profile.nativeCompanion!.events.join(", ") : "none"}.`,
+        rationale: `Translated Agent Plugins ${bridge.specVersion} with ${bridge.optIn}. ${bridge.scope} ${bridge.profile.scope} Requires a named package build; checkAgainst requires direct consumption. Native entry hooks verified alongside: ${bridge.nativeEvidence ? bridge.profile.nativeCompanion!.events.join(", ") : "none"}.`,
+        ...(bridge.requiresUniquePluginName && { requiresUniquePluginName: true }),
         ...(event === "Stop" && { maxConsecutiveContinuations: 1 }),
         evidence: bridge.evidence,
         ...(bridge.nativeEvidence && { nativeEvidence: bridge.nativeEvidence }),

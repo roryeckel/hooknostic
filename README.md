@@ -35,7 +35,10 @@ you can also deliver 1.1 commands directly beside native TypeScript hooks.
 For [verified Codex builds](docs/design.md#translating-sessionstart-and-stop-for-codex),
 opt in with `hookBridge: {}` to package portable `SessionStart` and `Stop`
 commands as a native plugin. Translated `Stop` can request one follow-up
-per chain.
+per chain. [Claude Code translation](docs/design.md#translating-sessionstart-for-claude-code)
+supports `SessionStart` when the installer can keep the plugin name unique
+across all enabled plugins. Set `hookBridge: { assumeUniquePluginName: true }`
+on that target.
 Native projection of skills, MCP and extensions still requires 1.0 input.
 
 ```text

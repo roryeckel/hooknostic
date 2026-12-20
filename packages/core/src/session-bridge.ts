@@ -36,10 +36,15 @@ export interface SessionBridgeReport extends NativeCompanionReport {
   nativeTimeoutSeconds: number;
   nativeTimeoutSecondsByEvent: Partial<Record<SessionBridgeEvent, number>>;
   maxConsecutiveContinuations?: 1;
+  assumeUniquePluginName?: true;
   node: string;
   scope?: string;
   evidence?: SessionBridgeProfile["validatedOn"];
   packageRoot?: string;
+}
+
+function optIn(bridge: AgentPluginSessionBridge) {
+  return bridge.requiresUniquePluginName ? "hookBridge: { assumeUniquePluginName: true }" : "hookBridge: {}";
 }
 
 export function resolveSessionBridge(adapter: HarnessAdapter, version: string, requested: AgentPluginHookEvent) {
@@ -52,7 +57,16 @@ export function resolveSessionBridge(adapter: HarnessAdapter, version: string, r
   if (evidence) {
     const companion = profile.nativeCompanion;
     const nativeEvidence = companion && packageEvidence(companion.validatedOn, version);
-    return { event, specVersion: bridge.specVersion, scope: bridge.scope, profile, evidence, nativeEvidence };
+    return {
+      event,
+      specVersion: bridge.specVersion,
+      scope: bridge.scope,
+      profile,
+      evidence,
+      nativeEvidence,
+      optIn: optIn(bridge),
+      requiresUniquePluginName: bridge.requiresUniquePluginName,
+    };
   }
 }
 
@@ -111,7 +125,8 @@ export function planSessionBridge(
   config: HooknosticConfig,
   deferredRoots: readonly string[],
 ) {
-  const { timeoutMs = 5_000, maxOutputBytes = 1024 * 1024 } = config.targets[target.id]!.hookBridge ?? {};
+  const options = config.targets[target.id]!.hookBridge;
+  const { timeoutMs = 5_000, maxOutputBytes = 1024 * 1024 } = options ?? {};
   const authored = authoredCommands(source);
   const allowance = effectiveRuntime(config).processAllowanceMs;
   const events = [...new Set(authored.map((command) => command.event))];
@@ -168,6 +183,10 @@ export function planSessionBridge(
   bridge.packageRoot = adapter.sessionBridge.packageRoot;
   bridge.scope = [adapter.sessionBridge.scope, ...scopes].join(" ");
   bridge.evidence = evidence;
+  if (options?.assumeUniquePluginName) {
+    if (adapter.sessionBridge.requiresUniquePluginName) bridge.assumeUniquePluginName = true;
+    else reject(`hookBridge.assumeUniquePluginName does not apply to ${adapter.id}.`);
+  }
   if (config.components?.runtimePackage || Object.keys(config.components?.mcpEnvironment ?? {}).length)
     reject("hookBridge cannot install runtimePackage or forward mcpEnvironment.");
   for (const problem of selected.problems) reject(problem);
@@ -184,6 +203,17 @@ export function planSessionBridge(
     });
   if (!hasFatal(diagnostics))
     diagnostics.push(...inventory(source, entry, adapter.sessionBridge, target, bridge, [], deferredRoots).diagnostics);
+  // Absent options are the HN503 advice preflight only. Even there, never
+  // propose the assumption for a package the adapter has already rejected.
+  if (
+    options &&
+    adapter.sessionBridge.requiresUniquePluginName &&
+    !bridge.assumeUniquePluginName &&
+    !hasFatal(diagnostics)
+  )
+    reject(
+      `Set ${optIn(adapter.sessionBridge)} only if the installer keeps "${source.manifest.name}" unique across all enabled plugins. A same-name installation can prevent these hooks from running.`,
+    );
   if (!hasFatal(diagnostics)) report.status = "success";
   return { report, diagnostics };
 }
@@ -204,7 +234,11 @@ export function sessionBridgeAdvice(
       rationale: failures.map((d) => [d.message, d.rationale].filter(Boolean).join(" ")).join("\n  "),
       remediation: "Use a format target to export the package or select a client and range that support it.",
     };
-  return { remediation: "To request translation, set hookBridge: {} on this target and run check." };
+  const bridge = adapter.sessionBridge!;
+  return {
+    ...(bridge.requiresUniquePluginName && { rationale: bridge.scope }),
+    remediation: `To request translation, set ${optIn(bridge)} on this target and run check.`,
+  };
 }
 
 export function prepareSessionBridge(

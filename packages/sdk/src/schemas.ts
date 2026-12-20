@@ -206,6 +206,7 @@ const nativeTargetConfigSchema = z
     delivery: z.enum(["package", "project"]),
     hookBridge: z
       .object({
+        assumeUniquePluginName: z.literal(true).optional(),
         timeoutMs: z.number().int().positive().max(MAX_TIMER_DELAY_MS).optional(),
         maxOutputBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       })

@@ -1,98 +1,21 @@
 // Install two independent translations of actual standalone CLI exports.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { verifyCompanion, writeCompanion } from "./codex-mixed.mjs";
 import { delegation, verifyDelegation } from "./codex-sessions.mjs";
 
-const repo = fileURLToPath(new URL("../../", import.meta.url));
-export const schema = "https://agent-plugins.org/schemas/1.1.0/";
-const kinds = ["good", "good", "noisy", "invalid", "exit", "late", "overflow"];
-const literal = 'x & y "quoted" $HOME ${UNSET} 🧪';
-const read = (path) => JSON.parse(readFileSync(path, "utf8"));
-
-export function installSdk(source) {
-  const sdk = join(source, "node_modules/@hooknostic/sdk");
-  mkdirSync(sdk, { recursive: true });
-  for (const file of ["dist", "package.json", "LICENSE"])
-    cpSync(join(repo, "packages/sdk", file), join(sdk, file), { recursive: true });
-}
-
-export function build(cwd, config) {
-  writeFileSync(join(cwd, "hooknostic.config.ts"), `export default ${JSON.stringify(config)};`);
-  return JSON.parse(
-    execFileSync(process.execPath, [join(repo, "packages/cli/bin/hooknostic.mjs"), "build", "--json"], {
-      cwd,
-      encoding: "utf8",
-    }),
-  );
-}
+import { build, installSdk, kinds, literal, read, schema, sessionPackage } from "./session-package.mjs";
 
 export async function driveBridge({ run, project, capture, json, install, turn }, targetVersion, mixed = false) {
   const markers = { a: randomUUID(), b: randomUUID() };
   async function add(key, release) {
     const market = `bridge-${key}`;
     const work = join(run, market);
-    const source = join(work, "source");
-    const plugin = join(source, "plugin");
-    installSdk(source);
-    json(join(plugin, "plugin.json"), {
-      $schema: `${schema}plugin.schema.json`,
-      name: "state",
-      version: release,
-      description: "Session probe",
-    });
-    const commands = kinds.map((kind) => ({
-      command: "node",
-      args: ["${PLUGIN_ROOT}/record.mjs", kind, "${PLUGIN_DATA}", "${PLUGIN_ROOT}", literal],
-    }));
-    json(join(plugin, "hooks.json"), {
-      $schema: `${schema}hooks.schema.json`,
-      hooks: { SessionStart: commands },
-    });
-    writeFileSync(
-      join(plugin, "record.mjs"),
-      `import {randomUUID} from "node:crypto";
-       import {existsSync,readFileSync,writeFileSync} from "node:fs";
-       import {join} from "node:path";
-       const input=JSON.parse(readFileSync(0,"utf8"));
-       const {PLUGIN_ROOT:root,PLUGIN_DATA:data}=process.env;
-       const [kind,dataArg,rootArg,literal]=process.argv.slice(2);
-       const state=join(data,"owner");
-       const key=${JSON.stringify(key)}, token=randomUUID();
-       const release=JSON.parse(readFileSync("plugin.json","utf8")).version;
-       const previous=existsSync(state)?readFileSync(state,"utf8"):null;
-       if(kind==="noisy"&&!previous)writeFileSync(state,key,{flag:"wx"});
-       writeFileSync(join(${JSON.stringify(capture)},token+".json"),JSON.stringify({
-         input,key,kind,token,root,data,rootArg,dataArg,literal,release,previous,cwd:process.cwd(),dir:import.meta.dirname
-       }));
-       const reply=JSON.stringify({additional_context:token});
-       if(kind==="noisy")process.stderr.write("x".repeat(300000));
-       if(kind==="overflow")process.stderr.write("x".repeat(1048576));
-       process.stdout.write(kind==="invalid"?reply+reply:reply);
-       if(kind==="exit")process.exitCode=1;
-       if(kind==="late")setTimeout(()=>{},30000);`,
-    );
-    writeFileSync(
-      join(source, "entry.ts"),
-      `import {definePlugin,hook,addContext} from "@hooknostic/sdk";
-       export default definePlugin({name:"state",hooks:[
-         hook("session.start",{id:"first",capabilities:{"context.add":"required"},run:()=>addContext("${markers[key]}:${release}")}),
-         hook("session.start",{id:"second",capabilities:{"context.add":"required"},run:()=>addContext("after-${key}")})
-       ]});`,
-    );
-    build(source, {
-      entry: "entry.ts",
-      components: { root: "plugin" },
-      targets: { portable: { format: "agent-plugins", specVersion: "1.1.0", output: "export" } },
-    });
+    const consumer = sessionPackage({ work, json, capture, name: "state", key, release, markers });
     // Only the mixed control also gets a new entry and its own SDK.
-    const consumer = join(work, `consumer-${release}`);
-    cpSync(join(source, "export"), join(consumer, "input"), { recursive: true });
     if (mixed) installSdk(consumer);
     const report = build(consumer, {
       ...(mixed && writeCompanion(consumer, key, release, capture)),

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, cpSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
-import { build, installSdk, schema } from "./codex-bridge.mjs";
+import { build, installSdk, schema } from "./session-package.mjs";
 import { writeCompanion } from "./codex-mixed.mjs";
 import { delegatedRequest, delegation, task, verifyDelegation } from "./codex-sessions.mjs";
 
@@ -152,8 +152,7 @@ export function verifyStopBridge({ first, resume, failed, updated, denied }, pro
           assert.equal(row.client, "agent-plugins");
           // Prove the hook really asked again, even when A abstained on
           // the first response. The client's request count proves the cap.
-          if (input.continuation_active)
-            assert.equal(readFileSync(join(data, row.mode + "-repeated"), "utf8"), token);
+          if (input.continuation_active) assert.equal(readFileSync(join(data, row.mode + "-repeated"), "utf8"), token);
         }
         const accepted =
           follow && !input.continuation_active && !(step === resume && key === "a") && ["typed", "good"].includes(kind);

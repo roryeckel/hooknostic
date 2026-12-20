@@ -17,6 +17,18 @@ export const CLAUDE_MODEL_FLOOR = "2.1.347";
 /** The builds the model ratings hold for, inside the one profile. */
 export const CLAUDE_MODEL_RANGE = `>=${CLAUDE_MODEL_FLOOR} <3`;
 
+/** Only named installation drives qualify for translation, never rolling playback. */
+export const sessionBridgeEvidence = [
+  {
+    id: "claude-session-bridge-2.1.353",
+    version: "2.1.353",
+    date: "2026-12-19",
+    method: "live-probe" as const,
+    artifact: ".capture/agent-plugins-boundaries",
+    what: "Windows and Linux x64, claude -p: two uniquely named local marketplace plugins hosted relocated Agent Plugins 1.1 SessionStart commands on startup and fork, not on resume or delegation. Successful contexts reached the first request independently of failed commands. Separate data persisted across an update.",
+  },
+];
+
 /**
  * `model.id` on an event captured carrying it (ADR-0049, decision 6), from the
  * hook named `source`: stdin's top-level `model`, verbatim. Scoped to
@@ -552,6 +564,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: ".capture/agent-plugins-boundaries",
           what: "Windows and Linux x64, -p: no Agent Plugins 1.1 SessionStart, UserPromptSubmit or Stop command ran via --plugin-dir or a local marketplace. Only one of two enabled same-name native installs ran hooks. Disabling it let the other run and retain state across update. The installer refused harbor-lab@tests because it would share saved data with harbor@lab-tests. Separate same-name --plugin-dir runs shared state.",
         },
+        ...sessionBridgeEvidence,
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",

@@ -1,0 +1,11 @@
+{
+  "session_id": "9304a7db-da8d-4503-a5eb-47b23dcf8c31",
+  "transcript_path": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-boundary-Yl6Qx2\\project.homes\\claude\\claude-config\\projects\\C--Users-user-AppData-Local-Temp-opencode-ap11-NyGFLq-runs-claude-boundary-Yl6Qx2-project\\9304a7db-da8d-4503-a5eb-47b23dcf8c31.jsonl",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-boundary-Yl6Qx2\\project",
+  "hook_event_name": "SessionStart",
+  "source": "fork",
+  "seconds_since_last_response": 0,
+  "context_tokens": 13,
+  "prompt_cache_likely_expired": false,
+  "estimated_cache_write_usd": 0.0001
+}

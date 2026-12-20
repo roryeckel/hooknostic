@@ -11,6 +11,8 @@ const INVOCATION = { targetId: "claude", harnessVersion: claudeHarness.reference
 
 const CASES = [
   "session-start",
+  "session-start-resume",
+  "session-start-fork",
   "session-end",
   "prompt-submit",
   "pre-tool-bash",

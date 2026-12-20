@@ -203,6 +203,27 @@ settings-file hook's timeout raises it, and so does
 hooks have more budget than that between them warns HN111
 ([writing hooks safely](writing-hooks-safely.md#budget-for-what-the-hook-waits-on)).
 
+### Translated Agent Plugins 1.1
+
+For a [translated `SessionStart` package](design.md#translating-sessionstart-for-claude-code),
+use the local marketplace layout below. Point `source` at the **outer**
+directory with `.claude-plugin/plugin.json` and `hooks/hooks.json`. Keep
+`portable/` inside it. Set the marketplace entry's `name` to the standard
+manifest name. The verified route uses a user installation and `claude -p`.
+For the example names below, from the marketplace root:
+
+```bash
+claude plugin marketplace add .
+claude plugin list --json
+claude plugin install portable-repo-hooks@repo-local --scope user
+```
+
+Before installing, check that no other enabled plugin uses
+`portable-repo-hooks`, even under a different marketplace. Keep that true
+when enabling other plugins later. Claude can list both as enabled and
+run only one. `--plugin-dir` is outside this route: two same-name directories
+can share saved data.
+
 ### Try it for one session
 
 ```bash

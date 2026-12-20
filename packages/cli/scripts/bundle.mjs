@@ -41,6 +41,7 @@ const yamlBrowser = resolve(dirname(agentPluginRequire.resolve("yaml/package.jso
 const SHIMS = {
   "agent-plugins": resolve(packageDir, "../runtime/src/agent-plugins.ts"),
   claude: resolve(packageDir, "../adapter-claude/src/shim.ts"),
+  "claude-bridge": resolve(packageDir, "../adapter-claude/src/bridge-shim.ts"),
   codex: resolve(packageDir, "../adapter-codex/src/shim.ts"),
   "codex-bridge": resolve(packageDir, "../adapter-codex/src/bridge-shim.ts"),
   copilot: resolve(packageDir, "../adapter-copilot/src/shim.ts"),
