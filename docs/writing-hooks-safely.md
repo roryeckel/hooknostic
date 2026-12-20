@@ -40,7 +40,7 @@ stream nor OpenCode's log file. The TUI and `run` through the background service
 
 ## See why a hook did nothing: `HOOKNOSTIC_DEBUG`
 
-A command hook exits `0` and prints nothing when it receives a payload it cannot
+A native command hook exits `0` and prints nothing when it receives a payload it cannot
 decode — an event outside the portable vocabulary, or malformed input — because a hook
 must never break the user's session. Set `HOOKNOSTIC_DEBUG=1` in the harness's
 environment to see what happened instead:
@@ -121,10 +121,12 @@ them in your process unguarded.
 
 Your hook source and everything it imports are bundled into one artifact, and every
 module's top-level code runs each time the artifact loads — on every dispatch for the
-command harnesses. A top-level throw in any of them means the hooks never load: a
-command hook then lets the call through and reports the error as a
+command harnesses. A top-level throw in any of them means the hooks never load.
+The shim reports the error as a
 [`hooknostic internal` line](#see-why-a-hook-did-nothing-hooknostic_debug), on every
-dispatch. The classic trap is the ESM main-module guard around a CLI:
+dispatch. A native command lets the call through; a
+[standard command](#load-a-portable-guards-policy-inside-run) reports a failed
+invocation to the client. The classic trap is the ESM main-module guard around a CLI:
 
 ```ts
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
@@ -133,7 +135,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 After bundling, both sides name the artifact, so the guard is always true and the CLI
 runs on every dispatch. The dispatcher has read the event payload by then, so the CLI
 finds stdin already consumed, and whatever else it does happens inside your hook. On
-the command harnesses the shim keeps that from deciding the call. If the CLI throws
+the native command harnesses the shim keeps that from deciding the call. If the CLI throws
 synchronously as it loads, or calls `process.exit` before it finishes loading, the shim
 reports an internal error and the call proceeds without your hooks. If its async
 `main()` rejects or exits later, the shim reports that once and your hooks still run.
@@ -660,6 +662,45 @@ Project delivery and other harnesses never raise it. A silent build is no
 promise that the work fits: the capture saw 1 second of work finish and 3
 seconds cut, and nothing in between was measured.
 
+## Load a portable guard's policy inside `run`
+
+Suppose a missing policy file should stop a release request. Set
+`runtime: { onHookError: "block" }` in the build config and read the file
+**inside the handler**. For example, store `release-policy.txt` in the
+installation's persistent `PLUGIN_DATA` directory:
+
+```ts
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { block, hook } from "@hooknostic/sdk";
+
+hook("prompt.before", {
+  id: "release-policy",
+  capabilities: { block: "required" },
+  async run({ prompt }) {
+    if (prompt !== "Release now") return;
+    const data = process.env.PLUGIN_DATA;
+    if (!data) return block("Cannot locate the release policy.");
+    const policy = await readFile(join(data, "release-policy.txt"), "utf8");
+    if (policy.trim() !== "open") return block("Releases are on hold.");
+  },
+});
+```
+
+If the read fails or the handler times out, the generated Agent Plugins
+1.1 command returns `deny` and exits 0. The reason includes the handler's
+error message. Only `UserPromptSubmit` and `PreToolUse` can deny. The
+setting covers generated handlers, including observers, and does not
+configure independent commands in `hooks.json`.
+
+Move the read to module scope and a failure can prevent the build itself.
+If it first fails on the recipient's machine, the command exits 1 with no
+decision. The client may let the request through. In the
+[Copilot controls](../.capture/agent-plugins-copilot/README.md#what-does-onhookerror-cover-in-a-generated-command)
+both the prompt and the file read went through after a module failed to load.
+Even `agent compatibility: checked` cannot promise a denial if Node never
+starts or the client ends the process before it replies.
+
 ## Fail closed when the hook process itself fails
 
 `runtime.onHookError: "block"` turns a handler that throws or times out into a block
@@ -675,8 +716,8 @@ wherever the target can block that event, including a block rated below your
 - OpenCode 2.x `permission.request`, where your build admits the hook: the evaluation
   becomes a deny, and the call fails as a tool error.
 
-A hook source that throws while it loads is not a failing handler, and does not
-block: on the command harnesses the call goes through without your hooks, under
+A hook source that throws while it loads is not a failing handler. On the
+native command harnesses the call goes through without your hooks, under
 `"block"` too, and the shim exits 0, so the harness sees no failure to block on
 ([above](#keep-imported-modules-free-of-side-effects)).
 

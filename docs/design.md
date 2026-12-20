@@ -1047,12 +1047,18 @@ call unapproved. So two internal errors are reported and then block the call: an
 earlier hook's rewrite that cannot be written, and an approval request that cannot be
 built.
 
-`onHookError: "block"` governs hook failures only, not internal errors. A command shim
+`onHookError: "block"` governs hook failures only, not internal errors. A native command shim
 that catches its own internal error still exits 0 with an empty or valid reply, so the
 native switch above cannot turn it into a block. That includes a hook source that
 throws while it loads: the shim reports it, and the call proceeds without hooks under
 `"block"` too. An error the shim cannot catch, such as a bundle that fails to load or a
 process that dies, is a process failure, and blocks where the switch is emitted.
+
+A generated [Agent Plugins command](#131-standalone-agent-plugins-11-export)
+reports invalid input or a caught module-load error on stderr and exits 1
+without a decision. The standard has no `onFailure` key or process deadline
+setting. A client can choose to prevent a prompt or tool call on process
+failure. A successful denial from another command still wins.
 
 Every shim reports what it fails open over, as
 `hooknostic internal [<native hook>]: <message>`, with the stack on the following lines
@@ -1542,6 +1548,15 @@ Selecting a format target produces build report schema 3 (`check --json`:
 schema 2). Its `format` and `specVersion` replace `adapter` and
 `requestedVersion`. `standard` records command pointers, ordered hook ids,
 requirements, external commands, the output digest and requested clients.
+For generated groups, `standard.failurePolicy` reports `onHookError` and
+maps each event that can deny on a handler error to its block capability
+in `denyOnHandlerError`. This map is empty under `"continue"`. Under
+`"block"`, even an observer can trigger a denial, so a generated-only
+route must cover that capability too. `moduleLoadFailure: "failed-invocation"`
+and `processFailure: "client-decides"` distinguish a
+[failed command](writing-hooks-safely.md#load-a-portable-guards-policy-inside-run)
+from a denial. Re-importing the command does not recover its policy.
+
 `standard.clients` records the direct route's scope, evidence and any
 package-specific problems. For a generated-only route, `generatedEvidence`
 lists the additional installation probes covering the requested builds.

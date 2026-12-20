@@ -32,6 +32,15 @@ export function describePackageHooks(target: BuildTargetReport): string[] {
     lines.push(
       `${client.target} (${client.adapter} ${client.requestedVersion}): ${client.route}${client.scope ? ` — ${client.scope}` : ""}`,
     );
+  const policy = target.standard?.failurePolicy;
+  if (policy?.onHookError === "block") {
+    const events = Object.keys(policy.denyOnHandlerError);
+    lines.push(
+      events.length
+        ? `onHookError: block — generated hooks deny ${events.join(", ")} when a handler throws or times out. A module load or process failure gives no decision; the client may let the action proceed.`
+        : "onHookError: block — none of the generated events supports denial.",
+    );
+  }
   return lines;
 }
 

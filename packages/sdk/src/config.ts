@@ -43,8 +43,10 @@ export interface RuntimePolicy {
    * from this policy (ADR-0039, 2026-12-15 amendment). On Codex a blocked PreCompact interrupts the whole
    * turn. An effect the dispatcher refuses (HN401) blocks only where the
    * failing hook could see the block. A hook source that throws while it loads
-   * is not a handler failure: a command shim reports it and lets the call
-   * through without hooks.
+   * is not a handler failure. Native command shims report it and let the
+   * call through without hooks. A generated Agent Plugins 1.1 command
+   * instead exits 1 with no decision. The client may still allow the
+   * prompt or tool call. Load policy inside `run` if failure should deny.
    *
    * On Claude Code (2.1.295+) and Codex (0.173.0+) it also asks the harness to
    * block when the hook process itself fails: it cannot start, crashes, passes
@@ -56,7 +58,8 @@ export interface RuntimePolicy {
    * `HookSpec.timeoutMs`. Note this is not a whole-dispatch budget: the timer is
    * armed around each matching handler in turn, so N handlers on one native
    * event can occupy up to N times this. The build accounts for that when it
-   * translates the budget into each harness's native timeout.
+   * translates the budget into each harness's native timeout. Agent
+   * Plugins 1.1 has no portable setting for the client's process deadline.
    */
   timeoutMs?: number;
   /**

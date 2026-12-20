@@ -27,7 +27,10 @@ agent. Neither generated group needed the id.
 - An adapter may qualify **generated groups only** for an event. Require
   direct package evidence and independent group evidence for the entire
   requested range. Check every selected hook's declared fields and every
-  capability the dispatcher can use, including observation. An optional
+  capability the dispatcher can use, including observation. This includes
+  the [policy's block](0039-process-allowance.md#amendment--2026-12-15-a-failing-handler-blocks-wherever-the-target-can-block)
+  even for an observer. A [failed module load](../../.capture/agent-plugins-copilot/README.md#what-does-onhookerror-cover-in-a-generated-command)
+  produces no such decision. An optional
   effect with no wire encoding is already unavailable to the dispatcher.
 - Use the current export plan's event and output pointer to identify each
   generated occurrence in the validated tree, before materialization and

@@ -88,6 +88,12 @@ on **both** prompts. For **Review the release**, it includes the reminder
 in the model's context. For **Release now**, the denial wins: the client
 must keep both the request and the reminder out of the model's input.
 
+If you replace the text check with a policy file, [read it inside
+`run`](../writing-hooks-safely.md#load-a-portable-guards-policy-inside-run).
+With `runtime.onHookError: "block"`, a failed read there denies the prompt.
+A failed import gives the client no decision, so the prompt can still reach
+the model.
+
 ## Use the output as input
 
 Distribute the **whole `dist/portable/` directory**. Both commands need
