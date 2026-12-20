@@ -1454,6 +1454,8 @@ no harness version. The received standard input survives as `event.raw`.
   within that command runs in declaration order. A client can run the
   independent commands in any order. Re-import treats a bundled command as
   opaque; adding another entry that needs the same runtime path is an error.
+  Excluding just the old bundle also fails if its surviving command would
+  run the new dispatcher a second time.
 - Exclude `hooks.json` via `components.excludeFor` to omit the authored file
   for one target. An invalid selected handler always fails the build. For a
   `./` command, declare its path in `components.executableFiles` or provide
@@ -1494,6 +1496,55 @@ requirements, external commands, the output digest and requested clients.
 package-specific problems. Native-only selections
 keep build schema 2 and check schema 1. All selected outputs commit together.
 
+#### Named Agent Plugins 1.1 packages
+
+Use a named package target to build for a specific client. For example,
+given a 1.1 `plugin.json`, `hooks.json` and the scripts they reference in
+`./plugin`, this builds two different packages:
+
+```ts
+import { defineConfig } from "@hooknostic/sdk";
+
+export default defineConfig({
+  components: { root: "./plugin" },
+  entry: "./src/hooks.ts",
+  targets: {
+    editor: { adapter: "copilot", version: "1.0.129", delivery: "package", output: "./dist/editor" },
+    portable: { format: "agent-plugins", specVersion: "1.1.0", output: "./dist/portable" },
+  },
+});
+```
+
+Both keep authored commands in the root `hooks.json`. In `portable` the
+TypeScript hooks become standard commands there too. In `editor` they use
+Copilot's native dispatcher in `com.github.copilot/hooks/hooks.json` and
+keep `ctx.harness.id === "copilot"`. This matters on resume: Copilot's
+native `session.start` fires again with `how: "resume"`, while portable
+`SessionStart` runs only on a new session. Either source can deny a prompt.
+The order of the TypeScript chain is local to its dispatcher.
+
+Omit `entry` to deliver just the authored commands, including an existing
+portable export. Its bundled commands are opaque. Adding a new dispatcher
+that would overwrite an existing runtime fails the build.
+
+The [direct profile](../.capture/agent-plugins-copilot/README.md) above
+applies to `editor`. The package must include at least one portable
+command. Only `session.start` and `prompt.before` have evidence of native
+execution alongside it. An authored native registration, another component,
+or an uncovered version fails the build. Project delivery requires 1.0.
+
+```sh
+hooknostic inspect editor --config hooknostic.config.ts --component agent-plugin.hooks.UserPromptSubmit
+hooknostic check --target editor --json
+hooknostic build --target editor
+```
+
+`inspect` explains the event and version limits. `check` and `build` also
+validate the final files. `projection.direct` reports the route, authored
+JSON pointers, native hook ids and the evidence for each. A successful
+`editor` check applies to `dist/editor`; add `checkAgainst: ["editor"]`
+to `portable` to check `dist/portable` as well.
+
 ### 13.2 Native projection
 
 Hooknostic treats Agent Plugins as a peer and read-only source format
@@ -1502,8 +1553,9 @@ Hooknostic treats Agent Plugins as a peer and read-only source format
 file tree safely, and defines a target-neutral projector contract. Projectors belong to
 adapters and carry versioned component support profiles. The [loader](../packages/agent-plugin/README.md)
 selects an exact release by manifest schema. Only a 1.1 package has a portable
-`hooks.json` component. Native builds reject 1.1 input with HN503 before projection
-or materialization, even under warning policies.
+`hooks.json` component. Outside [direct package delivery](#named-agent-plugins-11-packages),
+native builds reject 1.1 input with HN503 before projection or materialization,
+even under warning policies.
 
 ```
 my-plugin/

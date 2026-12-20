@@ -10,13 +10,14 @@ running a command. Paths resolve from `hooknostic.config.ts`.
 | --- | --- | --- |
 | Portable hooks | `entry: "./src/hooks.ts"` | Hooks alone or alongside components |
 | Agent Plugins 1.0 package | `components: { root: "./portable" }` | Standard manifest, skills, MCP, and supported client extensions |
+| Agent Plugins 1.1 package | `components: { root: "./portable" }` | [Standard export](design.md#131-standalone-agent-plugins-11-export) or [direct hook delivery](design.md#named-agent-plugins-11-packages) |
 | Direct project components | `components: { skills: ["./skills"], mcp: "./mcp.json" }` | Repository integration without a package manifest; either field can be used alone |
 
 At least one of `entry` and `components` is required. Package-root and direct-component
 inputs are mutually exclusive. `components.targets` optionally narrows which configured
 targets receive components; hooks retain their configured target set.
 
-Every target has a version range, `delivery`, and output directory. A target name
+An agent target has a version range, `delivery`, and output directory. A target name
 defaults to its adapter id; set `adapter` explicitly for multiple named targets.
 A target name, and a name in `components.excludeFor`, `components.mcpOverrides` or a
 materializer's `inputs`, cannot be `__proto__`, because JavaScript treats that name as an
@@ -27,6 +28,9 @@ and `components.mcpOverrides.<target>.servers` overrides. Write its key as a com
 object's prototype instead of adding an entry, and fails with HN501 in either record.
 
 - `delivery: "package"`: native distributable output. Components require package identity.
+- `format: "agent-plugins"`: standard package output. Use `specVersion: "1.1.0"` and
+  `output` in place of the agent settings. Optional `checkAgainst` names configured
+  package targets to check against the same bytes.
 - `delivery: "project"`: project artifacts. Direct components and synchronization use
   `project: { root: "." }`. Only one synchronized target per adapter is allowed.
 - Build ranges select the adapter behavior; installed versions do not change compilation.

@@ -1,22 +1,30 @@
 import type { DirectAgentPluginProfile } from "@hooknostic/core";
 
-import { portableHookEvidence } from "./profile.js";
+import { copilotHooksPath } from "./generate.js";
+import { mixedHookEvidence, portableHookEvidence } from "./profile.js";
 
-// .capture/agent-plugins-copilot. This says nothing about native hook files
-// alongside a portable one, or Copilot's interpretation of extension data.
+const scriptPath = /^(?:runtime\/)?[\w.-]+\.mjs$/;
+
+// .capture/agent-plugins-copilot. Only compiler-owned native entries can
+// accompany the portable commands. An authored overlay has no such proof.
 export const directAgentPlugin: DirectAgentPluginProfile = {
   specVersion: "1.1.0",
   scope:
-    "Windows/Linux x64, headless -p, --plugin-dir or local/git marketplace, Node on PATH; root sessions and text prompts only",
+    "Windows/Linux x64, headless -p, --plugin-dir or local/git marketplace, Node on PATH; root sessions and text prompts only; hook-only packages with packaged Node scripts",
   validatedOn: portableHookEvidence,
   events: ["SessionStart", "UserPromptSubmit"],
-  problems(source) {
+  nativeCompanion: {
+    events: ["session.start", "prompt.before"],
+    registration: copilotHooksPath("package"),
+    validatedOn: mixedHookEvidence,
+  },
+  problems(source, { nativeFiles, deferredRoots }) {
     const problems: string[] = [];
     if (!source.hooks?.length) problems.push("This route requires at least one hook.");
     if (source.manifest.extensions) problems.push("plugin.json: unverified manifest extensions.");
-    const paths = new Set(source.files.map((file) => file.path));
+    const paths = new Set(source.files.map((file) => file.path).filter((path) => !nativeFiles?.has(path)));
     for (const path of paths) {
-      if (path === "plugin.json" || path === "hooks.json" || /^(?:runtime\/)?[\w.-]+\.mjs$/.test(path)) continue;
+      if (path === "plugin.json" || path === "hooks.json" || scriptPath.test(path)) continue;
       problems.push(
         `${path}: direct delivery is verified only for hook packages with Node modules at the root or under runtime/.`,
       );
@@ -26,11 +34,12 @@ export const directAgentPlugin: DirectAgentPluginProfile = {
       if (handler.extensions) problems.push(`${pointer}: unverified handler extensions.`);
       const [script, ...args] = handler.args ?? [];
       const prefix = "${PLUGIN_ROOT}/";
+      const path = script?.startsWith(prefix) ? script.slice(prefix.length) : "";
       if (
         handler.command !== "node" ||
-        !script?.startsWith(prefix) ||
-        !paths.has(script.slice(prefix.length)) ||
-        !script.endsWith(".mjs") ||
+        !scriptPath.test(path) ||
+        nativeFiles?.has(path) ||
+        (!paths.has(path) && !deferredRoots?.some((root) => path.startsWith(`${root}/`))) ||
         args.length > 1 ||
         (args.length === 1 && args[0] !== event && args[0] !== "${PLUGIN_DATA}")
       ) {

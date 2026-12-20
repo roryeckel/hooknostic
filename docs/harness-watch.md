@@ -94,8 +94,9 @@ are refreshed only by reviewed human PRs.
 
 Automation never moves `referenceVersion`, `fixtureDir`, `recommendedRange`,
 or profile `range`. Copilot's [direct Agent Plugins checks](../.capture/agent-plugins-copilot/README.md)
-add three loopback drives on newer builds. Only reviewed per-build evidence
-enables `checkAgainst`; a rolling record cannot enable it.
+add six loopback drives on newer builds: three install paths each for the
+standard export and the named package. Only reviewed per-build evidence
+enables `checkAgainst` or mixed native delivery; a rolling record cannot enable either.
 A build outside every profile range exits the record
 script with code 3 and files a **range-extension issue** instead — range
 extension is a human decision backed by real captures (harness-capture

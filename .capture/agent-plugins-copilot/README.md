@@ -1,4 +1,4 @@
-# Can Copilot run the re-exported Agent Plugins 1.1 package?
+# Can Copilot run exported and mixed Agent Plugins 1.1 packages?
 
 **Live probe, 2026-12-19.** Copilot CLI x64 in headless `-p` mode. Windows
 and Linux (Ubuntu under WSL2), Node 24.20.0. [Captured protocol inputs](../../fixtures/copilot/agent-plugins-1.1/README.md).
@@ -14,7 +14,8 @@ node --experimental-strip-types .capture/agent-plugins-copilot/drive.mjs --prefi
 ```
 
 On Windows install `@github/copilot-win32-x64` instead. Repeat for `--route local`
-and `--route git`, and for 1.0.128. For the negative control install 1.0.127 and
+and `--route git`, and for 1.0.128. For each positive case run a second
+drive with `--named-version 1.0.129` (use the installed version). For the negative control install 1.0.127 and
 use `--route dir --negative`. The runner checks the binary location and prints
 its version and a fresh run folder. `captured/` contains command observations;
 each `<verb>.json` holds only that invocation's rows, model traffic and result.
@@ -58,9 +59,31 @@ on both systems passed these checks:
   `${PLUGIN_DATA}` matched the environment, differed between plugins and
   retained each owner's file across the update.
 
+### Named package with native TypeScript hooks
+
+`--named-version` builds the first plugin for Copilot with the same authors'
+commands and TypeScript source. Check its root registrations contain just
+the authored commands, and the native file contains one entry per event.
+Move the result. For the second plugin, deliver the portable export as a
+named package without an entry, comparing all the bytes before installation.
+
+On **1.0.128 and 1.0.129**, Windows and Linux x64, all three routes:
+
+- Each new session ran both portable `SessionStart` commands once and
+  Copilot's native `sessionStart` once. Only the native event ran again
+  on resume, with `source: "resume"`; a distinct resumed context reached
+  the model in place of the native new-session context.
+- All three prompt handlers ran once per submission. The SDK dispatcher
+  saw the native Copilot event and the same plugin root as the portable
+  command beside it. The two SDK additions retained their order.
+- `Deny` (native), `Own` (same package's portable command) and `Sibling`
+  (other package) each yielded their reason, exit 1 and zero requests.
+  The next successful submission had none of those prompts or contexts.
+  The nonzero, abstention, state and update controls also passed.
+
 These observations support a **scoped** direct check for those exact builds.
 They do not establish general client conformance, interactive behavior,
-subagent or attachment handling, arbitrary command forms, mixed native
-registrations, MCP or skill loading, other events, timeout behavior, host
+subagent or attachment handling, arbitrary command forms, authored native
+overlays, MCP or skill loading, other events, timeout behavior, host
 limits, or the correctness of the author's executable. The scheduled playback
 uses the same assertions on newer builds; a pass does not widen the profile.

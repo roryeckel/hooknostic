@@ -12,6 +12,11 @@ import { buildProject, formatDiagnostics } from "@hooknostic/core";
 import type { CommandIO } from "./check.js";
 
 export function describeClients(target: BuildTargetReport): string[] {
+  const direct = target.projection?.direct;
+  if (direct)
+    return [
+      `Agent Plugins ${direct.specVersion}: ${direct.route}, ${direct.authored.length} authored commands, ${direct.native.length} native hooks${direct.scope ? ` — ${direct.scope}` : ""}`,
+    ];
   return (target.standard?.clients ?? []).map(
     (client) =>
       `${client.target} (${client.adapter} ${client.requestedVersion}): ${client.route}${client.scope ? ` — ${client.scope}` : ""}`,

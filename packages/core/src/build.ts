@@ -12,6 +12,7 @@ import {
   type AgentPluginDegradation,
   type AgentPluginDeviation,
   type AgentPluginFile,
+  type AgentPluginHookEvent,
   type AgentPluginMcpServer,
   type AgentPluginPackage,
   type AgentPluginProjectionSummary,
@@ -56,6 +57,7 @@ import { bundleHasMainModuleGuard, bundleRuntime, PnpRuntimeRequiredError } from
 import { commitStagedOutputs, existingKindProblem } from "./commit.js";
 import type { Diagnostic } from "./diagnostics.js";
 import { hasFatal } from "./diagnostics.js";
+import { type DirectPackageReport, emitDirectPackage, planDirectPackage } from "./direct-agent-plugin.js";
 import { authoredExclusionSources } from "./exclusion-observations.js";
 import type { PluginIR } from "./ir.js";
 import { buildPluginIR } from "./ir.js";
@@ -116,6 +118,8 @@ export interface AuthorExclusions {
 }
 
 export interface AgentPluginTargetReport {
+  /** A 1.1 package the client consumes itself, with any accompanying native hooks. */
+  direct?: DirectPackageReport;
   authorExclusions?: AuthorExclusions;
   sourceFiles?: string[];
   status: "success" | "failed" | "skipped";
@@ -124,7 +128,10 @@ export interface AgentPluginTargetReport {
   /** Package directories explicitly retained by the projection. */
   directories?: readonly string[];
   components: Partial<
-    Record<AgentPluginComponentId, { support: SupportLevel; discovered: number; emitted: number; skipped: number }>
+    Record<
+      AgentPluginComponentId | `agent-plugin.hooks.${AgentPluginHookEvent}`,
+      { support: SupportLevel; discovered: number; emitted: number; skipped: number }
+    >
   >;
   omissions: AgentPluginProjectionSummary["omissions"];
   /**
@@ -943,11 +950,13 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         ),
       });
       const standard = config.targets[id]!.format === "agent-plugins";
+      const direct =
+        loaded.package?.specVersion === "1.1.0" &&
+        config.targets[id]!.delivery === "package" &&
+        adapterFor(id)?.directAgentPlugin !== undefined;
       diagnostics.push(
         ...diagnosticsFromAgentPluginIssues(
-          loaded.issues.map((issue) =>
-            standard && issue.scope === "hooks" ? { ...issue, severity: "error" as const } : issue,
-          ),
+          loaded.issues.map((issue) => (issue.scope === "hooks" ? { ...issue, severity: "error" as const } : issue)),
           {
             target: id,
             onInvalid: config.components.onInvalid ?? "error",
@@ -957,20 +966,20 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       if (!loaded.package) return fail();
       // Even without hooks, a 1.0 projector could pair its generated manifest
       // with a 1.1 mcp.json. Never silently downgrade the package.
-      if (!standard && loaded.package.specVersion !== "1.0.0") {
+      if (!standard && !direct && loaded.package.specVersion !== "1.0.0") {
         diagnostics.push({
           code: "HN503",
           severity: "error",
           target: id,
           location: { file: "plugin.json" },
-          message: `Agent Plugins ${loaded.package.specVersion} requires a format target. Native package and project delivery require a 1.0.0 source.`,
+          message: `Agent Plugins ${loaded.package.specVersion} requires a format target or a package client with verified direct consumption. This target supports only a 1.0.0 source.`,
         });
         return fail();
       }
       if (hasFatal(diagnostics)) return fail();
       components = loaded.package;
       packages.set(id, components);
-      if (!standard) sources.set(id, packageComponents(components));
+      if (!standard && !direct) sources.set(id, packageComponents(components));
       inventories.set(id, components.files.map((file) => file.path).sort());
       for (const path of [config.components.runtimePackage?.manifest, config.components.runtimePackage?.lockfile]) {
         if (path && excludedByTarget(path.replace(/^\.\//, ""), excludeFor))
@@ -1200,7 +1209,12 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
           materializationRoots,
         );
         diagnostics.push(...diagnosticsFromAgentPluginIssues(draft.issues, id));
-        if (draft.issues.length) row.status = "failed";
+        if (draft.package && standard.clients.length) {
+          diagnostics.push(
+            ...checkStandardClients(standard, draft.package, config, id, options.registry, materializationRoots),
+          );
+        }
+        if (draft.issues.length || standard.clients.some((client) => client.problems?.length)) row.status = "failed";
       }
       continue;
     }
@@ -1222,6 +1236,20 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       (config.components!.targets ?? Object.keys(config.targets)).includes(id)
     ) {
       const spec = targetSpecFromConfig(id, config.targets[id]!);
+      if (components.specVersion === "1.1.0") {
+        const plan = planDirectPackage(
+          components,
+          authoredEntry,
+          adapterFor(id)!,
+          spec,
+          config.components!,
+          materializationRoots,
+        );
+        diagnostics.push(...plan.diagnostics);
+        report.targets[id]!.projection = plan.report;
+        if (!target.ok || hasFatal(plan.diagnostics)) plan.report.status = report.targets[id]!.status = "failed";
+        continue;
+      }
       const resolution = analyzeAgentPluginProjection(
         components,
         adapterFor(id)!,
@@ -1370,7 +1398,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
   if (components !== undefined) {
     for (const [id] of Object.entries(analysis.targets)) {
       const components = packages.get(id);
-      if (!components) continue;
+      if (!components || components.specVersion === "1.1.0") continue;
       if (
         config.targets[id]!.delivery !== "package" ||
         !(config.components!.targets ?? Object.keys(config.targets)).includes(id) ||
@@ -1522,6 +1550,13 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       let phase = "generation";
       const targetDiagnosticStart = diagnostics.length;
       const hasTargetFatal = () => hasFatal(diagnostics.slice(targetDiagnosticStart));
+      const deferredRoots = components && options.executeMaterializers === false && dryRun ? materializationRoots : [];
+      const materializedFiles = () =>
+        components
+          ? targetTrees(id).flatMap((tree) =>
+              tree.files.map((file) => ({ ...file, path: `${tree.into}/${file.path}` })),
+            )
+          : [];
       const stage = async (
         artifacts: GeneratedArtifact[],
         directories: readonly string[],
@@ -1549,18 +1584,13 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
             runtime = (await bundleFor(id, standardEntry(config, id, entryPath))).code;
           }
           phase = "Agent Plugins export";
-          const materialized = components
-            ? targetTrees(id).flatMap((tree) =>
-                tree.files.map((file) => ({ ...file, path: `${tree.into}/${file.path}` })),
-              )
-            : [];
           const output = standardArtifacts(
             plan,
             components,
             authoredEntry,
             runtime,
-            materialized,
-            options.executeMaterializers === false && dryRun ? materializationRoots : [],
+            materializedFiles(),
+            deferredRoots,
           );
           diagnostics.push(...diagnosticsFromAgentPluginIssues(output.issues, id));
           diagnostics.push(
@@ -1573,10 +1603,10 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
           if (!hasTargetFatal() && output.package) {
             plan.contentDigest = artifactDigest(output.files, output.directories);
             if (plan.clients.length) {
-              diagnostics.push(...checkStandardClients(plan, output.package, config, id, options.registry));
-              const deferred =
-                components && options.executeMaterializers === false && materializationDeclarations.length > 0;
-              if (!hasTargetFatal() && !deferred) target.agentCompatibility = "checked";
+              diagnostics.push(
+                ...checkStandardClients(plan, output.package, config, id, options.registry, deferredRoots),
+              );
+              if (!hasTargetFatal() && !deferredRoots.length) target.agentCompatibility = "checked";
             }
           }
           if (hasTargetFatal()) {
@@ -1589,7 +1619,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         }
         const adapter = adapterFor(id)!;
         const spec: TargetSpec = targetSpecFromConfig(id, targetConfig);
-        if (entryPath !== undefined) {
+        if (entryPath !== undefined && target.projection?.direct?.native.length !== 0) {
           if (!adapter.shimEntry)
             throw new Error(`adapter ${JSON.stringify(adapter.id)} does not provide a shim entry`);
           phase = "bundling";
@@ -1637,7 +1667,31 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         let artifacts = hookArtifacts;
         let directories: readonly string[] = [];
         let projectionCopiedPaths: ReadonlySet<string> | undefined;
-        if (
+        if (components?.specVersion === "1.1.0") {
+          phase = "direct Agent Plugins delivery";
+          const report = target.projection!;
+          const output = emitDirectPackage(
+            components,
+            authoredEntry,
+            adapter,
+            spec,
+            report,
+            hookArtifacts,
+            materializedFiles(),
+            deferredRoots,
+          );
+          diagnostics.push(...output.diagnostics);
+          if (hasTargetFatal()) {
+            target.status = report.status = "failed";
+            continue;
+          }
+          artifacts = output.files;
+          directories = output.directories;
+          projectionCopiedPaths = new Set(output.copied);
+          report.copiedFileCount = projectionCopiedPaths.size;
+          report.contentDigest = artifactDigest(artifacts, directories);
+          if (directories.length) report.directories = directories;
+        } else if (
           components !== undefined &&
           config.targets[id]!.delivery === "package" &&
           (config.components!.targets ?? Object.keys(config.targets)).includes(id)

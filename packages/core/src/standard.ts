@@ -17,6 +17,8 @@ import { hookAppliesToTarget, observeCapability } from "@hooknostic/sdk";
 import {
   type AdapterRegistry,
   type DirectAgentPluginProfile,
+  type DirectPackageInventory,
+  type HarnessAdapter,
   registeredAdapter,
   resolveTargetAdapter,
   targetSpecFromConfig,
@@ -45,7 +47,7 @@ export interface StandardPlan {
     target: string;
     adapter: string;
     requestedVersion: string;
-    route: "unavailable" | "direct";
+    route: "unavailable" | "direct" | "deferred";
     scope?: string;
     evidence?: DirectAgentPluginProfile["validatedOn"];
     problems?: string[];
@@ -70,11 +72,7 @@ export function standardPlan(
     ids.push(hook.id);
     byEvent.set(event, ids);
   }
-  const authored = (source?.specVersion === "1.1.0" ? (source.hooks ?? []) : []).map(({ event, index, handler }) => ({
-    event,
-    pointer: `hooks.json#/hooks/${event}/${index}`,
-    command: handler.command,
-  }));
+  const authored = source?.specVersion === "1.1.0" ? authoredCommands(source) : [];
   const external = new Set(authored.map((h) => h.command).filter((command) => !command.startsWith("./")));
   if (byEvent.size) external.add("node");
   return {
@@ -103,19 +101,19 @@ export function standardPlan(
   };
 }
 
-// Resolve only the implementation for the referenced package. Never compile
-// that target or borrow its native version range, matrix or hook selection.
-function directRoute(config: HooknosticConfig, name: string, adapters: AdapterRegistry) {
-  const target = config.targets[name]!;
-  if (target.delivery !== "package" || !semver.validRange(target.version)) return;
-  const registered = registeredAdapter(adapters, target.adapter ?? name);
-  if (!registered) return;
-  const selected = resolveTargetAdapter(registered, targetSpecFromConfig(name, target));
-  const profile = selected.adapter?.directAgentPlugin;
-  if (hasFatal(selected.diagnostics) || profile?.specVersion !== "1.1.0") return;
-  const reading = readingOf(target.version);
-  const requested = targetSpans(target.version, reading);
-  const evidence = profile.validatedOn.filter(
+export function authoredCommands(source: AgentPluginPackageV1_1): StandardPlan["authored"] {
+  return (source.hooks ?? []).map(({ event, index, handler }) => ({
+    event,
+    pointer: `hooks.json#/hooks/${event}/${index}`,
+    command: handler.command,
+  }));
+}
+
+export function directEvidence(records: DirectAgentPluginProfile["validatedOn"], version: string) {
+  if (!semver.validRange(version)) return;
+  const reading = readingOf(version);
+  const requested = targetSpans(version, reading);
+  const evidence = records.filter(
     (record) => semver.valid(record.version) && reaches(requested, targetSpans(record.version, reading)),
   );
   if (
@@ -126,7 +124,40 @@ function directRoute(config: HooknosticConfig, name: string, adapters: AdapterRe
     )
   )
     return;
-  return { profile, evidence };
+  return evidence;
+}
+
+/** The caller selects the adapter family. Never infer direct consumption from a native matrix. */
+export function resolveDirectAgentPlugin(adapter: HarnessAdapter, version: string) {
+  const profile = adapter.directAgentPlugin;
+  if (profile?.specVersion !== "1.1.0") return;
+  const evidence = directEvidence(profile.validatedOn, version);
+  if (evidence) return { profile, evidence };
+}
+
+// Resolve only the implementation for the referenced package. Never compile
+// that target or borrow its native version range, matrix or hook selection.
+function directRoute(config: HooknosticConfig, name: string, adapters: AdapterRegistry) {
+  const target = config.targets[name]!;
+  if (target.delivery !== "package" || !semver.validRange(target.version)) return;
+  const registered = registeredAdapter(adapters, target.adapter ?? name);
+  if (!registered) return;
+  const selected = resolveTargetAdapter(registered, targetSpecFromConfig(name, target));
+  if (hasFatal(selected.diagnostics) || !selected.adapter) return;
+  return resolveDirectAgentPlugin(selected.adapter, target.version);
+}
+
+export function directProblems(
+  profile: DirectAgentPluginProfile,
+  source: AgentPluginPackageV1_1,
+  inventory: DirectPackageInventory = {},
+) {
+  const problems = (source.hooks ?? []).flatMap(({ event, index }) =>
+    profile.events.includes(event)
+      ? []
+      : [`hooks.json#/hooks/${event}/${index}: no verified direct ${event} execution and result handling.`],
+  );
+  return problems.concat(profile.problems(source, inventory));
 }
 
 export function checkStandardClients(
@@ -135,6 +166,7 @@ export function checkStandardClients(
   config: HooknosticConfig,
   target: string,
   adapters: AdapterRegistry,
+  deferredRoots: readonly string[] = [],
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   for (const client of plan.clients) {
@@ -142,14 +174,9 @@ export function checkStandardClients(
     const { profile, evidence } = directRoute(config, client.target, adapters)!;
     client.scope = profile.scope;
     client.evidence = evidence;
-    const problems = (source.hooks ?? []).flatMap(({ event, index }) =>
-      profile.events.includes(event)
-        ? []
-        : [`hooks.json#/hooks/${event}/${index}: no verified direct ${event} execution and result handling.`],
-    );
-    problems.push(...profile.problems(source));
-    if (!problems.length) client.route = "direct";
-    else client.problems = problems;
+    const problems = directProblems(profile, source, { deferredRoots });
+    client.route = problems.length ? "unavailable" : deferredRoots.length ? "deferred" : "direct";
+    if (problems.length) client.problems = problems;
     for (const problem of problems)
       diagnostics.push({
         code: "HN205",
@@ -274,7 +301,8 @@ export function standardArtifacts(
   const additionalFiles = [...materialized];
   if (runtime !== undefined)
     additionalFiles.push({ path: STANDARD_RUNTIME, contents: Buffer.from(runtime), mode: 0o644 });
-  return serializeAgentPlugin({
+  const script = `\${PLUGIN_ROOT}/${STANDARD_RUNTIME}`;
+  const output = serializeAgentPlugin({
     ...(entry ? { entry } : {}),
     ...(source ? { source } : {}),
     additionalFiles,
@@ -282,9 +310,26 @@ export function standardArtifacts(
     deferredCommandRoots,
     append: plan.groups.map(({ event }) => ({
       event,
-      handler: { command: "node", args: [`\${PLUGIN_ROOT}/${STANDARD_RUNTIME}`, event] },
+      handler: { command: "node", args: [script, event] },
     })),
   });
+  // A re-import can exclude the old bundle but keep its registration.
+  // Reserve our own launch when generating it; never deduplicate authored
+  // commands or infer dependencies from arbitrary arguments.
+  if (runtime !== undefined && source?.specVersion === "1.1.0") {
+    for (const { handler, event, index } of source.hooks ?? []) {
+      if (handler.command !== "node" || handler.args?.[0] !== script || handler.args[1] !== event) continue;
+      if (!plan.groups.some((group) => group.event === event)) continue;
+      output.issues.push({
+        scope: "hooks",
+        severity: "error",
+        path: `hooks.json#/hooks/${event}/${index}`,
+        message: `This command would run the generated ${STANDARD_RUNTIME} dispatcher twice for ${event}.`,
+      });
+    }
+    if (output.issues.length) delete output.package;
+  }
+  return output;
 }
 
 /** The CLI prebundles the shim beside its chunks. The workspace uses the runtime source. */
