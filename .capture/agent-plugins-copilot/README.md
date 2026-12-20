@@ -15,7 +15,9 @@ node --experimental-strip-types .capture/agent-plugins-copilot/drive.mjs --prefi
 
 On Windows install `@github/copilot-win32-x64` instead. Repeat for `--route local`
 and `--route git`, and for 1.0.128. For each positive case run a second
-drive with `--named-version 1.0.129` (use the installed version). Add
+drive with `--named-version 1.0.129` (use the installed version). Repeat
+that named drive with `--stop-companion session`, `--stop-companion stop`
+and `--stop-companion both`. Omit `--stop-companion` and add
 `--probe-mixed-stop` to that named command for the **separate**, manually
 assembled continuation counterexample below. Use `--probe-sibling-stop`
 instead to test a continuation from a second package after excluding the
@@ -137,7 +139,39 @@ On **1.0.128 and 1.0.129**, Windows and Linux x64, all three routes:
   The next successful submission had none of those prompts or contexts.
   The nonzero, abstention, state and update controls also passed.
 
-### Why the mixed route excludes Stop
+### Native session and stop hooks alongside portable Stop
+
+**Live probe, 2026-12-20.** Copilot CLI 1.0.128 and 1.0.129, Windows
+and Linux x64, headless `-p`, directory, local and copied git marketplace
+installs. In all three `--stop-companion` cases the first named package
+has authored `SessionStart`, `UserPromptSubmit` and `Stop` commands
+alongside the selected native dispatcher. The second has the same
+portable events and no native hooks. Both are production compiler
+outputs. The native `turn.stop` cases explicitly accept `approximate`
+prevention. These are normal root completions.
+
+- `Describe`: both portable commands and, when present, native `turn.stop`
+  each supplied a distinct reason. They reached one follow-up, once each.
+  Every stop handler saw `false`, then `true`. Neither session nor prompt
+  registration ran again. Native hooks saw the portable command's plugin
+  root, including on copied installs.
+- `Own` and `Sibling`: either portable guard denied the prompt. There was
+  no model request or stop event. Neither denied prompt nor its context
+  appeared on resume.
+- `Later`: the new submission reset both flags. Only the sibling's reason
+  arrived; the first plugin's reason on exit 1 was absent. `Fail`: both
+  commands exited 1 and there was no follow-up.
+- `Abstain`: the portable commands had no opinion. Native `turn.stop`
+  alone requested a follow-up where installed. The session-only case
+  ended after one response. Only native session hooks repeated on resume.
+- `Updated`: the updated plugin's portable command alone asked to continue.
+  Both plugins retained their own data. The new session ran each selected
+  start once.
+
+The verifier checks flag order within each handler across responses.
+It makes no assumption about the order of independent handlers or reasons.
+
+### Native prompt hooks and portable Stop
 
 `--probe-mixed-stop` adds an authored `Stop` to each named package **after**
 compilation, then runs `Describe`. This is a client experiment, not an
@@ -149,8 +183,7 @@ again. Portable `UserPromptSubmit` ran only for the original submission.
 
 This additional native invocation has no equivalent in an all-standard
 package. It is not evidence of a duplicate portable registration. The
-checked `Stop` route excludes packages with a native dispatcher. This
-probe tested a native prompt hook, not a session-only dispatcher. A
+checked `Stop` route excludes packages with a native **prompt** hook. A
 package check cannot inspect the other plugins a user has installed.
 
 ### Can a sibling's Stop reach a native guard?

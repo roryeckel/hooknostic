@@ -94,8 +94,11 @@ are refreshed only by reviewed human PRs.
 
 Automation never moves `referenceVersion`, `fixtureDir`, `recommendedRange`,
 or profile `range`. Copilot's [direct Agent Plugins checks](../.capture/agent-plugins-copilot/README.md)
-add six loopback drives on newer builds: three install paths each for the
-standard export and the named package. Only reviewed per-build evidence
+add up to fifteen loopback drives on newer builds. Each of three install
+paths checks the standard export, a named package with native session and
+prompt hooks, and portable `Stop` beside native session hooks, stop hooks
+or both. Each combination starts at its first verified build.
+Only reviewed per-build evidence
 enables `checkAgainst` or mixed native delivery. The Codex lane also drives
 [translated SessionStart packages](../.capture/agent-plugins-boundaries/README.md#translated-packages)
 from the first verified build onward. It installs two packages, resumes,

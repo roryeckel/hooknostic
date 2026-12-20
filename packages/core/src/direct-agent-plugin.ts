@@ -24,6 +24,16 @@ export interface DirectPackageReport extends NativeCompanionReport {
   authored: StandardPlan["authored"];
 }
 
+function companionFor(profile: DirectAgentPluginProfile, source: AgentPluginPackageV1_1) {
+  const hooks = source.hooks ?? [];
+  const matches = profile.nativeCompanions?.filter(
+    (candidate) =>
+      (!candidate.requires || hooks.some(({ event }) => event === candidate.requires)) &&
+      hooks.every(({ event }) => candidate.portableEvents.includes(event)),
+  );
+  return matches?.length === 1 ? matches[0] : undefined;
+}
+
 /** One plan per named package. Authored commands are never folded into the
  * native dispatcher; native hooks never acquire a second registration. */
 export function planDirectPackage(
@@ -35,7 +45,8 @@ export function planDirectPackage(
   deferredRoots: readonly string[],
 ) {
   const route = resolveDirectAgentPlugin(adapter, target.version);
-  const selected = nativeCompanion(entry, adapter, target, route?.profile.nativeCompanion);
+  const companion = route && companionFor(route.profile, source);
+  const selected = nativeCompanion(entry, adapter, target, companion);
   const direct: DirectPackageReport = {
     specVersion: source.specVersion,
     route: "unavailable",
@@ -61,7 +72,10 @@ export function planDirectPackage(
   }
   if (components.runtimePackage || Object.keys(components.mcpEnvironment ?? {}).length)
     reject("Direct Agent Plugins delivery cannot install runtimePackage or forward mcpEnvironment.");
-  for (const problem of selected.problems) reject(problem);
+  const context = companion
+    ? direct.authored.find(({ event }) => event === companion.requires)?.pointer
+    : direct.authored.map(({ pointer }) => pointer).join(", ");
+  for (const problem of selected.problems) reject(context ? `${context}: ${problem}` : problem);
   // Before invoking a provider, check the same inventory with the native
   // paths reserved. Only a script in a provider's destination can be missing.
   if (deferredRoots.length && !hasFatal(diagnostics)) {
@@ -96,15 +110,17 @@ export function emitDirectPackage(
 ) {
   const direct = report.direct!;
   const profile = adapter.directAgentPlugin!;
+  const companion = companionFor(profile, source);
   const nativeFiles = new Set<string>();
   const additionalFiles = [...materialized];
   if (direct.native.length) {
-    const registration = profile.nativeCompanion!.registration;
+    const registration = companion?.registration;
     const runtime = adapter.hookRuntimePath?.("package");
     // Never bless an authored file just because it used the same path as
     // a registration that should have been emitted by the compiler.
     if (
       !runtime ||
+      !registration ||
       compiled.length !== 3 ||
       ![registration, runtime, "plugin.json"].every((path) => compiled.some((file) => file.path === path))
     )
@@ -129,6 +145,13 @@ export function emitDirectPackage(
   });
   const diagnostics = diagnosticsFromAgentPluginIssues(output.issues, target.id);
   if (output.package) {
+    if (direct.native.length && companionFor(profile, output.package) !== companion)
+      diagnostics.push({
+        target: target.id,
+        severity: "error",
+        code: "HN205",
+        message: "Native coexistence changed during direct package generation.",
+      });
     for (const problem of directProblems(profile, output.package, { nativeFiles, deferredRoots }))
       diagnostics.push({ target: target.id, severity: "error", code: "HN205", message: problem });
   } else if (!hasFatal(diagnostics)) throw new Error("Missing validated Agent Plugins package.");

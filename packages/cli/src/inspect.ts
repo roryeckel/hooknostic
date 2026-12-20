@@ -383,13 +383,20 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
         evidence: bridge.evidence,
         ...(bridge.nativeEvidence && { nativeEvidence: bridge.nativeEvidence }),
       };
-    if (direct?.profile.events.includes(event))
+    if (direct?.profile.events.includes(event)) {
+      const nativeCompanions = direct.nativeCompanions.filter((group) => group.portableEvents.includes(event));
+      const combinations = nativeCompanions.map(
+        ({ events, portableEvents, requires }) =>
+          `${events.join(", ")} alongside ${portableEvents.join(", ")}${requires ? ` (${requires} required)` : ""}`,
+      );
       return {
         component,
         level: "exact",
-        rationale: `Direct Agent Plugins ${direct.profile.specVersion} under these conditions: ${direct.profile.scope}. Run check to verify the package.`,
+        rationale: `Direct Agent Plugins ${direct.profile.specVersion} under these conditions: ${direct.profile.scope}. Verified native combinations: ${combinations.join("; ") || "none"}. Run check to verify the package.`,
         evidence: direct.evidence,
+        nativeCompanions,
       };
+    }
     if (direct?.generatedEvidence && direct.profile.generatedOnly?.events.includes(event))
       return {
         component,
