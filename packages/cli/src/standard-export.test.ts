@@ -767,6 +767,39 @@ describe("Agent Plugins 1.1 export", () => {
   const editor = (version: string) => ({ adapter: "copilot", version, delivery: "package", output: "editor" });
   const commandOnly = { command: "node", args: declaration.args };
   const directoryScope = /--plugin-dir.*distinct.*plugin\.json.*name.*first/i;
+  const delegationScope = /UserPromptSubmit.*internal.*task.*indistinguishable.*external/i;
+
+  it("allows child and parent IDs on native Copilot prompt hooks only", async () => {
+    const targets = { editor: editor(verified.join(" || ")), portable: { ...portable, checkAgainst: ["editor"] } };
+    const root = await project({ entry: "entry.ts", components: { root: "plugin" }, targets });
+    await plugin(root, [commandOnly]);
+    await source(
+      root,
+      `import { definePlugin, hook } from "@hooknostic/sdk";
+      export default definePlugin({ name: "review", hooks: [
+        hook("prompt.before", { id: "watch", fields: ["correlation.agentId", "correlation.parentAgentId"],
+          run: () => undefined })
+      ]});`,
+    );
+    const check = (target: string) =>
+      buildProject({
+        configPath: join(root, config),
+        registry: { copilot: copilotAdapter() },
+        targets: [target],
+        dryRun: true,
+      });
+    const format = await check("portable");
+    expect(format.ok).toBe(false);
+    expect(
+      format.report.diagnostics
+        .filter((d) => d.code === "HN108")
+        .map((d) => d.field)
+        .sort(),
+    ).toEqual(["prompt.before.correlation.agentId", "prompt.before.correlation.parentAgentId"]);
+    const native = await check("editor");
+    expect(native.report.diagnostics.filter((d) => d.code === "HN108")).toEqual([]);
+    expect(native.ok).toBe(true);
+  });
 
   it("reports the skipped guard direct control only on the covered Copilot build", async () => {
     const root = await project({});
@@ -814,8 +847,10 @@ describe("Agent Plugins 1.1 export", () => {
         },
       });
       expect(report.targets.portable.agentCompatibility).toBe("checked");
-      for (const route of [report.targets.editor.projection.direct, report.targets.portable.standard.clients[0]])
+      for (const route of [report.targets.editor.projection.direct, report.targets.portable.standard.clients[0]]) {
         expect(route.scope).toMatch(directoryScope);
+        expect(route.scope).toMatch(delegationScope);
+      }
       expect(report.targets.portable.standard).not.toHaveProperty("authorExclusions");
     }
     const read = async (name: string) => JSON.parse(await readFile(join(root, name, "hooks.json"), "utf8")).hooks;
@@ -824,6 +859,10 @@ describe("Agent Plugins 1.1 export", () => {
     expect(await read("plugin")).toEqual(hooks);
     expect(build.components.contentDigest).toBe((await loadAgentPlugin({ root: dir })).package!.contentDigest);
     expect(command(root, "check", "--target", "editor")).toContain("hooks.json#/hooks/Stop/1");
+    const info = JSON.parse(
+      command(root, "inspect", "editor", "--component", "agent-plugin.hooks.UserPromptSubmit", "--json"),
+    );
+    expect(info.components[0].rationale).toMatch(delegationScope);
   }, 60_000);
 
   it("keeps the generated guard at index zero when every authored prompt is excluded", async () => {

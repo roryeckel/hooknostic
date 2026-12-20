@@ -15,6 +15,7 @@ import { assertScratchInstall, npmGlobalModules } from "../../scripts/isolated-l
 import { answerWithGitCgi } from "../copilot/git-cgi.mjs";
 import { COPILOT_DROP, copilotLaunch, runInLaunch, spawnInLaunch } from "../copilot/isolation.mjs";
 import { offlineIndicators } from "../copilot/stop-transcript.mjs";
+import { probeDelegation } from "./delegation.mjs";
 import { probeNames } from "./names.mjs";
 import { toolActions, verifyTools } from "./tools.mjs";
 
@@ -27,16 +28,20 @@ function json(path, value) {
   writeFileSync(path, JSON.stringify(value, null, 2));
 }
 
-function build(helpers, cwd, config, namedVersion) {
+function build(helpers, cwd, config, namedVersion, checkAgainst) {
   const portable = { format: "agent-plugins", specVersion: "1.1.0", output: "dist" };
-  const targets = namedVersion
-    ? { editor: { adapter: "copilot", delivery: "package", version: namedVersion, output: "dist" } }
-    : { portable };
+  const editor = { adapter: "copilot", delivery: "package", version: namedVersion ?? checkAgainst, output: "dist" };
+  const targets = checkAgainst
+    ? { portable: { ...portable, checkAgainst: ["editor"] }, editor: { ...editor, output: "editor" } }
+    : namedVersion
+      ? { editor }
+      : { portable };
   writeFileSync(join(cwd, "hooknostic.config.ts"), `export default ${JSON.stringify({ ...config, targets })};`);
-  runInLaunch(helpers, process.execPath, [join(repo, "packages/cli/bin/hooknostic.mjs"), "build"], {
-    cwd,
-    encoding: "utf8",
-  });
+  const args = [join(repo, "packages/cli/bin/hooknostic.mjs"), "build"];
+  if (checkAgainst) args.push("--target", "portable");
+  runInLaunch(helpers, process.execPath, args, { cwd, encoding: "utf8" });
+  if (checkAgainst)
+    assert.equal(read(join(cwd, "hooknostic-build.json")).targets.portable.agentCompatibility, "checked");
   return join(cwd, "dist");
 }
 
@@ -47,8 +52,11 @@ function assemble(
   market,
   sink,
   markers,
-  { namedVersion, probeMixedStop, probeSiblingStop, stopCompanion, sharedName },
+  { namedVersion, probeMixedStop, probeSiblingStop, stopCompanion, sharedName, delegation },
 ) {
+  const checkAgainst = delegation === "standard" ? namedVersion : undefined;
+  const nativeOnly = delegation === "native";
+  const promptIds = delegation === "mixed" || nativeOnly;
   const nativeStop = stopCompanion === "stop" || stopCompanion === "both";
   const session = stopCompanion !== "stop";
   const helpers = copilotLaunch(run, { home: join(run, "build-home"), caseRoot: join(run, "build-tmp") });
@@ -126,7 +134,7 @@ function assemble(
         function record(kind,event,ctx){
           writeFileSync(join(${JSON.stringify(sink)},Date.now()+"-"+randomUUID()+".json"),JSON.stringify({
             kind,input:event.raw,root:ctx.plugin.root,cwd:process.cwd(),harness:ctx.harness,active:event.continuationActive,
-            tool:event.tool,output:event.output
+            tool:event.tool,output:event.output,correlation:event.correlation
           }));
         }
         export default definePlugin({name:"${name}",hooks:[
@@ -154,7 +162,7 @@ function assemble(
             }
           })] : []),
           ...(${Boolean(stopCompanion)} ? [] : [
-          hook("prompt.before",{id:"first",capabilities:{"context.add":"required"},run(e,ctx){
+          hook("prompt.before",{id:"first",fields:${JSON.stringify(promptIds ? ["correlation.agentId", "correlation.parentAgentId"] : [])},capabilities:{"context.add":"required"},run(e,ctx){
             record("ts",e,ctx);
             if(${probeSiblingStop} && e.prompt==="${markers.stopb}Intercept")return addContext("${markers.forbidden}");
             if(!e.prompt.startsWith("Abstain"))return addContext(/^(Sibling|Own)/.test(e.prompt)?"${markers.forbidden}":"${markers.first}");
@@ -174,7 +182,28 @@ function assemble(
       `,
       );
     }
-    const mixed = namedVersion && i === 0;
+    if (nativeOnly) {
+      // One native package for the field controls, including clients that
+      // predate 1.1. Keep the portable commands out of its source tree.
+      json(join(cwd, "native/plugin.json"), {
+        ...read(join(dir, "plugin.json")),
+        $schema: "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+      });
+      const output = build(
+        helpers,
+        cwd,
+        {
+          components: { root: "native" },
+          entry: "entry.ts",
+          compatibility: { minimum: "emulated" },
+        },
+        namedVersion,
+      );
+      mkdirSync(join(market, "plugins"), { recursive: true });
+      renameSync(output, join(market, "plugins", folder));
+      return;
+    }
+    const mixed = namedVersion && !checkAgainst && i === 0;
     const components = { root: "plugin" };
     if (mixed && probeSiblingStop) components.excludeHookEventsFor = { editor: ["Stop"] };
     const direct = build(
@@ -186,6 +215,7 @@ function assemble(
         ...(mixed && nativeStop ? { compatibility: { minimum: "approximate" } } : {}),
       },
       mixed ? namedVersion : undefined,
+      checkAgainst,
     );
     mkdirSync(join(market, "plugins"), { recursive: true });
     if (mixed) {
@@ -211,7 +241,13 @@ function assemble(
     mkdirSync(moved, { recursive: true });
     const source = join(moved, "source");
     renameSync(direct, source);
-    const second = build(helpers, moved, { components: { root: "source" } }, namedVersion);
+    const second = build(
+      helpers,
+      moved,
+      { components: { root: "source" } },
+      checkAgainst ? undefined : namedVersion,
+      checkAgainst,
+    );
     if (probeSiblingStop || stopCompanion) assert.deepEqual(read(join(second, "hooks.json")).hooks.Stop, [command]);
     const inventory = (root) =>
       readdirSync(root, { recursive: true, withFileTypes: true })
@@ -401,16 +437,15 @@ export async function drive({
   probeSiblingStop = false,
   stopCompanion,
   probePluginNames = false,
+  delegation,
 }) {
   assert(["dir", "local", "git"].includes(route));
   assert(!(negative && namedVersion));
-  assert(!probeMixedStop || namedVersion);
-  assert(!probeSiblingStop || (namedVersion && !probeMixedStop));
-  if (stopCompanion !== undefined) {
-    assert(namedVersion && !probeMixedStop && !probeSiblingStop);
-    assert(["session", "stop", "both"].includes(stopCompanion));
-  }
-  assert(!probePluginNames || (namedVersion && !probeMixedStop && !probeSiblingStop && !stopCompanion));
+  const probes = [probeMixedStop, probeSiblingStop, stopCompanion, probePluginNames, delegation].filter(Boolean);
+  assert(!probes.length || (namedVersion && probes.length === 1));
+  if (stopCompanion !== undefined) assert(["session", "stop", "both"].includes(stopCompanion));
+  if (delegation !== undefined) assert(["standard", "mixed", "native"].includes(delegation));
+  if (delegation === "native") assert.equal(route, "dir");
   const { playbackLaunch, runLaunched, startModelPlayback } = playback;
   const markers = Object.fromEntries(
     [
@@ -443,7 +478,14 @@ export async function drive({
   mkdirSync(project);
   mkdirSync(sink);
   const sharedName = probePluginNames ? "same-name" : undefined;
-  assemble(run, market, sink, markers, { namedVersion, probeMixedStop, probeSiblingStop, stopCompanion, sharedName });
+  assemble(run, market, sink, markers, {
+    namedVersion,
+    probeMixedStop,
+    probeSiblingStop,
+    stopCompanion,
+    sharedName,
+    delegation,
+  });
   const launch = playbackLaunch(project, "copilot", { own: { COPILOT_HOME: "copilot-home" }, drop: COPILOT_DROP });
   const invoke = (args, extra) => runLaunched(launch, exe, args, { extra, timeoutMs: 90000 });
   const checked = async (args) => {
@@ -471,25 +513,42 @@ export async function drive({
     assert(offlineIndicators(logs).offlineMode, `Missing offline mode confirmation: ${result.stderr}`);
     return result;
   };
-  if (probePluginNames)
-    return probeNames({
-      run,
-      sink,
-      markers,
-      route,
-      sharedName,
-      checked,
-      submit,
-      startModelPlayback,
-      serve,
-      roots: names.map((name) => join(market, "plugins", name)),
-    });
+  const roots = (delegation === "native" ? names.slice(0, 1) : names).map((name) => join(market, "plugins", name));
+  const control = async (label, prompt, { session, dirs = route === "dir" ? roots : [], actions = [] } = {}) => {
+    const seen = new Set(readdirSync(sink));
+    const server = await startModelPlayback("openai-chat", "rewrite", [...actions, { kind: "text", text: "done" }]);
+    try {
+      const result = await submit(
+        [
+          ...(session ? [`--resume=${session}`] : ["--trust-folder"]),
+          "--disable-client-telemetry",
+          "--no-auto-update",
+          ...dirs.flatMap((path) => ["--plugin-dir", path]),
+          "-p",
+          prompt,
+        ],
+        server,
+      );
+      const rows = readdirSync(sink)
+        .filter((file) => !seen.has(file))
+        .map((file) => read(join(sink, file)));
+      const capture = { rows, result, prompt, markers, requests: server.requests, errors: server.errors };
+      json(join(run, `${label}.json`), capture);
+      assert.deepEqual(server.errors, []);
+      console.log(`${label}: exit ${result.code}, ${server.requests.length} requests, ${rows.length} invocations`);
+      return capture;
+    } finally {
+      await server.close();
+    }
+  };
+  if (probePluginNames) return probeNames({ run, route, sharedName, checked, control, serve, roots });
   const hosted = route === "git" ? await serve(run, market) : undefined;
   try {
     if (route !== "dir") {
       await checked(["plugin", "marketplace", "add", hosted?.url ?? market]);
       for (const name of names) await checked(["plugin", "install", `${name}@export-capture`]);
     }
+    if (delegation) return await probeDelegation(delegation, control, project);
     let session;
     const denied = [];
     const seen = new Set();
@@ -734,6 +793,7 @@ if (import.meta.main) {
       "probe-mixed-stop": probeMixedStop,
       "probe-sibling-stop": probeSiblingStop,
       "probe-names": probePluginNames,
+      "probe-delegation": delegation,
       "stop-companion": stopCompanion,
     },
   } = parseArgs({
@@ -746,6 +806,7 @@ if (import.meta.main) {
       "probe-mixed-stop": { type: "boolean" },
       "probe-sibling-stop": { type: "boolean" },
       "probe-names": { type: "boolean" },
+      "probe-delegation": { type: "string" },
       "stop-companion": { type: "string" },
     },
   });
@@ -769,5 +830,6 @@ if (import.meta.main) {
     probeSiblingStop,
     stopCompanion,
     probePluginNames,
+    delegation,
   });
 }

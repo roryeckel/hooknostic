@@ -54,6 +54,7 @@ apart.
 | Fixture | Source |
 | --- | --- |
 | session-start, session-end, prompt-before, tool-before, tool-after, permission-request, turn-stop | **captured** 1.0.101 (2026-10-20), Windows |
+| prompt-before-delegated | **captured** 1.0.128 (2026-12-20), Windows x64, [mixed local marketplace probe](../../../.capture/agent-plugins-copilot/README.md#can-a-guard-identify-a-delegated-prompt), `Own`. Scripted `explore` task. Native `userPromptSubmitted` for the same prompt as [the portable command](../agent-plugins-1.1/prompt-delegated.input.json). Only the native input carries the child and parent IDs. |
 | session-start-pascal, tool-before-pascal, tool-before-pascal-bash, tool-before-pascal-read, tool-before-pascal-edit, tool-after-pascal, turn-stop-pascal | **captured** 1.0.101 (2026-10-20), Windows, VS Code compatible PascalCase entries beside the camelCase ones. `tool-before-pascal-bash` pins that the PascalCase `Bash` alias carries `command` and no dialect. |
 | tool-before-bash | **captured** 1.0.101 (2026-10-20), Debian `node:24-bookworm` container; pins the `bash`/`posix` shape and dialect by effect (`/usr/bin/bash`) |
 | tool-after-bash | **captured** 1.0.101 (2026-10-20), Debian `node:24-bookworm` container; the Linux `postToolUse` counterpart of the `bash` call, so the drift lane's Linux exchange has a fixture. |

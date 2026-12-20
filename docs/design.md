@@ -1435,8 +1435,9 @@ its current directory root, `harness.id` is `agent-plugins`, and there is
 no harness version. The received standard input survives as `event.raw`.
 
 - `session.start` maps to `SessionStart` (a new root session) and can add
-  context. `prompt.before` maps to `UserPromptSubmit` (an external submission)
-  and can add context or deny with a nonempty reason. No opinion emits zero
+  context. `prompt.before` maps to `UserPromptSubmit` and can add context
+  or deny with a nonempty reason. Clients must send external submissions
+  and should omit internal tasks. Copilot sends both. No opinion emits zero
   bytes. `dispatch` simulates the TypeScript group only: supply `session.id`,
   absolute `session.cwd` and, for a prompt, `prompt`.
 - `tool.before` maps to `PreToolUse` and can deny the pending call with
@@ -1499,6 +1500,12 @@ name or `${PLUGIN_DATA}`. Node must be on the client's PATH. This verifies
 delivery under the reported conditions, not the behavior of your code.
 An uncovered build, missing route, additional component or unverified
 handler fails with HN205, even if a native projection could support it.
+
+**A portable prompt does not prove user intent.** Copilot also runs
+`UserPromptSubmit` for [internal task delegation](../.capture/agent-plugins-copilot/README.md#can-a-guard-identify-a-delegated-prompt).
+Submitting the exact task text externally in the same session produced
+identical input. A guard can block the child request while the parent
+continues. Do not filter repeated text: that would skip a real submission.
 
 When passing multiple `--plugin-dir` arguments, use **distinct `name`
 values in `plugin.json`**. Copilot [warned and skipped the second directory](../.capture/agent-plugins-copilot/README.md#what-if-two-plugins-have-the-same-name)
@@ -1672,6 +1679,13 @@ keep `ctx.harness.id === "copilot"`. This matters on resume: Copilot's
 native `session.start` fires again with `how: "resume"`, while portable
 `SessionStart` runs only on a new session. Either source can deny a prompt.
 The order of the TypeScript chain is local to its dispatcher.
+
+Native Copilot `prompt.before` hooks can declare
+`fields: ["correlation.agentId", "correlation.parentAgentId"]`. For a
+delegated `explore` task, those were the child and parent session IDs.
+They are optional: absence does not establish user origin. `UserPromptSubmit`
+has neither field, so a TypeScript hook that declares either needs to be
+scoped out of a standard export.
 
 The [direct profile](../.capture/agent-plugins-copilot/README.md) requires
 at least one portable command. The selected commands determine which

@@ -291,6 +291,33 @@ export const COPILOT_RANGE = ">=1.0.111 <2";
  */
 export const COPILOT_PROMPT_CONTEXT_RANGE = COPILOT_RANGE;
 
+// A native-only control per profile. Earlier builds need no 1.1 support to
+// demonstrate what their userPromptSubmitted payload carries.
+function nativePromptProbe(version: string) {
+  const record = {
+    id: `copilot-delegated-prompt-${version}`,
+    version,
+    date: "2026-12-20",
+    method: "live-probe" as const,
+    artifact: ".capture/agent-plugins-copilot",
+    what: "Linux x64, -p with one native plugin via --plugin-dir: userPromptSubmitted carried agentId and parentAgentId for a delegated explore task. Submitting the same text at the root carried neither. Both received the ordered context additions. A guard prevented the child request while the parent continued, and blocked the external replay before any model request.",
+  };
+  const entry: CapabilityEntry = {
+    level: "exact",
+    rationale:
+      "The reported IDs on a delegated userPromptSubmitted: agentId matched the child's sessionId, parentAgentId the parent's sessionId. Neither was present on the root submission. Absence does not establish user origin.",
+    evidence: [{ record: record.id }],
+  };
+  return {
+    record,
+    fields: { "prompt.before.correlation.agentId": entry, "prompt.before.correlation.parentAgentId": entry },
+  };
+}
+
+const legacyPrompt = nativePromptProbe("1.0.101");
+const legacyWithIdsPrompt = nativePromptProbe("1.0.106");
+const currentPrompt = nativePromptProbe("1.0.129");
+
 /**
  * Facts from the builds of {@link COPILOT_LEGACY_RANGE}. One home for the
  * capture record, so a projection cannot claim a session the adapter profile
@@ -443,6 +470,7 @@ const copilotLegacyValidationRecords: AgentPluginProjectionProfile["source"]["va
   stopNoticeWatch("1.0.101"),
   subagentStopBlock("1.0.101"),
   stopFlagProbe("1.0.101"),
+  legacyPrompt.record,
   toolCallIdProbe(
     "1.0.105",
     "No preToolUse or postToolUse payload carried a tool call id, in either format, as on 1.0.101; the next build, 1.0.106, does.",
@@ -537,6 +565,7 @@ const copilotLegacyToolCallIdValidationRecords: AgentPluginProjectionProfile["so
   stopPreventProbe("1.0.106"),
   stopPreventProbe("1.0.110"),
   stopFlagProbe("1.0.106"),
+  legacyWithIdsPrompt.record,
   {
     id: "copilot-permission-request-ids-1.0.110",
     version: "1.0.110",
@@ -581,6 +610,15 @@ const copilotLegacyToolCallIdValidationRecords: AgentPluginProjectionProfile["so
 // A direct read of a standard package is independent of the 1.0 projector
 // and the native hook matrix. Each observation covers just that build.
 const buildsWithBothDrives = ["1.0.128", "1.0.129"];
+const delegationControls = buildsWithBothDrives.map((version) => ({
+  id: `copilot-portable-delegation-${version}`,
+  version,
+  date: "2026-12-20",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-copilot",
+  what: "Agent Plugins 1.1, Windows and Linux x64, -p via --plugin-dir and local and git marketplaces: internal task delegation and an identical external submission on resume produced equal UserPromptSubmit inputs. Either portable guard or the TypeScript chain could prevent the child request, or block the external submission. Only native userPromptSubmitted identified the child and parent.",
+}));
+
 const directoryNameControls = buildsWithBothDrives.map((version) => ({
   id: `copilot-directory-names-${version}`,
   version,
@@ -684,6 +722,15 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
   ...siblingStopControls,
   ...mixedStopEvidence,
   ...directoryNameControls,
+  currentPrompt.record,
+  ...delegationControls,
+  {
+    version: "1.0.128",
+    date: "2026-12-20",
+    method: "captured",
+    artifact: FIXTURES,
+    what: "Windows x64 local marketplace: prompt-before-delegated and the paired Agent Plugins prompt-delegated fixture record one explore task. Only userPromptSubmitted carried the child and parent IDs.",
+  },
   {
     version: "1.0.111",
     date: "2026-12-08",
@@ -1005,11 +1052,18 @@ function toolCallIdFields(
   };
 }
 
-/**
- * The capability matrix both profiles rate. Only prompt.before.context.add
- * differs between the version lines, so it is the one parameter.
- */
-function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matrix"] {
+const legacyPromptContext: CapabilityEntry = {
+  level: "emulated",
+  rationale:
+    "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
+};
+
+/** Each profile cites the prompt control that exercised its own context channel. */
+function copilotMatrix(
+  probe: ReturnType<typeof nativePromptProbe>,
+  promptContext: CapabilityEntry = legacyPromptContext,
+): CapabilityProfile["matrix"] {
+  const evidence = [{ record: probe.record.id }];
   return {
     "session.start.observe": { level: "exact" },
     "session.start.context.add": { level: "exact" },
@@ -1032,14 +1086,17 @@ function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matri
 
     "prompt.before.observe": {
       level: "exact",
-      rationale: "Fires once per submitted prompt, before userPromptTransformed and the first model request.",
+      evidence,
+      rationale:
+        "Fires once per submitted prompt, before userPromptTransformed and the first model request. Internal task delegation also fires userPromptSubmitted with the child and parent IDs. Blocking that prompt can prevent the child request while the parent continues.",
     },
     "prompt.before.block": {
       level: "exact",
+      evidence,
       rationale:
-        '{decision: "block", reason} on exit 0 kept the prompt from the model: no user message or model turn followed, and the reason was shown. Exit 2 alone did not stop the turn, so the adapter never relies on it.',
+        '{decision: "block", reason} on exit 0 prevented the receiving agent from processing the prompt and showed the reason. A delegated task can be blocked while the parent continues. Exit 2 alone did not stop the turn, so the adapter never relies on it.',
     },
-    "prompt.before.context.add": promptContext,
+    "prompt.before.context.add": { ...promptContext, evidence },
 
     "tool.before.observe": { level: "exact" },
     "tool.before.block": { level: "exact" },
@@ -1160,11 +1217,7 @@ function legacyToolCallIdMatrix(): CapabilityProfile["matrix"] {
   const cited = citing(
     citing(
       citing(
-        copilotMatrix({
-          level: "emulated",
-          rationale:
-            "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
-        }),
+        copilotMatrix(legacyWithIdsPrompt),
         [
           { record: "copilot-interactive-approval-1.0.106" },
           { record: "copilot-interactive-approval-1.0.110" },
@@ -1202,7 +1255,7 @@ function currentMatrix(): CapabilityProfile["matrix"] {
   const matrix = withStopGuard(
     citing(
       citing(
-        copilotMatrix({
+        copilotMatrix(currentPrompt, {
           level: "exact",
           rationale:
             "Lowered to userPromptSubmitted additionalContext, which reaches the model appended to the user message as a system reminder after the prompt, every hook's in order (captured on 1.0.111 and 1.0.123; 1.0.110 delivered only the last of two hooks' contexts). The PascalCase hookSpecificOutput.additionalContext does not reach it; the adapter emits the top-level field.",
@@ -1219,7 +1272,7 @@ function currentMatrix(): CapabilityProfile["matrix"] {
   prompt.rationale += ` On ${siblingStopControls.map((record) => record.version).join(" and ")} in -p, userPromptSubmitted also receives another plugin's Agent Plugins Stop reason. No field distinguishes it from a user submission. A native guard can block the continuation.`;
   return citing(
     matrix,
-    siblingStopControls.map(({ id }) => ({ record: id })),
+    [...siblingStopControls, ...delegationControls].map(({ id }) => ({ record: id })),
     ["prompt.before.observe", "prompt.before.block", "prompt.before.context.add"],
   );
 }
@@ -1248,16 +1301,16 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
       validatedOn: copilotLegacyValidationRecords,
       notes: COPILOT_NOTES,
     },
-    fields: stopTranscriptFields(COPILOT_FIELDS, ["1.0.101", "1.0.105"], ["copilot-stop-transcript-provider-1.0.101"]),
+    fields: stopTranscriptFields(
+      { ...COPILOT_FIELDS, ...legacyPrompt.fields },
+      ["1.0.101", "1.0.105"],
+      ["copilot-stop-transcript-provider-1.0.101"],
+    ),
     matrix: withStopGuard(
       citing(
         citing(
           citing(
-            copilotMatrix({
-              level: "emulated",
-              rationale:
-                "additionalContext on userPromptSubmitted was dropped on 1.0.101, but modifiedPrompt reaches the model while the session timeline keeps the typed prompt (captured, though the hook reference says config-file output is dropped). The context is appended to the prompt text, so the model reads it as part of the user message rather than as separate context. A target range reaching into these builds uses this emulation, which 1.0.111 and 1.0.123 still honour.",
-            }),
+            copilotMatrix(legacyPrompt),
             [{ record: "copilot-interactive-approval-1.0.101" }],
             ["tool.before.requestApproval"],
           ),
@@ -1278,7 +1331,10 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
       notes: COPILOT_NOTES,
     },
     fields: stopTranscriptFields(
-      toolCallIdFields(["1.0.106", "1.0.108", "1.0.110"], ["copilot-tool-call-ids-clean-1.0.108"]),
+      {
+        ...toolCallIdFields(["1.0.106", "1.0.108", "1.0.110"], ["copilot-tool-call-ids-clean-1.0.108"]),
+        ...legacyWithIdsPrompt.fields,
+      },
       ["1.0.106", "1.0.110"],
       ["copilot-stop-transcript-provider-1.0.110"],
     ),
@@ -1307,7 +1363,7 @@ export const copilotCapabilityProfiles: CapabilityProfile[] = [
       notes: COPILOT_NOTES,
     },
     fields: stopTranscriptFields(
-      toolCallIdFields(["1.0.123"]),
+      { ...toolCallIdFields(["1.0.123"]), ...currentPrompt.fields },
       ["1.0.111", "1.0.123", "1.0.126", "1.0.129"],
       ["copilot-stop-transcript-provider-1.0.129", "copilot-stop-transcript-provider-linux-1.0.129"],
     ),

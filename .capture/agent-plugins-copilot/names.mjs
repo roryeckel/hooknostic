@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -42,48 +42,14 @@ export function verifyNames({ rows, requests, result, prompt, markers }, loaded,
   else assert.equal(JSON.stringify(requests[0].messages).split(prompt).length - 1, 1);
 }
 
-export async function probeNames({
-  run,
-  sink,
-  markers,
-  route,
-  sharedName,
-  checked,
-  submit,
-  startModelPlayback,
-  serve,
-  roots,
-}) {
+export async function probeNames({ run, route, sharedName, checked, control, serve, roots }) {
   for (const root of roots) assert.equal(read(join(root, "plugin.json")).name, sharedName);
   const [a, b] = roots;
   async function check(label, dirs, loaded, skipped = false) {
     for (const verb of ["Own", "Sibling"]) {
       const prompt = `${verb} ${randomUUID()}`;
-      const seen = new Set(readdirSync(sink));
-      const server = await startModelPlayback("openai-chat", "rewrite", [{ kind: "text", text: "done" }]);
-      try {
-        const result = await submit(
-          [
-            "--trust-folder",
-            "--disable-client-telemetry",
-            "--no-auto-update",
-            ...dirs.flatMap((path) => ["--plugin-dir", path]),
-            "-p",
-            prompt,
-          ],
-          server,
-        );
-        const rows = readdirSync(sink)
-          .filter((file) => !seen.has(file))
-          .map((file) => read(join(sink, file)));
-        const capture = { rows, result, prompt, markers, requests: server.requests, errors: server.errors };
-        writeFileSync(join(run, `${label}-${verb}.json`), JSON.stringify(capture, null, 2));
-        assert.deepEqual(server.errors, []);
-        verifyNames(capture, loaded, skipped);
-        console.log(`${label} ${verb}: exit ${result.code}, ${server.requests.length} requests, loaded ${loaded}`);
-      } finally {
-        await server.close();
-      }
+      const capture = await control(`${label}-${verb}`, prompt, { dirs });
+      verifyNames(capture, loaded, skipped);
     }
   }
   if (route === "dir") {
