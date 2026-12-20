@@ -1,60 +1,24 @@
 // Production CLI → moved export → native marketplace. Only the package
 // crosses the boundary between the author and the second compiler.
 import assert from "node:assert/strict";
-import { copyFileSync, cpSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
-import { build, installSdk, schema } from "./session-package.mjs";
 import { writeCompanion } from "./codex-mixed.mjs";
 import { delegatedRequest, delegation, task, verifyDelegation } from "./codex-sessions.mjs";
+import { build, installSdk, read } from "./session-package.mjs";
+import { commands, stopPackage, verifyStopGroup } from "./stop-package.mjs";
 
-const commands = ["good", "good", "exit", "invalid", "overflow", "silent", "space", "late"];
 const keys = ["a", "b"];
 const initialRelease = "1.0.0";
-const read = (path) => JSON.parse(readFileSync(path, "utf8"));
 
 export async function driveStopBridge({ run, project, capture, json, install, turn }, version, mixed) {
   const control = join(run, "mode");
   async function add(key, release) {
     const market = `stop-${key}`;
     const work = join(run, market);
-    const source = join(work, "source");
-    const plugin = join(source, "plugin");
     const hasStart = key === "b" || release !== initialRelease;
-    installSdk(source);
-    json(join(plugin, "plugin.json"), { $schema: `${schema}plugin.schema.json`, name: "state", version: release });
-    const command = (kind) => ({ command: "node", args: ["${PLUGIN_ROOT}/record.mjs", kind] });
-    json(join(plugin, "hooks.json"), {
-      $schema: `${schema}hooks.schema.json`,
-      hooks: { Stop: commands.map(command), ...(hasStart && { SessionStart: [command("start")] }) },
-    });
-    copyFileSync(new URL("./codex-stop-command.mjs", import.meta.url), join(plugin, "command.mjs"));
-    writeFileSync(join(plugin, "record.mjs"), 'import { main } from "./command.mjs"; main();');
-    writeFileSync(
-      join(plugin, "probe.mjs"),
-      `export const {key,capture,control}=${JSON.stringify({ key, capture, control })};`,
-    );
-    writeFileSync(
-      join(source, "entry.ts"),
-      `
-      import { definePlugin, hook, preventStop } from "@hooknostic/sdk";
-      import { record } from "./plugin/command.mjs";
-      export default definePlugin({name:"state", hooks:[
-        hook("turn.stop",{id:"again",fields:["continuationActive"],capabilities:{prevent:"required"},
-          run:(event,ctx)=>{
-            if(event.raw.continuation_active!==event.continuationActive)throw Error("flag");
-            const reason=record(event.raw,"typed",ctx.plugin.root,ctx.harness.id);
-            if(reason)return preventStop(reason);
-          }})
-      ]});`,
-    );
-    build(source, {
-      entry: "entry.ts",
-      components: { root: "plugin" },
-      targets: { portable: { format: "agent-plugins", specVersion: "1.1.0", output: "export" } },
-    });
-    const consumer = join(work, `consumer-${release}`);
-    cpSync(join(source, "export"), join(consumer, "input"), { recursive: true });
+    const consumer = stopPackage({ work, json, capture, control, key, name: "state", release, hasStart });
     if (mixed) installSdk(consumer);
     const result = build(consumer, {
       ...(mixed && writeCompanion(consumer, key, release, capture)),
@@ -122,46 +86,23 @@ export function verifyStopBridge({ first, resume, failed, updated, denied }, pro
       const initial = first.rows.find((r) => r.key === key && r.input);
       const portable = group.filter((r) => r.input);
       const start = step !== resume && (key === "b" || afterUpdate);
-      const kinds = step === denied ? [] : [...commands, "typed"];
-      const expected = [...(start ? ["start"] : []), ...kinds, ...(follow ? kinds : [])];
-      assert.deepEqual(portable.map((r) => r.kind).sort(), expected.sort());
-      for (const active of follow ? [false, true] : [false]) {
-        const stops = portable.filter((r) => r.input.continuation_active === active);
-        assert.deepEqual(stops.map((r) => r.kind).sort(), [...kinds].sort());
-      }
-      for (const row of portable) {
-        const { kind, token, input, root, data } = row;
-        const isStart = kind === "start";
-        assert.deepEqual(input, {
-          session_id: session,
-          cwd: project,
-          hook_event_name: isStart ? "SessionStart" : "Stop",
-          ...(!isStart && { continuation_active: input.continuation_active }),
-        });
-        assert.equal(row.mode, prompt.split(" ")[0]);
-        assert.equal(row.release, release);
+      for (const { root, data } of portable) {
         assert.equal(root, portable[0].root);
         assert.equal(root !== initial.root, afterUpdate);
-        assert.equal(root, row.PLUGIN_ROOT);
-        assert.equal(root, row.cwd);
         assert(isAbsolute(data));
         assert.equal(data, initial.data);
         assert.notEqual(data, first.rows.find((r) => r.key !== key && r.input).data);
-        if (step !== first || input.continuation_active) assert.equal(row.previous, key);
-        if (kind === "typed") {
-          assert.equal(row.client, "agent-plugins");
-          // Prove the hook really asked again, even when A abstained on
-          // the first response. The client's request count proves the cap.
-          if (input.continuation_active) assert.equal(readFileSync(join(data, row.mode + "-repeated"), "utf8"), token);
-        }
-        const accepted =
-          follow && !input.continuation_active && !(step === resume && key === "a") && ["typed", "good"].includes(kind);
-        assert.equal(
-          inputs.findIndex((text) => text.includes(token)),
-          isStart && step !== denied ? 0 : accepted ? 1 : -1,
-        );
-        if (accepted) assert.equal(next.split(`[\n  ${token}\n\n]`).length, 2);
       }
+      verifyStopGroup(portable, {
+        project,
+        session,
+        mode: prompt.split(" ")[0],
+        release,
+        start,
+        messages: inputs,
+        next: 1,
+        reasons: next,
+      });
       const native = group.filter((r) => r.kind === "native");
       const hasPrompt = key === "b" || afterUpdate;
       const events = mixed

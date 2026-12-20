@@ -205,7 +205,7 @@ hooks have more budget than that between them warns HN111
 
 ### Translated Agent Plugins 1.1
 
-For a [translated `SessionStart` package](design.md#translating-sessionstart-for-claude-code),
+For a [translated `SessionStart` or `Stop` package](design.md#translating-sessionstart-and-stop-for-claude-code),
 use the local marketplace layout below. Point `source` at the **outer**
 directory with `.claude-plugin/plugin.json` and `hooks/hooks.json`. Keep
 `portable/` inside it. Set the marketplace entry's `name` to the standard

@@ -703,21 +703,25 @@ describe("Agent Plugins session bridge", () => {
     }
   });
 
-  it("budgets Stop independently and forwards all successful reasons only on the initial response", async () => {
-    const { root, input, command, hooks, config } = await fixture();
-    const version = stop.validatedOn.map((r) => r.version).join(" || ");
-    const args = (reason: string) => ({ command: "node", args: ["${PLUGIN_ROOT}/again.mjs", reason] });
-    const commands = [args("one"), args(" \n\u0085 "), args("exit"), args("wrong"), args("one")];
-    await hooks({ Stop: commands, SessionStart: [script] });
-    await config({
-      components: { root: "input" },
-      targets: { editor: { ...translated, version } },
-      runtime: { onHookError: "block", processAllowanceMs: 3001 },
-    });
-    await writeFile(join(input, "start.mjs"), `process.stdout.write('{"additional_context":"start"}')`);
-    await writeFile(
-      join(input, "again.mjs"),
-      `import {readFileSync,writeFileSync} from "node:fs";
+  it.each(["codex", "claude"] as const)(
+    "%s budgets Stop and limits follow-ups",
+    async (id) => {
+      const { root, input, command, hooks, config } = await fixture();
+      const events = registry[id].sessionBridge!.events;
+      const isClaude = id === "claude";
+      const version = events.Stop!.validatedOn.map((r) => r.version).join(" || ");
+      const args = (reason: string) => ({ command: "node", args: ["${PLUGIN_ROOT}/again.mjs", reason] });
+      const commands = [args("one"), args(" \n\u0085 "), args("exit"), args("wrong"), args("one")];
+      await hooks({ Stop: commands, SessionStart: [script] });
+      await config({
+        components: { root: "input" },
+        targets: { editor: { ...(isClaude ? unique : translated), version } },
+        runtime: { onHookError: "block", processAllowanceMs: 3001 },
+      });
+      await writeFile(join(input, "start.mjs"), `process.stdout.write('{"additional_context":"start"}')`);
+      await writeFile(
+        join(input, "again.mjs"),
+        `import {readFileSync,writeFileSync} from "node:fs";
        import {randomUUID} from "node:crypto";
        import {join} from "node:path";
        const input=JSON.parse(readFileSync(0,"utf8"));
@@ -725,105 +729,118 @@ describe("Agent Plugins session bridge", () => {
        const reason=process.argv[2];
        if(reason==="exit")process.exitCode=1;
        process.stdout.write(JSON.stringify(reason==="wrong"?{additional_context:"wrong"}:{decision:"continue",reason}));`,
-    );
-    const inspect = (range: string) =>
-      JSON.parse(
-        command(
-          "inspect",
-          "codex",
-          "--version",
-          range,
-          "--component",
-          "agent-plugin.hooks.Stop",
-          "--delivery",
-          "package",
-          "--json",
-        ),
-      ).components[0];
-    expect(inspect(version)).toMatchObject({
-      level: "emulated",
-      maxConsecutiveContinuations: 1,
-      rationale: expect.stringContaining("one follow-up"),
-      evidence: stop.validatedOn,
-    });
-    expect(inspect(`${version} || ${registry.codex.harness.referenceVersion}`).level).toBe("unsupported");
-    expect(command("check")).toContain("one follow-up");
-    const report = JSON.parse(command("build", "--json")).targets.editor.projection;
-    expect(report.bridge).toMatchObject({
-      route: "translated",
-      maxConsecutiveContinuations: 1,
-      nativeTimeoutSecondsByEvent: { SessionStart: 14, Stop: 24 },
-      evidence: expect.arrayContaining([...start.validatedOn, ...stop.validatedOn]),
-    });
-    expect(report.components).toMatchObject({
-      "agent-plugin.hooks.Stop": { support: "emulated", discovered: 5, emitted: 5 },
-      "agent-plugin.hooks.SessionStart": { discovered: 1, emitted: 1 },
-    });
-    const dir = join(root, "relocated");
-    await rename(join(root, "native"), dir);
-    const registration = JSON.parse(await readFile(join(dir, "hooks.json"), "utf8")).hooks;
-    const entry = { type: "command", command: 'node "${PLUGIN_ROOT}/hooknostic/hooknostic.mjs"' };
-    expect(registration).toEqual({
-      SessionStart: [{ hooks: [{ ...entry, timeout: 14 }] }],
-      Stop: [{ hooks: [{ ...entry, timeout: 24 }] }],
-    });
-    const data = join(root, "persistent");
-    const invoke = (event: object) =>
-      spawnSync(process.execPath, [join(dir, "hooknostic/hooknostic.mjs")], {
-        cwd: root,
-        input: JSON.stringify({
-          session_id: "opaque",
-          cwd: root,
-          hook_event_name: "Stop",
-          last_assistant_message: null,
-          turn_id: "internal",
-          ...event,
-        }),
-        encoding: "utf8",
-        env: { ...process.env, PLUGIN_ROOT: dir, PLUGIN_DATA: data },
-        timeout: 20_000,
+      );
+      const inspect = (range: string) =>
+        JSON.parse(
+          command(
+            "inspect",
+            id,
+            "--version",
+            range,
+            "--component",
+            "agent-plugin.hooks.Stop",
+            "--delivery",
+            "package",
+            "--json",
+          ),
+        ).components[0];
+      expect(inspect(version)).toMatchObject({
+        level: "emulated",
+        maxConsecutiveContinuations: 1,
+        rationale: expect.stringContaining("one follow-up"),
+        evidence: events.Stop!.validatedOn,
+        ...(isClaude && { requiresUniquePluginName: true }),
       });
-    for (const bad of [
-      {},
-      { stop_hook_active: "false" },
-      { stop_hook_active: false, hook_event_name: "SubagentStop" },
-      { stop_hook_active: false, agent_id: "child" },
-    ])
-      expect(invoke(bad).stdout).toBe("");
-    await expect(readdir(data)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(
-      JSON.parse(invoke({ hook_event_name: "SessionStart", source: "startup" }).stdout).hookSpecificOutput
-        .additionalContext,
-    ).toBe("start");
-    for (const active of [false, true]) {
-      const result = invoke({ stop_hook_active: active });
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.stderr).toContain("Stop/2: exit 1");
-      expect(result.stderr).toContain("Stop/3: invalid reply");
-      if (active) {
-        expect(result.stdout).toBe("");
-        expect(result.stderr).toContain("one follow-up");
-      } else {
-        expect(JSON.parse(result.stdout)).toEqual({
-          decision: "block",
-          reason: "[\none\n]\n[\n \n\u0085 \n]\n[\none\n]",
-        });
-        expect(result.stderr).not.toContain("one follow-up");
-      }
-      const files = await readdir(data);
-      expect(files).toHaveLength(5);
-      for (const file of files) {
-        const path = join(data, file);
-        expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
-          hook_event_name: "Stop",
-          session_id: "opaque",
+      expect(inspect(`${version} || ${registry[id].harness.referenceVersion}`).level).toBe("unsupported");
+      expect(command("check")).toContain("one follow-up");
+      const report = JSON.parse(command("build", "--json")).targets.editor.projection;
+      expect(report.bridge).toMatchObject({
+        route: "translated",
+        maxConsecutiveContinuations: 1,
+        nativeTimeoutSecondsByEvent: { SessionStart: 14, Stop: 24 },
+        evidence: expect.arrayContaining([...events.SessionStart!.validatedOn, ...events.Stop!.validatedOn]),
+        ...(isClaude && { assumeUniquePluginName: true }),
+      });
+      expect(report.components).toMatchObject({
+        "agent-plugin.hooks.Stop": { support: "emulated", discovered: 5, emitted: 5 },
+        "agent-plugin.hooks.SessionStart": { discovered: 1, emitted: 1 },
+      });
+      const dir = join(root, "relocated");
+      await rename(join(root, "native"), dir);
+      const registration = JSON.parse(
+        await readFile(join(dir, isClaude ? "hooks/hooks.json" : "hooks.json"), "utf8"),
+      ).hooks;
+      const entry = isClaude
+        ? { type: "command", command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"] }
+        : { type: "command", command: 'node "${PLUGIN_ROOT}/hooknostic/hooknostic.mjs"' };
+      expect(registration).toEqual({
+        SessionStart: [{ hooks: [{ ...entry, timeout: 14 }] }],
+        Stop: [{ hooks: [{ ...entry, timeout: 24 }] }],
+      });
+      const data = join(root, "persistent");
+      const invoke = (event: object) =>
+        spawnSync(process.execPath, [join(dir, isClaude ? "runtime/hooknostic.mjs" : "hooknostic/hooknostic.mjs")], {
           cwd: root,
-          continuation_active: active,
+          input: JSON.stringify({
+            session_id: "opaque",
+            cwd: root,
+            hook_event_name: "Stop",
+            last_assistant_message: null,
+            turn_id: "internal",
+            ...event,
+          }),
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            ...(isClaude
+              ? { CLAUDE_PLUGIN_ROOT: dir, CLAUDE_PLUGIN_DATA: data }
+              : { PLUGIN_ROOT: dir, PLUGIN_DATA: data }),
+          },
+          timeout: 20_000,
         });
-        await rm(path);
+      for (const bad of [
+        {},
+        { stop_hook_active: "false" },
+        { stop_hook_active: false, hook_event_name: "SubagentStop" },
+        { stop_hook_active: false, agent_id: "child" },
+      ])
+        expect(invoke(bad).stdout).toBe("");
+      await expect(readdir(data)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(
+        JSON.parse(invoke({ hook_event_name: "SessionStart", source: "startup" }).stdout).hookSpecificOutput
+          .additionalContext,
+      ).toBe("start");
+      for (const active of [false, true]) {
+        const result = invoke({ stop_hook_active: active });
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stderr).toContain("Stop/2: exit 1");
+        expect(result.stderr).toContain("Stop/3: invalid reply");
+        if (active) {
+          expect(result.stdout).toBe("");
+          expect(result.stderr).toContain("one follow-up");
+        } else {
+          expect(JSON.parse(result.stdout)).toEqual({
+            decision: "block",
+            reason: "[\none\n]\n[\n \n\u0085 \n]\n[\none\n]",
+          });
+          expect(result.stderr).not.toContain("one follow-up");
+        }
+        const files = await readdir(data);
+        expect(files).toHaveLength(5);
+        for (const file of files) {
+          const path = join(data, file);
+          expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+            hook_event_name: "Stop",
+            session_id: "opaque",
+            cwd: root,
+            continuation_active: active,
+          });
+          await rm(path);
+        }
       }
-    }
-  }, 60_000);
+    },
+    60_000,
+  );
 
   it("requires separate Stop and companion evidence before admitting a Stop package", async () => {
     const { root, config, build, hooks } = await fixture();

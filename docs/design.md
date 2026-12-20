@@ -1505,7 +1505,7 @@ Successful installation alone is insufficient. In the
 the marketplace listed the standard export as enabled, but its session,
 prompt and stop commands never ran. With two enabled native plugins of
 the same name from different marketplaces, only one ran hooks. Claude Code
-therefore needs a [separate native build](#translating-sessionstart-for-claude-code)
+therefore needs a [separate native build](#translating-sessionstart-and-stop-for-claude-code)
 and an explicit installation assumption. It cannot satisfy `checkAgainst`.
 
 Format targets use neither `adapter`, `version`, `delivery` nor native
@@ -1802,7 +1802,7 @@ loses only its own reply. Codex receives the combined output and can
 present large output as a preview with a path to the complete text.
 See [ADR-0055](decisions/0055-agent-plugins-command-host.md).
 
-#### Translating SessionStart for Claude Code
+#### Translating SessionStart and Stop for Claude Code
 
 Use this target only if the installer can keep the plugin's `name` unique
 across **all enabled plugins**, including those from other marketplaces.
@@ -1831,12 +1831,21 @@ user-scope installs and Node on PATH. Startup and `--resume … --fork-session`
 create new root sessions. A same-id resume or a delegated task runs no
 portable start commands.
 
+The same target accepts [portable `Stop` commands](../.capture/agent-plugins-boundaries/README.md#translated-claude-stop)
+alone or with `SessionStart`. On normal root completion the bridge runs
+every `Stop` command. Claude combines the successful reasons from all
+installations into **one follow-up**. Commands run again after that response
+with `continuation_active: true`, even in a plugin that never asked for
+the follow-up. The bridge then suppresses further requests. A new external
+submission starts a new chain. See [ADR-0056](decisions/0056-agent-plugins-stop-bridge.md).
+Claude can show a preview of a long reason with a path to the full text.
+
 Supply a hook-only package of `node` commands with a first argument like
 `${PLUGIN_ROOT}/start.mjs` or `${PLUGIN_ROOT}/runtime/hooknostic.mjs`.
 The same script, argument and per-command limits as for Codex apply.
 An earlier export containing a TypeScript dispatcher works as a command.
-Select only `SessionStart` commands, with no accompanying native entry
-hooks, extensions, skills, icons or MCP servers. If present, `author`
+Select only `SessionStart` and `Stop` commands, with no accompanying native
+entry hooks, extensions, skills, icons or MCP servers. If present, `author`
 needs a nonempty `name`. The outer `.claude-plugin/plugin.json` carries
 the native identity. The complete standard package under `portable/`
 supplies `PLUGIN_ROOT` and the child working directory. `PLUGIN_DATA`
@@ -1863,7 +1872,7 @@ adapters and carry versioned component support profiles. The [loader](../package
 selects an exact release by manifest schema. Only a 1.1 package has a portable
 `hooks.json` component. Native package builds require [direct delivery](#named-agent-plugins-11-packages)
 or explicit translation for [Codex](#translating-sessionstart-and-stop-for-codex)
-or [Claude Code](#translating-sessionstart-for-claude-code) for 1.1 input.
+or [Claude Code](#translating-sessionstart-and-stop-for-claude-code) for 1.1 input.
 The 1.0 projector never handles it, even under warning policies.
 
 ```

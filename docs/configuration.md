@@ -38,10 +38,11 @@ object's prototype instead of adding an entry, and fails with HN501 in either re
   Selected `entry` hooks stay native and need separate evidence for
   running alongside the commands. This setting cannot satisfy `checkAgainst`.
 - `hookBridge: { assumeUniquePluginName: true }`: required for
-  [Claude Code `SessionStart`](design.md#translating-sessionstart-for-claude-code).
+  [Claude Code `SessionStart` and `Stop`](design.md#translating-sessionstart-and-stop-for-claude-code).
   The installer must keep the name unique across **all enabled plugins**,
   including other marketplaces. The compiler cannot check that on the
-  recipient's machine. The same two limits apply. Omit the assumption for Codex.
+  recipient's machine. The same command limits and one follow-up per
+  chain apply. Omit the assumption for Codex.
 - `format: "agent-plugins"`: standard package output. Use `specVersion: "1.1.0"` and
   `output` in place of the agent settings. Optional `checkAgainst` names configured
   package targets to check against the same bytes.
