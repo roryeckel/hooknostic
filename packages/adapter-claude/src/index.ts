@@ -19,7 +19,7 @@ import { sessionBridge } from "./bridge.js";
 import { decodeClaude } from "./decode.js";
 import { claudeHookRuntimePath, generateClaudeArtifacts } from "./generate.js";
 import { claudeHarness } from "./harness.js";
-import { CLAUDE_EXEC_FORM_FLOOR, claudeCapabilityProfiles } from "./profile.js";
+import { CLAUDE_EXEC_FORM_FLOOR, claudeCapabilityProfiles, installationControls } from "./profile.js";
 import { projectComponentProfiles, projectComponents, projectIntegration } from "./project.js";
 import { claudeAgentPluginProjector } from "./project-agent-plugin.js";
 import { claudeSkillPolicy } from "./skill-policy.js";
@@ -152,6 +152,13 @@ export function claudeAdapter(): HarnessAdapter {
     projectComponentProfiles,
     skillInvocationPolicy: { destination: ".claude/skills", projectFiles: claudeSkillPolicy },
     agentPluginProjector: claudeAgentPluginProjector,
+    directAgentPluginControl: {
+      specVersion: "1.1.0",
+      scope: ["SessionStart", "UserPromptSubmit", "Stop"],
+      rationale:
+        "On Windows and Linux x64, Claude Code -p with --plugin-dir or a local marketplace ran none of the standard package's SessionStart, UserPromptSubmit or Stop commands, even when installed alone.",
+      validatedOn: installationControls,
+    },
     sessionBridge,
     // Claude spawns `node <artifact>` per hook event.
     shimExecution: "command",

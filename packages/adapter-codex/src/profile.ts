@@ -541,6 +541,15 @@ const CODEX_MODEL_REQUEST_MATRIX: CapabilityProfile["matrix"] = {
   },
 };
 
+export const manifestControls = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+  id: `codex-plugin-manifest-${version}`,
+  version,
+  date: "2026-12-20",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-boundaries",
+  what: "Windows and Linux x64, local marketplace: plugin add rejected a bare Agent Plugins 1.1.0 plugin.json as missing or invalid. Changing only the schema to 1.0.0 let the same package install.",
+}));
+
 /** Negative controls for independent native marketplace registrations. */
 export const promptBridgeControls = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
   id: `codex-plugin-prompt-resume-${version}`,
@@ -1115,6 +1124,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           what: "Windows and Linux x64, exec and resume: two same-name installations from distinct local marketplaces each contributed SessionStart context on startup and resume, not a second start for the delegated task. One hook's nonzero exit lost only its own context. Hooks received distinct PLUGIN_DATA paths, initially absent; markers in the hook-created directories survived updating one package. Native stdio servers received neither reserved variable and saw literal ${PLUGIN_DATA} in argv.",
         })),
         ...sessionBridgeEvidence,
+        ...manifestControls,
         ...sessionPromptControls,
         ...stopBridgeEvidence,
         ...stopPromptControls,

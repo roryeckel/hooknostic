@@ -35,7 +35,9 @@ export async function codexProbe({
   }
   const version = await checked(["--version"]);
   console.log(version);
-  const install = (args) => checked(["plugin", ...args, ...playbackQuiet.codexArgs]);
+  const plugin = (args) => ["plugin", ...args, ...playbackQuiet.codexArgs];
+  const install = (args) => checked(plugin(args));
+  const installResult = (args) => invoke(plugin(args));
   async function turn(verb, markers, session, script = [{ kind: "text", text: "done" }]) {
     const prior = new Set(readdirSync(capture));
     const prompt = `${verb} ${randomUUID()}`;
@@ -91,5 +93,38 @@ export async function codexProbe({
       await server.close();
     }
   }
-  return { run, project, capture, home: launch.values.CODEX_HOME, version, json, install, turn };
+  return { run, project, capture, home: launch.values.CODEX_HOME, version, json, install, installResult, turn };
+}
+
+/** A rejected bare package says nothing about hook execution. The same
+ * package with only its schema changed must install through the same route. */
+export async function driveManifests({ run, json, install, installResult }) {
+  const market = "manifest-check";
+  const name = "probe";
+  const root = join(run, market);
+  const file = join(root, "plugins", name, "plugin.json");
+  const write = (version) =>
+    json(file, {
+      $schema: `https://agent-plugins.org/schemas/${version}/plugin.schema.json`,
+      name,
+      version: "1.0.0",
+      description: "Manifest check",
+    });
+  json(join(root, ".agents/plugins/marketplace.json"), {
+    name: market,
+    interface: { displayName: "Manifest check" },
+    plugins: [{ name, source: { source: "local", path: `./plugins/${name}` } }],
+  });
+  write("1.1.0");
+  await install(["marketplace", "add", root]);
+  const add = ["add", `${name}@${market}`];
+  const rejected = await installResult(add);
+  json(join(run, "manifest-1.1.json"), rejected);
+  assert.equal(rejected.code, 1, rejected.stderr);
+  assert.match(rejected.stderr, /missing or invalid plugin\.json/);
+  write("1.0.0");
+  const accepted = await installResult(add);
+  json(join(run, "manifest-1.0.json"), accepted);
+  assert.equal(accepted.code, 0, accepted.stderr);
+  console.log("plugin add: rejected the bare 1.1 manifest; installed the 1.0 control");
 }

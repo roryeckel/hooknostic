@@ -8,7 +8,13 @@ import type { Diagnostic } from "./diagnostics.js";
 import { hasFatal } from "./diagnostics.js";
 import type { PluginIR } from "./ir.js";
 import { nativeCompanion, type NativeCompanionReport } from "./native-companion.js";
-import { authoredCommands, directProblems, resolveDirectAgentPlugin, type StandardPlan } from "./standard.js";
+import {
+  authoredCommands,
+  directAgentPluginCounterexample,
+  directProblems,
+  resolveDirectAgentPlugin,
+  type StandardPlan,
+} from "./standard.js";
 
 export interface DirectPackageReport extends NativeCompanionReport {
   specVersion: "1.1.0";
@@ -39,10 +45,18 @@ export function planDirectPackage(
   };
   const report: AgentPluginTargetReport = { status: "failed", components: {}, omissions: [], direct };
   const diagnostics: Diagnostic[] = [];
-  const reject = (message: string) =>
-    diagnostics.push({ target: target.id, severity: "error", code: "HN205", message });
+  const reject = (message: string, rationale?: string) =>
+    diagnostics.push({ target: target.id, severity: "error", code: "HN205", message, ...(rationale && { rationale }) });
   if (!route) {
-    reject(`No verified direct Agent Plugins ${source.specVersion} route for "${target.id}" over ${target.version}.`);
+    const control = directAgentPluginCounterexample(
+      adapter,
+      target.version,
+      direct.authored.map((h) => h.event),
+    );
+    reject(
+      `No verified direct Agent Plugins ${source.specVersion} route for "${target.id}" over ${target.version}.`,
+      control?.rationale,
+    );
     return { diagnostics, report };
   }
   if (components.runtimePackage || Object.keys(components.mcpEnvironment ?? {}).length)

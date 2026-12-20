@@ -767,6 +767,28 @@ describe("Agent Plugins 1.1 export", () => {
   const editor = (version: string) => ({ adapter: "copilot", version, delivery: "package", output: "editor" });
   const commandOnly = { command: "node", args: declaration.args };
 
+  it("reports the skipped guard direct control only on the covered Copilot build", async () => {
+    const root = await project({});
+    await source(root);
+    await plugin(root, [commandOnly]);
+    const attempt = async (version: string, target: string) => {
+      const targets = { editor: editor(version), portable: { ...portable, checkAgainst: ["editor"] } };
+      const settings = target === "portable" ? { entry: "entry.ts" } : { components: { root: "plugin" } };
+      await writeFile(join(root, config), `export default ${JSON.stringify({ ...settings, targets })}`);
+      const result = await buildProject({
+        configPath: join(root, config),
+        registry: { copilot: copilotAdapter() },
+        targets: [target],
+      });
+      expect(result.ok).toBe(false);
+      return result.report.diagnostics.find((d) => d.code === "HN205")!;
+    };
+    for (const target of ["portable", "editor"]) {
+      expect((await attempt(older, target)).rationale).toMatch(/--plugin-dir.*guard.*model/);
+      expect(await attempt(`${older} || ${verified[0]}`, target)).not.toHaveProperty("rationale");
+    }
+  });
+
   it("omits only the named target's authored Stop handlers and checks the unfiltered portable package", async () => {
     const targets = { editor: editor(verified[0]!), portable: { ...portable, checkAgainst: ["editor"] } };
     const root = await project({

@@ -5,6 +5,7 @@ import {
 } from "@hooknostic/agent-plugin";
 import type { AdapterRegistry, Diagnostic } from "@hooknostic/core";
 import {
+  directAgentPluginCounterexample,
   formatDiagnostics,
   mcpIdentityApplies,
   profileFieldsFor,
@@ -356,17 +357,27 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
   const hookRows = (
     hookEvent
       ? [hookEvent]
-      : single === undefined && (adapter.directAgentPlugin || adapter.sessionBridge) && options.delivery !== "project"
+      : single === undefined &&
+          (adapter.directAgentPlugin || adapter.directAgentPluginControl || adapter.sessionBridge) &&
+          options.delivery !== "project"
         ? AGENT_PLUGIN_HOOK_EVENTS
         : []
   ).map((event) => {
     const component = `agent-plugin.hooks.${event}`;
     const bridge = options.delivery === "project" ? undefined : resolveSessionBridge(adapter, version, event);
+    const discovery =
+      options.delivery === "project" || direct ? undefined : directAgentPluginCounterexample(adapter, version, [event]);
+    const explain = (rationale: string) =>
+      discovery
+        ? { rationale: `${rationale} ${discovery.rationale}`, directCounterEvidence: discovery.directCounterEvidence }
+        : { rationale };
     if (bridge)
       return {
         component,
         level: "emulated",
-        rationale: `Translated Agent Plugins ${bridge.specVersion} with ${bridge.optIn}. ${bridge.scope} ${bridge.profile.scope} Requires a named package build; checkAgainst requires direct consumption. Native entry hooks verified alongside: ${bridge.nativeEvidence ? bridge.profile.nativeCompanion!.events.join(", ") : "none"}.`,
+        ...explain(
+          `Translated Agent Plugins ${bridge.specVersion} with ${bridge.optIn}. ${bridge.scope} ${bridge.profile.scope} Requires a named package build; checkAgainst requires direct consumption. Native entry hooks verified alongside: ${bridge.nativeEvidence ? bridge.profile.nativeCompanion!.events.join(", ") : "none"}.`,
+        ),
         ...(bridge.requiresUniquePluginName && { requiresUniquePluginName: true }),
         ...(event === "Stop" && { maxConsecutiveContinuations: 1 }),
         evidence: bridge.evidence,
@@ -387,11 +398,14 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
         generatedEvidence: direct.generatedEvidence,
       };
     const control = options.delivery === "project" ? undefined : sessionBridgeCounterexample(adapter, version, event);
-    if (control) return { component, level: "unsupported", ...control };
     return {
       component,
       level: "unsupported",
-      rationale: `No verified ${adapter.sessionBridge ? "direct or translated" : "direct"} ${event} route for this delivery and version range.`,
+      ...explain(
+        control?.rationale ??
+          `No verified ${adapter.sessionBridge ? "direct or translated" : "direct"} ${event} route for this delivery and version range.`,
+      ),
+      ...(control && { counterEvidence: control.counterEvidence }),
     };
   });
 

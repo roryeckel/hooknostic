@@ -125,6 +125,21 @@ these events, other tools, sandbox or organization policy, or a checked
 route. The [installation and dispatch probe](../agent-plugins-copilot/README.md)
 tests the generated dispatcher on each installation route.
 
+## Will Codex install a standard 1.1 manifest?
+
+**Live probe, 2026-12-20.** Codex CLI 0.179.0 and 0.180.0-alpha.8 on
+Windows and Linux x64. Follow the [Codex setup below](#can-two-native-codex-plugins-implement-portable-prompt-denial),
+adding `--sessions manifests`. No model invocation is needed.
+
+The [control](codex-probe.mjs) registers one local marketplace and
+attempts to install a directory containing only `plugin.json`. With
+the Agent Plugins 1.1.0 schema, `plugin add` exited 1 with `missing or
+invalid plugin.json`. Changing **only** the schema identifier to 1.0.0
+and repeating the same command succeeded on both builds and platforms.
+The scratch files `manifest-1.1.json` and `manifest-1.0.json` retain both
+results. This isolates a discovery failure before hook execution. It
+does not establish anything about native hook behavior.
+
 ## Can two native Codex plugins implement portable prompt denial?
 
 **Live probe, 2026-12-19.** Codex CLI 0.179.0 and 0.180.0-alpha.8,

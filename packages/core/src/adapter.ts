@@ -782,6 +782,14 @@ export interface HarnessAdapter {
   /** Optional complete Agent Plugins package projector for this harness. */
   readonly agentPluginProjector?: AgentPluginProjector<TargetSpec>;
   readonly directAgentPlugin?: DirectAgentPluginProfile;
+  /** Negative installation or discovery control for an unchanged package.
+   * Independent of both direct support and native translation. */
+  readonly directAgentPluginControl?: {
+    readonly specVersion: "1.1.0";
+    readonly scope: "manifest" | readonly AgentPluginHookEvent[];
+    readonly rationale: string;
+    readonly validatedOn: DirectAgentPluginProfile["validatedOn"];
+  };
   readonly sessionBridge?: AgentPluginSessionBridge;
 
   compile(

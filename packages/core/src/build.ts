@@ -90,7 +90,14 @@ import {
   type SessionBridgeReport,
 } from "./session-bridge.js";
 import { type AuthoredProjectSkill, planProjectSkillPolicies } from "./skill-policy.js";
-import { checkStandardClients, standardArtifacts, standardEntry, type StandardPlan, standardPlan } from "./standard.js";
+import {
+  checkStandardClients,
+  directAgentPluginCounterexample,
+  standardArtifacts,
+  standardEntry,
+  type StandardPlan,
+  standardPlan,
+} from "./standard.js";
 
 export const HOOKNOSTIC_VERSION = "0.16.0";
 
@@ -1014,13 +1021,16 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       if (!standard && !direct && !bridge && loaded.package.specVersion !== "1.0.0") {
         const target = config.targets[id]!;
         const adapter = target.delivery === "package" ? adapterFor(id) : undefined;
-        diagnostics.push({
-          code: "HN503",
-          severity: "error",
-          target: id,
-          location: { file: "plugin.json" },
-          message: `Agent Plugins ${loaded.package.specVersion} requires a format target, verified direct consumption or an explicit verified package hookBridge.`,
-          ...(adapter?.sessionBridge && !hasFatal(diagnostics)
+        const control =
+          adapter && target.delivery === "package"
+            ? directAgentPluginCounterexample(
+                adapter,
+                target.version,
+                (loaded.package.hooks ?? []).map((h) => h.event),
+              )
+            : undefined;
+        const advice =
+          adapter?.sessionBridge && !hasFatal(diagnostics)
             ? sessionBridgeAdvice(
                 loaded.package,
                 adapter,
@@ -1028,7 +1038,16 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
                 config,
                 materializationRoots,
               )
-            : {}),
+            : undefined;
+        const rationale = [control?.rationale, advice?.rationale].filter(Boolean).join("\n  ");
+        diagnostics.push({
+          code: "HN503",
+          severity: "error",
+          target: id,
+          location: { file: "plugin.json" },
+          message: `Agent Plugins ${loaded.package.specVersion} requires a format target, verified direct consumption or an explicit verified package hookBridge.`,
+          ...advice,
+          ...(rationale && { rationale }),
         });
         return fail();
       }
@@ -1219,7 +1238,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
     };
   }
 
-  const analysis = analyzeCapabilities(ir, config, options.registry, options.targets);
+  const analysis = analyzeCapabilities(ir, config, options.registry, options.targets, packages);
   diagnostics.push(...analysis.diagnostics);
   // Nothing to build. Analysis has reported why for any selection the schema
   // allows; a config that bypassed the schema must still not build an empty

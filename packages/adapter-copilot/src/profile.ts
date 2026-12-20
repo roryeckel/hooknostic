@@ -619,16 +619,20 @@ export const generatedToolEvidence = buildsWithBothDrives.map((version) => ({
   what: "Agent Plugins 1.1, Windows and Linux x64, headless -p via --plugin-dir and local and git marketplaces: generated PreToolUse denial beat a sibling allow and covered unprofiled root and child searches. PostToolUse contexts reached the requesting agent, including after a failed read; nonzero output was discarded. The SessionStart, UserPromptSubmit, Stop, resume and update controls passed in the same run.",
 }));
 
-/** Records from the builds of {@link COPILOT_RANGE}; the newer profile cites them. */
-const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["validatedOn"] = [
+export const discoveryControls = [
   {
     id: "copilot-portable-hooks-absent",
     version: "1.0.127",
     date: "2026-12-19",
-    method: "live-probe",
+    method: "live-probe" as const,
     artifact: ".capture/agent-plugins-copilot",
     what: "On Windows and Linux x64, -p with --plugin-dir ran none of the re-exported Agent Plugins 1.1.0 SessionStart or UserPromptSubmit commands. The prompt the guard would deny reached the model.",
   },
+];
+
+/** Records from the builds of {@link COPILOT_RANGE}; the newer profile cites them. */
+const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["validatedOn"] = [
+  ...discoveryControls,
   ...sessionAndPromptEvidence,
   ...mixedHookEvidence,
   // Separate, narrower probes. No direct package route is derived from these records.

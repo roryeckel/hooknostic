@@ -25,5 +25,5 @@ export * from "./portable-path.js";
 export * from "./mcp-identity.js";
 export * from "./remote-environment.js";
 export * from "./schema-issues.js";
-export { resolveDirectAgentPlugin } from "./standard.js";
+export { directAgentPluginCounterexample, resolveDirectAgentPlugin } from "./standard.js";
 export { resolveSessionBridge, sessionBridgeCounterexample } from "./session-bridge.js";
