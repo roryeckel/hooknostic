@@ -5,6 +5,7 @@ import {
   generatedToolEvidence,
   mixedHookEvidence,
   mixedStopEvidence,
+  nativePairEvidence,
   nativeStopEvidence,
   portableHookEvidence,
 } from "./profile.js";
@@ -19,7 +20,7 @@ export const directAgentPlugin: DirectAgentPluginProfile = {
     "Windows/Linux x64, headless -p, --plugin-dir or local/git marketplace, Node on PATH. " +
     "Use distinct plugin.json names across --plugin-dir arguments: only the first directory for each name loads. " +
     "Hook-only packages with packaged Node scripts; root sessions and text prompts, Stop after normal root responses only. " +
-    "In a mixed package, use native prompt.before only without portable Stop or native turn.stop. " +
+    "In a mixed package, use native prompt.before only without portable Stop. " +
     "UserPromptSubmit also runs on internal task delegation. Its input is indistinguishable from an external submission of the same text. A guard can block either. " +
     "Native prompt hooks can also receive and block another plugin's Stop reason",
   validatedOn: portableHookEvidence,
@@ -42,9 +43,18 @@ export const directAgentPlugin: DirectAgentPluginProfile = {
     {
       portableEvents: ["SessionStart", "UserPromptSubmit"],
       events: ["session.start", "turn.stop"],
-      requiresNative: "turn.stop",
+      requiresNative: ["turn.stop"],
       registration: copilotHooksPath("package"),
       validatedOn: nativeStopEvidence,
+    },
+    {
+      portableEvents: ["SessionStart", "UserPromptSubmit"],
+      events: ["session.start", "prompt.before", "turn.stop"],
+      requiresNative: ["prompt.before", "turn.stop"],
+      registration: copilotHooksPath("package"),
+      validatedOn: nativePairEvidence,
+      scope:
+        "Native prompt.before can block the same plugin's preventStop() follow-up. Its instruction looks like a user submission",
     },
     {
       portableEvents: ["SessionStart", "UserPromptSubmit", "Stop"],

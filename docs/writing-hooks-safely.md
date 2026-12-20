@@ -579,6 +579,11 @@ can receive those words and block the follow-up. This happens with just
 one native plugin installed. `continuationActive` is a field on `turn.stop`;
 the prompt guard doesn't get it.
 
+Adding a portable session reminder [preserves this behavior](../.capture/agent-plugins-copilot/README.md#native-prompt-and-stop-in-one-named-build).
+For example, if the guard blocks “Release now”, it also blocks
+`preventStop("Release now")`. Choose a follow-up instruction the guard
+can allow, such as “Review the release notes”.
+
 On Copilot CLI 1.0.128 and 1.0.129 in `-p` mode, a native `prompt.before`
 hook received [another plugin's `Stop` reason](../.capture/agent-plugins-copilot/README.md#can-a-siblings-stop-reach-a-native-guard)
 even when its own package excluded `Stop`. Calling `block` prevented

@@ -231,6 +231,9 @@ request, including when only one channel asks for a follow-up. Two more
 [named builds](../.capture/agent-plugins-copilot/README.md#native-stop-without-portable-stop)
 per route omit portable `Stop` entirely and check native `turn.stop` alone
 and with `session.start`, including after resume and update.
+Repeat those two builds [with a native prompt guard](../.capture/agent-plugins-copilot/README.md#native-prompt-and-stop-in-one-named-build).
+Check that it can block a follow-up and an identical external submission,
+and that only the external submission runs the portable prompt commands.
 The copied install and update use a loopback git marketplace.
 
 Every Copilot run also checks the Claude-settings exclusion (ADR-0033): in a

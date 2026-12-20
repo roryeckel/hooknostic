@@ -1695,12 +1695,12 @@ The [direct profile](../.capture/agent-plugins-copilot/README.md) requires
 at least one portable command. The selected commands determine which
 TypeScript hooks can run natively in the **same** package:
 
-- With `SessionStart`, `UserPromptSubmit` or both, you can include native
-  `session.start` and choose either `prompt.before` or `turn.stop`.
-  For example, a portable prompt guard can run beside a native review
-  hook. The [review hook can request a follow-up](../.capture/agent-plugins-copilot/README.md#native-stop-without-portable-stop)
-  without a `Stop` command in `hooks.json`. The portable guard runs on
-  the submission and skips that follow-up.
+- With `SessionStart`, `UserPromptSubmit` or both, you can include any
+  combination of native `session.start`, `prompt.before` and `turn.stop`.
+  A [native review hook](../.capture/agent-plugins-copilot/README.md#native-stop-without-portable-stop)
+  can ask for a follow-up without a `Stop` command in `hooks.json`.
+  A portable prompt guard skips that follow-up. A [native prompt guard](../.capture/agent-plugins-copilot/README.md#native-prompt-and-stop-in-one-named-build)
+  sees the instruction and can block it, even in the same plugin.
 - With `Stop`, optionally alongside either or both of those portable events,
   you can include native `session.start`, `turn.stop` or both. The
   [installation checks](../.capture/agent-plugins-copilot/README.md#native-session-and-stop-hooks-alongside-portable-stop)
@@ -1720,9 +1720,9 @@ guard and `Stop` together, build the standard package with
 `checkAgainst: ["editor"]` or scope the TypeScript prompt hook to
 `portable` and keep an authored portable guard in `editor`.
 
-If you need a native prompt hook in `editor`, scope any TypeScript
-`turn.stop` hook to `portable` too. You can keep authored `Stop` commands
-in `portable` and omit them from `editor`:
+If you need a native prompt hook in `editor`, you can keep authored
+`Stop` commands in `portable` and omit them from `editor`. A TypeScript
+`turn.stop` hook selected for `editor` still runs natively:
 
 ```ts
 import type { ComponentConfig } from "@hooknostic/sdk";
@@ -1757,11 +1757,12 @@ hooknostic build --target editor
 ```
 
 `inspect` lists the verified native combinations for each portable event
-(`nativeCompanions` in JSON). `requires` names a portable event that
-must be present, `requiresNative` a native one. All selected hooks must
-fit one combination. `check` and `build` also
+(`nativeCompanions` in JSON). `requires` names a required portable event.
+Every event in `requiresNative` must be selected for the target. All
+selected hooks must fit one combination. `check` and `build` also
 validate the final files. `projection.direct` reports the route, authored
-JSON pointers, native hook ids and the evidence for each. A successful
+JSON pointers, native hook ids and the evidence for each. Its `scope`
+explains when the plugin's own guard can block its follow-up. A successful
 `editor` check applies to `dist/editor`; add `checkAgainst: ["editor"]`
 to `portable` to check `dist/portable` as well.
 
