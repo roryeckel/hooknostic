@@ -1487,7 +1487,8 @@ covers Copilot CLI 1.0.128 and 1.0.129 on Windows and Linux x64 for headless
 `-p` root sessions and text prompts, via `--plugin-dir`, a local marketplace
 or a git marketplace. Pin the client's `version` to one of those builds or
 their exact union. A caret range includes unverified builds. The profile
-checks hook-only packages with `SessionStart` and `UserPromptSubmit`, no
+checks hook-only packages with `SessionStart`, `UserPromptSubmit` and
+`Stop` (the latter without a native dispatcher), no
 extensions, and `.mjs` modules at the root or under `runtime/` (filenames
 with ASCII letters, digits, dots, underscores and hyphens). Commands use
 `node` with a packaged `${PLUGIN_ROOT}/…mjs` script and optionally the event
@@ -1624,7 +1625,14 @@ that would overwrite an existing runtime fails the build.
 The [direct profile](../.capture/agent-plugins-copilot/README.md) above
 applies to `editor`. The package must include at least one portable
 command. Only `session.start` and `prompt.before` have evidence of native
-execution alongside it. An authored native registration, another component,
+execution alongside portable session and prompt handlers. A portable
+`Stop` requires a package without native hooks. In the
+[mixed probe](../.capture/agent-plugins-copilot/README.md#why-the-mixed-route-excludes-stop),
+Copilot sent the continuation instructions through the native prompt
+handler again. The portable prompt handler ran only for the user request.
+To keep all three events together, build the standard package with
+`checkAgainst: ["editor"]` or deliver that export to `editor` without an
+entry. An authored native registration, another component,
 or an uncovered version fails the build. Project delivery requires 1.0.
 
 ```sh

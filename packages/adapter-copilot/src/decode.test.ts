@@ -43,6 +43,8 @@ describe("Copilot as an Agent Plugins client", () => {
   it.each([
     ["SessionStart", "session-start"],
     ["UserPromptSubmit", "prompt-before"],
+    ["Stop", "stop-initial"],
+    ["Stop", "stop-continuing"],
   ])("delivers %s to the protocol decoder", (event, stem) => {
     const fixture = (suffix: string) =>
       loadFixture<Record<string, unknown>>("copilot", "agent-plugins-1.1", `${stem}.${suffix}.json`);

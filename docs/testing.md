@@ -172,6 +172,9 @@ From the first recorded direct Agent Plugins 1.1 build the Copilot lane
 also runs the [portable package drive](../.capture/agent-plugins-copilot/README.md)
 on all three routes. It compares re-exported bytes, checks protocol inputs
 and observes command counts, context, denial, resume and update behavior.
+It checks that successful `Stop` reasons reach a single continuation,
+nonzero replies contribute nothing and the continuation flag resets
+on a new submission.
 It repeats each route with native TypeScript hooks beside authored portable
 commands, checking the two session boundaries and denial from each source.
 The copied install and update use a loopback git marketplace.

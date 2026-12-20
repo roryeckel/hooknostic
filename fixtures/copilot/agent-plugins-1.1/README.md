@@ -10,3 +10,5 @@ Copilot decoder. Canonicals omit `raw`.
 | --- | --- | --- |
 | `session-start` | captured | 1.0.128, Linux x64 (WSL2) |
 | `prompt-before` | captured | 1.0.129, Windows x64 |
+| `stop-initial` | captured, after the first response | 1.0.128, Linux x64 (WSL2) |
+| `stop-continuing` | captured, after the requested continuation | 1.0.129, Windows x64 |

@@ -304,7 +304,7 @@ describe("Agent Plugins 1.1 export", () => {
     expect(result.stderr).toMatch(/event 4: .*correlation/);
   }, 30_000);
 
-  it("does not turn generated tool or Stop commands into a verified direct route", async () => {
+  it("does not turn generated tool commands into a verified direct route", async () => {
     const root = await project({
       entry: "entry.ts",
       targets: { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified[0]!) },
@@ -314,7 +314,7 @@ describe("Agent Plugins 1.1 export", () => {
       `import {hook,definePlugin} from "@hooknostic/sdk";export default definePlugin({
       name:"review",hooks:[
         hook("tool.before",{id:"gate",capabilities:{block:"required"},run:()=>undefined}),
-        hook("turn.stop",{id:"more",capabilities:{prevent:"required"},run:()=>undefined}),
+        hook("tool.after",{id:"result",capabilities:{"context.add":"required"},run:()=>undefined}),
       ]})`,
     );
     const result = await buildProject({
@@ -328,7 +328,7 @@ describe("Agent Plugins 1.1 export", () => {
       expect.objectContaining({ code: "HN205", message: expect.stringContaining("hooks.json#/hooks/PreToolUse/0") }),
     );
     expect(result.report.diagnostics).toContainEqual(
-      expect.objectContaining({ code: "HN205", message: expect.stringContaining("hooks.json#/hooks/Stop/0") }),
+      expect.objectContaining({ code: "HN205", message: expect.stringContaining("hooks.json#/hooks/PostToolUse/0") }),
     );
   });
 
@@ -619,6 +619,89 @@ describe("Agent Plugins 1.1 export", () => {
   const editor = (version: string) => ({ adapter: "copilot", version, delivery: "package", output: "editor" });
   const commandOnly = { command: "node", args: declaration.args };
 
+  it("checks a standard Stop group and delivers the re-imported commands without a native dispatcher", async () => {
+    const targets = { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified.join(" || ")) };
+    const root = await project({ components: { root: "plugin" }, entry: "entry.ts", targets });
+    const dir = await plugin(root, [commandOnly]);
+    await writeFile(
+      join(dir, "hooks.json"),
+      JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks: { Stop: [commandOnly] } }),
+    );
+    await source(
+      root,
+      `import { hook, definePlugin, preventStop } from "@hooknostic/sdk";
+      export default definePlugin({ name: "review", hooks: [
+        hook("turn.stop", { id: "review", fields: ["continuationActive"], capabilities: { prevent: "required" },
+          run: e => e.continuationActive ? undefined : preventStop("review") })
+      ]});`,
+    );
+    const built = JSON.parse(command(root, "build", "--target", "portable", "--json"));
+    expect(built.targets.portable).toMatchObject({
+      agentCompatibility: "checked",
+      standard: {
+        groups: [{ event: "Stop", pointer: "hooks.json#/hooks/Stop/1" }],
+        clients: [
+          {
+            route: "direct",
+            evidence: verified.map((version) => ({ version, what: expect.stringContaining("Stop") })),
+          },
+        ],
+      },
+    });
+    const info = JSON.parse(command(root, "inspect", "editor", "--component", "agent-plugin.hooks.Stop", "--json"));
+    expect(info.components).toMatchObject([{ level: "exact", rationale: expect.stringContaining("without native") }]);
+    await writeFile(
+      join(root, config),
+      `export default ${JSON.stringify({ components: { root: "dist" }, targets: { editor: targets.editor } })}`,
+    );
+    const named = JSON.parse(command(root, "build", "--json"));
+    expect(named.targets.editor.projection).toMatchObject({
+      components: { "agent-plugin.hooks.Stop": { support: "exact", discovered: 2, emitted: 2 } },
+      direct: { route: "direct", native: [] },
+    });
+    expect(run(join(root, "editor"), "Stop", { continuation_active: false })).toEqual({
+      decision: "continue",
+      reason: "review",
+    });
+  }, 60_000);
+
+  it("refuses portable Stop alongside a native dispatcher before any provider runs", async () => {
+    const root = await project({});
+    const dir = await plugin(root, [commandOnly]);
+    await writeFile(
+      join(dir, "hooks.json"),
+      JSON.stringify({
+        $schema: `${schema}hooks.schema.json`,
+        hooks: { UserPromptSubmit: [commandOnly], Stop: [commandOnly] },
+      }),
+    );
+    await source(
+      root,
+      `import { hook, definePlugin } from "@hooknostic/sdk";
+      export default definePlugin({name:"review",hooks:[hook("prompt.before",{id:"prompt",run(){}})]});`,
+    );
+    for (const provider of [false, true]) {
+      await writeFile(
+        join(root, config),
+        `
+        const provider = {id:"must-not-run",plan(){throw Error("unexpected materialization")}};
+        export default { entry:"entry.ts", components: { root:"plugin", onUnsupported:"warn",
+          ...(${provider} ? {materialize:[{provider,inputs:{},into:"runtime"}]} : {}) },
+          targets:${JSON.stringify({ editor: editor(verified[0]!) })} };`,
+      );
+      const built = await buildProject({ configPath: join(root, config), registry: { copilot: copilotAdapter() } });
+      expect(built.ok).toBe(false);
+      expect(built.report.targets.editor?.projection?.direct?.route).toBe("unavailable");
+      expect(built.report.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: "HN205",
+          severity: "error",
+          message: expect.stringMatching(/hooks\.json#\/hooks\/Stop\/0.*native/),
+        }),
+      );
+    }
+  });
+
   it("delivers opaque handlers to a named package without an entry or a second dispatcher", async () => {
     const targets = { editor: editor(verified.join(" || ")) };
     const root = await project({ components: { root: "plugin" }, targets });
@@ -757,9 +840,9 @@ describe("Agent Plugins 1.1 export", () => {
     expect(await attempt(verified[0]!)).toContain("missing");
     await writeFile(
       join(dir, "hooks.json"),
-      JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks: { Stop: [commandOnly] } }),
+      JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks: { PreToolUse: [commandOnly] } }),
     );
-    expect(await attempt(verified[0]!)).toContain("hooks.json#/hooks/Stop/0");
+    expect(await attempt(verified[0]!)).toContain("hooks.json#/hooks/PreToolUse/0");
     await expect(readFile(join(root, "editor/hooks.json"))).rejects.toMatchObject({ code: "ENOENT" });
   }, 60_000);
 
@@ -846,7 +929,7 @@ describe("Agent Plugins 1.1 export", () => {
           hooks: { [event]: [{ command: "node", args: ["${PLUGIN_ROOT}/" + script] }] },
         }),
       );
-    await declare("Stop", "runtime/review.mjs");
+    await declare("PreToolUse", "runtime/review.mjs");
     for (const name of Object.keys(targets)) {
       expect((await build(true, [name])).ok).toBe(false);
       await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
@@ -949,7 +1032,7 @@ describe("Agent Plugins 1.1 export", () => {
     expect((await build()).ok).toBe(true);
     const previous = await readFile(join(root, "dist/hooks.json"), "utf8");
     const wire = JSON.parse(previous);
-    wire.hooks.Stop = [{ command: "node", args: declaration.args }];
+    wire.hooks.PostToolUse = [{ command: "node", args: declaration.args }];
     wire.hooks.UserPromptSubmit.push({ command: "other" });
     await writeFile(join(dir, "hooks.json"), JSON.stringify(wire));
     await mkdir(join(dir, "com.github.copilot/hooks"), { recursive: true });
@@ -957,7 +1040,7 @@ describe("Agent Plugins 1.1 export", () => {
     const failed = await build();
     expect(failed.ok).toBe(false);
     for (const location of [
-      "hooks.json#/hooks/Stop/0",
+      "hooks.json#/hooks/PostToolUse/0",
       "hooks.json#/hooks/UserPromptSubmit/1",
       "com.github.copilot/hooks/hooks.json",
     ])

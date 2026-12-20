@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "event": "turn.stop",
+  "harness": { "id": "agent-plugins", "nativeEvent": "Stop" },
+  "session": {
+    "id": "d6663d51-d9f1-4102-ab41-1989bd601bf7",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\compiler-A3Ohp0\\project"
+  },
+  "correlation": {},
+  "continuationActive": true
+}
