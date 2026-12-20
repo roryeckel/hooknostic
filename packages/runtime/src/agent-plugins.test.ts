@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { addContext, block, hook, notify } from "@hooknostic/sdk";
+import { addContext, block, hook, notify, preventStop } from "@hooknostic/sdk";
 
 import { decodeStandardEvent, dispatchStandardEvent, encodeStandardReply } from "./agent-plugins.js";
 import { aggregateStandardReplies } from "./agent-plugins-results.js";
@@ -8,6 +8,7 @@ import { aggregateStandardReplies } from "./agent-plugins-results.js";
 // Constructed from Agent Plugins 1.1.0 §§7.3.3–8, not a client recording.
 const input = { hook_event_name: "UserPromptSubmit", session_id: "s", cwd: "/work", prompt: "" };
 const options = { targetId: "portable", pluginRoot: "/plugin" };
+const stop = { hook_event_name: "Stop", session_id: "s", cwd: "/work", continuation_active: false };
 
 describe("Agent Plugins 1.1 handler", () => {
   it("keeps a textless submission and additive input verbatim without inventing client fields", () => {
@@ -104,6 +105,72 @@ describe("Agent Plugins 1.1 handler", () => {
     );
     expect(result.errors.map(({ code }) => code)).toEqual(["HN401", "HN103"]);
     expect(encodeStandardReply(result)).toEqual({ additional_context: "he" });
+  });
+
+  it("requires a real Stop boolean and leaves future fields in raw", () => {
+    for (const value of [undefined, null, 0, 1, "false", "true"]) {
+      expect(() => decodeStandardEvent("Stop", { ...stop, continuation_active: value })).toThrow(/continuation_active/);
+    }
+    for (const active of [false, true]) {
+      const raw = { ...stop, continuation_active: active, lastMessage: "extra", prompt: "extra" };
+      const event = decodeStandardEvent("Stop", raw);
+      expect(event.raw).toBe(raw);
+      expect(event).toEqual({
+        schemaVersion: 1,
+        event: "turn.stop",
+        harness: { id: "agent-plugins", nativeEvent: "Stop" },
+        session: { id: "s", cwd: "/work" },
+        correlation: {},
+        continuationActive: active,
+        raw,
+      });
+    }
+  });
+
+  it("lets the hook decide whether to continue again and preserves its nonempty instruction", async () => {
+    const again = hook("turn.stop", {
+      id: "again",
+      fields: ["continuationActive"],
+      capabilities: { prevent: "required" },
+      run: (event, ctx) =>
+        event.continuationActive && ctx.capabilities.has("prevent") ? preventStop("  Check the result.\n") : undefined,
+    });
+    const fallback = hook("turn.stop", {
+      id: "fallback",
+      capabilities: { prevent: "required" },
+      run: () => preventStop(),
+    });
+    const first = decodeStandardEvent("Stop", stop);
+    const next = decodeStandardEvent("Stop", { ...stop, continuation_active: true });
+    expect(encodeStandardReply(await dispatchStandardEvent([again], first, options))).toBeUndefined();
+    const hooks = [again, fallback];
+    const initial = await dispatchStandardEvent(hooks, first, options);
+    expect(initial.terminatedBy).toBe("fallback");
+    expect(encodeStandardReply(initial)).toEqual({ decision: "continue", reason: "hooknostic: continue working" });
+    const repeated = await dispatchStandardEvent(hooks, next, options);
+    expect(repeated.terminatedBy).toBe("again");
+    expect(encodeStandardReply(repeated)).toEqual({ decision: "continue", reason: "  Check the result.\n" });
+  });
+
+  it("rejects an empty Stop reason before terminating the group, even under the block policy", async () => {
+    const empty = hook("turn.stop", {
+      id: "empty",
+      capabilities: { prevent: "required" },
+      run: () => preventStop(""),
+    });
+    const valid = hook("turn.stop", {
+      id: "valid",
+      capabilities: { prevent: "required" },
+      run: () => preventStop("Run the tests."),
+    });
+    const event = decodeStandardEvent("Stop", stop);
+    const policy = { ...options, policy: { onHookError: "block" as const } };
+    const error = await dispatchStandardEvent([empty], event, policy);
+    expect(error.errors).toMatchObject([{ hookId: "empty", code: "HN401" }]);
+    expect(encodeStandardReply(error)).toBeUndefined();
+    const result = await dispatchStandardEvent([empty, valid], event, policy);
+    expect(result.terminatedBy).toBe("valid");
+    expect(encodeStandardReply(result)).toEqual({ decision: "continue", reason: "Run the tests." });
   });
 });
 

@@ -39,8 +39,9 @@ const fake = makeFakeAdapter({
         "tool.before.observe": { level: "exact" },
         "tool.before.block": { level: "exact" },
         "tool.before.input.replace": { level: "exact" },
+        "turn.stop.observe": { level: "exact" },
       },
-      fields: { "prompt.before.model.id": { level: "exact" } },
+      fields: { "prompt.before.model.id": { level: "exact" }, "turn.stop.lastMessage": { level: "exact" } },
     },
   ],
 });
@@ -120,6 +121,71 @@ function run(root: string, event: string, payload?: string | object) {
 }
 
 describe("Agent Plugins 1.1 export", () => {
+  it("exports one Stop group beside authored commands and simulates both continuation states", async () => {
+    const root = await project({ entry: "entry.ts", components: { root: "plugin" }, targets: { portable } });
+    const dir = await plugin(root, [declaration]);
+    await writeFile(
+      join(dir, "hooks.json"),
+      JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks: { Stop: [declaration] } }),
+    );
+    await source(
+      root,
+      `
+      import { definePlugin, hook, preventStop } from "@hooknostic/sdk";
+      export default definePlugin({ name:"review", hooks:[
+        hook("turn.stop", { id:"first", fields:["continuationActive"], capabilities:{prevent:"required"},
+          run: e => e.continuationActive === false ? preventStop() : undefined }),
+        hook("turn.stop", { id:"second", run: () => undefined }),
+      ]});`,
+    );
+    const report = JSON.parse(command(root, "build", "--json"));
+    expect(report.targets.portable.standard.groups).toEqual([
+      { event: "Stop", hookIds: ["first", "second"], pointer: "hooks.json#/hooks/Stop/1" },
+    ]);
+    const moved = join(await project({}), "moved");
+    await rename(join(root, "dist"), moved);
+    const hooks = JSON.parse(await readFile(join(moved, "hooks.json"), "utf8")).hooks;
+    expect(hooks.Stop).toEqual([
+      declaration,
+      { command: "node", args: ["${PLUGIN_ROOT}/runtime/hooknostic.mjs", "Stop"] },
+    ]);
+    const inspection = JSON.parse(
+      command(root, "inspect", "portable", "--field", "turn.stop.continuationActive", "--json"),
+    );
+    expect(inspection.encodings["turn.stop.continuationActive"]).toBe("exact");
+    expect(inspection.mappings).toContainEqual(
+      expect.objectContaining({ event: "turn.stop", wire: "Stop", section: "§7.3.8" }),
+    );
+    const fixture = { event: "turn.stop", session: { id: "s", cwd: moved } };
+    for (const active of [false, true]) {
+      const reply = run(moved, "Stop", { continuation_active: active });
+      expect(reply).toEqual(active ? "" : { decision: "continue", reason: "hooknostic: continue working" });
+      await writeFile(join(root, "stop.jsonl"), JSON.stringify({ ...fixture, continuationActive: active }));
+      const result = JSON.parse(command(root, "dispatch", "--target", "portable", "--events", "stop.jsonl"));
+      expect(result.native).toEqual(active ? { exitCode: 0 } : { exitCode: 0, body: reply });
+    }
+    const raw = { hook_event_name: "Stop", session_id: "s", cwd: moved, continuation_active: true };
+    await writeFile(
+      join(root, "bad.jsonl"),
+      [
+        fixture,
+        { ...fixture, continuationActive: false, raw },
+        { ...fixture, continuationActive: true, lastMessage: "invented" },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join("\n"),
+    );
+    const result = spawnSync(process.execPath, [cli, "dispatch", "--target", "portable", "--events", "bad.jsonl"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toMatch(/event 1: .*continuation_active/);
+    expect(result.stderr).toMatch(/event 2: .*raw/);
+    expect(result.stderr).toMatch(/event 3: .*lastMessage/);
+  }, 60_000);
+
   it("exports tool guards without a classifier and dispatches the same completed call as the moved command", async () => {
     const root = await project({ entry: "entry.ts", targets: { portable } });
     await source(
@@ -238,7 +304,7 @@ describe("Agent Plugins 1.1 export", () => {
     expect(result.stderr).toMatch(/event 4: .*correlation/);
   }, 30_000);
 
-  it("does not turn a generated tool command into a verified direct route", async () => {
+  it("does not turn generated tool or Stop commands into a verified direct route", async () => {
     const root = await project({
       entry: "entry.ts",
       targets: { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified[0]!) },
@@ -246,7 +312,10 @@ describe("Agent Plugins 1.1 export", () => {
     await source(
       root,
       `import {hook,definePlugin} from "@hooknostic/sdk";export default definePlugin({
-      name:"review",hooks:[hook("tool.before",{id:"gate",capabilities:{block:"required"},run:()=>undefined})]})`,
+      name:"review",hooks:[
+        hook("tool.before",{id:"gate",capabilities:{block:"required"},run:()=>undefined}),
+        hook("turn.stop",{id:"more",capabilities:{prevent:"required"},run:()=>undefined}),
+      ]})`,
     );
     const result = await buildProject({
       configPath: join(root, config),
@@ -257,6 +326,9 @@ describe("Agent Plugins 1.1 export", () => {
     expect(result.ok).toBe(false);
     expect(result.report.diagnostics).toContainEqual(
       expect.objectContaining({ code: "HN205", message: expect.stringContaining("hooks.json#/hooks/PreToolUse/0") }),
+    );
+    expect(result.report.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN205", message: expect.stringContaining("hooks.json#/hooks/Stop/0") }),
     );
   });
 
@@ -901,6 +973,7 @@ describe("Agent Plugins 1.1 export", () => {
     ["tool.before", 'match:{nativeName:"Read"}, capabilities:{block:"optional"}', "match.nativeName"],
     ["tool.before", 'capabilities:{"input.replace":"required"}', "tool.before.input.replace"],
     ["tool.after", 'capabilities:{"output.replace":"required"}', "tool.after.output.replace"],
+    ["turn.stop", 'fields:["lastMessage"]', "turn.stop.lastMessage"],
     ["session.start", 'capabilities:{notify:"required"}', "session.start.notify"],
     ["prompt.before", 'fields:["model.id"]', "model.id"],
     ["prompt.before", 'targets:{exclude:["portable"]}', "no applicable"],

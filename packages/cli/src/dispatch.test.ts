@@ -955,6 +955,10 @@ export default definePlugin({
     expect(await refused("claude", [{ event: "turn.stop", correlation: { toolCallId: "t" } }])).toEqual([
       'event 1: turn.stop has no field "correlation.toolCallId"',
     ]);
+    // A Stop wire field on the format target is no evidence for a native decoder.
+    expect(await refused("claude", [{ event: "turn.stop", continuationActive: false }])).toEqual([
+      `event 1: turn.stop.continuationActive is never produced by the claude decoder for this target's version range; omit it (see ${inspectHint("claude", claudeHarness.recommendedRange, "turn.stop.continuationActive")})`,
+    ]);
     expect(await refused("codex", [{ event: "session.start", correlation: { turnId: "t" } }])).toEqual([
       `event 1: session.start.correlation.turnId is never produced by the codex decoder for this target's version range; omit it (see ${inspectHint("codex", codexHarness.recommendedRange, "session.start.correlation.turnId")})`,
     ]);

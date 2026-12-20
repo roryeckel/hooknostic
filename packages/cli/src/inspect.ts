@@ -107,6 +107,13 @@ export function inspectStandard(
       boundary:
         "Completed result including reported failure; additional_context. Optional tool.profile; names are client-specific",
     },
+    {
+      event: "turn.stop",
+      wire: standardEvents["turn.stop"],
+      section: "§7.3.8",
+      boundary:
+        "Normal root response; continuationActive tells whether this is already a continuation. Request one more turn with a reason, subject to client limits",
+    },
   ];
   const summary = `Agent Plugins ${config.specVersion}: wire encoding only; agent compatibility: not checked`;
   if (options.json)

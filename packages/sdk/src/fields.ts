@@ -28,7 +28,7 @@ export const OPTIONAL_EVENT_FIELDS = {
   "context.compact.after": [...MODEL_FIELDS],
   "agent.start": ["agent.id", "agent.type", ...MODEL_FIELDS],
   "agent.stop": ["agent.id", "agent.type", "lastMessage", ...MODEL_FIELDS],
-  "turn.stop": ["lastMessage", ...MODEL_FIELDS],
+  "turn.stop": ["lastMessage", "continuationActive", ...MODEL_FIELDS],
 } as const satisfies Record<HookEventName, readonly string[]>;
 
 /** Whether an event-relative path or a full field id is one of the model's (ADR-0049). */

@@ -140,6 +140,11 @@ export function addContext(context: string): AddContextEffect {
   return { kind: "addContext", context };
 }
 
+/**
+ * Request more work. On Agent Plugins 1.1 `turn.stop`, omitting the reason
+ * sends "hooknostic: continue working" to the client. An empty string is
+ * invalid. Check `event.continuationActive` to avoid repeated requests.
+ */
 export function preventStop(reason?: string): PreventStopEffect {
   return reason === undefined ? { kind: "preventStop" } : { kind: "preventStop", reason };
 }

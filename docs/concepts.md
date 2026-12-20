@@ -142,7 +142,7 @@ do something:
 | `updateShell({ command })` | Rewrite the shell command portably (needs `event.tool.shell`) |
 | `addContext(text)` | Add text the model will see |
 | `replaceOutput(output)` | Replace or redact a tool's output |
-| `preventStop(reason)` | Keep the agent/turn going when it wants to stop |
+| `preventStop(reason?)` | Request more work when the agent would stop. A [standard export](design.md#continuing-after-a-response) sends a default instruction if you omit the reason. |
 | `blockContinuation(reason)` | After a tool ran, stop the agent from continuing |
 | `notify(message)` | Show the user a message, changing nothing about what happens next |
 
