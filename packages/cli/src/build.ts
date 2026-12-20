@@ -11,16 +11,19 @@ import { buildProject, formatDiagnostics } from "@hooknostic/core";
 
 import type { CommandIO } from "./check.js";
 
-export function describeClients(target: BuildTargetReport): string[] {
+export function describePackageHooks(target: BuildTargetReport): string[] {
+  const selection = (target.standard ?? target.projection)?.authorExclusions?.hookEvents;
+  const lines = (selection?.omitted ?? []).map(({ pointer }) => `excluded authored command: ${pointer}`);
   const direct = target.projection?.direct;
   if (direct)
-    return [
+    lines.push(
       `Agent Plugins ${direct.specVersion}: ${direct.route}, ${direct.authored.length} authored commands, ${direct.native.length} native hooks${direct.scope ? ` — ${direct.scope}` : ""}`,
-    ];
-  return (target.standard?.clients ?? []).map(
-    (client) =>
+    );
+  for (const client of target.standard?.clients ?? [])
+    lines.push(
       `${client.target} (${client.adapter} ${client.requestedVersion}): ${client.route}${client.scope ? ` — ${client.scope}` : ""}`,
-  );
+    );
+  return lines;
 }
 
 /** One-line Agent Plugin projection summary for human output. */
@@ -91,7 +94,7 @@ export async function runBuild(options: BuildCommandOptions): Promise<number> {
         ? `${target.status === "success" ? "BUILT" : "FAIL "}  ${id} → ${target.output}  (Agent Plugins ${target.specVersion}) — agent compatibility: ${target.agentCompatibility}`
         : `${target.status === "success" ? "BUILT" : "FAIL "}  ${id} → ${target.output}  (${target.adapter}, harness ${target.requestedVersion}) — ${counts.exact} exact, ${counts.emulated} emulated, ${counts.approximate} approximate, ${counts.unsupported} unsupported`,
     );
-    for (const line of describeClients(target)) options.io.stdout(`         ${line}`);
+    for (const line of describePackageHooks(target)) options.io.stdout(`         ${line}`);
     if (target.standard?.externalCommands.length)
       options.io.stdout(
         `         external commands: ${target.standard.externalCommands.join(", ")}${target.standard.node ? ` (generated runtime: Node ${target.standard.node})` : ""}`,

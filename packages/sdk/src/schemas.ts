@@ -9,6 +9,7 @@ import type {
   PackageMaterializer,
   RuntimePolicy,
 } from "./config.js";
+import { AGENT_PLUGIN_HOOK_EVENTS } from "./config.js";
 import type { Effect } from "./effects.js";
 import { EFFECT_KINDS } from "./effects.js";
 import type { HookEventName } from "./events.js";
@@ -395,6 +396,15 @@ export const hooknosticConfigSchema = z
         targets: z.array(z.string().min(1)).min(1).optional(),
         exclude: z.array(z.string().min(1)).optional(),
         excludeFor: namedRecord(z.string().min(1), z.array(z.string().min(1))).optional(),
+        excludeHookEventsFor: namedRecord(
+          z.string().min(1),
+          z
+            .array(z.enum(AGENT_PLUGIN_HOOK_EVENTS))
+            .refine(
+              (events) => new Set(events).size === events.length,
+              "excludeHookEventsFor must not repeat an event",
+            ),
+        ).optional(),
         executableFiles: z.array(z.string().min(1)).optional(),
         mcpEnvironment: mcpEnvironmentSchema.optional(),
         runtimePackage: z
@@ -554,13 +564,29 @@ export const hooknosticConfigSchema = z
           });
         }
       }
-      for (const target of Object.keys(config.components.excludeFor ?? {})) {
-        if (!configured.has(target) || !seen.has(target)) {
-          context.addIssue({
-            code: "custom",
-            path: ["components", "excludeFor", target],
-            message: `exclusion target ${JSON.stringify(target)} must be configured and receive components`,
-          });
+      if (config.components.excludeHookEventsFor !== undefined && config.components.root === undefined) {
+        context.addIssue({
+          code: "custom",
+          path: ["components", "excludeHookEventsFor"],
+          message: "components.excludeHookEventsFor requires components.root",
+        });
+      }
+      for (const key of ["excludeFor", "excludeHookEventsFor"] as const) {
+        for (const target of Object.keys(config.components[key] ?? {})) {
+          const recipient = config.targets[target];
+          if (!configured.has(target) || !seen.has(target)) {
+            context.addIssue({
+              code: "custom",
+              path: ["components", key, target],
+              message: `exclusion target ${JSON.stringify(target)} must be configured and receive components`,
+            });
+          } else if (key === "excludeHookEventsFor" && !recipient?.format && recipient?.delivery === "project") {
+            context.addIssue({
+              code: "custom",
+              path: ["components", key, target],
+              message: "components.excludeHookEventsFor requires a standard export or package delivery",
+            });
+          }
         }
       }
       for (const target of Object.keys(config.components.mcpOverrides ?? {})) {

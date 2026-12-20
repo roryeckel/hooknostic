@@ -11,6 +11,7 @@ import {
   type AgentPluginIssue,
   type AgentPluginMcpConfig,
   type AgentPluginPackage,
+  type LoadAgentPluginOptions,
 } from "./types.js";
 
 /** Guard direct projector calls as well as core's build path. */
@@ -103,6 +104,7 @@ function isHandler(value: unknown): value is AgentPluginHookHandler {
 export function loadHooks(
   inventory: InventoryResult,
   issues: AgentPluginIssue[],
+  selection: Pick<LoadAgentPluginOptions, "excludeHookEvents" | "onExcludeHook">,
 ): AgentPluginHookDeclaration[] | undefined {
   const events = readComponent(inventory, issues, AGENT_PLUGIN_HOOKS_SCHEMA_1_1);
   if (!events) return undefined;
@@ -118,6 +120,10 @@ export function loadHooks(
           ? `${event} must be a nonempty array and was skipped.`
           : `Unknown hook event ${JSON.stringify(event)} was skipped.`,
       });
+      continue;
+    }
+    if (selection.excludeHookEvents?.includes(event)) {
+      for (const index of handlers.keys()) selection.onExcludeHook?.(event, index);
       continue;
     }
     for (const [index, handler] of handlers.entries()) {

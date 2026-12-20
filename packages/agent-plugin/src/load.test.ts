@@ -261,6 +261,47 @@ describe("Agent Plugins 1.1", () => {
   const writeHooks = (root: string, events: unknown) =>
     writeFile(join(root, "hooks.json"), JSON.stringify({ $schema: hooks, hooks: events }));
 
+  it("selects authored events before handler checks without changing the source or forgiving other errors", async () => {
+    const root = await packageRoot(manifest);
+    const keep = { command: "node" };
+    await writeHooks(root, {
+      Stop: [null, { command: "./missing" }],
+      UserPromptSubmit: [keep, null, keep],
+      Unknown: [keep],
+    });
+    const full = await loadAgentPlugin({ root });
+    const omitted: string[] = [];
+    const selected = await loadAgentPlugin({
+      root,
+      excludeHookEvents: ["Stop"],
+      onExcludeHook: (event, index) => omitted.push(`${event}/${index}`),
+    });
+    expect(omitted).toEqual(["Stop/0", "Stop/1"]);
+    expect(selected.issues.map((issue) => issue.path)).toEqual([
+      "hooks.json#/hooks/UserPromptSubmit/1",
+      "hooks.json#/hooks/Unknown",
+    ]);
+    expect(selected.package).toMatchObject({
+      contentDigest: full.package!.contentDigest,
+      hooks: [0, 2].map((index) => ({ event: "UserPromptSubmit", index, handler: keep })),
+    });
+    expect(full.issues).toHaveLength(4);
+    await writeHooks(root, { Stop: [] });
+    expect((await loadAgentPlugin({ root, excludeHookEvents: ["Stop"] })).issues[0]?.path).toBe(
+      "hooks.json#/hooks/Stop",
+    );
+  });
+
+  it("refuses authored event selection under a 1.0 manifest without interpreting the opaque file", async () => {
+    const root = await packageRoot();
+    await writeFile(join(root, "hooks.json"), "not JSON");
+    const result = await loadAgentPlugin({ root, excludeHookEvents: ["Stop"] });
+    expect(result.issues).toEqual([
+      expect.objectContaining({ severity: "error", message: expect.stringMatching(/excludeHookEventsFor.*1\.1/) }),
+    ]);
+    expect(result.package).toBeUndefined();
+  });
+
   it("keeps the exported inventory digest when reloaded from disk with the same modes", async () => {
     const exported = serializeAgentPlugin({
       entry: { name: "portable-tools" },
