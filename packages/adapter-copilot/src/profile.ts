@@ -581,6 +581,15 @@ const copilotLegacyToolCallIdValidationRecords: AgentPluginProjectionProfile["so
 // A direct read of a standard package is independent of the 1.0 projector
 // and the native hook matrix. Each observation covers just that build.
 const buildsWithBothDrives = ["1.0.128", "1.0.129"];
+const directoryNameControls = buildsWithBothDrives.map((version) => ({
+  id: `copilot-directory-names-${version}`,
+  version,
+  date: "2026-12-20",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-copilot",
+  what: "Agent Plugins 1.1, Windows and Linux x64, headless -p: for two --plugin-dir arguments with the same plugin.json name, Copilot warned and skipped the second directory. Reversing the order reversed which guard ran. Distinct names let both run. Both same-name guards ran with separate data paths across two local or two git marketplaces, or one marketplace and one directory.",
+}));
+
 const sessionAndPromptEvidence = buildsWithBothDrives.map((version) => ({
   id: `copilot-portable-hooks-${version}`,
   version,
@@ -674,6 +683,7 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
   ...generatedToolEvidence,
   ...siblingStopControls,
   ...mixedStopEvidence,
+  ...directoryNameControls,
   {
     version: "1.0.111",
     date: "2026-12-08",

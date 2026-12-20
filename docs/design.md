@@ -1500,6 +1500,13 @@ delivery under the reported conditions, not the behavior of your code.
 An uncovered build, missing route, additional component or unverified
 handler fails with HN205, even if a native projection could support it.
 
+When passing multiple `--plugin-dir` arguments, use **distinct `name`
+values in `plugin.json`**. Copilot [warned and skipped the second directory](../.capture/agent-plugins-copilot/README.md#what-if-two-plugins-have-the-same-name)
+even though the folder names differed. A prompt that only the skipped
+guard would have denied reached the model. Both same-name guards ran when
+installed from separate marketplaces. `check` verifies the package; the
+installer controls which directories Copilot loads.
+
 When a probe covers the requested builds and a selected event, `check`
 and `build` explain what went wrong with direct delivery. For example,
 [Copilot's older build](../.capture/agent-plugins-copilot/README.md)

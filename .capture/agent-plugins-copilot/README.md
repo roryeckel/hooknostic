@@ -21,7 +21,8 @@ and `--stop-companion both`. Omit `--stop-companion` and add
 `--probe-mixed-stop` to that named command for the **separate**, manually
 assembled continuation counterexample below. Use `--probe-sibling-stop`
 instead to test a continuation from a second package after excluding the
-first package's `Stop`. For the negative control install 1.0.127 and
+first package's `Stop`. Use `--probe-names` instead for the independent
+installation-name control. For the negative control install 1.0.127 and
 use `--route dir --negative`. The runner checks the binary location and prints
 its version and a fresh run folder. `captured/` contains command observations;
 each `<verb>.json` holds only that invocation's rows, model traffic and result.
@@ -216,6 +217,32 @@ controls registrations in one package. It cannot prevent native hooks
 from seeing instructions from other packages. Filtering a repeated
 string would also skip a real prompt.
 
+### What if two plugins have the same name?
+
+**Live probe, 2026-12-20.** `--named-version` with `--probe-names`,
+Copilot CLI 1.0.128 and 1.0.129, Windows and Linux x64, headless `-p`.
+[The probe](names.mjs) builds A with native session and prompt hooks and
+B from a relocated standard export. Both declare the same `plugin.json`
+name. A's portable guard denies `Own`, B's denies `Sibling`. Each test
+uses a fresh session. Check the invocations, exit status, specific reason
+and actual requests to the loopback model.
+
+- `--route dir`: given two `--plugin-dir` arguments pointing to differently
+  named folders, Copilot warned that the name was already loaded and skipped
+  the second directory. Only A ran. `Own` was blocked; `Sibling` reached
+  the model. Reversing the arguments reversed both outcomes. B also
+  worked alone. Changing only B's manifest name with both paths fixed made
+  both guards run and both submissions fail before a model request.
+- `--route local` and `--route git`: install A from one marketplace and
+  supply B with `--plugin-dir`. Then install B from a second marketplace
+  and omit the directory argument. In both cases both plugins ran and
+  received distinct data directories. Either guard could block a prompt.
+
+The directory conflict happens at loading. Unlike the
+[Claude Code marketplace control](../agent-plugins-boundaries/README.md#which-claude-code-installations-run-hooks),
+these runs did not show a skipped guard among two enabled marketplace
+plugins. Report the distinct-name condition specifically for `--plugin-dir`.
+
 ### Scope
 
 These observations support a **scoped** direct check for those exact builds.
@@ -223,5 +250,5 @@ They do not establish general client conformance, interactive behavior,
 other delegation modes, attachments, arbitrary command forms, authored native
 overlays, MCP or skill loading, other events, timeout behavior, host
 limits, or the correctness of the author's executable. Scheduled playback
-repeats the supported package checks on newer builds, not the two separate
+repeats the supported package checks on newer builds, not the separate
 `--probe-…` experiments. A pass does not widen the profile.

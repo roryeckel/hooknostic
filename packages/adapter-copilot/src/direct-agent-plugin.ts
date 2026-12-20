@@ -10,7 +10,10 @@ const scriptPath = /^(?:runtime\/)?[\w.-]+\.mjs$/;
 export const directAgentPlugin: DirectAgentPluginProfile = {
   specVersion: "1.1.0",
   scope:
-    "Windows/Linux x64, headless -p, --plugin-dir or local/git marketplace, Node on PATH; root sessions and text prompts, Stop after normal root responses only, without native prompt.before in the same package; hook-only packages with packaged Node scripts. Native prompt hooks can also receive and block another plugin's Stop reason",
+    "Windows/Linux x64, headless -p, --plugin-dir or local/git marketplace, Node on PATH. " +
+    "Use distinct plugin.json names across --plugin-dir arguments: only the first directory for each name loads. " +
+    "Hook-only packages with packaged Node scripts; root sessions and text prompts, Stop after normal root responses only, without native prompt.before in the same package. " +
+    "Native prompt hooks can also receive and block another plugin's Stop reason",
   validatedOn: portableHookEvidence,
   events: ["SessionStart", "UserPromptSubmit", "Stop"],
   generatedOnly: {

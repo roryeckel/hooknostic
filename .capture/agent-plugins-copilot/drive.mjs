@@ -15,6 +15,7 @@ import { assertScratchInstall, npmGlobalModules } from "../../scripts/isolated-l
 import { answerWithGitCgi } from "../copilot/git-cgi.mjs";
 import { COPILOT_DROP, copilotLaunch, runInLaunch, spawnInLaunch } from "../copilot/isolation.mjs";
 import { offlineIndicators } from "../copilot/stop-transcript.mjs";
+import { probeNames } from "./names.mjs";
 import { toolActions, verifyTools } from "./tools.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
@@ -41,12 +42,19 @@ function build(helpers, cwd, config, namedVersion) {
 
 // Reconsume the exported files with no TypeScript source, SDK, or build
 // report. Never run a hand-written approximation of the generated command.
-function assemble(run, market, sink, markers, { namedVersion, probeMixedStop, probeSiblingStop, stopCompanion }) {
+function assemble(
+  run,
+  market,
+  sink,
+  markers,
+  { namedVersion, probeMixedStop, probeSiblingStop, stopCompanion, sharedName },
+) {
   const nativeStop = stopCompanion === "stop" || stopCompanion === "both";
   const session = stopCompanion !== "stop";
   const helpers = copilotLaunch(run, { home: join(run, "build-home"), caseRoot: join(run, "build-tmp") });
-  for (const [i, name] of names.entries()) {
-    const cwd = join(run, name);
+  for (const [i, folder] of names.entries()) {
+    const name = sharedName ?? folder;
+    const cwd = join(run, folder);
     const dir = join(cwd, "plugin");
     json(join(dir, "plugin.json"), {
       $schema: `${schema}plugin.schema.json`,
@@ -196,10 +204,10 @@ function assemble(run, market, sink, markers, { namedVersion, probeMixedStop, pr
         ...(stopCompanion ? [] : ["userPromptSubmitted"]),
       ]);
       for (const handlers of Object.values(native)) assert.equal(handlers.length, 1);
-      renameSync(direct, join(market, "plugins", name));
+      renameSync(direct, join(market, "plugins", folder));
       continue;
     }
-    const moved = join(run, "relocated", name);
+    const moved = join(run, "relocated", folder);
     mkdirSync(moved, { recursive: true });
     const source = join(moved, "source");
     renameSync(direct, source);
@@ -213,8 +221,9 @@ function assemble(run, market, sink, markers, { namedVersion, probeMixedStop, pr
     assert.deepEqual(inventory(second), inventory(source));
     for (const path of inventory(source))
       assert.deepEqual(readFileSync(join(second, path)), readFileSync(join(source, path)));
-    renameSync(second, join(market, "plugins", name));
+    renameSync(second, join(market, "plugins", folder));
   }
+  if (sharedName) return; // The name probe builds a separate catalog per plugin.
   if (probeMixedStop) {
     // A separate counterexample, never a supported compiler output. Put
     // the same portable Stop in both packages after the named builds.
@@ -391,6 +400,7 @@ export async function drive({
   probeMixedStop = false,
   probeSiblingStop = false,
   stopCompanion,
+  probePluginNames = false,
 }) {
   assert(["dir", "local", "git"].includes(route));
   assert(!(negative && namedVersion));
@@ -400,6 +410,7 @@ export async function drive({
     assert(namedVersion && !probeMixedStop && !probeSiblingStop);
     assert(["session", "stop", "both"].includes(stopCompanion));
   }
+  assert(!probePluginNames || (namedVersion && !probeMixedStop && !probeSiblingStop && !stopCompanion));
   const { playbackLaunch, runLaunched, startModelPlayback } = playback;
   const markers = Object.fromEntries(
     [
@@ -431,7 +442,8 @@ export async function drive({
   const project = join(run, "project");
   mkdirSync(project);
   mkdirSync(sink);
-  assemble(run, market, sink, markers, { namedVersion, probeMixedStop, probeSiblingStop, stopCompanion });
+  const sharedName = probePluginNames ? "same-name" : undefined;
+  assemble(run, market, sink, markers, { namedVersion, probeMixedStop, probeSiblingStop, stopCompanion, sharedName });
   const launch = playbackLaunch(project, "copilot", { own: { COPILOT_HOME: "copilot-home" }, drop: COPILOT_DROP });
   const invoke = (args, extra) => runLaunched(launch, exe, args, { extra, timeoutMs: 90000 });
   const checked = async (args) => {
@@ -440,6 +452,38 @@ export async function drive({
     console.log(result.stdout.trim());
   };
   await checked(["--version", "--no-auto-update"]);
+  const submit = async (args, server) => {
+    const prior = new Set(copilotLogFindings(launch.root).logs);
+    const result = await invoke(args, {
+      COPILOT_PROVIDER_BASE_URL: `${server.baseUrl}/v1`,
+      COPILOT_PROVIDER_TYPE: "openai",
+      COPILOT_PROVIDER_WIRE_API: "completions",
+      COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
+      COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
+      COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
+      COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
+    });
+    assertNoCopilotAccount(launch.root, route);
+    const logs = copilotLogFindings(launch.root)
+      .logs.filter((file) => !prior.has(file))
+      .map((file) => readFileSync(join(launch.root, file), "utf8"));
+    assert(offlineIndicators(logs).offlineMode, `Missing offline mode confirmation: ${result.stderr}`);
+    return result;
+  };
+  if (probePluginNames)
+    return probeNames({
+      run,
+      sink,
+      markers,
+      route,
+      sharedName,
+      checked,
+      submit,
+      startModelPlayback,
+      serve,
+      roots: names.map((name) => join(market, "plugins", name)),
+    });
   const hosted = route === "git" ? await serve(run, market) : undefined;
   try {
     if (route !== "dir") {
@@ -495,8 +539,7 @@ export async function drive({
         ...(more ? [{ kind: "text", text: "continued" }] : []),
       ]);
       try {
-        const prior = new Set(copilotLogFindings(launch.root).logs);
-        const result = await invoke(
+        const result = await submit(
           [
             ...(session ? [] : ["--trust-folder"]),
             "--disable-client-telemetry",
@@ -506,22 +549,8 @@ export async function drive({
             "-p",
             prompt,
           ],
-          {
-            COPILOT_PROVIDER_BASE_URL: `${server.baseUrl}/v1`,
-            COPILOT_PROVIDER_TYPE: "openai",
-            COPILOT_PROVIDER_WIRE_API: "completions",
-            COPILOT_PROVIDER_API_KEY: "hooknostic-playback",
-            COPILOT_PROVIDER_MODEL_ID: "gpt-5.4",
-            COPILOT_PROVIDER_WIRE_MODEL: "hooknostic-playback",
-            COPILOT_PROVIDER_MAX_PROMPT_TOKENS: "128000",
-            COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: "8192",
-          },
+          server,
         );
-        assertNoCopilotAccount(launch.root, route);
-        const logs = copilotLogFindings(launch.root)
-          .logs.filter((file) => !prior.has(file))
-          .map((file) => readFileSync(join(launch.root, file), "utf8"));
-        assert(offlineIndicators(logs).offlineMode, `Missing offline mode confirmation: ${result.stderr}`);
         const rows = readdirSync(sink)
           .sort()
           .filter((file) => !seen.has(file))
@@ -704,6 +733,7 @@ if (import.meta.main) {
       "named-version": namedVersion,
       "probe-mixed-stop": probeMixedStop,
       "probe-sibling-stop": probeSiblingStop,
+      "probe-names": probePluginNames,
       "stop-companion": stopCompanion,
     },
   } = parseArgs({
@@ -715,6 +745,7 @@ if (import.meta.main) {
       "named-version": { type: "string" },
       "probe-mixed-stop": { type: "boolean" },
       "probe-sibling-stop": { type: "boolean" },
+      "probe-names": { type: "boolean" },
       "stop-companion": { type: "string" },
     },
   });
@@ -727,5 +758,16 @@ if (import.meta.main) {
   const playback = await import("../../packages/cli/test/harness-playback.ts");
   const run = freshRunFolder(resolve(scratch), "compiler");
   console.log(run);
-  await drive({ run, exe, route, playback, negative, namedVersion, probeMixedStop, probeSiblingStop, stopCompanion });
+  await drive({
+    run,
+    exe,
+    route,
+    playback,
+    negative,
+    namedVersion,
+    probeMixedStop,
+    probeSiblingStop,
+    stopCompanion,
+    probePluginNames,
+  });
 }
