@@ -1689,6 +1689,67 @@ JSON pointers, native hook ids and the evidence for each. A successful
 `editor` check applies to `dist/editor`; add `checkAgainst: ["editor"]`
 to `portable` to check `dist/portable` as well.
 
+#### Translating SessionStart for Codex
+
+Use this when you have a 1.1 package with `SessionStart` commands and
+want to install it through a local Codex marketplace. The input can be an
+earlier standalone export, including a bundled TypeScript group. The
+consumer needs only that directory. No `entry` or project SDK is needed.
+
+```ts
+export default {
+  components: { root: "./plugin" },
+  targets: {
+    editor: {
+      adapter: "codex",
+      version: "0.179.0",
+      delivery: "package",
+      output: "./dist/editor",
+      hookBridge: {},
+    },
+  },
+};
+```
+
+Point the marketplace entry at `dist/editor`. Codex loads its native
+`.codex-plugin/plugin.json` and one `SessionStart` registration. The
+portable package lives under `portable/` inside the installation. Each
+command sees that directory as its working directory and `PLUGIN_ROOT`,
+the project's absolute path as input `cwd`, and the installation's
+persistent directory as `PLUGIN_DATA`. The bridge creates that directory.
+On resume the native event fires again but the portable commands do not.
+
+The [tested route](../.capture/agent-plugins-boundaries/README.md#translated-packages)
+covers Codex CLI 0.179.0 and 0.180.0-alpha.8, Windows and Linux x64,
+`codex exec`, with Node on PATH. Use `node` with a first argument such as
+`${PLUGIN_ROOT}/start.mjs` or `${PLUGIN_ROOT}/runtime/hooknostic.mjs`.
+Additional arguments are passed separately, with only the two reserved
+placeholders expanded once. The selected package must have at least one
+command and contain only the two standard documents and `.mjs` files at
+the root or under `runtime/`. Extensions, other events, skills, icons,
+MCP, native registrations and a TypeScript entry targeting `editor` are
+outside this route. To select just the authored starts for `editor`, use
+`excludeHookEventsFor` as above. Scope any entry hooks separately.
+
+Translation is `emulated`. `check` and `build` fail without explicit
+opt-in or if any requested build lacks evidence. `checkAgainst` always
+requires the client to read the unchanged standard package. Use
+`hooknostic inspect editor --config hooknostic.config.ts --component agent-plugin.hooks.SessionStart`
+to see the conditions; `check --json` and `build --json` include
+`projection.bridge` with the route, command pointers, limits and evidence.
+`deferred` means a diagnostic run skipped a materializer. A build validates
+the resulting package before committing it.
+
+The defaults are `hookBridge: { timeoutMs: 5000, maxOutputBytes: 1048576 }`
+per child. The byte limit counts stdout and stderr together. Each wave
+of up to four children gets the timeout plus five seconds for possible
+tree termination; the native deadline adds `runtime.processAllowanceMs`
+once and rounds up to seconds. These are separate from `runtime.timeoutMs`
+and `runtime.contextCharLimit` inside an exported group. Each failed child
+loses only its own reply. Codex receives every successful context and can
+present large output as a preview with a path to the complete text.
+See [ADR-0055](decisions/0055-agent-plugins-command-host.md).
+
 ### 13.2 Native projection
 
 Hooknostic treats Agent Plugins as a peer and read-only source format

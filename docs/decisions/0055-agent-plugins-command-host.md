@@ -57,3 +57,20 @@ stdio server.
 The host alone qualifies no client or event. In particular, it cannot
 implement cross-plugin prompt discard by running a reducer inside each
 plugin.
+
+## First delivery: Codex local marketplace
+
+The [installation probe](../../.capture/agent-plugins-boundaries/README.md#translated-packages)
+establishes this route for `codex exec` on the exact builds in the adapter's
+`sessionBridgeEvidence`. The client rejects direct 1.1 input, and both the
+native and portable registrations use the name `hooks.json`. Give the native
+plugin one registration and an independent bundle, and put the validated
+portable package under `portable/`. A portable script can read its own
+manifest and registrations there. Moving the installation changes no
+embedded path. Only the captured `source: "startup"` enters the host.
+
+The native manifest carries the corresponding identity metadata and
+display name. Privacy and terms URLs remain in the inner manifest. This
+route is hook-only. A separately authored native dispatcher needs evidence
+of coexistence before it may share the registration. An exported group
+already inside the package runs like any other command.

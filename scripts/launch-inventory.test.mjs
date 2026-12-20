@@ -277,6 +277,13 @@ const INVENTORY = {
     ],
     ['spawnSync("taskkill"', 1, KILL_TREE],
   ],
+  ".capture/agent-plugins-boundaries/codex-bridge.mjs": [
+    [
+      'execFileSync(process.execPath, [join(repo, "packages/cli/bin/hooknostic.mjs"), "build", "--json"], {',
+      1,
+      "excepted: the CLI builds scratch packages only; codexProbe starts Codex through runLaunched",
+    ],
+  ],
   // scripts/claude-session-environment.test.mjs also requires each start of
   // Claude here to carry an environment from environment.mjs.
   ".capture/claude-exec-form/drive.mjs": [

@@ -98,6 +98,14 @@ export const DEFAULT_RUNTIME: Required<RuntimePolicy> = {
   notifyCharLimit: 2_000,
 };
 
+/** Per-command limits for opt-in native translation of Agent Plugins 1.1 hooks (ADR-0055). */
+export interface HookBridgeConfig {
+  /** Wall time per child, in milliseconds. Default 5,000. */
+  timeoutMs?: number;
+  /** Combined stdout and stderr bytes per child. Default 1 MiB. */
+  maxOutputBytes?: number;
+}
+
 export interface NativeTargetConfig {
   format?: never;
   specVersion?: never;
@@ -108,6 +116,8 @@ export interface NativeTargetConfig {
   version: string;
   /** Delivery scope; native formats are adapter-owned. */
   delivery: "package" | "project";
+  /** Opt in to a verified native package bridge. Never used by checkAgainst. */
+  hookBridge?: HookBridgeConfig;
   /** Output directory for this target's self-contained artifact. */
   output: string;
   /**
@@ -153,6 +163,7 @@ export interface AgentPluginsTargetConfig {
   adapter?: never;
   version?: never;
   delivery?: never;
+  hookBridge?: never;
   npmName?: never;
   skillNames?: never;
   compatibility?: never;

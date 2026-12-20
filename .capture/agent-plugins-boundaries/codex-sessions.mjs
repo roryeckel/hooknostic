@@ -11,7 +11,7 @@ const events = ["SessionStart", "SubagentStart", "SubagentStop"];
 
 // Codex can ask the model for the child answer before or after the parent
 // sees the new id. Wait for that id; an early parent exit can cancel the child.
-function delegation() {
+export function delegation() {
   const reply = {
     kind: "text",
     resolve({ input }) {
@@ -145,15 +145,20 @@ export function verifySessions({ first, resume, updated, failure }, project, mod
     }
     assert.equal(hooks.length, step === updated ? 6 : 2);
     if (step !== updated) continue;
-    assert(requests.some((r) => r.input.at(-1)?.content?.some((part) => part.text === task)));
-    const output = requests.at(-1).input.find((m) => m.type === "function_call_output" && m.call_id === "wait");
-    const { status, timed_out } = JSON.parse(output.output);
-    assert.equal(timed_out, false);
-    const [id] = Object.keys(status);
-    assert.equal(status[id].completed, finished);
+    const id = verifyDelegation(requests);
     for (const event of ["SubagentStart", "SubagentStop"]) {
       const rows = hooks.filter((row) => row.event.hook_event_name === event && row.event.agent_id === id);
       assert.deepEqual(rows.map((row) => row.key).sort(), keys);
     }
   }
+}
+
+export function verifyDelegation(requests) {
+  assert(requests.some((r) => r.input.at(-1)?.content?.some((part) => part.text === task)));
+  const output = requests.at(-1).input.find((m) => m.type === "function_call_output" && m.call_id === "wait");
+  const { status, timed_out } = JSON.parse(output.output);
+  assert.equal(timed_out, false);
+  const [id] = Object.keys(status);
+  assert.equal(status[id].completed, finished);
+  return id;
 }

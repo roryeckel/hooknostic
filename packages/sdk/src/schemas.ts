@@ -204,6 +204,13 @@ const nativeTargetConfigSchema = z
     adapter: z.string().min(1).optional(),
     version: z.string().min(1),
     delivery: z.enum(["package", "project"]),
+    hookBridge: z
+      .object({
+        timeoutMs: z.number().int().positive().max(MAX_TIMER_DELAY_MS).optional(),
+        maxOutputBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+      })
+      .strict()
+      .optional(),
     output: z.string().min(1),
     npmName: z.string().min(1).optional(),
     skillNames: z.enum(["qualified", "authored"]).optional(),
@@ -464,6 +471,18 @@ export const hooknosticConfigSchema = z
             });
         }
         continue;
+      }
+      if (
+        target.hookBridge !== undefined &&
+        (target.delivery !== "package" ||
+          !config.components?.root ||
+          !(config.components.targets?.includes(name) ?? true))
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["targets", name, "hookBridge"],
+          message: "hookBridge requires package delivery and components.root selected for this target",
+        });
       }
       // Project delivery writes into a live repository; there is no package for
       // a coordinate to name, so the setting could only read as a promise.

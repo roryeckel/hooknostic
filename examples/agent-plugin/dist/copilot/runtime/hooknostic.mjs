@@ -7307,6 +7307,10 @@ var nativeTargetConfigSchema = object({
   adapter: string2().min(1).optional(),
   version: string2().min(1),
   delivery: _enum(["package", "project"]),
+  hookBridge: object({
+    timeoutMs: number2().int().positive().max(MAX_TIMER_DELAY_MS).optional(),
+    maxOutputBytes: number2().int().positive().max(Number.MAX_SAFE_INTEGER).optional()
+  }).strict().optional(),
   output: string2().min(1),
   npmName: string2().min(1).optional(),
   skillNames: _enum(["qualified", "authored"]).optional(),
@@ -7454,6 +7458,13 @@ var hooknosticConfigSchema = object({
           });
       }
       continue;
+    }
+    if (target.hookBridge !== void 0 && (target.delivery !== "package" || !config2.components?.root || !(config2.components.targets?.includes(name) ?? true))) {
+      context.addIssue({
+        code: "custom",
+        path: ["targets", name, "hookBridge"],
+        message: "hookBridge requires package delivery and components.root selected for this target"
+      });
     }
     if (target.npmName !== void 0 && target.delivery !== "package") {
       context.addIssue({

@@ -7,6 +7,8 @@ import { isAbsolute } from "node:path";
 import { killTree, TREE_KILL_TIMEOUT_MS } from "../../sdk/src/process-tree.js";
 import { aggregateStandardReplies } from "./agent-plugins-results.js";
 
+export { standardText } from "./agent-plugins-results.js";
+
 /** One installation, one event. Each array is the argv of a verified `node` occurrence. */
 export interface StandardSessionPlan {
   commands: readonly (readonly string[])[];

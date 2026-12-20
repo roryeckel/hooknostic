@@ -82,6 +82,7 @@ import {
   sdkManifestVersion,
   sdkReleaseSkew,
 } from "./sdk-resolution.js";
+import { planSessionBridge, prepareSessionBridge, type SessionBridgeReport } from "./session-bridge.js";
 import { type AuthoredProjectSkill, planProjectSkillPolicies } from "./skill-policy.js";
 import { checkStandardClients, standardArtifacts, standardEntry, type StandardPlan, standardPlan } from "./standard.js";
 
@@ -125,6 +126,8 @@ export interface AuthorExclusions {
 export interface AgentPluginTargetReport {
   /** A 1.1 package the client consumes itself, with any accompanying native hooks. */
   direct?: DirectPackageReport;
+  /** A native package hosting the selected 1.1 commands itself (ADR-0055). */
+  bridge?: SessionBridgeReport;
   authorExclusions?: AuthorExclusions;
   sourceFiles?: string[];
   status: "success" | "failed" | "skipped";
@@ -988,22 +991,35 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         ),
       );
       if (!loaded.package) return fail();
+      const bridge = config.targets[id]!.hookBridge !== undefined;
+      if (bridge && loaded.package.specVersion !== "1.1.0") {
+        diagnostics.push({
+          code: "HN501",
+          severity: "error",
+          target: id,
+          message: "hookBridge requires an Agent Plugins 1.1.0 source package.",
+        });
+        return fail();
+      }
       // Even without hooks, a 1.0 projector could pair its generated manifest
       // with a 1.1 mcp.json. Never silently downgrade the package.
-      if (!standard && !direct && loaded.package.specVersion !== "1.0.0") {
+      if (!standard && !direct && !bridge && loaded.package.specVersion !== "1.0.0") {
         diagnostics.push({
           code: "HN503",
           severity: "error",
           target: id,
           location: { file: "plugin.json" },
-          message: `Agent Plugins ${loaded.package.specVersion} requires a format target or a package client with verified direct consumption. This target supports only a 1.0.0 source.`,
+          message: `Agent Plugins ${loaded.package.specVersion} requires a format target, verified direct consumption or an explicit verified package hookBridge.`,
+          ...(config.targets[id]!.delivery === "package" && adapterFor(id)?.sessionBridge
+            ? { remediation: "For a supported SessionStart package, opt in with hookBridge: {} on this target." }
+            : {}),
         });
         return fail();
       }
       if (hasFatal(diagnostics)) return fail();
       components = loaded.package;
       packages.set(id, components);
-      if (!standard && !direct) sources.set(id, packageComponents(components));
+      if (!standard && !direct && !bridge) sources.set(id, packageComponents(components));
       inventories.set(id, components.files.map((file) => file.path).sort());
       for (const path of [config.components.runtimePackage?.manifest, config.components.runtimePackage?.lockfile]) {
         if (path && excludedByTarget(path.replace(/^\.\//, ""), excludeFor))
@@ -1268,14 +1284,16 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
     ) {
       const spec = targetSpecFromConfig(id, config.targets[id]!);
       if (components.specVersion === "1.1.0") {
-        const plan = planDirectPackage(
-          components,
-          authoredEntry,
-          adapterFor(id)!,
-          spec,
-          config.components!,
-          materializationRoots,
-        );
+        const plan = config.targets[id]!.hookBridge
+          ? planSessionBridge(components, authoredEntry, adapterFor(id)!, spec, config, materializationRoots)
+          : planDirectPackage(
+              components,
+              authoredEntry,
+              adapterFor(id)!,
+              spec,
+              config.components!,
+              materializationRoots,
+            );
         diagnostics.push(...plan.diagnostics);
         report.targets[id]!.projection = plan.report;
         if (!target.ok || hasFatal(plan.diagnostics)) plan.report.status = report.targets[id]!.status = "failed";
@@ -1650,7 +1668,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         }
         const adapter = adapterFor(id)!;
         const spec: TargetSpec = targetSpecFromConfig(id, targetConfig);
-        if (entryPath !== undefined && target.projection?.direct?.native.length !== 0) {
+        if (entryPath !== undefined && !target.projection?.bridge && target.projection?.direct?.native.length !== 0) {
           if (!adapter.shimEntry)
             throw new Error(`adapter ${JSON.stringify(adapter.id)} does not provide a shim entry`);
           phase = "bundling";
@@ -1699,19 +1717,39 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         let directories: readonly string[] = [];
         let projectionCopiedPaths: ReadonlySet<string> | undefined;
         if (components?.specVersion === "1.1.0") {
-          phase = "direct Agent Plugins delivery";
           const report = target.projection!;
-          const output = emitDirectPackage(
-            components,
-            authoredEntry,
-            adapter,
-            spec,
-            report,
-            hookArtifacts,
-            materializedFiles(),
-            deferredRoots,
-          );
-          diagnostics.push(...output.diagnostics);
+          let output;
+          if (report.bridge) {
+            phase = "Agent Plugins translation";
+            const prepared = prepareSessionBridge(
+              components,
+              authoredEntry,
+              adapter.sessionBridge!,
+              spec,
+              report,
+              materializedFiles(),
+              deferredRoots,
+            );
+            diagnostics.push(...prepared.diagnostics);
+            if (prepared.entry === undefined) {
+              target.status = report.status = "failed";
+              continue;
+            }
+            output = prepared.emit(await bundleFor(id, prepared.entry));
+          } else {
+            phase = "direct Agent Plugins delivery";
+            output = emitDirectPackage(
+              components,
+              authoredEntry,
+              adapter,
+              spec,
+              report,
+              hookArtifacts,
+              materializedFiles(),
+              deferredRoots,
+            );
+            diagnostics.push(...output.diagnostics);
+          }
           if (hasTargetFatal()) {
             target.status = report.status = "failed";
             continue;

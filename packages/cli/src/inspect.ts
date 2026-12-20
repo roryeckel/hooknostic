@@ -10,6 +10,7 @@ import {
   profileFieldsFor,
   resolveAgentPluginProjection,
   resolveDirectAgentPlugin,
+  resolveSessionBridge,
   resolveTargetAdapter,
 } from "@hooknostic/core";
 import { standardCapabilities, standardEvents, standardFields } from "@hooknostic/runtime";
@@ -351,14 +352,22 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
   });
 
   const direct = options.delivery === "project" ? undefined : resolveDirectAgentPlugin(adapter, version);
+  const bridge = options.delivery === "project" ? undefined : resolveSessionBridge(adapter, version);
   const hookRows = (
     hookEvent
       ? [hookEvent]
-      : single === undefined && adapter.directAgentPlugin && options.delivery !== "project"
+      : single === undefined && (adapter.directAgentPlugin || adapter.sessionBridge) && options.delivery !== "project"
         ? AGENT_PLUGIN_HOOK_EVENTS
         : []
   ).map((event) => {
     const component = `agent-plugin.hooks.${event}`;
+    if (event === "SessionStart" && bridge)
+      return {
+        component,
+        level: "emulated",
+        rationale: `Translated Agent Plugins ${bridge.profile.specVersion} with hookBridge: {}. ${bridge.profile.scope} Requires a named package build; checkAgainst requires direct consumption.`,
+        evidence: bridge.evidence,
+      };
     if (direct?.profile.events.includes(event))
       return {
         component,
@@ -376,7 +385,7 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
     return {
       component,
       level: "unsupported",
-      rationale: `No verified direct ${event} route for this delivery and version range.`,
+      rationale: `No verified ${adapter.sessionBridge ? "direct or translated" : "direct"} ${event} route for this delivery and version range.`,
     };
   });
 

@@ -8,6 +8,7 @@ import type {
   ProjectComponents,
   SkillPolicyFileProjector,
 } from "@hooknostic/agent-plugin";
+import type { StandardSessionPlan } from "@hooknostic/runtime";
 import type {
   CapabilityId,
   Effect,
@@ -550,6 +551,23 @@ export interface DirectAgentPluginProfile {
   problems(source: AgentPluginPackageV1_1, inventory: DirectPackageInventory): string[];
 }
 
+/** A native wrapper around an isolated, validated 1.1 package. Its proof is
+ * independent of both native hook ratings and direct package consumption. */
+export interface AgentPluginSessionBridge {
+  readonly specVersion: "1.1.0";
+  readonly scope: string;
+  readonly validatedOn: DirectAgentPluginProfile["validatedOn"];
+  /** Relative directory in the wrapper, invisible to native hook discovery. */
+  readonly packageRoot: string;
+  problems(source: AgentPluginPackageV1_1, plan: StandardSessionPlan, deferredRoots: readonly string[]): string[];
+  entry(plan: StandardSessionPlan): string;
+  compile(
+    manifest: AgentPluginPackageV1_1["manifest"],
+    timeoutSeconds: number,
+    bundle: RuntimeBundle,
+  ): GeneratedArtifact[];
+}
+
 export interface HarnessAdapter {
   readonly id: string;
   readonly adapterVersion: string;
@@ -740,6 +758,7 @@ export interface HarnessAdapter {
   /** Optional complete Agent Plugins package projector for this harness. */
   readonly agentPluginProjector?: AgentPluginProjector<TargetSpec>;
   readonly directAgentPlugin?: DirectAgentPluginProfile;
+  readonly sessionBridge?: AgentPluginSessionBridge;
 
   compile(
     plugin: PluginIR,

@@ -472,6 +472,16 @@ const CODEX_MODEL_REQUEST_MATRIX: CapabilityProfile["matrix"] = {
   },
 };
 
+/** Only these live installations qualify for Agent Plugins translation. */
+export const sessionBridgeEvidence = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+  id: `codex-session-bridge-${version}`,
+  version,
+  date: "2026-12-19",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-boundaries",
+  what: "Windows and Linux x64, exec and resume: one native registration per installed plugin hosted a relocated 1.1 SessionStart package. Successful commands and the exported TypeScript group contributed context before the first request, failed commands independently contributed nothing. No repeated start on resume or delegation. Distinct data persisted through update. Large context reached Codex's ordinary preview and full-output file.",
+}));
+
 /**
  * Codex CLI capability data. Where docs and the binary disagreed, the binary
  * won (e.g. `permissionDecision` uses "ask", not an escalate variant) -- and
@@ -965,6 +975,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           artifact: ".capture/agent-plugins-boundaries",
           what: "Windows and Linux x64, exec and resume: two same-name installations from distinct local marketplaces each contributed SessionStart context on startup and resume, not a second start for the delegated task. One hook's nonzero exit lost only its own context. Hooks received distinct PLUGIN_DATA paths, initially absent; markers in the hook-created directories survived updating one package. Native stdio servers received neither reserved variable and saw literal ${PLUGIN_DATA} in argv.",
         })),
+        ...sessionBridgeEvidence,
       ],
       notes: [
         ...CODEX_NOTES,

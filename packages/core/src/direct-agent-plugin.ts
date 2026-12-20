@@ -9,8 +9,8 @@ import { hasFatal } from "./diagnostics.js";
 import type { PluginIR } from "./ir.js";
 import {
   authoredCommands,
-  directEvidence,
   directProblems,
+  packageEvidence,
   resolveDirectAgentPlugin,
   type StandardPlan,
 } from "./standard.js";
@@ -59,7 +59,7 @@ export function planDirectPackage(
   const companion = route.profile.nativeCompanion;
   const runtime = adapter.hookRuntimePath?.("package");
   if (native.length) {
-    const evidence = companion && directEvidence(companion.validatedOn, target.version);
+    const evidence = companion && packageEvidence(companion.validatedOn, target.version);
     if (!evidence || !runtime) reject(`No verified native dispatcher alongside portable hooks over ${target.version}.`);
     else direct.nativeEvidence = evidence;
     for (const { hookId, event } of native) {

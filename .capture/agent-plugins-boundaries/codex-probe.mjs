@@ -1,0 +1,65 @@
+// Shared by the scratch capture and the offline harness playback lane.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+function json(file, data) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(data, null, 2));
+}
+
+export async function codexProbe({ run, launch, exe, playbackQuiet, runLaunched, startModelPlayback }) {
+  const project = launch.project;
+  const capture = join(run, "captured");
+  mkdirSync(capture);
+  const invoke = (args) => runLaunched(launch, exe, args, { timeoutMs: 90_000 });
+  async function checked(args) {
+    const result = await invoke(args);
+    assert.equal(result.code, 0, result.stderr);
+    return result.stdout.trim();
+  }
+  const version = await checked(["--version"]);
+  console.log(version);
+  const install = (args) => checked(["plugin", ...args, ...playbackQuiet.codexArgs]);
+  async function turn(verb, markers, session, script = [{ kind: "text", text: "done" }]) {
+    const prior = new Set(readdirSync(capture));
+    const prompt = `${verb} ${randomUUID()}`;
+    const server = await startModelPlayback("openai-responses", "rewrite", script);
+    try {
+      const result = await invoke([
+        "exec",
+        "--skip-git-repo-check",
+        "--dangerously-bypass-hook-trust",
+        ...playbackQuiet.codexArgs,
+        "-c",
+        'model="hooknostic-playback"',
+        "-c",
+        'model_provider="hooknostic_playback"',
+        "-c",
+        'model_providers.hooknostic_playback.name="Hooknostic Playback"',
+        "-c",
+        `model_providers.hooknostic_playback.base_url="${server.baseUrl}/v1"`,
+        "-c",
+        'model_providers.hooknostic_playback.wire_api="responses"',
+        "-c",
+        "model_providers.hooknostic_playback.requires_openai_auth=false",
+        "-c",
+        `projects={${JSON.stringify(project)}={trust_level="trusted"}}`,
+        ...(session ? ["resume", session] : []),
+        prompt,
+      ]);
+      const rows = readdirSync(capture)
+        .filter((file) => !prior.has(file))
+        .map((file) => JSON.parse(readFileSync(join(capture, file), "utf8")));
+      const record = { version, result, prompt, markers, rows, requests: server.requests, errors: server.errors };
+      json(join(run, `${verb}.json`), record);
+      console.log(`${verb}: exit ${result.code}, ${rows.length} records, ${server.requests.length} requests`);
+      assert.deepEqual(server.errors, []);
+      return record;
+    } finally {
+      await server.close();
+    }
+  }
+  return { run, project, capture, home: launch.values.CODEX_HOME, version, json, install, turn };
+}
