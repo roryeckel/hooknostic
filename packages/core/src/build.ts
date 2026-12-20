@@ -963,9 +963,13 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       if (!componentTargetIds.has(id) || !config.targets[id]) continue;
       const excludeFor = ownEntry(config.components.excludeFor, id);
       const hookEvents = exclusions.get(id)?.hookEvents;
+      const skippedDependencies: string[] = [];
       const loaded = await loadAgentPlugin({
         ...(excludeFor === undefined ? {} : { excludeFor }),
-        onExclude: (path) => recordExcluded(id, path),
+        onExclude: (path) => {
+          recordExcluded(id, path);
+          if (posix.basename(path).toLowerCase() === "node_modules") skippedDependencies.push(path);
+        },
         ...(hookEvents && {
           excludeHookEvents: hookEvents.requested,
           onExcludeHook: (event, index) => {
@@ -1006,6 +1010,24 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         ),
       );
       if (!loaded.package) return fail();
+      // An opaque command may import dependencies shipped by a previous build.
+      // Require author intent after event selection, without traversing the skipped tree.
+      if (loaded.package.specVersion === "1.1.0" && loaded.package.hooks?.length) {
+        for (const path of skippedDependencies.sort()) {
+          if (excludedByTarget(path, config.components.exclude) || excludedByTarget(path, excludeFor)) continue;
+          diagnostics.push({
+            code: "HN503",
+            severity: "error",
+            target: id,
+            location: { file: path },
+            message: `The default exclusion of ${path} could remove a dependency of a selected hooks.json command.`,
+            remediation:
+              "Bundle required dependencies or supply them with components.materialize. " +
+              "If the source directory can be omitted, explicitly match it in components.exclude or components.excludeFor. " +
+              "Use components.exclude when supplying a replacement at the same path; excludeFor also filters provider output.",
+          });
+        }
+      }
       const bridge = config.targets[id]!.hookBridge !== undefined;
       if (bridge && loaded.package.specVersion !== "1.1.0") {
         diagnostics.push({

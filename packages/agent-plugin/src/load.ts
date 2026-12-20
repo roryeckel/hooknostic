@@ -740,8 +740,8 @@ export function agentPluginContentDigest(files: readonly AgentPluginFile[]): str
 
 /**
  * Names never inventoried, at any depth: version control, installed
- * dependencies, and environment/registry secrets. A package that ships
- * `node_modules` or `.env` is never what an author meant to distribute.
+ * dependencies, and environment/registry secrets. A materializer may supply
+ * dependencies independently of the source inventory.
  */
 export const AGENT_PLUGIN_DEFAULT_EXCLUDED_NAMES = [
   ".git",

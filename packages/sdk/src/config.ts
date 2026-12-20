@@ -303,6 +303,9 @@ interface ComponentPolicy<TTarget extends string> {
    * addition to the built-in exclusions: `.git`, `node_modules`, `.env`,
    * `.env.*`, and `.npmrc` at any depth, plus this config file, the hook
    * `entry`, every target output, the build report, and staging directories.
+   * With selected 1.1 hooks.json commands, explicitly match each omitted
+   * node_modules here or in excludeFor. Only excludeFor also filters
+   * materializer output at the same path.
    */
   exclude?: string[];
   /** Additional source-relative exclusions keyed by configured target name. */

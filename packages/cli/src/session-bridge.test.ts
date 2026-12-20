@@ -59,6 +59,40 @@ async function fixture() {
 }
 
 describe("Agent Plugins session bridge", () => {
+  it("checks implicit node_modules omissions after selecting authored events, independently for each package", async () => {
+    const { input, build, config } = await fixture();
+    const direct = {
+      adapter: "copilot",
+      version: registry.copilot.directAgentPlugin!.validatedOn[0]!.version,
+      delivery: "package",
+      output: "direct",
+    };
+    const targets = { editor: translated, direct, portable: { ...portable, checkAgainst: ["direct"] } };
+    const dependency = "runtime/Node_Modules";
+    await mkdir(join(input, dependency), { recursive: true });
+    await writeFile(join(input, dependency, "policy.mjs"), "export default 'review'");
+    const components = { root: "input", excludeFor: { direct: ["**/node_modules"] } };
+    await config({ components, targets });
+    const check = (target: string) => build({ dryRun: true, targets: [target] });
+    expect((await check("direct")).ok).toBe(true);
+    for (const target of ["portable", "editor"]) {
+      const result = await check(target);
+      expect(result.ok).toBe(false);
+      expect(result.report.diagnostics).toContainEqual(
+        expect.objectContaining({ code: "HN503", severity: "error", target, location: { file: dependency } }),
+      );
+    }
+    await config({ components: { root: "input" }, targets });
+    expect((await check("direct")).ok).toBe(false);
+    await config({ components: { root: "input", exclude: ["runtime/node_modules"] }, targets });
+    expect((await build({ dryRun: true })).ok).toBe(true);
+    await config({
+      components: { root: "input", excludeHookEventsFor: { portable: ["SessionStart"] } },
+      targets: { portable },
+    });
+    expect((await check("portable")).ok).toBe(true);
+  });
+
   it.each([
     ["codex", translated, /local marketplace.*missing or invalid plugin\.json.*1\.0/i],
     ["claude", unique, /local marketplace.*none.*SessionStart.*UserPromptSubmit.*Stop/i],
