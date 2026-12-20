@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, expect, it, vi } from "vitest";
 
-import { hostStandardSession, type StandardSessionPlan } from "./agent-plugins-host.js";
+import { hostStandardSession, hostStandardStop, type StandardSessionPlan } from "./agent-plugins-host.js";
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -74,6 +74,67 @@ it("runs each occurrence afresh with identical wire input, resolved cwd, persist
       previous: session.id,
     });
   }
+});
+
+it("combines successful Stop reasons across waves and still runs every command on a continuation", async () => {
+  const { data, session, installation } = setup(`
+    const [kind] = args;
+    writeFileSync(join(process.env.PLUGIN_DATA, kind), JSON.stringify(input));
+    if (kind === "wrong") reply("context");
+    else if (kind !== "abstain") {
+      process.stdout.write(JSON.stringify({decision:"continue", reason:kind==="space"?" \\n":kind}));
+      if (kind === "exit") process.exitCode=1;
+    }`);
+  const kinds = ["first", "exit", "wrong", "abstain", "space", "last"];
+  const plan = {
+    commands: kinds.map((kind) => ["${PLUGIN_ROOT}/test.mjs", kind]),
+    timeoutMs: 10_000,
+    maxOutputBytes: 1024,
+  };
+  const run = (continuationActive: boolean) =>
+    hostStandardStop(plan, { ...session, continuationActive }, installation, new AbortController().signal);
+  for (const active of [false, true, false]) {
+    const result = await run(active);
+    expect(result).toEqual({
+      reasons: active ? [] : ["first", " \n", "last"],
+      limited: active,
+      failures: [
+        { index: 1, reason: "exit 1" },
+        { index: 2, reason: "invalid reply" },
+      ],
+    });
+    for (const kind of kinds) {
+      const path = join(data, kind);
+      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+        hook_event_name: "Stop",
+        session_id: session.id,
+        cwd: session.cwd,
+        continuation_active: active,
+      });
+      rmSync(path);
+    }
+  }
+}, 30_000);
+
+it("requires an explicit Stop flag before launch and counts no failed or abstaining reply against the limit", async () => {
+  const { session, installation, data } = setup(`
+    if (args[0] === "fail") {
+      process.stdout.write('{"decision":"continue","reason":"discard"}');
+      process.exitCode = 1;
+    }`);
+  const plan = { commands: [["test.mjs"], ["test.mjs", "fail"]], timeoutMs: 10_000, maxOutputBytes: 1024 };
+  const signal = new AbortController().signal;
+  for (const flag of [undefined, null, 0, "false"])
+    await expect(
+      hostStandardStop(plan, { ...session, continuationActive: flag as unknown as boolean }, installation, signal),
+    ).rejects.toThrow("continuation_active");
+  expect(existsSync(data)).toBe(false);
+  for (const continuationActive of [false, true])
+    expect(await hostStandardStop(plan, { ...session, continuationActive }, installation, signal)).toEqual({
+      reasons: [],
+      limited: false,
+      failures: [{ index: 1, reason: "exit 1" }],
+    });
 });
 
 it("drains both pipes, enforces one byte limit and isolates launch, wire and exit failures across waves", async () => {

@@ -13,6 +13,7 @@ export {
 export { aggregateStandardReplies } from "./agent-plugins-results.js";
 export {
   hostStandardSession,
+  hostStandardStop,
   STANDARD_COMMAND_CONCURRENCY,
   standardCommandBudgetMs,
   type StandardSessionPlan,

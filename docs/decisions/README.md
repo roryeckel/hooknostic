@@ -61,6 +61,7 @@ Read these when you want to know *why* something works the way it does, not just
 | [0053 — Agent Plugins event selection](0053-agent-plugins-event-selection.md) | How can one package omit an authored event while keeping a guard in the same file? |
 | [0054 — Checking generated groups](0054-agent-plugins-generated-groups.md) | When can a client run a generated tool group but not an opaque command on the same event? |
 | [0055 — Hosting portable commands](0055-agent-plugins-command-host.md) | Who opts in to native translation, and how are independent commands budgeted? |
+| [0056 — One translated continuation per chain](0056-agent-plugins-stop-bridge.md) | When do translated `Stop` commands still run but receive no further follow-up? |
 
 Each record is immutable once accepted; a change of course gets a new record that
 supersedes the old one rather than a silent edit.
