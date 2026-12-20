@@ -772,6 +772,64 @@ describe("Agent Plugins 1.1 export", () => {
     }
   });
 
+  it("requires an explicit node_modules exclusion when re-importing a materialized guard", async () => {
+    const root = await project({});
+    const input = await plugin(root, [commandOnly]);
+    await writeFile(
+      join(input, "review.mjs"),
+      `import decide from "review-policy/index.cjs";process.stdout.write(JSON.stringify(decide()));`,
+    );
+    const configure = (from: string, output: string, exclude?: string[]) =>
+      writeFile(
+        join(root, config),
+        `const provider={id:"policy",plan({outputDir}){
+           return {command:process.execPath,args:["-e",
+             "require('fs').writeFileSync(require('path').join(process.argv[1],'index.cjs'),process.argv[2])",
+             outputDir,'module.exports = () => ({decision:"deny",reason:"Review first."});']};
+         }};
+         export default {
+           components:{root:${JSON.stringify(from)},exclude:${JSON.stringify(exclude)},onInvalid:"warn",
+             materialize:[{provider,inputs:{},into:"node_modules/review-policy"}]},
+           targets:{portable:${JSON.stringify({ ...portable, output })}}
+         };`,
+      );
+    const build = (dryRun: boolean) => buildProject({ configPath: join(root, config), registry: {}, dryRun });
+    const decision = (dir: string) => {
+      const result = spawnSync(process.execPath, ["review.mjs"], { cwd: join(root, dir), encoding: "utf8" });
+      expect(result.status, result.stderr).toBe(0);
+      return JSON.parse(result.stdout);
+    };
+    await configure("plugin", "first");
+    const first = await build(false);
+    expect(first.ok, JSON.stringify(first.report.diagnostics)).toBe(true);
+    expect(decision("first")).toEqual({ decision: "deny", reason: "Review first." });
+    await writeFile(
+      join(root, config),
+      `export default ${JSON.stringify({ components: { root: "first", onInvalid: "warn" }, targets: { portable } })};`,
+    );
+    for (const dryRun of [true, false]) {
+      const result = await build(dryRun);
+      expect(result.ok).toBe(false);
+      expect(result.report.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: "HN503",
+          severity: "error",
+          target: "portable",
+          location: { file: "node_modules" },
+          remediation: expect.stringContaining("components.exclude"),
+        }),
+      );
+    }
+    await expect(readFile(join(root, "dist/hooks.json"))).rejects.toMatchObject({ code: "ENOENT" });
+    await configure("first", "dist", ["node_modules"]);
+    const restored = await build(false);
+    expect(restored.ok, JSON.stringify(restored.report.diagnostics)).toBe(true);
+    expect(restored.report.targets.portable!.standard!.contentDigest).toBe(
+      first.report.targets.portable!.standard!.contentDigest,
+    );
+    expect(decision("dist")).toEqual(decision("first"));
+  }, 30_000);
+
   it("checks final executable modes after materialization and retains a previous export on failure", async () => {
     const root = await project({});
     await plugin(root, [{ command: "./tools/guard" }]);

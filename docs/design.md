@@ -1489,6 +1489,13 @@ no harness version. The received standard input survives as `event.raw`.
   `./` command, declare its path in `components.executableFiles` or provide
   it as a materialized executable. Bare commands are host requirements.
   `check` and `build` never run authored handlers to test availability.
+- If a selected `hooks.json` command might lose a `node_modules` directory
+  to the default exclusions, `check` and `build` fail with HN503. This
+  includes re-imported packages and native delivery. If the root directory
+  contains only development tools, set `components.exclude: ["node_modules"]`.
+  For a nested one, name its path relative to `components.root`. The
+  [rule applies per target](decisions/0053-agent-plugins-event-selection.md#source-dependencies-2026-12-20)
+  after file and event selection. `checkAgainst` uses the export's exclusions.
 
 Without `checkAgainst`, the report says `agent compatibility: not checked`.
 To check the **same directory** against a client, add `checkAgainst: ["editor"]`

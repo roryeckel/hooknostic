@@ -39,6 +39,23 @@ Authors must keep events that share state together when needed. Excluding
 a declaration neither removes scripts nor disables providers. The remaining
 package must still qualify for its delivery route.
 
+## Source dependencies (2026-12-20)
+
+A package may ship a prompt guard that imports a policy from `node_modules`.
+Re-importing it used to keep the command but omit the policy. A failed
+import gives the client no denial. The same directory in a development
+checkout might contain only build tools. Hooknostic cannot tell which by
+inspecting a command's arguments.
+
+If any authored 1.1 command survives file and event selection, require
+an explicit `components.exclude` or `components.excludeFor` match for
+each `node_modules` pruned by default in that target's source. Fail
+before entry evaluation or materialization, including for standalone
+exports. Keep the loader's exclusions: do not traverse installed trees
+or copy them implicitly. A materializer can still supply a replacement
+after a global source exclusion. As in ADR-0038, a target-specific
+exclusion would also filter that replacement.
+
 ## Direct coexistence (2026-12-20)
 
 Check the selected portable events and the whole target's native chain

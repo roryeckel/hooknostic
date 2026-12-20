@@ -110,6 +110,19 @@ The [second config](../../examples/portable-hooks/reimport.config.json) points
 `groups` is empty. The second build sees commands, not the TypeScript source
 that produced one of them.
 
+### What if a command imports a dependency?
+
+Hooknostic skips `node_modules` even inside a previously built package.
+If a `hooks.json` command remains, HN503 asks you to confirm that omission.
+For example, if only your build tools use the package's root `node_modules`,
+set `components: { root: "./plugin", exclude: ["node_modules"] }`.
+
+If a guard imports a policy from that directory, bundle the policy into
+the script first. Otherwise a missing import can leave the client with no
+denial. For a standalone export you can also explicitly exclude the source
+directory and supply the files again with `components.materialize`. Use
+`exclude` for this: `excludeFor` would omit the replacement files too.
+
 ## Check a specific client
 
 To check the same portable package against Copilot, replace `targets` in
