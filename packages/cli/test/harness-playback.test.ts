@@ -6152,10 +6152,15 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
   // for drift as well as observing the decisions and contexts by effect.
   const direct = adapter?.directAgentPlugin;
   const version = playbackVersion ?? adapter?.harness.referenceVersion;
-  const mixed = direct?.nativeCompanions?.find((group) => group.events.includes("prompt.before"));
+  const mixed = direct?.nativeCompanions?.find((group) => !group.requires && !group.requiresNative);
   const withStop = direct?.nativeCompanions?.find((group) => group.requires === "Stop");
-  const nativeStop = direct?.nativeCompanions?.find((group) => group.requiresNative === "turn.stop");
-  for (const { label, profile, named, stopCompanion, withoutPortableStop } of [
+  const nativeStop = direct?.nativeCompanions?.find(
+    (group) => group.requiresNative?.length === 1 && group.requiresNative.includes("turn.stop"),
+  );
+  const nativePair = direct?.nativeCompanions?.find(
+    (group) => group.requiresNative?.includes("prompt.before") && group.requiresNative.includes("turn.stop"),
+  );
+  for (const { label, profile, named, ...options } of [
     { label: "re-exported", profile: direct, named: false },
     { label: "native and authored", profile: mixed, named: true },
     ...["session", "stop", "both"].map((mode) => ({
@@ -6171,6 +6176,12 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
       named: true,
       stopCompanion: mode,
       withoutPortableStop: true,
+    })),
+    ...["pair", "full"].map((mode) => ({
+      label: `native prompt and stop ${mode === "full" ? "with" : "without"} native session`,
+      profile: nativePair,
+      named: true,
+      probeNativeStop: mode,
     })),
   ]) {
     const directBuilds = profile?.validatedOn.map((record) => record.version).sort(semver.compare);
@@ -6192,8 +6203,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
             run,
             exe: "copilot",
             route,
-            stopCompanion,
-            withoutPortableStop,
+            ...options,
             // On a later watch build, run the newest verified package without
             // pretending the compiler already has evidence for that client.
             ...(named ? { namedVersion: directBuilds!.find((v) => v === version) ?? directBuilds!.at(-1) } : {}),

@@ -555,7 +555,10 @@ export interface DirectAgentPluginProfile {
   readonly nativeCompanions?: readonly (NativeCompanionProfile & {
     readonly portableEvents: readonly AgentPluginHookEvent[];
     readonly requires?: AgentPluginHookEvent;
-    readonly requiresNative?: HookIR["event"];
+    /** Every listed event must occur in the selected native chain. */
+    readonly requiresNative?: readonly HookIR["event"][];
+    /** Additional behavior specific to this combination. */
+    readonly scope?: string;
   })[];
   /** Other limits of this route, checked against the final package. */
   problems(source: AgentPluginPackageV1_1, inventory: DirectPackageInventory): string[];

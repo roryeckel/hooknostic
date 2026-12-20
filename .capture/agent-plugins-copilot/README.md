@@ -19,6 +19,9 @@ drive with `--named-version 1.0.129` (use the installed version). Repeat
 that named drive with `--stop-companion session`, `--stop-companion stop`
 and `--stop-companion both`. Repeat `stop` and `both` with
 `--without-portable-stop` to request follow-ups only from native hooks.
+For a native prompt guard in the same package, replace those two options
+with `--probe-native-stop pair` or `--probe-native-stop full`
+([named builds](#native-prompt-and-stop-in-one-named-build)).
 Omit `--stop-companion` and add
 `--probe-mixed-stop` to that named command for the **separate**, manually
 assembled continuation counterexample below. Use `--probe-sibling-stop`
@@ -301,8 +304,8 @@ with the same native prompt chain. This time that plugin's own native
 - `--probe-native-stop overlay` copies a 1.1 manifest, `hooks.json` and
   script onto that native output after compilation. It adds a second,
   re-imported plugin. Each has just `SessionStart` and `UserPromptSubmit`
-  as portable events. This experimental combination tests the client,
-  not a supported compiler route.
+  as portable events. This control tests the client independently of
+  the named 1.1 package compiler.
 
 On Copilot CLI 1.0.128 and 1.0.129, Windows and Linux x64, `-p` via
 directory, local and git marketplaces, both cases produced the same
@@ -319,6 +322,38 @@ neither ran on the continuation.
 The `solo` directory control on Linux x64 also passed on 1.0.101 and
 1.0.106. A native prompt hook can block the same plugin's requested
 follow-up even on clients that don't need to read a 1.1 package.
+
+### Native prompt and stop in one named build
+
+**Live probe, 2026-12-20.** Copilot CLI 1.0.128 and 1.0.129, Windows
+and Linux x64, headless `-p` via `--plugin-dir`, local and git marketplaces.
+Use the compiler output directly. `--probe-native-stop pair` selects
+native `prompt.before` and `turn.stop`; `full` adds `session.start`.
+Both use the approximate floor for native prevention. The two plugins
+declare only `SessionStart` and `UserPromptSubmit` as portable commands.
+The second plugin is re-imported after relocation as above.
+
+- `Describe` and `Updated`: one native follow-up with both ordered
+  native context additions. The raw and SDK stop flags went from `false`
+  to `true`. No portable prompt command ran on that follow-up.
+- `Deny`, `Own`, `Sibling`: the native guard and each portable guard
+  could independently block a submission before any request or stop.
+  All three prompt handlers ran, including those in the other plugin.
+- `Intercept`: the native guard blocked its own plugin's instruction after
+  one response. `Abstain` resumed with a fresh `false` flag. `Repeat`
+  submitted the blocked instruction externally and the same guard blocked
+  it before any request. Its inputs differed only by `timestamp`. Both
+  portable prompt commands ran on the external replay.
+- `Fail`: the second plugin's failed prompt command contributed no
+  context. The first plugin's context reached the model. No denied
+  prompt, instruction or associated context appeared in later requests.
+- Each new session had both portable start contexts once. Only `full`
+  added native session context and replaced it on resume. After updating
+  the first plugin, both retained their own data.
+
+The two native hooks interact just as they do in the `solo` control.
+Selecting this combination requires its own evidence. It does not
+qualify a package containing portable `Stop` and native `prompt.before`.
 
 ### What if two plugins have the same name?
 

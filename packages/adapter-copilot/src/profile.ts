@@ -716,6 +716,15 @@ export const nativeStopEvidence = buildsWithBothDrives.map((version) => ({
   what: "Agent Plugins 1.1, Windows and Linux x64, headless -p via --plugin-dir and local and git marketplaces: native turn.stop with or without session.start beside portable SessionStart and UserPromptSubmit, without portable Stop or native prompts. Only the native reason reached each requested follow-up, including on resume and after update. Portable prompts ran once per submission. Denial, failure, context and state controls passed.",
 }));
 
+export const nativePairEvidence = buildsWithBothDrives.map((version) => ({
+  id: `copilot-native-pair-${version}`,
+  version,
+  date: "2026-12-20",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-copilot",
+  what: "Agent Plugins 1.1, Windows and Linux x64, headless -p via --plugin-dir and local and git marketplaces: native prompt.before and turn.stop with or without session.start beside portable SessionStart and UserPromptSubmit. The native guard could block its own plugin's follow-up and the identical external prompt. Portable prompt commands ran only on submissions. Denial, failure, resume, context and update controls passed.",
+}));
+
 export const discoveryControls = [
   {
     id: "copilot-portable-hooks-absent",
@@ -754,6 +763,7 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
   ...siblingStopControls,
   ...mixedStopEvidence,
   ...nativeStopEvidence,
+  ...nativePairEvidence,
   ...directoryNameControls,
   currentPrompt.record,
   ...currentPrompt.reentry,

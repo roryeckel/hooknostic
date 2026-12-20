@@ -73,7 +73,7 @@ function assemble(
       ? ["Describe", "Abstain"]
       : ["Describe"];
   const intercept = probeSiblingStop || Boolean(probeNativeStop);
-  const session = stopCompanion !== "stop";
+  const session = stopCompanion !== "stop" && probeNativeStop !== "pair";
   const helpers = copilotLaunch(run, { home: join(run, "build-home"), caseRoot: join(run, "build-tmp") });
   for (const [i, folder] of names.entries()) {
     const name = sharedName ?? folder;
@@ -173,7 +173,7 @@ function assemble(
               record("stop",e,ctx);
               const step=readFileSync(${JSON.stringify(join(run, "step"))},"utf8");
               if(${Boolean(probeNativeStop)}) {
-                if(e.continuationActive===false && (step==="Describe" || step==="Intercept"))
+                if(e.continuationActive===false && ["Describe","Intercept","Updated"].includes(step))
                   return preventStop("${markers.stopb}"+step);
                 return;
               }
@@ -202,7 +202,7 @@ function assemble(
       `,
       );
     }
-    if (i === 0 && (delegation === "native" || probeNativeStop)) {
+    if (i === 0 && (delegation === "native" || probeNativeStop === "solo" || probeNativeStop === "overlay")) {
       // Compile the native chain alone, with no portable commands in its source.
       json(join(cwd, "native/plugin.json"), {
         ...read(join(dir, "plugin.json")),
@@ -219,8 +219,7 @@ function assemble(
         namedVersion,
       );
       if (probeNativeStop === "overlay") {
-        // Experimental layout, not a supported compiler output. Does adding
-        // only portable starts and prompts change the native round trip?
+        // Keep the hand-assembled control independent of the named compiler.
         cpSync(dir, output, { recursive: true });
       }
       mkdirSync(join(market, "plugins"), { recursive: true });
@@ -354,14 +353,19 @@ async function serve(run, market) {
 export function verifyPromptReentry({ rows, requests, result, markers, prompt }, verb, session, project, source) {
   const reason = markers.stopb + verb;
   const blockedReason = markers.stopb + "Intercept";
-  // [native prompts, stop flags, model requests, exit code]
-  const [prompts, flags, turns, code] = {
+  // [native prompts, stop flags, model requests, exit code, denial reason]
+  const [prompts, flags, turns, code, denial] = {
     Describe: [[prompt, reason], [false, true], 2, 0],
-    Intercept: [[prompt, reason], [false], 1, 1],
+    Deny: [[prompt], [], 0, 1, markers.reason],
+    Own: [[prompt], [], 0, 1, markers.own],
+    Sibling: [[prompt], [], 0, 1, markers.sibling],
+    Intercept: [[prompt, reason], [false], 1, 1, markers.reason],
     Abstain: [[prompt], [false], 1, 0],
-    Repeat: [[blockedReason], [], 0, 1],
+    Repeat: [[blockedReason], [], 0, 1, markers.reason],
+    Fail: [[prompt], [false], 1, 0],
+    Updated: [[prompt, reason], [false, true], 2, 0],
   }[verb];
-  const start = verb === "Describe";
+  const start = verb === "Describe" || verb === "Updated";
   if (verb === "Repeat") assert.equal(prompt, blockedReason);
   const native = rows.filter((row) => row.kind === "ts");
   assert.deepEqual(native.map((row) => row.input.prompt).sort(), prompts.sort());
@@ -371,9 +375,13 @@ export function verifyPromptReentry({ rows, requests, result, markers, prompt },
     assert.deepEqual(input, { sessionId: session, cwd: project, prompt: input.prompt, timestamp: input.timestamp });
   }
   const starts = rows.filter((row) => row.kind === "session");
-  assert.equal(starts.length, 1);
-  assert.equal(starts[0].input.source, start ? "new" : "resume");
-  assert.equal(starts[0].input.sessionId, session);
+  assert.equal(starts.length, source === "pair" ? 0 : 1);
+  for (const { input, harness } of starts) {
+    assert.deepEqual(harness, { id: "copilot", nativeEvent: "sessionStart" });
+    assert.equal(input.cwd, project);
+    assert.equal(input.source, start ? "new" : "resume");
+    assert.equal(input.sessionId, session);
+  }
   const stops = rows.filter((row) => row.kind === "stop");
   const nativeFlags = source === "sibling" ? [] : flags;
   assert.deepEqual(
@@ -385,7 +393,7 @@ export function verifyPromptReentry({ rows, requests, result, markers, prompt },
     nativeFlags,
   );
   for (const { root, input, harness } of stops) {
-    assert.equal(root, starts[0].root);
+    assert.equal(root, native[0].root);
     assert.equal(input.sessionId, session);
     assert.equal(input.cwd, project);
     assert.deepEqual(harness, { id: "copilot", nativeEvent: "agentStop" });
@@ -412,13 +420,15 @@ export function verifyPromptReentry({ rows, requests, result, markers, prompt },
   });
   assert.deepEqual(observed.sort(), expected.sort());
   assert.equal(result.code, code, result.stderr);
-  assert.equal(result.stderr.includes(markers.reason), code === 1);
+  if (denial) assert(result.stderr.includes(denial));
+  assert.equal(result.stderr.includes(markers.reason), denial === markers.reason);
   assert.equal(requests.length, turns);
   for (const request of requests) {
     const messages = JSON.stringify(request.messages);
     assert(!messages.includes(blockedReason));
     assert(!messages.includes(markers.forbidden));
     assert(!messages.includes(markers.reason));
+    assert(!messages.includes(markers.failure));
     assert.equal(messages.split(prompt).length - 1, 1);
   }
   if (turns === 2) {
@@ -427,6 +437,33 @@ export function verifyPromptReentry({ rows, requests, result, markers, prompt },
     assert.equal(next.split(reason).length - 1, 1);
     assert(next.includes(markers.first + "\n\n" + markers.last));
   }
+}
+
+// Count context in the full model history. A denial must also keep the
+// context that other handlers returned for that prompt out of later turns.
+export function verifyNativePair({ rows, requests, markers, prompt }, verb, mode, denied) {
+  const fresh = verb === "Describe" || verb === "Updated";
+  const root = rows.find(({ kind }) => kind === "a").PLUGIN_ROOT;
+  for (const row of rows.filter((row) => !row.PLUGIN_ROOT)) assert.equal(row.root, root);
+  if (!requests.length) denied.push(prompt);
+  for (const [index, request] of requests.entries()) {
+    const messages = JSON.stringify(request.messages);
+    for (const blocked of denied) assert(!messages.includes(blocked));
+    for (const key of ["starta", "startb"]) assert.equal(messages.split(markers[key]).length - 1, 1);
+    for (const key of ["session", "resumed"])
+      assert.equal(messages.split(markers[key]).length - 1, Number(mode === "full" && fresh === (key === "session")));
+    const additions = fresh ? 1 : verb === "Fail" ? 3 : 2;
+    assert.equal(messages.split(markers.a).length - 1, additions);
+    assert.equal(messages.split(markers.b).length - 1, Math.min(additions, 2));
+    // The native prompt chain runs once more for the allowed continuation.
+    const ordered = markers.first + "\\n\\n" + markers.last;
+    assert.equal(messages.split(ordered).length - 1, additions + Number(!fresh) + index);
+  }
+  if (!requests.length) return;
+  const submitted = requests[0].messages.at(-1).content;
+  assert.equal(submitted.includes(markers.a), verb !== "Abstain");
+  assert.equal(submitted.includes(markers.b), verb !== "Abstain" && verb !== "Fail");
+  assert.equal(submitted.includes(markers.first + "\n\n" + markers.last), verb !== "Abstain");
 }
 
 // The selected stop handlers share one continuation. Files are sorted by capture time;
@@ -498,7 +535,8 @@ export async function drive({
     delegation,
   ].filter(Boolean);
   assert(!probes.length || (namedVersion && probes.length === 1));
-  if (probeNativeStop !== undefined) assert(["solo", "overlay"].includes(probeNativeStop));
+  if (probeNativeStop !== undefined) assert(["solo", "overlay", "pair", "full"].includes(probeNativeStop));
+  const nativePair = probeNativeStop === "pair" || probeNativeStop === "full";
   const reentry = probeSiblingStop ? "sibling" : probeNativeStop;
   if (stopCompanion !== undefined) assert(["session", "stop", "both"].includes(stopCompanion));
   if (withoutPortableStop) assert(stopCompanion === "stop" || stopCompanion === "both");
@@ -616,8 +654,11 @@ export async function drive({
     const denied = [];
     const seen = new Set();
     const state = new Map();
+    const reentryVerbs = nativePair
+      ? ["Describe", "Deny", "Own", "Sibling", "Intercept", "Abstain", "Repeat", "Fail", "Updated"]
+      : ["Describe", "Intercept", "Abstain", "Repeat"];
     const verbs = reentry
-      ? ["Describe", "Intercept", "Abstain", "Repeat"]
+      ? reentryVerbs
       : negative
         ? ["Deny"]
         : probeMixedStop
@@ -706,14 +747,32 @@ export async function drive({
         }
         const start = !session;
         session ??= reentry
-          ? rows.find((row) => row.kind === "session")?.input.sessionId
+          ? rows.find((row) => row.kind === "ts")?.input.sessionId
           : rows.find((row) => row.kind === "a")?.input.session_id;
         assert(session);
+        let portable = rows.filter((row) => row.input.hook_event_name);
+        if (!reentry || nativePair) {
+          for (const row of portable) {
+            const root = row.PLUGIN_ROOT ?? row.root;
+            assert.equal(root, row.cwd);
+            const dir = roots[Number(row.kind === "b")];
+            if (hosted) assert(root.startsWith(launch.root) && root !== dir);
+            else assert.equal(root, dir);
+            if (row.kind !== "a" && row.kind !== "b") continue;
+            assert(isAbsolute(row.PLUGIN_DATA));
+            assert.equal(row.PLUGIN_DATA, row.dataArg);
+            if (state.has(row.kind)) assert.equal(state.get(row.kind), row.PLUGIN_DATA);
+            state.set(row.kind, row.PLUGIN_DATA);
+            if (verb !== "Describe") assert.equal(row.prior, row.kind);
+            assert.equal(row.version, verb === "Updated" && row.kind === "a" ? "1.0.1" : "1.0.0");
+          }
+          assert.notEqual(state.get("a"), state.get("b"));
+        }
         if (reentry) {
           verifyPromptReentry(capture, verb, session, project, reentry);
+          if (nativePair) verifyNativePair(capture, verb, reentry, denied);
           continue;
         }
-        let portable = rows.filter((row) => row.input.hook_event_name);
         if (namedVersion) {
           const native = rows.filter((row) => !row.input.hook_event_name);
           if (probeMixedStop) {
@@ -778,22 +837,8 @@ export async function drive({
               ...(event === "Stop" ? { continuation_active: active } : {}),
             });
             if (row.kind === "stop") assert.equal(row.active, active);
-            const root = row.PLUGIN_ROOT ?? row.root;
-            assert.equal(root, row.cwd);
-            const dir = join(market, "plugins", names[Number(row.kind === "b")]);
-            if (hosted) assert(root.startsWith(launch.root) && root !== dir);
-            else assert.equal(root, dir);
-            if (row.PLUGIN_ROOT) {
-              assert(isAbsolute(row.PLUGIN_DATA));
-              assert.equal(row.PLUGIN_DATA, row.dataArg);
-              if (state.has(row.kind)) assert.equal(state.get(row.kind), row.PLUGIN_DATA);
-              state.set(row.kind, row.PLUGIN_DATA);
-              if (verb !== "Describe") assert.equal(row.prior, row.kind);
-              assert.equal(row.version, verb === "Updated" && row.kind === "a" ? "1.0.1" : "1.0.0");
-            }
           }
         }
-        assert.notEqual(state.get("a"), state.get("b"));
         if (prevented) {
           denied.push(prompt);
           assert.equal(server.requests.length, 0);

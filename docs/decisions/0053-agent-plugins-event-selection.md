@@ -60,6 +60,12 @@ Without portable `Stop`, the [native stop case](../../.capture/agent-plugins-cop
 requires a selected `turn.stop` hook. It can include `session.start`.
 A session hook alone still qualifies under the original session and
 prompt evidence. Excluding `Stop` can therefore change which evidence
-is needed even though it never removes a TypeScript hook. A native
-prompt hook and a native stop hook do not qualify together by combining
-the two cases.
+is needed even though it never removes a TypeScript hook.
+
+Qualify [native `prompt.before` and `turn.stop` together](../../.capture/agent-plugins-copilot/README.md#native-prompt-and-stop-in-one-named-build)
+with independent evidence, optionally with `session.start`, when no
+portable `Stop` remains. The guard can block the same plugin's requested
+follow-up even in a native-only installation. Adding a portable session
+reminder should preserve that behavior. Report the interaction for this
+combination and retain the `approximate` rating for native prevention.
+Never skip the guard based on matching prompt text.

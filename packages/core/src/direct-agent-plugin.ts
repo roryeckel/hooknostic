@@ -30,10 +30,11 @@ function companionFor(
   native: NativeCompanionReport["native"],
 ) {
   const hooks = source.hooks ?? [];
+  const nativeEvents = new Set(native.map(({ event }) => event));
   const candidates = profile.nativeCompanions?.filter(
     (candidate) =>
       (!candidate.requires || hooks.some(({ event }) => event === candidate.requires)) &&
-      (!candidate.requiresNative || native.some(({ event }) => event === candidate.requiresNative)) &&
+      (!candidate.requiresNative || candidate.requiresNative.every((event) => nativeEvents.has(event))) &&
       hooks.every(({ event }) => candidate.portableEvents.includes(event)),
   );
   // Let nativeCompanion diagnose individual conflicts when there is only
@@ -62,7 +63,10 @@ export function planDirectPackage(
     route: "unavailable",
     authored: authoredCommands(source),
     ...selected.report,
-    ...(route ? { scope: route.profile.scope, evidence: route.evidence } : {}),
+    ...(route && {
+      scope: [route.profile.scope, selected.report.nativeEvidence && companion?.scope].filter(Boolean).join(". "),
+      evidence: route.evidence,
+    }),
   };
   const report: AgentPluginTargetReport = { status: "failed", components: {}, omissions: [], direct };
   const diagnostics: Diagnostic[] = [];
@@ -82,7 +86,7 @@ export function planDirectPackage(
   }
   if (components.runtimePackage || Object.keys(components.mcpEnvironment ?? {}).length)
     reject("Direct Agent Plugins delivery cannot install runtimePackage or forward mcpEnvironment.");
-  const context = companion
+  const context = companion?.requires
     ? direct.authored.find(({ event }) => event === companion.requires)?.pointer
     : [
         ...direct.authored.map(({ pointer }) => pointer),
