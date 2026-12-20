@@ -653,3 +653,43 @@ assumption](../../docs/decisions/0057-agent-plugins-installation-assumption.md).
 The tests cover headless `-p` with user-scope installs from a local
 marketplace. They do not establish interactive behavior, copied installs,
 other events or a separate native dispatcher.
+
+## Does Claude wait for both prompt hooks?
+
+**Live probes, 2026-12-20.** Claude Code 2.1.353, Windows and Linux x64
+(Ubuntu under WSL2), Node 24.20.0. Use the [installation setup](#reproduce-the-installation-controls)
+and the same loopback model, with only loopback up on Linux:
+
+```sh
+node --experimental-strip-types .capture/agent-plugins-boundaries/claude.mjs --prefix "$prefix" --scratch "$scratch" --prompts
+```
+
+The [driver](claude-prompts.mjs) installs `harbor@tests` and
+`control@tests` at user scope. Each registers the same relative path
+for a native `UserPromptSubmit` hook, with a ten-second timeout. Each
+[recorder](claude-prompt-hook.mjs) writes a separate entry marker with
+stdin and a random token. One waits two seconds. The other must see the
+slow one's entry marker before replying. Each writes a completion marker
+immediately before replying. The markers coordinate this experiment only.
+The verifier reads completions after a final slow control so a detached
+process still has time to write. Keep `prompts.json` and the markers local.
+
+On each host, one `claude -p` session and twelve same-id resumes gave
+26 entries and 22 completions. Both plugins received the same submitted
+text, session id and project directory each time.
+
+- Five allowed submissions each made one agent request with both new
+  tokens. Eight denials made no model requests and returned the denying
+  token to the caller. No denied prompt or either of its tokens reached
+  a later request.
+- Both hooks reached their completion marker on allow and when the slow
+  one denied. When the fast one denied, the slow one **never reached its
+  marker**. This held in both directions, with both JSON `decision: "block"`
+  and exit 2 with the reason on stderr.
+
+This tests independent native registrations, not direct portable hooks.
+An interrupted command host cannot guarantee starting a second wave of
+portable commands. [§7.3.3](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#733-command-execution-and-results)
+requires invoking every applicable handler across enabled plugins, even
+when a sibling has already denied the request. Unique plugin names alone
+therefore do not qualify this translation.

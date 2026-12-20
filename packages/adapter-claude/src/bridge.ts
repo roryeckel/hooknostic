@@ -2,7 +2,7 @@ import type { AgentPluginSessionBridge } from "@hooknostic/core";
 import { nodeBridgeEntry, nodeBridgeProblems } from "@hooknostic/core";
 
 import { claudeHookRuntimePath } from "./generate.js";
-import { sessionBridgeEvidence } from "./profile.js";
+import { promptBridgeControls, sessionBridgeEvidence } from "./profile.js";
 
 const packageRoot = "portable";
 
@@ -13,6 +13,13 @@ export const sessionBridge: AgentPluginSessionBridge = {
   requiresUniquePluginName: true,
   scope:
     "Windows/Linux x64, claude -p, user-scope local marketplace, Node on PATH; packaged .mjs scripts at the root or under runtime/. The installer must keep the plugin name unique across all enabled plugins, including other marketplaces. A same-name plugin can suppress these hooks.",
+  counterexamples: {
+    UserPromptSubmit: {
+      rationale:
+        "With two uniquely named local marketplace plugins (Windows/Linux x64, claude -p), a fast denial interrupted the sibling prompt hook. Independent bridges cannot guarantee invocation of later commands (§7.3.3).",
+      validatedOn: promptBridgeControls,
+    },
+  },
   events: {
     SessionStart: {
       scope:
