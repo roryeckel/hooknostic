@@ -580,3 +580,76 @@ Nor does a writable directory alone establish the
 [per-installation state contract](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#91-subprocess-environment).
 The newer installer's refusal addresses the tested data-path conflict,
 not the missing callbacks. These controls qualify no portable route.
+
+## Translated Claude SessionStart
+
+**Live probes, 2026-12-19.** Claude Code 2.1.353, Windows and Linux x64
+(Ubuntu under WSL2), Node 24.20.0. Can two uniquely named marketplace
+plugins each run a complete 1.1 export before the first root request?
+Which native starts represent new sessions?
+
+Use the [installation setup](#reproduce-the-installation-controls) above:
+
+```sh
+node --experimental-strip-types .capture/agent-plugins-boundaries/claude.mjs --prefix "$prefix" --scratch "$scratch" --bridge
+node --experimental-strip-types .capture/agent-plugins-boundaries/claude.mjs --prefix "$prefix" --scratch "$scratch" --sizes
+```
+
+The [driver](claude-bridge.mjs) and offline playback share the same
+[isolated launch](claude-probe.mjs) and scripted model. Each capture
+uses its own config directory. Keep the raw requests and records local.
+Linux had only loopback up.
+
+### Native controls
+
+Before translating, we installed `harbor@tests` and `control@tests` as in
+the installation controls, both with the same relative recorder path.
+Both ran. Starting with a fresh `claude -p` session, we passed its id
+to `--resume` and then separately to `--resume … --fork-session`. On
+both hosts native stdin had `source: "startup"` on the first turn,
+`"resume"` with the original id, and `"fork"` with a new id and transcript.
+The returned session id agreed with stdin each time. See the Windows
+[resume](../../fixtures/claude/2.1/session-start-resume.input.json) and
+[fork](../../fixtures/claude/2.1/session-start-fork.input.json) payloads.
+Delegation through `Agent` did not add a start. A delayed context from
+one plugin reached the initial request alongside the other's immediate
+context, including after a 6.1 s delay under a 10 s native timeout.
+
+### Generated packages
+
+`--bridge` uses the [same standalone input](session-package.mjs) as
+the Codex test, with distinct plugin names. The production CLI combines
+seven authored commands and one generated group of two TypeScript hooks.
+It then builds the relocated export in a second project without an entry
+or SDK, with `hookBridge: { assumeUniquePluginName: true }`. The driver
+copies each result into a local marketplace whose path contains a space.
+Each outer `hooks/hooks.json` uses the same relative exec-form command.
+The nested `portable/hooks.json` still matches the standalone export.
+
+- Startup, fork and a new session after updating `harbor` each recorded
+  14 authored invocations. Same-id resume recorded zero. The last session
+  made three agent requests: root, delegated task, root with matching tool
+  result. No additional start accompanied that task.
+- Each invocation got only `hook_event_name`, `session_id` and project
+  `cwd`. The child ran in its installed `portable/` directory. Both
+  reserved arguments matched their environment values. A literal argument
+  with quotes, spaces, shell punctuation, an unknown placeholder and an
+  emoji arrived intact. Both installations read their own original data
+  markers after the fork and update.
+- The first root request contained the two successful duplicate commands'
+  distinct tokens, the token from a command writing 300,000 stderr bytes
+  and the two TypeScript contributions in order, once per installation.
+  The fork also included old messages, so the verifier checks the new
+  context. No token from a double JSON reply, exit 1, timeout after writing
+  a reply or combined-output overflow reached any request.
+- `--sizes` uses a separate one-command package with a 17 MiB limit.
+  Claude included the entire value with 4 KiB of padding. At 16 KiB,
+  1 MiB, 8 MiB and 16 MiB it included a preview and path. Each referenced
+  file under the run folder matched the entire returned string byte for
+  byte. These are samples, not an inferred threshold.
+
+This qualifies only `SessionStart` under the [installation
+assumption](../../docs/decisions/0057-agent-plugins-installation-assumption.md).
+The tests cover headless `-p` with user-scope installs from a local
+marketplace. They do not establish interactive behavior, copied installs,
+other events or a separate native dispatcher.

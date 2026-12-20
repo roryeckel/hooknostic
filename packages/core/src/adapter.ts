@@ -570,6 +570,9 @@ export interface SessionBridgeProfile {
 export interface AgentPluginSessionBridge {
   readonly specVersion: "1.1.0";
   readonly scope: string;
+  /** One enabled installation can suppress another of the same name.
+   * A package build cannot verify the recipient's other installations. */
+  readonly requiresUniquePluginName?: true;
   readonly events: Readonly<Partial<Record<SessionBridgeEvent, SessionBridgeProfile>>>;
   /** Observed failures of native translation. Explanations only: these
    * records must never contribute to a route's positive evidence. */

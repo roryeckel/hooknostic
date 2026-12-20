@@ -100,6 +100,9 @@ export const DEFAULT_RUNTIME: Required<RuntimePolicy> = {
 
 /** Per-command limits for opt-in native translation of Agent Plugins 1.1 hooks (ADR-0055). */
 export interface HookBridgeConfig {
+  /** The installer keeps this plugin name unique across all enabled plugins.
+   * Required only on routes that depend on this installation condition. */
+  assumeUniquePluginName?: true;
   /** Wall time per child, in milliseconds. Default 5,000. */
   timeoutMs?: number;
   /** Combined stdout and stderr bytes per child. Default 1 MiB. */

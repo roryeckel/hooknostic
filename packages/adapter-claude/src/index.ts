@@ -15,6 +15,7 @@ import type { CapabilityLevels } from "@hooknostic/runtime";
 import type { ModelSources, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyClaude } from "./apply.js";
+import { sessionBridge } from "./bridge.js";
 import { decodeClaude } from "./decode.js";
 import { claudeHookRuntimePath, generateClaudeArtifacts } from "./generate.js";
 import { claudeHarness } from "./harness.js";
@@ -151,6 +152,7 @@ export function claudeAdapter(): HarnessAdapter {
     projectComponentProfiles,
     skillInvocationPolicy: { destination: ".claude/skills", projectFiles: claudeSkillPolicy },
     agentPluginProjector: claudeAgentPluginProjector,
+    sessionBridge,
     // Claude spawns `node <artifact>` per hook event.
     shimExecution: "command",
 

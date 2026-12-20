@@ -7288,6 +7288,7 @@ var nativeTargetConfigSchema = object({
   version: string2().min(1),
   delivery: _enum(["package", "project"]),
   hookBridge: object({
+    assumeUniquePluginName: literal(true).optional(),
     timeoutMs: number2().int().positive().max(MAX_TIMER_DELAY_MS).optional(),
     maxOutputBytes: number2().int().positive().max(Number.MAX_SAFE_INTEGER).optional()
   }).strict().optional(),

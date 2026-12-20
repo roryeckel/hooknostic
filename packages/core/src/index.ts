@@ -10,6 +10,7 @@ export * from "./matrix.js";
 export * from "./mcp-launcher.js";
 export * from "./native-matcher.js";
 export * from "./native-timeout.js";
+export * from "./node-bridge.js";
 export * from "./ir.js";
 export * from "./load.js";
 export * from "./materialize.js";

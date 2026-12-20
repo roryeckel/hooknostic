@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "event": "session.start",
+  "harness": { "id": "claude", "nativeEvent": "SessionStart" },
+  "session": {
+    "id": "9304a7db-da8d-4503-a5eb-47b23dcf8c31",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\claude-boundary-Yl6Qx2\\project"
+  },
+  "correlation": {},
+  "how": "fork"
+}

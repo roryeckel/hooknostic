@@ -155,6 +155,15 @@ in playback require a single combined follow-up, even when every installed
 TypeScript group asks again. They also verify the resumed prompt, the
 failure-only case and the absence of a root stop on delegated completion.
 
+The [Claude Code installation controls](../.capture/agent-plugins-boundaries/README.md#which-claude-code-installations-run-hooks)
+test same-name suppression and saved-data collisions separately. From
+the first build in Claude's `sessionBridgeEvidence`, playback installs two
+uniquely named [translated packages](../.capture/agent-plugins-boundaries/README.md#translated-claude-sessionstart).
+It checks the first request on startup and fork, no new invocations on
+same-id resume or delegation, failure isolation and state across an update.
+Use `HOOKNOSTIC_PLAYBACK_VERSION` to drive that build when the reference
+predates it. A successful watch run does not qualify a new build.
+
 The Claude, Codex, OpenCode v1, Pi and Copilot playback lanes also configure and
 call the in-repository stdio MCP fixture server. The dedicated MCP drive requires
 its tool to reach both `tool.before` and `tool.after` as normalized `mcp`

@@ -6,13 +6,14 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { claudeAdapter } from "@hooknostic/adapter-claude";
 import { codexAdapter } from "@hooknostic/adapter-codex";
 import { copilotAdapter } from "@hooknostic/adapter-copilot";
 import { buildProject } from "@hooknostic/core";
 import { hooknosticConfigSchema } from "@hooknostic/sdk/schemas";
 
 const cli = fileURLToPath(new URL("../bin/hooknostic.mjs", import.meta.url));
-const registry = { codex: codexAdapter(), copilot: copilotAdapter() };
+const registry = { claude: claudeAdapter(), codex: codexAdapter(), copilot: copilotAdapter() };
 const start = registry.codex.sessionBridge!.events.SessionStart!;
 const stop = registry.codex.sessionBridge!.events.Stop!;
 const versions = start.validatedOn.map((record) => record.version);
@@ -20,6 +21,12 @@ const companion = start.nativeCompanion!;
 const together = companion.validatedOn.map((record) => record.version).join(" || ");
 const editor = { adapter: "codex", version: versions.join(" || "), delivery: "package", output: "native" };
 const translated = { ...editor, hookBridge: {} };
+const claude = {
+  ...editor,
+  adapter: "claude",
+  version: registry.claude.sessionBridge!.events.SessionStart!.validatedOn[0]!.version,
+};
+const unique = { ...claude, hookBridge: { assumeUniquePluginName: true } };
 const portable = { format: "agent-plugins", specVersion: "1.1.0", output: "portable" };
 const schema = "https://agent-plugins.org/schemas/1.1.0/";
 const manifest = { $schema: `${schema}plugin.schema.json`, name: "session", displayName: "Session" };
@@ -52,6 +59,165 @@ async function fixture() {
 }
 
 describe("Agent Plugins session bridge", () => {
+  it("requires the Claude installation assumption on this target and recommends it only for eligible input", async () => {
+    const { config, build, input } = await fixture();
+    const attempt = async (target: object) => {
+      await config({
+        components: { root: "input" },
+        targets: { editor: target, other: { ...unique, output: "other" } },
+      });
+      const result = await build({ targets: ["editor"] });
+      expect(result.ok).toBe(false);
+      return result.report.diagnostics;
+    };
+    expect(await attempt(claude)).toContainEqual(
+      expect.objectContaining({
+        code: "HN503",
+        remediation: expect.stringContaining("hookBridge: { assumeUniquePluginName: true }"),
+      }),
+    );
+    const missing = await attempt({ ...claude, hookBridge: {} });
+    expect(missing).toContainEqual(
+      expect.objectContaining({
+        code: "HN205",
+        message: expect.stringMatching(/assumeUniquePluginName.*enabled/),
+      }),
+    );
+    for (const assumption of [false, "true", 1])
+      expect(
+        JSON.stringify(await attempt({ ...claude, hookBridge: { assumeUniquePluginName: assumption } })),
+      ).toContain("assumeUniquePluginName");
+    expect(await attempt({ ...editor, hookBridge: unique.hookBridge })).toContainEqual(
+      expect.objectContaining({ code: "HN205", message: expect.stringContaining("assumeUniquePluginName") }),
+    );
+    const wider = `${claude.version} || ${registry.claude.harness.referenceVersion}`;
+    expect(await attempt({ ...unique, version: wider })).toContainEqual(
+      expect.objectContaining({ code: "HN205", message: expect.stringContaining("No verified") }),
+    );
+    await mkdir(join(input, "hooks"));
+    await writeFile(join(input, "hooks/hooks.json"), "{}");
+    const invalid = await attempt(claude);
+    expect(invalid).toContainEqual(
+      expect.objectContaining({ code: "HN503", rationale: expect.stringContaining("hooks/hooks.json") }),
+    );
+    expect(JSON.stringify(invalid)).not.toContain("assumeUniquePluginName");
+  });
+
+  it("reports the Claude condition without granting direct checks, other events or native coexistence", async () => {
+    const { root, config, build, hooks, command } = await fixture();
+    const inspection = JSON.parse(
+      command(
+        "inspect",
+        "claude",
+        "--version",
+        claude.version,
+        "--delivery",
+        "package",
+        "--component",
+        "agent-plugin.hooks.SessionStart",
+        "--json",
+      ),
+    ).components[0];
+    expect(inspection).toMatchObject({
+      level: "emulated",
+      requiresUniquePluginName: true,
+      rationale: expect.stringContaining("assumeUniquePluginName: true"),
+      evidence: [{ version: claude.version, method: "live-probe" }],
+    });
+    const components = { root: "input" };
+    const targets = { editor: unique, portable: { ...portable, checkAgainst: ["editor"] } };
+    await config({ components, targets });
+    expect((await build({ targets: ["portable"] })).ok).toBe(false);
+    await hooks({ SessionStart: [script], PreToolUse: [script] });
+    expect((await build({ targets: ["editor"] })).report.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN205", message: expect.stringContaining("PreToolUse/0") }),
+    );
+    await hooks({ SessionStart: [script] });
+    await config({ components, entry: "entry.ts", targets });
+    await writeFile(
+      join(root, "entry.ts"),
+      `export default {name:"session", hooks:[{event:"tool.before",id:"native",capabilities:{},run:()=>undefined}]};`,
+    );
+    expect((await build({ targets: ["editor"] })).report.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN205", message: expect.stringContaining('"native"') }),
+    );
+  }, 30_000);
+
+  it("ships a Claude registration that starts new roots and forks only, with native data and the relocated package", async () => {
+    const { root, input, config, command, hooks } = await fixture();
+    await hooks({ SessionStart: [script, { command: "node", args: [...script.args, "fail"] }] });
+    await writeFile(
+      join(input, "start.mjs"),
+      `import {readFileSync, appendFileSync} from "node:fs";
+      import {join} from "node:path";
+      const {PLUGIN_DATA:data,PLUGIN_ROOT:root}=process.env;
+      const event=JSON.parse(readFileSync(0,"utf8"));
+      appendFileSync(join(data,"events"),event.session_id+"\\n");
+      const fail=process.argv[2];
+      process.stdout.write(JSON.stringify({additional_context:fail??JSON.stringify({event,root,data,cwd:process.cwd()})}));
+      if(fail)process.exitCode=1;`,
+    );
+    await config({ components: { root: "input" }, targets: { editor: unique } });
+    const check = JSON.parse(command("check", "--json")).targets.editor.projection;
+    expect(check.bridge).toMatchObject({
+      route: "translated",
+      assumeUniquePluginName: true,
+      scope: expect.stringMatching(/unique.*enabled/i),
+    });
+    expect(command("check")).toMatch(/unique.*enabled/i);
+    expect(JSON.parse(command("build", "--json")).targets.editor.projection).toEqual(check);
+    const installed = join(root, "relocated package");
+    await rename(join(root, "native"), installed);
+    const portableRoot = await realpath(join(installed, "portable"));
+    const document = JSON.parse(await readFile(join(installed, "hooks/hooks.json"), "utf8"));
+    const [hook] = document.hooks.SessionStart[0].hooks;
+    expect(hook).toEqual({
+      type: "command",
+      command: "node",
+      args: ["${CLAUDE_PLUGIN_ROOT}/runtime/hooknostic.mjs"],
+      timeout: 15,
+    });
+    const data = join(root, "saved");
+    const invoke = (source: string, extras = {}, binding = installed) =>
+      spawnSync(process.execPath, [hook.args[0].replace("${CLAUDE_PLUGIN_ROOT}", installed)], {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 15_000,
+        env: {
+          ...process.env,
+          CLAUDE_PLUGIN_ROOT: binding,
+          CLAUDE_PLUGIN_DATA: data,
+          PLUGIN_ROOT: root,
+          PLUGIN_DATA: root,
+        },
+        input: JSON.stringify({ hook_event_name: "SessionStart", session_id: source, source, cwd: root, ...extras }),
+      });
+    for (const result of [
+      invoke("resume"),
+      invoke("compact"),
+      invoke("unknown"),
+      invoke("startup", { agent_id: "child" }),
+      invoke("startup", { hook_event_name: "UserPromptSubmit" }),
+      invoke("startup", {}, root),
+      invoke("startup", { session_id: "" }),
+    ])
+      expect(result.stdout).toBe("");
+    for (const source of ["startup", "fork"]) {
+      const result = invoke(source);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain("SessionStart/1: exit 1");
+      const reply = JSON.parse(result.stdout).hookSpecificOutput;
+      expect(reply.hookEventName).toBe("SessionStart");
+      expect(JSON.parse(reply.additionalContext)).toEqual({
+        event: { hook_event_name: "SessionStart", session_id: source, cwd: root },
+        root: portableRoot,
+        cwd: portableRoot,
+        data,
+      });
+    }
+    expect(await readFile(join(data, "events"), "utf8")).toBe("startup\nstartup\nfork\nfork\n");
+  }, 60_000);
+
   it("accepts only bounded limits on a selected native package", () => {
     const parse = (target: object, components: object = { root: "input" }) =>
       hooknosticConfigSchema.safeParse({

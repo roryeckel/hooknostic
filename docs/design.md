@@ -1504,8 +1504,9 @@ Successful installation alone is insufficient. In the
 [Claude Code probes](../.capture/agent-plugins-boundaries/README.md#which-claude-code-installations-run-hooks)
 the marketplace listed the standard export as enabled, but its session,
 prompt and stop commands never ran. With two enabled native plugins of
-the same name from different marketplaces, only one ran hooks. Neither
-direct delivery nor translation is verified for Claude Code.
+the same name from different marketplaces, only one ran hooks. Claude Code
+therefore needs a [separate native build](#translating-sessionstart-for-claude-code)
+and an explicit installation assumption. It cannot satisfy `checkAgainst`.
 
 Format targets use neither `adapter`, `version`, `delivery` nor native
 packaging options and have no `sync` or `verify` placement.
@@ -1801,6 +1802,51 @@ loses only its own reply. Codex receives the combined output and can
 present large output as a preview with a path to the complete text.
 See [ADR-0055](decisions/0055-agent-plugins-command-host.md).
 
+#### Translating SessionStart for Claude Code
+
+Use this target only if the installer can keep the plugin's `name` unique
+across **all enabled plugins**, including those from other marketplaces.
+Another enabled plugin of the same name can prevent every hook in this
+one from running. A package build cannot inspect the eventual installation.
+
+```ts
+export default {
+  components: { root: "./plugin" },
+  targets: {
+    editor: {
+      adapter: "claude",
+      version: "2.1.353",
+      delivery: "package",
+      output: "./dist/editor",
+      hookBridge: { assumeUniquePluginName: true },
+    },
+  },
+};
+```
+
+Point a [local marketplace](installing-artifacts.md#translated-agent-plugins-11)
+at `dist/editor`. The [installation tests](../.capture/agent-plugins-boundaries/README.md#translated-claude-sessionstart)
+cover Claude Code 2.1.353 on Windows and Linux x64, `claude -p`,
+user-scope installs and Node on PATH. Startup and `--resume … --fork-session`
+create new root sessions. A same-id resume or a delegated task runs no
+portable start commands.
+
+Supply a hook-only package of `node` commands with a first argument like
+`${PLUGIN_ROOT}/start.mjs` or `${PLUGIN_ROOT}/runtime/hooknostic.mjs`.
+The same script, argument and per-command limits as for Codex apply.
+An earlier export containing a TypeScript dispatcher works as a command.
+Select only `SessionStart` commands, with no accompanying native entry
+hooks, extensions, skills, icons or MCP servers. If present, `author`
+needs a nonempty `name`. The outer `.claude-plugin/plugin.json` carries
+the native identity. The complete standard package under `portable/`
+supplies `PLUGIN_ROOT` and the child working directory. `PLUGIN_DATA`
+uses the directory Claude assigned this installation.
+
+`hookBridge: {}` alone fails. `inspect --json` reports
+`requiresUniquePluginName: true`; `check` and `build` report the condition
+and record `projection.bridge.assumeUniquePluginName: true` in JSON.
+See [ADR-0057](decisions/0057-agent-plugins-installation-assumption.md).
+
 ### 13.2 Native projection
 
 Hooknostic treats Agent Plugins as a peer and read-only source format
@@ -1810,7 +1856,8 @@ file tree safely, and defines a target-neutral projector contract. Projectors be
 adapters and carry versioned component support profiles. The [loader](../packages/agent-plugin/README.md)
 selects an exact release by manifest schema. Only a 1.1 package has a portable
 `hooks.json` component. Native package builds require [direct delivery](#named-agent-plugins-11-packages)
-or [explicit translation](#translating-sessionstart-and-stop-for-codex) for 1.1 input.
+or explicit translation for [Codex](#translating-sessionstart-and-stop-for-codex)
+or [Claude Code](#translating-sessionstart-for-claude-code) for 1.1 input.
 The 1.0 projector never handles it, even under warning policies.
 
 ```

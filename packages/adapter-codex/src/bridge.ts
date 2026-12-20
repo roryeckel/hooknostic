@@ -1,8 +1,6 @@
-import { existsSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
 import { contentsText } from "@hooknostic/agent-plugin";
 import type { AgentPluginSessionBridge, GeneratedArtifact } from "@hooknostic/core";
+import { nodeBridgeEntry, nodeBridgeProblems } from "@hooknostic/core";
 
 import { CODEX_PLUGIN_HOOKS_PATH, CODEX_PLUGIN_MANIFEST_PATH, CODEX_PLUGIN_RUNTIME_PATH } from "./generate.js";
 import {
@@ -13,10 +11,7 @@ import {
   stopCompanionEvidence,
   toolBridgeControls,
 } from "./profile.js";
-import { wellFormed } from "./well-formed.js";
 
-const scriptPath = /^(?:runtime\/)?[\w.-]+\.mjs$/;
-const prefix = "${PLUGIN_ROOT}/";
 const packageRoot = "portable";
 const companionPath = "hooknostic/bridge.mjs";
 const controlScope = "In codex exec with two local marketplace plugins (Windows/Linux x64),";
@@ -83,33 +78,10 @@ export const sessionBridge: AgentPluginSessionBridge = {
   },
   packageRoot,
   problems(source, deferredRoots) {
-    const problems: string[] = [];
-    const paths = new Set(source.files.map((file) => file.path));
-    if (source.manifest.extensions) problems.push("plugin.json: unverified manifest extensions with hookBridge.");
-    for (const path of paths) {
-      if (path === "plugin.json" || path === "hooks.json" || scriptPath.test(path)) continue;
-      problems.push(
-        `${path}: Codex hookBridge requires a hook-only package of .mjs scripts at the root or under runtime/.`,
-      );
-    }
-    for (const { event, index, handler } of source.hooks ?? []) {
-      const pointer = `hooks.json#/hooks/${event}/${index}`;
-      if (handler.extensions) problems.push(`${pointer}: unverified handler extensions with hookBridge.`);
-      const args = handler.args ?? [];
-      const script = args[0];
-      const path = script?.startsWith(prefix) ? script.slice(prefix.length) : "";
-      if (!scriptPath.test(path) || (!paths.has(path) && !deferredRoots.some((root) => path.startsWith(`${root}/`))))
-        problems.push(`${pointer}: expected a packaged \${PLUGIN_ROOT}/…mjs script as the first argument.`);
-      if (args.some((arg) => arg.includes("\0") || wellFormed(arg) !== arg))
-        problems.push(`${pointer}: Node arguments must be Unicode strings without NUL.`);
-    }
-    return problems;
+    return nodeBridgeProblems("Codex", source, deferredRoots);
   },
   entry(plan) {
-    const shipped = fileURLToPath(new URL("./shims/codex-bridge.mjs", import.meta.url));
-    const shim = existsSync(shipped) ? shipped : fileURLToPath(new URL("./bridge-shim.ts", import.meta.url));
-    return `import { runSessionBridge } from ${JSON.stringify(shim.replaceAll("\\", "/"))};
-await runSessionBridge(${JSON.stringify(plan)}, ${JSON.stringify(packageRoot)});`;
+    return nodeBridgeEntry(import.meta.url, "codex", plan, packageRoot);
   },
   compile(manifest, deadlines, bundle, compiled) {
     // As in the native 1.0 projector. Keep the entire 1.1 manifest available
