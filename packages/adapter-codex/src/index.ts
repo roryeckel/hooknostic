@@ -15,6 +15,7 @@ import type { CapabilityLevels } from "@hooknostic/runtime";
 import type { ModelSources, RuntimePolicy, SupportLevel } from "@hooknostic/sdk";
 
 import { applyCodex } from "./apply.js";
+import { sessionBridge } from "./bridge.js";
 import { decodeCodex } from "./decode.js";
 import { CODEX_NATIVE_EVENT, codexHookRuntimePath, generateCodexArtifacts } from "./generate.js";
 import { codexHarness } from "./harness.js";
@@ -149,6 +150,7 @@ export function codexAdapter(): HarnessAdapter {
     },
     projectMcpOptions: { startupTimeoutMs: true },
     agentPluginProjector: codexAgentPluginProjector,
+    sessionBridge,
     // Codex spawns `node <artifact>` per hook event.
     shimExecution: "command",
 

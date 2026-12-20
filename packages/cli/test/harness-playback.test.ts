@@ -41,6 +41,10 @@ import {
   stubCommandLookupIn,
 } from "@hooknostic/testkit";
 
+// @ts-expect-error The shared native package probe is plain JavaScript.
+import { driveBridge } from "../../../.capture/agent-plugins-boundaries/codex-bridge.mjs";
+// @ts-expect-error The shared native package probe is plain JavaScript.
+import { codexProbe } from "../../../.capture/agent-plugins-boundaries/codex-probe.mjs";
 // @ts-expect-error The shared package capture driver is plain JavaScript.
 import { drive as drivePortableCopilot } from "../../../.capture/agent-plugins-copilot/drive.mjs";
 // @ts-expect-error The shared read-only npm registry fixture is plain JavaScript.
@@ -4861,6 +4865,37 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
       }
     },
     120_000,
+  );
+
+  // Watch later clients with a verified package. Passing playback alone
+  // never extends the range the compiler accepts.
+  const bridgeBuilds = adapter?.sessionBridge?.validatedOn.map((record) => record.version).sort(semver.compare);
+  const bridgeClient = playbackVersion ?? adapter?.harness.referenceVersion;
+  it.skipIf(
+    adapter?.id !== "codex" ||
+      !bridgeBuilds?.[0] ||
+      !bridgeClient ||
+      !semver.valid(bridgeClient) ||
+      semver.lt(bridgeClient, bridgeBuilds[0]),
+  )(
+    "hosts translated Agent Plugins SessionStart across installs, resume, delegation and update",
+    async () => {
+      const run = await mkdtemp(join(tmpdir(), "hooknostic-bridge-"));
+      tempDirs.push(run);
+      const project = join(run, "project");
+      await mkdir(project);
+      const probe = await codexProbe({
+        run,
+        launch: codexLaunch(project),
+        exe: "codex",
+        playbackQuiet,
+        runLaunched,
+        startModelPlayback,
+      });
+      expect(probe.version.split(" ").at(-1)).toBe(bridgeClient);
+      await driveBridge(probe, bridgeBuilds!.find((v) => v === bridgeClient) ?? bridgeBuilds!.at(-1));
+    },
+    240_000,
   );
 
   // The Codex half of the same claim the Claude lane above establishes, and the

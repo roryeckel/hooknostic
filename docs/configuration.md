@@ -29,6 +29,11 @@ and `components.mcpOverrides.<target>.servers` overrides. Write its key as a com
 object's prototype instead of adding an entry, and fails with HN501 in either record.
 
 - `delivery: "package"`: native distributable output. Components require package identity.
+- `hookBridge: {}`: opt a package target into [verified native translation](design.md#translating-sessionstart-for-codex)
+  of `components.root` commands. Requires a selected 1.1 package. The optional positive
+  integers `timeoutMs` (default `5000`) and `maxOutputBytes` (default `1048576`) apply
+  to each command, counting stdout and stderr together. The bridge runs up to four
+  at once. This setting cannot satisfy `checkAgainst`.
 - `format: "agent-plugins"`: standard package output. Use `specVersion: "1.1.0"` and
   `output` in place of the agent settings. Optional `checkAgainst` names configured
   package targets to check against the same bytes.

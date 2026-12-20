@@ -19,6 +19,12 @@ export function describePackageHooks(target: BuildTargetReport): string[] {
     lines.push(
       `Agent Plugins ${direct.specVersion}: ${direct.route}, ${direct.authored.length} authored commands, ${direct.native.length} native hooks${direct.scope ? ` — ${direct.scope}` : ""}`,
     );
+  const bridge = target.projection?.bridge;
+  if (bridge)
+    lines.push(
+      `Agent Plugins ${bridge.specVersion}: ${bridge.route}, ${bridge.authored.length} authored commands${bridge.scope ? ` — ${bridge.scope}` : ""}`,
+      `hookBridge: ${bridge.timeoutMs} ms, ${bridge.maxOutputBytes} combined stdout/stderr bytes per command, ${bridge.concurrency} concurrent, ${bridge.nativeTimeoutSeconds} s native timeout; Node ${bridge.node}`,
+    );
   for (const client of target.standard?.clients ?? [])
     lines.push(
       `${client.target} (${client.adapter} ${client.requestedVersion}): ${client.route}${client.scope ? ` — ${client.scope}` : ""}`,

@@ -30,6 +30,7 @@ import { dispatcherRuntimePolicy, effectiveCompatibility, effectiveRuntime } fro
 import { covers, reaches, readingOf, targetSpans } from "./version-spans.js";
 
 export const STANDARD_RUNTIME = "runtime/hooknostic.mjs";
+export const STANDARD_NODE = "^22.22.2 || ^24.15.0 || >=26.0.0";
 
 /** A format target describes wire encodings, never an installed client or adapter. */
 export interface StandardIdentity {
@@ -98,7 +99,7 @@ export function standardPlan(
         : [];
     }),
     externalCommands: [...external],
-    ...(byEvent.size ? { node: "^22.22.2 || ^24.15.0 || >=26.0.0" } : {}),
+    ...(byEvent.size ? { node: STANDARD_NODE } : {}),
   };
 }
 
@@ -110,7 +111,7 @@ export function authoredCommands(source: AgentPluginPackageV1_1): StandardPlan["
   }));
 }
 
-export function directEvidence(records: DirectAgentPluginProfile["validatedOn"], version: string) {
+export function packageEvidence(records: DirectAgentPluginProfile["validatedOn"], version: string) {
   if (!semver.validRange(version)) return;
   const reading = readingOf(version);
   const requested = targetSpans(version, reading);
@@ -132,9 +133,9 @@ export function directEvidence(records: DirectAgentPluginProfile["validatedOn"],
 export function resolveDirectAgentPlugin(adapter: HarnessAdapter, version: string) {
   const profile = adapter.directAgentPlugin;
   if (profile?.specVersion !== "1.1.0") return;
-  const evidence = directEvidence(profile.validatedOn, version);
+  const evidence = packageEvidence(profile.validatedOn, version);
   if (!evidence) return;
-  const generatedEvidence = profile.generatedOnly && directEvidence(profile.generatedOnly.validatedOn, version);
+  const generatedEvidence = profile.generatedOnly && packageEvidence(profile.generatedOnly.validatedOn, version);
   return { profile, evidence, generatedEvidence };
 }
 

@@ -42,6 +42,7 @@ const SHIMS = {
   "agent-plugins": resolve(packageDir, "../runtime/src/agent-plugins.ts"),
   claude: resolve(packageDir, "../adapter-claude/src/shim.ts"),
   codex: resolve(packageDir, "../adapter-codex/src/shim.ts"),
+  "codex-bridge": resolve(packageDir, "../adapter-codex/src/bridge-shim.ts"),
   copilot: resolve(packageDir, "../adapter-copilot/src/shim.ts"),
   opencode: resolve(packageDir, "../adapter-opencode/src/shim.ts"),
   pi: resolve(packageDir, "../adapter-pi/src/shim.ts"),

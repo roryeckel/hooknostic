@@ -241,3 +241,52 @@ while preserving the event's `cwd`. Packages with stdio servers still
 need a common per-installation binding under [§9.1](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#91-subprocess-environment).
 These are native controls. They do not test portable child limits, the
 interactive UI, other session sources or other marketplace routes.
+
+### Translated packages
+
+Can one native registration host a relocated package without running it
+again on resume, losing successful siblings or sharing state by name?
+Use the same scratch prefix, native binary and project isolation as in
+the session controls above, from the repository root:
+
+```sh
+pnpm run bundle
+node --experimental-strip-types .capture/agent-plugins-boundaries/codex.mjs --prefix "$prefix" --binary "$binary" --scratch "$scratch" --sessions bridge
+node --experimental-strip-types .capture/agent-plugins-boundaries/codex.mjs --prefix "$prefix" --binary "$binary" --scratch "$scratch" --sessions sizes
+```
+
+Live probes, 2026-12-19, Codex CLI 0.179.0 and 0.180.0-alpha.8,
+Windows and Linux x64, `codex exec` and local marketplaces. Linux used
+a loopback-only network namespace. No interactive or remote installation
+claim. On Windows a Git process occasionally held the test pipes after
+Codex exited; the incomplete drive was rerun in a fresh directory.
+
+`bridge` creates two same-name packages. Each starts with seven commands
+and a TypeScript entry with two handlers. The production CLI exports
+them, then builds a native package from the relocated export alone in
+a directory with no SDK. The nested `portable/hooks.json` matched the
+export, with eight commands. There was one outer registration per plugin.
+
+- In each new session, fourteen script records shared the same three-field
+  input. Each script read its own `plugin.json` from the nested root.
+  Both reserved arguments matched the environment. Quotes, a shell
+  metacharacter, an unknown placeholder and Unicode arrived literally.
+- In each installation, both repeated successful commands, the one
+  writing 300,000 stderr bytes and the ordered TypeScript pair contributed
+  once to the first request. The tokens of the invalid double reply,
+  nonzero exit, 30-second sleeper and combined output overflow were absent.
+- Resume added no records. After updating A, only A changed roots. Its
+  new version and B's old one ran, both reading their original, distinct
+  state. The nested task completed; no extra start ran. `verifyBridge`
+  checks `new.json`, `resume.json` and `updated.json` against those controls.
+  The offline playback lane uses the same drive.
+
+`sizes` builds a separate, versionless plugin with a 17 MiB output
+limit. It submits one context per new session with random start, middle
+and end markers and 4 KiB, 16 KiB, 1 MiB, 8 MiB or 16 MiB of padding.
+At 4 KiB the first developer message containing the marker carried the
+entire text. In all four larger cases it contained the start and end,
+omitted the middle and named a file under the scratch home. `verifySize`
+compared the file with the complete expected text. All 16 files matched
+across platforms and builds. These samples establish the client's
+presentation behavior, not a cutoff or a guarantee of model visibility.

@@ -32,6 +32,9 @@ hooks for all five events, or use either source alone. See the examples for
 package format independently of whether a particular agent runs the hooks.
 For [verified Copilot builds](docs/design.md#named-agent-plugins-11-packages),
 you can also deliver 1.1 commands directly beside native TypeScript hooks.
+For [verified Codex builds](docs/design.md#translating-sessionstart-for-codex),
+opt in with `hookBridge: {}` to package portable `SessionStart` commands
+as a native plugin.
 Native projection of skills, MCP and extensions still requires 1.0 input.
 
 ```text
