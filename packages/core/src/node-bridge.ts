@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import type { AgentPluginPackageV1_1 } from "@hooknostic/agent-plugin";
+import { type AgentPluginPackageV1_1, contentsText } from "@hooknostic/agent-plugin";
 
-import type { SessionBridgePlans } from "./adapter.js";
+import type { GeneratedArtifact, SessionBridgePlans } from "./adapter.js";
 
 const scriptPath = /^(?:runtime\/)?[\w.-]+\.mjs$/;
 const prefix = "${PLUGIN_ROOT}/";
@@ -41,4 +41,21 @@ export function nodeBridgeEntry(moduleUrl: string, id: string, plans: SessionBri
   const shim = existsSync(shipped) ? shipped : fileURLToPath(new URL("./bridge-shim.ts", moduleUrl));
   return `import { runSessionBridge } from ${JSON.stringify(shim.replaceAll("\\", "/"))};
 await runSessionBridge(${JSON.stringify(plans)}, ${JSON.stringify(packageRoot)});`;
+}
+
+/** Both command adapters emit one unfiltered group per session event.
+ * Only merge the native compiler's own registration, keeping its dispatcher,
+ * timeouts and failure policy. The wrapper supplies the manifest. */
+export function nodeBridgeCompanion(
+  files: readonly GeneratedArtifact[],
+  paths: { manifest: string; registration: string; runtime: string },
+) {
+  const runtime = files.find((file) => file.path === paths.runtime);
+  const registration = files.find((file) => file.path === paths.registration);
+  if (!runtime || !registration || files.length !== 3 || !files.some((file) => file.path === paths.manifest))
+    throw new Error(`Expected the compiled native plugin (${paths.manifest}) beside hookBridge.`);
+  const document = JSON.parse(contentsText(registration.contents)) as {
+    hooks: Record<string, { hooks: unknown[] }[]>;
+  };
+  return { runtime, document };
 }

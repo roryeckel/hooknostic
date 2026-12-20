@@ -38,7 +38,8 @@ commands as a native plugin. Translated `Stop` can request one follow-up
 per chain. [Claude Code translation](docs/design.md#translating-sessionstart-and-stop-for-claude-code)
 supports both events when the installer can keep the plugin name unique
 across all enabled plugins. Set `hookBridge: { assumeUniquePluginName: true }`
-on that target.
+on that target. Both translations can run alongside native TypeScript
+`session.start` and `prompt.before` hooks.
 Native projection of skills, MCP and extensions still requires 1.0 input.
 
 ```text

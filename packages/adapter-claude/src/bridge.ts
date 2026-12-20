@@ -1,10 +1,22 @@
 import type { AgentPluginSessionBridge } from "@hooknostic/core";
-import { nodeBridgeEntry, nodeBridgeProblems } from "@hooknostic/core";
+import { nodeBridgeCompanion, nodeBridgeEntry, nodeBridgeProblems } from "@hooknostic/core";
 
 import { claudeHookRuntimePath } from "./generate.js";
-import { promptBridgeControls, sessionBridgeEvidence, stopBridgeEvidence, toolBridgeControls } from "./profile.js";
+import {
+  promptBridgeControls,
+  sessionBridgeEvidence,
+  sessionCompanionEvidence,
+  stopBridgeEvidence,
+  stopCompanionEvidence,
+  toolBridgeControls,
+} from "./profile.js";
 
 const packageRoot = "portable";
+const paths = {
+  manifest: ".claude-plugin/plugin.json",
+  registration: "hooks/hooks.json",
+  runtime: claudeHookRuntimePath(),
+};
 const toolScope = "In claude -p with two uniquely named local marketplace plugins (Windows/Linux x64),";
 const toolIdLimit = "A parent and child also shared a tool_use_id in one session.";
 
@@ -35,11 +47,21 @@ export const sessionBridge: AgentPluginSessionBridge = {
       scope:
         "SessionStart runs on startup and --fork-session, not on same-session resume or delegation. Claude may show a preview with a path to the full context.",
       validatedOn: sessionBridgeEvidence,
+      nativeCompanion: {
+        events: ["session.start", "prompt.before"],
+        registration: paths.registration,
+        validatedOn: sessionCompanionEvidence,
+      },
     },
     Stop: {
       scope:
         "Stop runs on normal root responses, including continuations. Translated commands can request one follow-up per chain across plugins. Claude may present large reasons as a preview with a path to the full text.",
       validatedOn: stopBridgeEvidence,
+      nativeCompanion: {
+        events: ["session.start", "prompt.before"],
+        registration: paths.registration,
+        validatedOn: stopCompanionEvidence,
+      },
     },
   },
   packageRoot,
@@ -54,19 +76,19 @@ export const sessionBridge: AgentPluginSessionBridge = {
     return nodeBridgeEntry(import.meta.url, "claude", plans, packageRoot);
   },
   compile(manifest, deadlines, bundle, compiled) {
-    if (compiled) throw new Error("Unverified native Claude dispatcher alongside hookBridge.");
     const { name, version, description, author, homepage, repository, license, keywords } = manifest;
     const native = { name, version, description, author, homepage, repository, license, keywords };
-    const path = claudeHookRuntimePath();
-    const hooks = Object.fromEntries(
-      Object.entries(deadlines).map(([event, timeout]) => [
-        event,
-        [{ hooks: [{ type: "command", command: "node", args: [`\${CLAUDE_PLUGIN_ROOT}/${path}`], timeout }] }],
-      ]),
-    );
+    const nativeHooks = compiled && nodeBridgeCompanion(compiled, paths);
+    const path = nativeHooks ? "runtime/bridge.mjs" : paths.runtime;
+    const document = nativeHooks?.document ?? { hooks: {} };
+    for (const [event, timeout] of Object.entries(deadlines)) {
+      const groups = (document.hooks[event] ??= [{ hooks: [] }]);
+      groups[0]!.hooks.push({ type: "command", command: "node", args: [`\${CLAUDE_PLUGIN_ROOT}/${path}`], timeout });
+    }
     return [
-      { path: ".claude-plugin/plugin.json", contents: JSON.stringify(native, null, 2) + "\n" },
-      { path: "hooks/hooks.json", contents: JSON.stringify({ hooks }, null, 2) + "\n" },
+      { path: paths.manifest, contents: JSON.stringify(native, null, 2) + "\n" },
+      { path: paths.registration, contents: JSON.stringify(document, null, 2) + "\n" },
+      ...(nativeHooks ? [nativeHooks.runtime] : []),
       { path, contents: bundle.code },
     ];
   },

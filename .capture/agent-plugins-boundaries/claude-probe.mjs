@@ -39,9 +39,12 @@ export async function claudeProbe({ run, launch, exe, runLaunched, startModelPla
   }
   const list = async () => JSON.parse((await plugin(["list", "--json"])).stdout);
   const turns = {};
-  async function turn(label, { args = [], resume, script = [{ kind: "text", text: "done" }], failure } = {}) {
+  async function turn(
+    label,
+    { args = [], resume, script = [{ kind: "text", text: "done" }], failure, prefix = "Read this statement" } = {},
+  ) {
     const prior = new Set(readdirSync(capture));
-    const prompt = `Read this statement ${randomUUID()}`;
+    const prompt = `${prefix} ${randomUUID()}`;
     let child;
     const interrupt = () => child?.exitCode === null && child.signalCode === null && child.kill("SIGINT");
     const server = failure

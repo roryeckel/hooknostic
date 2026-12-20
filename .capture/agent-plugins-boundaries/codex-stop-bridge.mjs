@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { cpSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
-import { writeCompanion } from "./codex-mixed.mjs";
 import { delegatedRequest, delegation, task, verifyDelegation } from "./codex-sessions.mjs";
-import { build, installSdk, read } from "./session-package.mjs";
+import { writeCompanion } from "./native-entry.mjs";
+import { build, read } from "./session-package.mjs";
 import { commands, stopPackage, verifyStopGroup } from "./stop-package.mjs";
 
 const keys = ["a", "b"];
@@ -19,7 +19,6 @@ export async function driveStopBridge({ run, project, capture, json, install, tu
     const work = join(run, market);
     const hasStart = key === "b" || release !== initialRelease;
     const consumer = stopPackage({ work, json, capture, control, key, name: "state", release, hasStart });
-    if (mixed) installSdk(consumer);
     const result = build(consumer, {
       ...(mixed && writeCompanion(consumer, key, release, capture)),
       components: { root: "input" },

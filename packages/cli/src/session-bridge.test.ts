@@ -103,7 +103,7 @@ describe("Agent Plugins session bridge", () => {
     expect(JSON.stringify(invalid)).not.toContain("assumeUniquePluginName");
   });
 
-  it("reports the Claude condition without granting direct checks, other events or native coexistence", async () => {
+  it("reports the Claude condition without granting direct checks, other events or native tool hooks", async () => {
     const { root, config, build, hooks, command } = await fixture();
     const inspection = JSON.parse(
       command(
@@ -587,16 +587,20 @@ describe("Agent Plugins session bridge", () => {
     expect(result.report.targets.editor?.artifacts).not.toContain("hooknostic/bridge.mjs");
   });
 
-  it("keeps native guards, deadlines and package roots independent of the translated chain", async () => {
-    const { root, config, command } = await fixture();
-    const sdk = fileURLToPath(new URL("../../sdk/", import.meta.url));
-    const installed = join(root, "node_modules/@hooknostic/sdk");
-    await mkdir(installed, { recursive: true });
-    for (const path of ["dist", "package.json", "LICENSE"])
-      await cp(join(sdk, path), join(installed, path), { recursive: true });
-    await writeFile(
-      join(root, "entry.ts"),
-      `
+  it.each(["codex", "claude"] as const)(
+    "%s keeps native guards, deadlines and package roots independent of the translated chain",
+    async (id) => {
+      const { root, config, command } = await fixture();
+      const isClaude = id === "claude";
+      const target = isClaude ? unique : { ...translated, version: together };
+      const sdk = fileURLToPath(new URL("../../sdk/", import.meta.url));
+      const installed = join(root, "node_modules/@hooknostic/sdk");
+      await mkdir(installed, { recursive: true });
+      for (const path of ["dist", "package.json", "LICENSE"])
+        await cp(join(sdk, path), join(installed, path), { recursive: true });
+      await writeFile(
+        join(root, "entry.ts"),
+        `
       import {definePlugin,hook,addContext,block} from "@hooknostic/sdk";
       export default definePlugin({name:"session",hooks:[
         hook("session.start",{id:"root",timeoutMs:1000,fields:["how"],capabilities:{"context.add":"required"},
@@ -607,73 +611,82 @@ describe("Agent Plugins session bridge", () => {
           run:()=>block("denied")}),
         hook("tool.before",{id:"elsewhere",targets:{include:["portable"]},capabilities:{},run:()=>undefined})
       ]});`,
-    );
-    await config({
-      entry: "entry.ts",
-      components: { root: "input" },
-      runtime: { onHookError: "block", processAllowanceMs: 3000 },
-      targets: { editor: { ...translated, version: together }, portable },
-    });
-    const inspect = JSON.parse(
-      command(
-        "inspect",
-        "editor",
-        "--config",
-        "hooknostic.config.ts",
-        "--component",
-        "agent-plugin.hooks.SessionStart",
-        "--json",
-      ),
-    );
-    expect(inspect.components[0]).toMatchObject({
-      nativeEvidence: companion.validatedOn,
-      rationale: expect.stringContaining("session.start, prompt.before"),
-    });
-    const built = JSON.parse(command("build", "--target", "editor", "--json"));
-    expect(built.targets.editor.projection.bridge).toMatchObject({
-      route: "translated",
-      nativeEvidence: companion.validatedOn,
-      native: [
-        { hookId: "root", event: "session.start" },
-        { hookId: "next", event: "session.start" },
-        { hookId: "guard", event: "prompt.before" },
-      ],
-    });
-    const hooks = JSON.parse(await readFile(join(root, "native/hooks.json"), "utf8")).hooks;
-    const native = { type: "command", command: 'node "${PLUGIN_ROOT}/hooknostic/hooknostic.mjs"', timeout: 6 };
-    expect(hooks).toEqual({
-      SessionStart: [
-        { hooks: [native, { type: "command", command: 'node "${PLUGIN_ROOT}/hooknostic/bridge.mjs"', timeout: 13 }] },
-      ],
-      UserPromptSubmit: [{ hooks: [{ ...native, onFailure: "block" }] }],
-    });
-    const reply = (dir: string) => ({
-      hookSpecificOutput: {
-        hookEventName: "SessionStart",
-        additionalContext: `resume:codex:${join(dir, "portable")}\nnext`,
-      },
-    });
-    await writeFile(join(root, "events.jsonl"), JSON.stringify({ event: "session.start", how: "resume" }));
-    const simulated = JSON.parse(command("dispatch", "--target", "editor", "--events", "events.jsonl"));
-    expect(simulated.native.body).toEqual(reply(join(root, "native")));
-    const moved = join(root, "moved");
-    await rename(join(root, "native"), moved);
-    const invoke = (event: object) => {
-      const run = spawnSync(process.execPath, [join(moved, "hooknostic/hooknostic.mjs")], {
-        cwd: root,
-        encoding: "utf8",
-        input: JSON.stringify({ session_id: "s", cwd: root, ...event }),
-        timeout: 20_000,
+      );
+      await config({
+        entry: "entry.ts",
+        components: { root: "input" },
+        runtime: { onHookError: "block", processAllowanceMs: 3000 },
+        targets: { editor: target, portable },
       });
-      expect(run.status, run.stderr).toBe(0);
-      return JSON.parse(run.stdout);
-    };
-    expect(invoke({ hook_event_name: "SessionStart", source: "resume" })).toEqual(reply(await realpath(moved)));
-    expect(invoke({ hook_event_name: "UserPromptSubmit", prompt: "why" })).toMatchObject({
-      decision: "block",
-      reason: "denied",
-    });
-  }, 60_000);
+      const inspect = JSON.parse(
+        command(
+          "inspect",
+          "editor",
+          "--config",
+          "hooknostic.config.ts",
+          "--component",
+          "agent-plugin.hooks.SessionStart",
+          "--json",
+        ),
+      );
+      expect(inspect.components[0]).toMatchObject({
+        nativeEvidence: registry[id].sessionBridge!.events.SessionStart!.nativeCompanion!.validatedOn,
+        rationale: expect.stringContaining("session.start, prompt.before"),
+      });
+      const built = JSON.parse(command("build", "--target", "editor", "--json"));
+      expect(built.targets.editor.projection.bridge).toMatchObject({
+        route: "translated",
+        nativeEvidence: inspect.components[0].nativeEvidence,
+        native: [
+          { hookId: "root", event: "session.start" },
+          { hookId: "next", event: "session.start" },
+          { hookId: "guard", event: "prompt.before" },
+        ],
+      });
+      const hooks = JSON.parse(
+        await readFile(join(root, isClaude ? "native/hooks/hooks.json" : "native/hooks.json"), "utf8"),
+      ).hooks;
+      const registration = (name: string, timeout: number) =>
+        isClaude
+          ? { type: "command", command: "node", args: [`\${CLAUDE_PLUGIN_ROOT}/runtime/${name}.mjs`], timeout }
+          : { type: "command", command: `node "\${PLUGIN_ROOT}/hooknostic/${name}.mjs"`, timeout };
+      const native = registration("hooknostic", 6);
+      expect(hooks).toEqual({
+        SessionStart: [{ hooks: [native, registration("bridge", 13)] }],
+        UserPromptSubmit: [{ hooks: [{ ...native, onFailure: "block" }] }],
+      });
+      const reply = (dir: string) => ({
+        hookSpecificOutput: {
+          hookEventName: "SessionStart",
+          additionalContext: `resume:${id}:${join(dir, "portable")}\nnext`,
+        },
+      });
+      await writeFile(join(root, "events.jsonl"), JSON.stringify({ event: "session.start", how: "resume" }));
+      const simulated = JSON.parse(command("dispatch", "--target", "editor", "--events", "events.jsonl"));
+      expect(simulated.native.body).toEqual(reply(join(root, "native")));
+      const moved = join(root, "moved");
+      await rename(join(root, "native"), moved);
+      const invoke = (event: object) =>
+        spawnSync(process.execPath, [join(moved, isClaude ? "runtime/hooknostic.mjs" : "hooknostic/hooknostic.mjs")], {
+          cwd: root,
+          encoding: "utf8",
+          input: JSON.stringify({ session_id: "s", cwd: root, ...event }),
+          timeout: 20_000,
+        });
+      const resume = invoke({ hook_event_name: "SessionStart", source: "resume" });
+      expect(resume.status, resume.stderr).toBe(0);
+      expect(JSON.parse(resume.stdout)).toEqual(reply(await realpath(moved)));
+      const guard = invoke({ hook_event_name: "UserPromptSubmit", prompt: "why" });
+      if (isClaude) {
+        expect(guard.status).toBe(2);
+        expect(guard.stderr.trim()).toBe("denied");
+      } else {
+        expect(guard.status, guard.stderr).toBe(0);
+        expect(JSON.parse(guard.stdout)).toMatchObject({ decision: "block", reason: "denied" });
+      }
+    },
+    60_000,
+  );
 
   it("requires independent coexistence evidence for the whole range before running a provider", async () => {
     const { root, configPath, build } = await fixture();
@@ -851,61 +864,75 @@ describe("Agent Plugins session bridge", () => {
     60_000,
   );
 
-  it("requires separate Stop and companion evidence before admitting a Stop package", async () => {
-    const { root, config, build, hooks } = await fixture();
-    const codex = registry.codex;
-    const bridge = codex.sessionBridge!;
-    const version = stop.validatedOn.map((r) => r.version).join(" || ");
-    const configure = (entry?: string) =>
-      config({ entry, components: { root: "input" }, targets: { editor: { ...translated, version } } });
-    await configure();
-    await hooks({ Stop: [script] });
-    const attempt = (events: typeof bridge.events) =>
-      build({ registry: { codex: { ...codex, sessionBridge: { ...bridge, events } } } });
-    const incomplete = { ...stop, validatedOn: stop.validatedOn.slice(1) };
-    for (const events of [{ SessionStart: start }, { ...bridge.events, Stop: incomplete }]) {
-      const result = await attempt(events);
-      expect(result.ok).toBe(false);
-      expect(result.report.diagnostics).toContainEqual(
-        expect.objectContaining({ code: "HN205", message: expect.stringContaining("Stop/0") }),
-      );
-    }
-    const result = await attempt({ Stop: stop });
-    expect(result.ok, JSON.stringify(result.report.diagnostics)).toBe(true);
-    expect(Object.keys(JSON.parse(await readFile(join(root, "native/hooks.json"), "utf8")).hooks)).toEqual(["Stop"]);
-    expect(result.report.targets.editor?.projection?.components["agent-plugin.hooks.SessionStart"]).toBeUndefined();
-    await configure("entry.ts");
-    const source = (event: string) =>
-      writeFile(
-        join(root, "entry.ts"),
-        `export default {name:"session",hooks:[{id:"native",event:"${event}",capabilities:{},run:()=>undefined}]};`,
-      );
-    await source("session.start");
-    await hooks({ SessionStart: [script], Stop: [script] });
-    for (const event of ["SessionStart", "Stop"] as const) {
-      const profile = bridge.events[event]!;
-      const native = profile.nativeCompanion!;
-      const lacking = await attempt({
-        ...bridge.events,
-        [event]: {
-          ...profile,
-          nativeCompanion: { ...native, validatedOn: native.validatedOn.slice(1) },
-        },
+  it.each(["codex", "claude"] as const)(
+    "%s requires separate Stop and companion evidence before admitting a Stop package",
+    async (id) => {
+      const { root, config, build, hooks } = await fixture();
+      const adapter = registry[id];
+      const bridge = adapter.sessionBridge!;
+      const stop = bridge.events.Stop!;
+      const start = bridge.events.SessionStart!;
+      const version = stop.validatedOn.map((r) => r.version).join(" || ");
+      const configure = (entry?: string) =>
+        config({
+          entry,
+          components: { root: "input" },
+          targets: { editor: { ...(id === "claude" ? unique : translated), version } },
+        });
+      await configure();
+      await hooks({ Stop: [script] });
+      const attempt = (events: typeof bridge.events) =>
+        build({ registry: { [id]: { ...adapter, sessionBridge: { ...bridge, events } } } });
+      const incomplete = { ...stop, validatedOn: stop.validatedOn.slice(1) };
+      for (const events of [{ SessionStart: start }, { ...bridge.events, Stop: incomplete }]) {
+        const result = await attempt(events);
+        expect(result.ok).toBe(false);
+        expect(result.report.diagnostics).toContainEqual(
+          expect.objectContaining({ code: "HN205", message: expect.stringContaining("Stop/0") }),
+        );
+      }
+      const result = await attempt({ Stop: stop });
+      expect(result.ok, JSON.stringify(result.report.diagnostics)).toBe(true);
+      const registration = join(root, id === "claude" ? "native/hooks/hooks.json" : "native/hooks.json");
+      expect(Object.keys(JSON.parse(await readFile(registration, "utf8")).hooks)).toEqual(["Stop"]);
+      expect(result.report.targets.editor?.projection?.components["agent-plugin.hooks.SessionStart"]).toBeUndefined();
+      await configure("entry.ts");
+      const source = (event: string) =>
+        writeFile(
+          join(root, "entry.ts"),
+          `export default {name:"session",hooks:[{id:"native",event:"${event}",capabilities:{},run:()=>undefined}]};`,
+        );
+      await source("session.start");
+      await hooks({ SessionStart: [script], Stop: [script] });
+      const mixed = await build();
+      expect(mixed.ok, JSON.stringify(mixed.report.diagnostics)).toBe(true);
+      expect(mixed.report.targets.editor?.projection?.bridge).toMatchObject({
+        route: "translated",
+        nativeEvidence: expect.arrayContaining([
+          ...start.nativeCompanion!.validatedOn,
+          ...stop.nativeCompanion!.validatedOn,
+        ]),
       });
-      expect(lacking.report.diagnostics).toContainEqual(
-        expect.objectContaining({ code: "HN205", message: expect.stringContaining("native dispatcher") }),
+      for (const event of ["SessionStart", "Stop"] as const) {
+        const profile = bridge.events[event]!;
+        const native = profile.nativeCompanion!;
+        const lacking = await attempt({
+          ...bridge.events,
+          [event]: {
+            ...profile,
+            nativeCompanion: { ...native, validatedOn: native.validatedOn.slice(1) },
+          },
+        });
+        expect(lacking.report.diagnostics).toContainEqual(
+          expect.objectContaining({ code: "HN205", message: expect.stringContaining("native dispatcher") }),
+        );
+      }
+      await source("turn.stop");
+      expect((await build()).report.diagnostics).toContainEqual(
+        expect.objectContaining({ code: "HN205", message: expect.stringContaining("turn.stop") }),
       );
-    }
-    const mixed = await build();
-    expect(mixed.report.targets.editor?.projection?.bridge).toMatchObject({
-      route: "translated",
-      nativeEvidence: expect.arrayContaining([...companion.validatedOn, ...stop.nativeCompanion!.validatedOn]),
-    });
-    await source("turn.stop");
-    expect((await build()).report.diagnostics).toContainEqual(
-      expect.objectContaining({ code: "HN205", message: expect.stringContaining("turn.stop") }),
-    );
-  });
+    },
+  );
 
   it("preflights before providers and rechecks actual files before replacing any output", async () => {
     const { root, configPath, hooks, build } = await fixture();

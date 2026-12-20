@@ -4,10 +4,10 @@ import { randomUUID } from "node:crypto";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 
-import { verifyCompanion, writeCompanion } from "./codex-mixed.mjs";
+import { verifyCompanion } from "./codex-mixed.mjs";
 import { delegation, verifyDelegation } from "./codex-sessions.mjs";
-
-import { build, installSdk, kinds, literal, read, schema, sessionPackage } from "./session-package.mjs";
+import { writeCompanion } from "./native-entry.mjs";
+import { build, kinds, literal, read, schema, sessionPackage } from "./session-package.mjs";
 
 export async function driveBridge({ run, project, capture, json, install, turn }, targetVersion, mixed = false) {
   const markers = { a: randomUUID(), b: randomUUID() };
@@ -15,8 +15,6 @@ export async function driveBridge({ run, project, capture, json, install, turn }
     const market = `bridge-${key}`;
     const work = join(run, market);
     const consumer = sessionPackage({ work, json, capture, name: "state", key, release, markers });
-    // Only the mixed control also gets a new entry and its own SDK.
-    if (mixed) installSdk(consumer);
     const report = build(consumer, {
       ...(mixed && writeCompanion(consumer, key, release, capture)),
       components: { root: "input" },

@@ -29,6 +29,18 @@ export const sessionBridgeEvidence = [
   },
 ];
 
+/** Separate from bridge-only coverage, even where the builds coincide. */
+export const sessionCompanionEvidence = [
+  {
+    id: "claude-session-companion-2.1.353",
+    version: "2.1.353",
+    date: "2026-12-20",
+    method: "live-probe" as const,
+    artifact: ".capture/agent-plugins-boundaries",
+    what: "Windows and Linux x64, claude -p, two uniquely named local marketplace plugins: native session.start and prompt.before ran beside translated SessionStart. Startup and fork delivered both starts, resume only the native one. Native denial and guard process failure under onHookError: block prevented model requests.",
+  },
+];
+
 export const promptBridgeControls = [
   {
     id: "claude-prompt-denial-2.1.353",
@@ -48,6 +60,17 @@ export const stopBridgeEvidence = [
     method: "live-probe" as const,
     artifact: ".capture/agent-plugins-boundaries",
     what: "Windows and Linux x64, claude -p: two uniquely named local marketplace plugins hosted relocated Agent Plugins 1.1 Stop commands. All successful reasons reached one follow-up. Both saw the continuation flag change from false to true, including after delegation. A new submission on resume reset it. No continuation on failures alone; no native Stop on HTTP 400 or a Linux SIGINT during the request.",
+  },
+];
+
+export const stopCompanionEvidence = [
+  {
+    id: "claude-stop-companion-2.1.353",
+    version: "2.1.353",
+    date: "2026-12-20",
+    method: "live-probe" as const,
+    artifact: ".capture/agent-plugins-boundaries",
+    what: "Windows and Linux x64, claude -p, two uniquely named local marketplace plugins: native session.start and prompt.before ran beside translated Stop. Neither a continuation nor delegation repeated the native prompt hooks. A native denial prevented the model request and Stop.",
   },
 ];
 
@@ -607,6 +630,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "Windows and Linux x64, -p: no Agent Plugins 1.1 SessionStart, UserPromptSubmit or Stop command ran via --plugin-dir or a local marketplace. Only one of two enabled same-name native installs ran hooks. Disabling it let the other run and retain state across update. The installer refused harbor-lab@tests because it would share saved data with harbor@lab-tests. Separate same-name --plugin-dir runs shared state.",
         },
         ...sessionBridgeEvidence,
+        ...sessionCompanionEvidence,
         ...promptBridgeControls,
         {
           id: "claude-stop-continuation-2.1.353",
@@ -617,6 +641,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "Native marketplace Stop on Windows: stop-empty has no last_assistant_message. In stop-continued both ids remain the same, stop_hook_active changes from false to true and the new response text is present.",
         },
         ...stopBridgeEvidence,
+        ...stopCompanionEvidence,
         {
           id: "claude-child-tools-2.1.238",
           version: "2.1.238",

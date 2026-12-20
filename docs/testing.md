@@ -165,7 +165,11 @@ The [Claude `Stop` drive](../.capture/agent-plugins-boundaries/README.md#transla
 uses its own version evidence and the same portable input as Codex.
 It checks the combined reasons, the one-follow-up limit, the flag on a
 new submission and after delegation, and no `Stop` on a model error or
-Linux interruption.
+Linux interruption. Each drive also runs [beside native session and prompt
+hooks](../.capture/agent-plugins-boundaries/README.md#native-hooks-alongside-claude-translation)
+on builds with separate coexistence evidence. The mixed drives check both
+forms of context, native resume and prompt delivery, denial by either
+installation and a native guard process that exits 1.
 Use `HOOKNOSTIC_PLAYBACK_VERSION` to drive that build when the reference
 predates it. A successful watch run does not qualify a new build.
 
