@@ -987,6 +987,22 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
         })),
         ...sessionBridgeEvidence,
         ...sessionCompanionEvidence,
+        {
+          id: "codex-plugin-stop-inputs",
+          version: "0.179.0",
+          date: "2026-12-19",
+          method: "captured",
+          artifact: "fixtures/codex/0.148",
+          what: "Native marketplace Stop on Windows: an empty response carried last_assistant_message: null. The continued response kept both ids, changed stop_hook_active from false to true and carried the new text.",
+        },
+        ...["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+          id: `codex-plugin-stop-controls-${version}`,
+          version,
+          date: "2026-12-19",
+          method: "live-probe" as const,
+          artifact: ".capture/agent-plugins-boundaries",
+          what: "Windows and Linux x64, exec and local marketplaces: both plugins' Stop reasons reached one next request for 12 rounds of distinct reasons and 64 rounds of identical ones, bounded by the probe. A new user request reset stop_hook_active; delegation preserved it on the parent. Nonzero replies and bare whitespace reasons caused no continuation. No Stop on HTTP 400 or on Linux SIGINT during a request.",
+        })),
       ],
       notes: [
         ...CODEX_NOTES,

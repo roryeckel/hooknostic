@@ -49,6 +49,8 @@ const CASES = [
   "pre-compact-auto",
   "post-compact-auto",
   "stop",
+  "plugin-stop-empty",
+  "plugin-stop-continued",
 ] as const;
 
 /**

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "event": "turn.stop",
+  "harness": { "id": "codex", "nativeEvent": "Stop" },
+  "session": {
+    "id": "01a291b0-52c9-7da1-93d0-51e8976a2655",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\codex-session-stop-amlraQ\\project"
+  },
+  "correlation": { "turnId": "01a291b0-52e3-7bf1-b01f-afa1bb06884d" },
+  "lastMessage": "done"
+}
