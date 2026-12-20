@@ -29,6 +29,17 @@ export const sessionBridgeEvidence = [
   },
 ];
 
+export const promptBridgeControls = [
+  {
+    id: "claude-prompt-denial-2.1.353",
+    version: "2.1.353",
+    date: "2026-12-20",
+    method: "live-probe" as const,
+    artifact: ".capture/agent-plugins-boundaries",
+    what: "Windows and Linux x64, claude -p, two uniquely named local marketplace plugins: both UserPromptSubmit hooks started. When the faster one denied (JSON block or exit 2), the other never reached its two-second marker under a ten-second deadline. Both finished on allow and on a slow denial. No denied submission or prompt context reached the model on resume.",
+  },
+];
+
 /**
  * `model.id` on an event captured carrying it (ADR-0049, decision 6), from the
  * hook named `source`: stdin's top-level `model`, verbatim. Scoped to
@@ -565,6 +576,7 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "Windows and Linux x64, -p: no Agent Plugins 1.1 SessionStart, UserPromptSubmit or Stop command ran via --plugin-dir or a local marketplace. Only one of two enabled same-name native installs ran hooks. Disabling it let the other run and retain state across update. The installer refused harbor-lab@tests because it would share saved data with harbor@lab-tests. Separate same-name --plugin-dir runs shared state.",
         },
         ...sessionBridgeEvidence,
+        ...promptBridgeControls,
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",

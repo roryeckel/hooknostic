@@ -12,21 +12,23 @@ import { assertScratchInstall, npmGlobalModules, reportProfileLimit } from "../.
 import { ANTHROPIC_FAMILY } from "../claude-launch.mjs";
 import { driveClaudeBridge, driveClaudeSizes } from "./claude-bridge.mjs";
 import { claudeProbe } from "./claude-probe.mjs";
+import { driveClaudePrompts } from "./claude-prompts.mjs";
 import { verifyInstallations } from "./claude-verify.mjs";
 
 const {
-  values: { prefix, scratch, bridge, sizes },
+  values: { prefix, scratch, bridge, sizes, prompts },
 } = parseArgs({
   options: {
     prefix: { type: "string" },
     scratch: { type: "string" },
     bridge: { type: "boolean" },
     sizes: { type: "boolean" },
+    prompts: { type: "boolean" },
   },
 });
 assert(
-  prefix && scratch && !(bridge && sizes),
-  "Usage: claude.mjs --prefix <npm prefix> --scratch <dir> [--bridge | --sizes]",
+  prefix && scratch && [bridge, sizes, prompts].filter(Boolean).length <= 1,
+  "Usage: claude.mjs --prefix <npm prefix> --scratch <dir> [--bridge | --sizes | --prompts]",
 );
 const exe = resolve(
   prefix,
@@ -35,10 +37,8 @@ const exe = resolve(
 assertScratchInstall(exe, resolve(prefix), npmGlobalModules());
 register(new URL("../../scripts/ts-resolve-hook.mjs", import.meta.url));
 const { playbackLaunch, runLaunched, startModelPlayback } = await import("../../packages/cli/test/harness-playback.ts");
-const run = freshRunFolder(
-  resolve(scratch),
-  bridge ? "claude-bridge" : sizes ? "claude-sizes" : "claude-installations",
-);
+const mode = bridge ? "bridge" : sizes ? "sizes" : prompts ? "prompts" : "installations";
+const run = freshRunFolder(resolve(scratch), `claude-${mode}`);
 console.log(run);
 const project = join(run, "project");
 mkdirSync(project);
@@ -51,6 +51,7 @@ reportProfileLimit("claude", project);
 const probe = await claudeProbe({ run, launch, exe, runLaunched, startModelPlayback });
 if (bridge) await driveClaudeBridge(probe, probe.version.split(" ")[0]);
 else if (sizes) await driveClaudeSizes(probe, probe.version.split(" ")[0]);
+else if (prompts) await driveClaudePrompts(probe);
 else await installations();
 
 async function installations() {

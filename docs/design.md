@@ -1847,6 +1847,12 @@ uses the directory Claude assigned this installation.
 and record `projection.bridge.assumeUniquePluginName: true` in JSON.
 See [ADR-0057](decisions/0057-agent-plugins-installation-assumption.md).
 
+Distinct names do not make `UserPromptSubmit` safe to translate. In the
+[prompt controls](../.capture/agent-plugins-boundaries/README.md#does-claude-wait-for-both-prompt-hooks),
+a fast denial interrupted the other plugin's hook before it finished.
+That could prevent the next batch of commands from starting. Claude
+still blocked the prompt and kept its context out of later requests.
+
 ### 13.2 Native projection
 
 Hooknostic treats Agent Plugins as a peer and read-only source format

@@ -143,6 +143,32 @@ describe("Agent Plugins session bridge", () => {
     );
   }, 30_000);
 
+  it("explains why unique Claude plugin names alone cannot guarantee prompt delivery", async () => {
+    const { config, hooks, build, command } = await fixture();
+    const version = registry.claude.sessionBridge!.counterexamples!.UserPromptSubmit!.validatedOn[0]!.version;
+    const args = ["inspect", "claude", "--component", "agent-plugin.hooks.UserPromptSubmit", "--json", "--version"];
+    const reason = /denial.*sibling.*later commands/i;
+    const row = JSON.parse(command(...args, version)).components[0];
+    expect(row).toMatchObject({
+      level: "unsupported",
+      rationale: expect.stringMatching(reason),
+      counterEvidence: [{ version, method: "live-probe", what: expect.stringContaining("UserPromptSubmit") }],
+    });
+    expect(row).not.toHaveProperty("evidence");
+    const wider = `${version} || ${registry.claude.harness.referenceVersion}`;
+    expect(JSON.parse(command(...args, wider)).components[0]).not.toHaveProperty("counterEvidence");
+    await hooks({ SessionStart: [script], UserPromptSubmit: [script] });
+    for (const target of [claude, unique]) {
+      await config({ components: { root: "input" }, targets: { editor: { ...target, version } } });
+      const result = await build();
+      expect(result.ok).toBe(false);
+      const diagnostic = result.report.diagnostics.find((d) => d.code === ("hookBridge" in target ? "HN205" : "HN503"));
+      expect(diagnostic?.rationale).toMatch(reason);
+      expect(`${diagnostic?.message} ${diagnostic?.rationale}`).toContain("UserPromptSubmit/0");
+      expect(diagnostic?.remediation ?? "").not.toContain("assumeUniquePluginName");
+    }
+  }, 30_000);
+
   it("ships a Claude registration that starts new roots and forks only, with native data and the relocated package", async () => {
     const { root, input, config, command, hooks } = await fixture();
     await hooks({ SessionStart: [script, { command: "node", args: [...script.args, "fail"] }] });
