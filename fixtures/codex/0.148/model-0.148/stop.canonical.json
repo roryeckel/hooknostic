@@ -12,6 +12,7 @@
     "turnId": "01a021d8-1602-7032-b00f-d5198424613b"
   },
   "event": "turn.stop",
+  "continuationActive": false,
   "lastMessage": "`hooknostic-fixture`",
   "model": {
     "id": "gpt-5.3-codex-spark"

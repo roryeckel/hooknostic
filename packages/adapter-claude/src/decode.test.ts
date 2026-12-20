@@ -62,6 +62,16 @@ describe("decodeClaude fixtures", () => {
     });
   }
 
+  it("leaves a missing or malformed continuation flag unknown", () => {
+    const stop = loadFixture<Record<string, unknown>>("claude", "2.1", "stop.input.json");
+    delete stop.stop_hook_active;
+    for (const input of [stop, { ...stop, stop_hook_active: "false" }, { ...stop, stop_hook_active: 0 }]) {
+      const decoded = decodeClaude(input, INVOCATION);
+      expect(decoded).not.toHaveProperty("continuationActive");
+      expect(decoded.raw).toBe(input);
+    }
+  });
+
   it("tolerates unknown additive vendor fields and preserves them in raw", () => {
     const input = loadFixture<Record<string, unknown>>("claude", "2.1", "pre-tool-bash.input.json");
     const extended = {

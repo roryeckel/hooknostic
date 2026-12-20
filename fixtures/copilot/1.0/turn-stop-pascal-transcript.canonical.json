@@ -11,5 +11,6 @@
   },
   "correlation": {},
   "event": "turn.stop",
+  "continuationActive": false,
   "lastMessage": "HKN-ST-995823-pascal-preamble-tool-text-final"
 }

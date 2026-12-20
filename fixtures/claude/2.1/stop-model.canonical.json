@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "event": "turn.stop",
+  "continuationActive": false,
   "harness": {
     "id": "claude",
     "nativeEvent": "Stop"

@@ -117,6 +117,7 @@ import {
   PROCESS_LISTING_DEADLINE_MS,
   processLabel,
   profileReadLimit,
+  readTrace,
   removeScratchDirs,
   replayCommandFixtures,
   replayOpenCodeFixtures,
@@ -6850,7 +6851,11 @@ scenarioDrive(
   async () => {
     const dir = await mkdtemp(join(tmpdir(), `hooknostic-stopprevent-${adapter!.id}-`));
     tempDirs.push(dir);
-    const build = await buildPlaybackArtifact(adapter!, dir);
+    const build = await buildPlaybackArtifact(
+      adapter!,
+      dir,
+      adapter!.shimExecution === "command" && playbackVersion !== undefined ? { version: playbackVersion } : {},
+    );
     let servedTurns = 0;
     if (adapter!.id === "opencode") {
       // OpenCode's prevent channel is inert under `opencode run` (the process
@@ -6879,23 +6884,30 @@ scenarioDrive(
     } else {
       await runInstalledHarness(build, "rewrite", {
         effects: ["prevent-stop-once"],
-        // Turn 2+ completes immediately: the prevented stop makes the
-        // harness re-prompt, and the model's completion ends the retry loop
-        // (the hook prevents exactly once -- see control.prevented).
+        // Turn 2 completes the tool call. A prevented stop adds a third
+        // request; the raw flag bounds this independently of the decoder.
         script: [
           { kind: "tool", disposition: "rewrite" },
           { kind: "text", text: "Stop hook active; standing down now." },
         ],
         verify: async ({ server }) => {
           servedTurns = server.turnCount;
+          if (adapter!.shimExecution === "command") {
+            const delivered = agentRequests(server.requests).map((request) =>
+              requestContents([request]).some((text) => text.includes("stop prevented once by harness playback")),
+            );
+            expect(delivered, "only the follow-up carries the prevention reason").toEqual([false, false, true]);
+            const stops = (await readTrace(build.tracePath)).filter((entry) => entry.event === "turn.stop");
+            expect(stops.map((stop) => stop.continuationActive)).toEqual([false, true]);
+            expect(build.fields).toContain("turn.stop.continuationActive");
+          }
         },
       });
     }
 
-    // What counts as "another turn" is per-harness, because the scripts differ
-    // in how many turns they produce on their own. On the opencode-serve lane
-    // the script produces two by itself, so only a third evidences prevention.
-    const requiredTurns = adapter!.id === "opencode" || adapter!.id === "copilot" ? 3 : 2;
+    // The script produces two requests on its own. Pi still checks only
+    // that lower bound; the drive table credits it with partial coverage.
+    const requiredTurns = adapter!.id === "pi" ? 2 : 3;
     expect(
       servedTurns,
       `stop prevention did not produce an extra model turn (turns served: ${servedTurns}, required: ${requiredTurns})`,
@@ -7004,6 +7016,7 @@ async function copilotStopNoticeWatch(build: Awaited<ReturnType<typeof buildPlay
   const marker = (name: string) => `hkn-stop-watch-${nonce}-${name}`;
   const hook = join(dir, "stop-watch-hook.mjs");
   await writeFile(hook, COPILOT_STOP_WATCH_HOOK);
+  let offset = 0;
   const session = async (name: string, event: string, specs: Record<string, unknown[]>, subagent: boolean) => {
     const project = join(dir, name);
     const log = join(dir, `${name}.log`);
@@ -7041,7 +7054,10 @@ async function copilotStopNoticeWatch(build: Awaited<ReturnType<typeof buildPlay
       (text) => text.split("\n").filter(Boolean),
       () => [],
     );
-    return { output, contents: requestContents(requests), turns, fired };
+    const trace = await readTrace(build.tracePath);
+    const stops = trace.slice(offset).filter((entry) => entry.event === "turn.stop" || entry.event === "agent.stop");
+    offset = trace.length;
+    return { output, contents: requestContents(requests), turns, fired, stops };
   };
 
   const block = (reason: string) => ({ decision: "block", reason });
@@ -7109,6 +7125,20 @@ async function copilotStopNoticeWatch(build: Awaited<ReturnType<typeof buildPlay
     expect(control.turns - watch.turns, `turns the reply-only ${event} block forced beyond the watch session's`).toBe(
       1,
     );
+    if (subagent) {
+      // Both child agentStops report false, even after subagentStop
+      // requested more work. Only the latter knows it is a continuation.
+      const child = control.stops.filter((stop) => stop.correlationAgentId !== undefined);
+      expect(child.map((stop) => [stop.event, stop.rawStopHookActive, stop.continuationActive])).toEqual([
+        ["turn.stop", false, undefined],
+        ["agent.stop", false, undefined],
+        ["turn.stop", false, undefined],
+        ["agent.stop", true, undefined],
+      ]);
+    } else {
+      // A different hook asked; our generated hook only observes here.
+      expect(control.stops.map((stop) => stop.continuationActive)).toEqual([false, true]);
+    }
   }
   expect(await traceEvents(build.tracePath)).toEqual(expect.arrayContaining(["turn.stop", "agent.stop"]));
 }

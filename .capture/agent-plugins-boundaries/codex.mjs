@@ -12,7 +12,7 @@ import { driveBridge, driveBridgeSizes } from "./codex-bridge.mjs";
 import { codexProbe } from "./codex-probe.mjs";
 import { driveSessions } from "./codex-sessions.mjs";
 import { driveStopBridge } from "./codex-stop-bridge.mjs";
-import { driveStops } from "./codex-stop.mjs";
+import { driveStopFlag, driveStops } from "./codex-stop.mjs";
 import { driveChildIds, driveTools } from "./codex-tools.mjs";
 import { driveCompanions } from "./companions.mjs";
 
@@ -33,6 +33,7 @@ const modes = [
   "sizes",
   "mixed",
   "stop",
+  "stop-flag",
   "stop-bridge",
   "stop-mixed",
   "companions",
@@ -77,6 +78,8 @@ if (sessions === "bridge" || sessions === "mixed") {
   await driveBridgeSizes(probe, version.split(" ").at(-1));
 } else if (sessions === "stop") {
   await driveStops(probe);
+} else if (sessions === "stop-flag") {
+  await driveStopFlag(probe);
 } else if (sessions === "stop-bridge" || sessions === "stop-mixed") {
   await driveStopBridge(probe, version.split(" ").at(-1), sessions === "stop-mixed");
 } else if (sessions === "companions") {

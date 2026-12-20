@@ -606,15 +606,14 @@ describe("the drive table", () => {
     for (const lane of SCENARIO_LANES) expect(lanes).toContain(lane);
   });
 
-  it("declares turn.stop.prevent decisive for stop-prevent on no lane, until its drive checks the reason", () => {
-    // harness-playback.test.ts counts model requests: two on Claude Code,
-    // Codex and pi, which the script produces with no prevention, and three on
-    // Copilot and OpenCode, without checking what the third carries. Change
-    // this entry with the drive, not before it.
+  it("credits stop-prevent only where the third request must carry the reason", () => {
     const entry = SCENARIO_ASSERTIONS["stop-prevent"];
+    expect(entry.fields).toContain("turn.stop.continuationActive");
     for (const lane of SCENARIO_LANES) {
       const declared = (entry.lanes?.[lane] ?? entry.default).find((row) => row.cell === "turn.stop.prevent");
-      expect(declared, lane).toMatchObject({ kind: "partial", note: expect.any(String) });
+      if (lane === "claude" || lane === "codex" || lane === "copilot")
+        expect(declared, lane).toMatchObject({ kind: "effect" });
+      else expect(declared, lane).toMatchObject({ kind: "partial", note: expect.any(String) });
     }
   });
 
@@ -738,10 +737,7 @@ describe("the drive table", () => {
     ]);
     // The generated hook's third request, and copilotSubagentStopBlockWatch:
     // a block on a subagent's agentStop adds no turn and reaches no request.
-    expect(SCENARIO_ASSERTIONS["stop-prevent"].lanes.copilot).toEqual([
-      { cell: "turn.stop.prevent", kind: "partial", note: note(/third model request.*subagent's agentStop.*no turn/) },
-      { cell: "turn.stop.observe", kind: "effect" },
-    ]);
+    expect(SCENARIO_ASSERTIONS["stop-prevent"].lanes.copilot).toEqual(effect("turn.stop.prevent", "turn.stop.observe"));
   });
 
   it("finds a drive and an evaluable skip predicate for every scenario on every lane", async () => {

@@ -325,6 +325,21 @@ prompt guard to A. `verifyCompanion` checks the native calls and effects;
   prompt. With `onHookError: "block"`, no model request was made.
   This tests a native prompt guard, not translation of `UserPromptSubmit`.
 
+## Does a Codex project Stop see its own continuation?
+
+**Live probe, 2026-12-20.** Codex CLI 0.175.0 and 0.177.4, Linux x64
+with only loopback up. Use the [Codex setup above](#can-two-native-codex-plugins-implement-portable-prompt-denial)
+for each build, adding `--sessions stop-flag`. This control uses a
+project `.codex/hooks.json`, without a marketplace or a generated shim.
+
+On both builds a single scripted text answer and an abstaining hook
+produced one request and one `Stop` with `stop_hook_active: false`.
+In a fresh session the same hook returned `decision: "block"` once,
+with a random token in the reason. Only the second of two requests
+carried that token. The two `Stop` inputs carried `false`, then `true`.
+The hook's own counter bounds the run independently of the flag.
+Compare `baseline.json` and `prevent.json` in the scratch directory.
+
 ## Can Codex combine Stop requests?
 
 Native controls for [§7.3.8](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#738-stop).

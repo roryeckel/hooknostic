@@ -99,12 +99,12 @@
     },
     {
       "path": ".hooknostic/artifacts/claude/runtime/hooknostic.mjs",
-      "hash": "52883658217156b5aa75bcdf597f867e9a54e1a324e44d684e1ecf998d048c3d",
+      "hash": "97fd4285b9e4ebf953c1e7383f8dd945bca065eb48713216eee99320c349bef5",
       "mode": 420
     },
     {
       "path": ".hooknostic/artifacts/codex/.codex/hooknostic/hooknostic.mjs",
-      "hash": "0b8bd3013f00d76250165609382a26310d8362981c5a069e41142aef072e6ae4",
+      "hash": "e6156a851742b4a53509d9a9d490ac4afcd09a5e7d6801dfd7fb3ad001179933",
       "mode": 420
     },
     {
@@ -149,7 +149,7 @@
     },
     {
       "path": ".hooknostic/artifacts/copilot/runtime/hooknostic.mjs",
-      "hash": "8a64aa2d97f50c7c03d435614c92fa4993b5c69a6d03a4209a65e13512f8f9fc",
+      "hash": "386425eff1b449081278fc05bbc0f89e96ce05c6dbbbe6b33f947d8e4f0ee71e",
       "mode": 420
     },
     {

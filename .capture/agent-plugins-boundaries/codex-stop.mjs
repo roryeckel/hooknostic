@@ -8,6 +8,29 @@ import { delegation, task, verifyDelegation } from "./codex-sessions.mjs";
 const keys = ["a", "b"];
 const repetitions = { many: 12, same: 64 };
 
+// A project hook, independent of marketplace support and the generated shim.
+export async function driveStopFlag({ run, project, capture, json, turn }) {
+  const control = join(run, "control.json");
+  copyFileSync(new URL("./codex-stop-hook.mjs", import.meta.url), join(project, "record.mjs"));
+  json(join(project, "probe.json"), { key: "project", control, capture });
+  json(join(project, ".codex/hooks.json"), {
+    hooks: { Stop: [{ hooks: [{ type: "command", command: "node ./record.mjs" }] }] },
+  });
+  for (const rounds of [0, 1]) {
+    const mode = rounds ? "prevent" : "baseline";
+    json(control, { mode, rounds, fail: [] });
+    const { result, requests, rows } = await turn(mode, {});
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(requests.length, rounds + 1);
+    rows.sort((a, b) => a.index - b.index);
+    assert.deepEqual(rows.map((row) => row.event.stop_hook_active), rounds ? [false, true] : [false]);
+    assert.deepEqual(
+      requests.map((request) => JSON.stringify(request.input).includes(rows[0].token)),
+      rounds ? [false, true] : [false],
+    );
+  }
+}
+
 export async function driveStops({ run, project, capture, json, install, turn }) {
   const control = join(run, "control.json");
   async function add(key, mixed) {

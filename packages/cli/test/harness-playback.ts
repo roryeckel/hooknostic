@@ -423,6 +423,8 @@ function playbackPluginSource(
           shellCwd: event.tool?.shell?.cwd,
           toolInput: event.tool?.input,
           lastMessage: event.lastMessage,
+          continuationActive: event.continuationActive,
+          rawStopHookActive: event.raw?.stop_hook_active,
           output: event.output,
           turnId: event.correlation.turnId,
           toolCallId: event.correlation.toolCallId,
@@ -497,6 +499,7 @@ export async function buildPlaybackArtifact(
       "prompt.before.correlation.turnId",
       "model.request.before.correlation.turnId",
       "turn.stop.lastMessage",
+      "turn.stop.continuationActive",
       "turn.stop.correlation.turnId",
       "agent.stop.lastMessage",
       "agent.stop.agent.type",
@@ -3328,21 +3331,26 @@ async function fixturePairs(fixturesDir: string) {
         transcript: typeof enrichment?.transcript === "string" ? enrichment.transcript : undefined,
         canonical: declined.has(stem)
           ? undefined
-          : (JSON.parse(await readFile(join(fixturesDir, `${stem}.canonical.json`), "utf8")) as {
-              event: HookEventName;
-              lastMessage?: string;
-            }),
+          : (JSON.parse(await readFile(join(fixturesDir, `${stem}.canonical.json`), "utf8")) as TraceEvent),
       };
     }),
   );
 }
 
-async function readTrace(path: string): Promise<{ event: HookEventName; lastMessage?: string }[]> {
+interface TraceEvent {
+  event: HookEventName;
+  lastMessage?: string;
+  continuationActive?: boolean;
+  rawStopHookActive?: unknown;
+  correlationAgentId?: string;
+}
+
+export async function readTrace(path: string): Promise<TraceEvent[]> {
   const contents = await readFile(path, "utf8");
   return contents
     .split("\n")
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as { event: HookEventName; lastMessage?: string });
+    .map((line) => JSON.parse(line) as TraceEvent);
 }
 
 export async function traceEvents(path: string): Promise<HookEventName[]> {
@@ -3599,6 +3607,10 @@ export async function replayCommandFixtures(build: PlaybackBuild, fixturesDir: s
     traced.map((entry, index) => `${replayed[index]?.name}: ${entry.lastMessage ?? "<none>"}`),
     "lastMessage of each replayed fixture",
   ).toEqual(replayed.map((fixture) => `${fixture.name}: ${fixture.canonical!.lastMessage ?? "<none>"}`));
+  expect(
+    traced.map((entry) => entry.continuationActive),
+    "continuation flag of each replayed fixture",
+  ).toEqual(replayed.map((fixture) => fixture.canonical!.continuationActive));
 }
 
 export async function replayOpenCodeFixtures(build: PlaybackBuild, fixturesDir: string): Promise<void> {

@@ -56,6 +56,16 @@ describe("Copilot as an Agent Plugins client", () => {
 });
 
 describe("decodeCopilot", () => {
+  it("leaves a missing or malformed continuation flag unknown", () => {
+    const stop = loadFixture<Record<string, unknown>>("copilot", "1.0", "turn-stop.input.json");
+    delete stop.stop_hook_active;
+    for (const input of [stop, { ...stop, stop_hook_active: "false" }, { ...stop, stop_hook_active: 0 }]) {
+      const decoded = decodeCopilot(input, INVOCATION, "agentStop");
+      expect(decoded).not.toHaveProperty("continuationActive");
+      expect(decoded.raw).toBe(input);
+    }
+  });
+
   it("decodes every captured input to its canonical fixture", () => {
     const stems = readdirSync(FIXTURES)
       .filter((name) => name.endsWith(".input.json"))

@@ -15,6 +15,17 @@ const PLAYBACK = "packages/cli/test/harness-playback.test.ts";
 const PROGRESS_NOTICE =
   'On 1.0.123 on Windows a {"type":"progress"} stdout line from a powershell-form entry is shown to the user, in the TUI timeline and in -p output, and never sent to the model. From the exec entry Hooknostic generates it is not stripped: it is shown nowhere, and the answer after it is lost where an answer was observable, on sessionStart (additionalContext), and on agentStop and subagentStop (decision block, on 1.0.101 too, Windows and Linux) (.capture/copilot/README.md).';
 
+/** The two playback controls exercise a request by this hook and by a sibling. */
+function stopFlagProbe(version: string): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
+  return {
+    version,
+    date: "2026-12-20",
+    method: "live-probe",
+    artifact: PLAYBACK,
+    what: "Offline Linux x64, -p: the root agentStop flag changed from false to true after a block from the generated hook or a separate native entry. On a continued child, agentStop still reported false while subagentStop reported true.",
+  };
+}
+
 /** The stop-prevent drive's subagent agentStop block, as it ran on each build. */
 function subagentStopBlock(version: string): AgentPluginProjectionProfile["source"]["validatedOn"][number] {
   return {
@@ -431,6 +442,7 @@ const copilotLegacyValidationRecords: AgentPluginProjectionProfile["source"]["va
   },
   stopNoticeWatch("1.0.101"),
   subagentStopBlock("1.0.101"),
+  stopFlagProbe("1.0.101"),
   toolCallIdProbe(
     "1.0.105",
     "No preToolUse or postToolUse payload carried a tool call id, in either format, as on 1.0.101; the next build, 1.0.106, does.",
@@ -524,6 +536,7 @@ const copilotLegacyToolCallIdValidationRecords: AgentPluginProjectionProfile["so
   cleanApprovalProbe("1.0.110"),
   stopPreventProbe("1.0.106"),
   stopPreventProbe("1.0.110"),
+  stopFlagProbe("1.0.106"),
   {
     id: "copilot-permission-request-ids-1.0.110",
     version: "1.0.110",
@@ -667,6 +680,8 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
   },
   stopNoticeWatch("1.0.123"),
   subagentStopBlock("1.0.123"),
+  stopFlagProbe("1.0.128"),
+  stopFlagProbe("1.0.129"),
   toolCallIdProbe(
     "1.0.123",
     "As on 1.0.106: each call's pre and post events carried that call's own id, in both formats.",
@@ -863,6 +878,12 @@ const COPILOT_FIELDS: NonNullable<CapabilityProfile["fields"]> = {
   "agent.stop.correlation.agentId": { level: "exact" },
   "agent.stop.correlation.parentAgentId": { level: "exact" },
 
+  "turn.stop.continuationActive": {
+    level: "exact",
+    rationale:
+      "The root agentStop's boolean stop_hook_active. Absent on a subagent's agentStop, where the flag stayed false even on a continued response.",
+    evidence: [{ scenario: "stop-prevent" }],
+  },
   "turn.stop.correlation.agentId": { level: "exact" },
   "turn.stop.correlation.parentAgentId": { level: "exact" },
 };
@@ -1045,6 +1066,7 @@ function copilotMatrix(promptContext: CapabilityEntry): CapabilityProfile["matri
     "turn.stop.observe": { level: "exact" },
     "turn.stop.prevent": {
       level: "approximate",
+      evidence: [{ scenario: "stop-prevent" }],
       rationale:
         'On the top-level turn\'s agentStop, decision "block" with a reason forces another turn. Copilot also fires agentStop ' +
         "when a subagent finishes, with the subagent's " +

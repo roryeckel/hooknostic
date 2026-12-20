@@ -117,8 +117,7 @@ function toolAt(payload: CopilotPayload, canonical: HookEventName, nativeName: s
  * `enrichment.transcript`, a read of the session event log the payload names:
  * the message this stop's own `hook.start` links to through its
  * `assistant.turn_end`, and only from a read that holds that `hook.start`
- * (transcript.ts). Without such a read the event is a bare `turn.stop`, as it
- * always is for a caller that hands none.
+ * (transcript.ts). The continuation flag, unlike the text, needs no read.
  */
 export function decodeCopilot(
   nativeEvent: unknown,
@@ -238,7 +237,17 @@ export function decodeCopilot(
       const read =
         enrichment.transcript === undefined ? undefined : readCopilotStopTranscript(enrichment.transcript, payload);
       const lastMessage = read?.settled === true ? read.lastMessage : undefined;
-      return { ...base, event: "turn.stop", ...(lastMessage !== undefined ? { lastMessage } : {}) };
+      // A child's agentStop still reports false after subagentStop has
+      // requested more work. Never pass that off as a fresh response.
+      const root = agentId === undefined && parentAgentId === undefined && agentType === undefined;
+      return {
+        ...base,
+        event: "turn.stop",
+        ...(root && typeof payload.stop_hook_active === "boolean"
+          ? { continuationActive: payload.stop_hook_active }
+          : {}),
+        ...(lastMessage !== undefined ? { lastMessage } : {}),
+      };
     }
     default:
       throw new CopilotDecodeError(`unmapped canonical event "${canonical}"`);

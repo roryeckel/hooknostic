@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "event": "turn.stop",
+  "continuationActive": false,
   "harness": { "id": "codex", "nativeEvent": "Stop" },
   "session": {
     "id": "01a021d8-1568-7ac0-9db2-a7013528de23",

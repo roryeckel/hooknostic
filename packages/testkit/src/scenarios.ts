@@ -232,7 +232,7 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
   {
     id: "stop-prevent",
     title: "preventing the first stop makes the harness take another model turn",
-    covers: ["agent.stop.prevent", "turn.stop.prevent"],
+    covers: ["agent.stop.prevent", "turn.stop.prevent", "turn.stop.observe"],
     driver: "loopback",
     driverByHarness: { opencode: "opencode-serve" },
   },

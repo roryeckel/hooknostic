@@ -10,5 +10,6 @@
     "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-copilot-capture\\camel-lifecycle"
   },
   "correlation": {},
-  "event": "turn.stop"
+  "event": "turn.stop",
+  "continuationActive": false
 }

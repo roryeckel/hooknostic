@@ -41,22 +41,12 @@ const effect = (...cells) => cells.map((cell) => ({ cell, kind: "effect" }));
 const partial = (note, ...cells) => cells.map((cell) => ({ cell, kind: "partial", note }));
 const inverted = (...cells) => cells.map((cell) => ({ cell, kind: "inverted" }));
 
-/** Why stop-prevent decides turn.stop.prevent nowhere, per what each lane requires. */
+/** Where stop-prevent counts requests without checking the reason. */
 const STOP_PREVENT_TWO =
   "accepts two model requests, which the script's tool call and completion produce with no prevention; " +
   "it neither requires the prevention reason in a later request nor runs a no-prevention control";
 const STOP_PREVENT_THREE =
   "requires a third model request, but not that it carries the prevention reason, and runs no no-prevention control";
-
-/**
- * Copilot's stop-prevent drive: the generated hook's third request, then
- * copilotSubagentStopBlockWatch, the gap turn.stop.prevent's approximate
- * rating documents, checked against a session that never blocks.
- */
-const COPILOT_STOP_PREVENT =
-  `${STOP_PREVENT_THREE}. It then checks the gap the approximate rating documents: a native block on a ` +
-  "subagent's agentStop, which also decodes to turn.stop, adds no turn and reaches no request against a " +
-  "session that never blocks, and both the subagent's and the top-level agentStop fire";
 
 /**
  * The prevention controls of Copilot's stop-notify watch. Each is a native
@@ -137,16 +127,19 @@ export const SCENARIO_ASSERTIONS = {
     // Codex: the original output must reach the model, the replacement nowhere.
     lanes: { codex: [...inverted("tool.after.output.replace"), ...effect("tool.after.observe")] },
   },
-  // Counts model requests (harness-playback.test.ts, "stop prevention did not
-  // produce an extra model turn"). Partial on every lane until the drive
-  // requires the prevention reason in a later request, or runs a control. No
-  // subagent runs, so agent.stop.prevent, which the scenario also covers, is
-  // never exercised.
+  // Command shims: only the third agent request carries the reason, and
+  // the two root stops carry false then true. Copilot also checks the gap
+  // in its approximate rating against a session that never blocks: blocking
+  // the child's agentStop adds no turn and reaches no request. Counting
+  // requests alone is partial. The generated hook never blocks a subagent.
   "stop-prevent": {
     default: [...partial(STOP_PREVENT_TWO, "turn.stop.prevent"), ...effect("turn.stop.observe")],
+    fields: ["turn.stop.continuationActive"],
     lanes: {
+      claude: effect("turn.stop.prevent", "turn.stop.observe"),
+      codex: effect("turn.stop.prevent", "turn.stop.observe"),
       "opencode-v1": [...partial(STOP_PREVENT_THREE, "turn.stop.prevent"), ...effect("turn.stop.observe")],
-      copilot: [...partial(COPILOT_STOP_PREVENT, "turn.stop.prevent"), ...effect("turn.stop.observe")],
+      copilot: effect("turn.stop.prevent", "turn.stop.observe"),
     },
   },
   // The notice must reach no model request and no headless output. That it is

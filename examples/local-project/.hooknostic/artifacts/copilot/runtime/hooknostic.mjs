@@ -8803,7 +8803,13 @@ function decodeCopilot(nativeEvent, invocation, nativeEventName, options = {}, e
     case "turn.stop": {
       const read = enrichment.transcript === void 0 ? void 0 : readCopilotStopTranscript(enrichment.transcript, payload);
       const lastMessage = read?.settled === true ? read.lastMessage : void 0;
-      return { ...base, event: "turn.stop", ...lastMessage !== void 0 ? { lastMessage } : {} };
+      const root = agentId === void 0 && parentAgentId === void 0 && agentType === void 0;
+      return {
+        ...base,
+        event: "turn.stop",
+        ...root && typeof payload.stop_hook_active === "boolean" ? { continuationActive: payload.stop_hook_active } : {},
+        ...lastMessage !== void 0 ? { lastMessage } : {}
+      };
     }
     default:
       throw new CopilotDecodeError(`unmapped canonical event "${canonical}"`);
