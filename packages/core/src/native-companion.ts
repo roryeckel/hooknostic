@@ -34,16 +34,17 @@ export function nativeCompanion(
     const runtime = adapter.hookRuntimePath?.("package");
     if (!runtime || !verified.length || verified.length !== companions.length)
       problems.push(`No verified native dispatcher alongside portable hooks over ${target.version}.`);
-    else {
+    for (const { hookId, event } of native) {
+      const unsupported = companions.find((profile) => profile && !profile.events.includes(event));
+      if (!unsupported) continue;
+      const conflict = unsupported.conflicts?.[event];
+      const message = `No verified native ${event} dispatcher beside Agent Plugins 1.1.0 handlers for hook "${hookId}".`;
+      problems.push(conflict ? `${message} ${conflict}` : message);
+    }
+    if (runtime && !problems.length) {
       report.nativeEvidence = verified.flatMap((route) => route.evidence);
       for (const route of verified) files.add(route.registration);
       files.add(runtime);
-    }
-    for (const { hookId, event } of native) {
-      if (companions.some((profile) => !profile?.events.includes(event)))
-        problems.push(
-          `No verified native ${event} dispatcher beside Agent Plugins 1.1.0 handlers for hook "${hookId}".`,
-        );
     }
   }
   return { report, problems, files };

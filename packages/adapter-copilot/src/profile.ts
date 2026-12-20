@@ -628,6 +628,15 @@ const siblingStopControls = buildsWithBothDrives.map((version) => ({
   what: "Windows and Linux x64, -p via --plugin-dir and local and git marketplaces: after excluding its own Stop, a native prompt hook still saw another plugin's portable continuation. Context reached the follow-up. A block prevented it without leaking the reason or context on resume. Repeating the reason as user input produced the same native payload apart from timestamp. Only external submissions triggered portable UserPromptSubmit.",
 }));
 
+export const mixedStopEvidence = buildsWithBothDrives.map((version) => ({
+  id: `copilot-mixed-stop-${version}`,
+  version,
+  date: "2026-12-20",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-copilot",
+  what: "Agent Plugins 1.1, Windows and Linux x64, headless -p via --plugin-dir and local and git marketplaces: native session.start, turn.stop or both beside portable SessionStart, UserPromptSubmit and Stop. Two portable reasons and one native reason reached one follow-up. Both stop channels saw the aggregate flag. Denial, failure, resume, context and update controls passed.",
+}));
+
 export const discoveryControls = [
   {
     id: "copilot-portable-hooks-absent",
@@ -664,6 +673,7 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
   })),
   ...generatedToolEvidence,
   ...siblingStopControls,
+  ...mixedStopEvidence,
   {
     version: "1.0.111",
     date: "2026-12-08",

@@ -147,7 +147,13 @@ export function resolveDirectAgentPlugin(adapter: HarnessAdapter, version: strin
   const evidence = packageEvidence(profile.validatedOn, version);
   if (!evidence) return;
   const generatedEvidence = profile.generatedOnly && packageEvidence(profile.generatedOnly.validatedOn, version);
-  return { profile, evidence, generatedEvidence };
+  const nativeCompanions = (profile.nativeCompanions ?? []).flatMap(
+    ({ events, portableEvents, requires, validatedOn }) => {
+      const records = packageEvidence(validatedOn, version);
+      return records ? [{ events, portableEvents, ...(requires && { requires }), evidence: records }] : [];
+    },
+  );
+  return { profile, evidence, generatedEvidence, nativeCompanions };
 }
 
 /** Explain a missing direct route only for the events the control tested.

@@ -1490,7 +1490,7 @@ covers Copilot CLI 1.0.128 and 1.0.129 on Windows and Linux x64 for headless
 or a git marketplace. Pin the client's `version` to one of those builds or
 their exact union. A caret range includes unverified builds. The profile
 checks hook-only packages with `SessionStart`, `UserPromptSubmit`,
-`Stop` (without a native dispatcher) and
+`Stop` and
 [generated tool groups](#tool-hooks-in-a-standard-package), no
 extensions, and `.mjs` modules at the root or under `runtime/` (filenames
 with ASCII letters, digits, dots, underscores and hyphens). Commands use
@@ -1666,8 +1666,31 @@ native `session.start` fires again with `how: "resume"`, while portable
 `SessionStart` runs only on a new session. Either source can deny a prompt.
 The order of the TypeScript chain is local to its dispatcher.
 
-If the source also declares `Stop`, you can keep it in `portable` and omit
-only its authored commands from `editor`:
+The [direct profile](../.capture/agent-plugins-copilot/README.md) requires
+at least one portable command. The selected commands determine which
+TypeScript hooks can run natively in the **same** package:
+
+- With `SessionStart`, `UserPromptSubmit` or both, you can include native
+  `session.start` and `prompt.before`.
+- With `Stop`, optionally alongside either or both of those portable events,
+  you can include native `session.start`, `turn.stop` or both. The
+  [installation checks](../.capture/agent-plugins-copilot/README.md#native-session-and-stop-hooks-alongside-portable-stop)
+  saw two portable instructions and one native instruction reach a single
+  follow-up. All three hooks saw the flag change to `true`. Native fidelity
+  still applies: a required `turn.stop.prevent` is `approximate` on Copilot
+  because it works only on the root. To accept that limit, set
+  `compatibility: { minimum: "approximate" }` on `editor`.
+
+Combining portable `Stop` with a native `prompt.before` fails with HN205.
+Copilot sends the [continuation instructions](../.capture/agent-plugins-copilot/README.md#native-prompt-hooks-and-portable-stop)
+through the native prompt handler again. Portable `UserPromptSubmit` ran
+only for the user submission in these root sessions. To keep a prompt
+guard and `Stop` together, build the standard package with
+`checkAgainst: ["editor"]` or scope the TypeScript prompt hook to
+`portable` and keep an authored portable guard in `editor`.
+
+If you need a native prompt hook in `editor`, you can keep `Stop` in
+`portable` and omit its authored commands from `editor`:
 
 ```ts
 import type { ComponentConfig } from "@hooknostic/sdk";
@@ -1691,20 +1714,9 @@ For tool hooks, use `checkAgainst` on the original TypeScript export.
 Adding a new dispatcher
 that would overwrite an existing runtime fails the build.
 
-The [direct profile](../.capture/agent-plugins-copilot/README.md) above
-applies to `editor`. The package must include at least one portable
-command. Only `session.start` and `prompt.before` have evidence of native
-execution alongside portable session and prompt handlers. A portable
-`Stop` requires a package without native hooks. In the
-[mixed probe](../.capture/agent-plugins-copilot/README.md#why-the-mixed-route-excludes-stop),
-Copilot sent the continuation instructions through the native prompt
-handler again. The portable prompt handler ran only for the user request.
 Even after excluding your own `Stop`, a native prompt hook can add context
 to or block [another plugin's continuation](../.capture/agent-plugins-copilot/README.md#can-a-siblings-stop-reach-a-native-guard).
-There was no origin field on that native prompt.
-To keep all three events together, build the standard package with
-`checkAgainst: ["editor"]` or deliver that export to `editor` without an
-entry. An authored native registration, another component,
+There was no origin field on that native prompt. An authored native registration, another component,
 or an uncovered version fails the build. Project delivery requires 1.0.
 
 ```sh
@@ -1713,7 +1725,8 @@ hooknostic check --target editor --json
 hooknostic build --target editor
 ```
 
-`inspect` explains the event and version limits. `check` and `build` also
+`inspect` lists the verified native combinations for each portable event
+(`nativeCompanions` in JSON). `check` and `build` also
 validate the final files. `projection.direct` reports the route, authored
 JSON pointers, native hook ids and the evidence for each. A successful
 `editor` check applies to `dist/editor`; add `checkAgainst: ["editor"]`

@@ -9,8 +9,8 @@ and extends [ADR-0038](0038-per-target-component-exclusions.md).
 ## Context
 
 An author can ship a prompt guard and a `Stop` command in one portable
-package. A [mixed Copilot package](../../.capture/agent-plugins-copilot/README.md#why-the-mixed-route-excludes-stop)
-can deliver the guard alongside native hooks, but adding `Stop` would
+package. A [mixed Copilot package](../../.capture/agent-plugins-copilot/README.md#native-prompt-hooks-and-portable-stop)
+can deliver the guard alongside native prompt hooks, but adding `Stop` would
 send continuation instructions through the native prompt chain again.
 Excluding `hooks.json` would lose the guard too. An inclusion list would
 silently skip any guard added to a new event later.
@@ -38,3 +38,20 @@ indices would make a reorder change which commands run.
 Authors must keep events that share state together when needed. Excluding
 a declaration neither removes scripts nor disables providers. The remaining
 package must still qualify for its delivery route.
+
+## Direct coexistence (2026-12-20)
+
+Check the selected portable events and the whole target's native chain
+against one combination verified over the full requested range. Evidence
+for two different packages cannot be pooled. Apply this before providers
+run and check the resulting inventory again. File paths establish
+ownership only for artifacts the compiler actually generated.
+
+On the [tested Copilot builds](../../.capture/agent-plugins-copilot/README.md#native-session-and-stop-hooks-alongside-portable-stop),
+portable `Stop` can run beside native `session.start`, `turn.stop` or both.
+Keep refusing native `prompt.before` in that combination. The client
+can submit the combined instructions to a native guard, which could
+mistake them for user input. There is no reliable origin signal, and a
+text filter would also skip a matching user request. Use a checked
+all-standard export for that combination. A package cannot control a
+native guard in a sibling installation.

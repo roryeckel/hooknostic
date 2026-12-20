@@ -527,6 +527,8 @@ export interface NativeCompanionProfile {
   readonly events: readonly HookIR["event"][];
   readonly registration: string;
   readonly validatedOn: DirectAgentPluginProfile["validatedOn"];
+  /** Known conflicts, reported only for the affected native event. */
+  readonly conflicts?: Partial<Record<HookIR["event"], string>>;
 }
 
 /** Direct consumption of an unchanged package. Native capabilities, native
@@ -547,9 +549,13 @@ export interface DirectAgentPluginProfile {
     readonly scope: string;
     readonly validatedOn: DirectAgentPluginProfile["validatedOn"];
   };
-  /** Only when these builds also ran a native dispatcher alongside the
-   * standard commands. The shared writer owns plugin.json in both cases. */
-  readonly nativeCompanion?: NativeCompanionProfile;
+  /** Disjoint cases for the complete portable event set after exclusions.
+   * A case covers any subset of portableEvents containing its required
+   * event, if any. Never combine dispatchers or evidence across cases. */
+  readonly nativeCompanions?: readonly (NativeCompanionProfile & {
+    readonly portableEvents: readonly AgentPluginHookEvent[];
+    readonly requires?: AgentPluginHookEvent;
+  })[];
   /** Other limits of this route, checked against the final package. */
   problems(source: AgentPluginPackageV1_1, inventory: DirectPackageInventory): string[];
 }

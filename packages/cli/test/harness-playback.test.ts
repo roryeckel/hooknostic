@@ -6152,10 +6152,19 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
   // for drift as well as observing the decisions and contexts by effect.
   const direct = adapter?.directAgentPlugin;
   const version = playbackVersion ?? adapter?.harness.referenceVersion;
-  for (const named of [false, true]) {
-    const directBuilds = (named ? direct?.nativeCompanion : direct)?.validatedOn
-      .map((record) => record.version)
-      .sort(semver.compare);
+  const mixed = direct?.nativeCompanions?.find((group) => !group.portableEvents.includes("Stop"));
+  const withStop = direct?.nativeCompanions?.find((group) => group.requires === "Stop");
+  for (const { label, profile, named, stopCompanion } of [
+    { label: "re-exported", profile: direct, named: false, stopCompanion: undefined },
+    { label: "native and authored", profile: mixed, named: true, stopCompanion: undefined },
+    ...["session", "stop", "both"].map((mode) => ({
+      label: `Stop with native companion ${mode}`,
+      profile: withStop,
+      named: true,
+      stopCompanion: mode,
+    })),
+  ]) {
+    const directBuilds = profile?.validatedOn.map((record) => record.version).sort(semver.compare);
     const directFloor = directBuilds?.[0];
     for (const route of ["dir", "local", "git"]) {
       it.skipIf(
@@ -6165,7 +6174,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
           !semver.valid(version) ||
           semver.lt(version, directFloor),
       )(
-        `executes ${named ? "native and authored" : "re-exported"} Agent Plugins hooks once across plugins, resume and update (${route})`,
+        `executes ${label} Agent Plugins hooks once across plugins, resume and update (${route})`,
         { timeout: 240_000 },
         async () => {
           const run = await mkdtemp(join(tmpdir(), "hooknostic-portable-"));
@@ -6174,6 +6183,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
             run,
             exe: "copilot",
             route,
+            stopCompanion,
             // On a later watch build, run the newest verified package without
             // pretending the compiler already has evidence for that client.
             ...(named ? { namedVersion: directBuilds!.find((v) => v === version) ?? directBuilds!.at(-1) } : {}),

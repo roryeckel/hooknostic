@@ -222,8 +222,12 @@ reuses a call id across model conversations.
 It checks that successful `Stop` reasons reach a single continuation,
 nonzero replies contribute nothing and the continuation flag resets
 on a new submission.
-It repeats each route with native TypeScript hooks beside authored portable
-commands, checking the two session boundaries and denial from each source.
+It repeats each route with native session and prompt hooks beside authored
+portable commands, checking the two session boundaries and denial from each
+source. Three further [named builds](../.capture/agent-plugins-copilot/README.md#native-session-and-stop-hooks-alongside-portable-stop)
+per route pair portable `Stop` with native `session.start`, `turn.stop` or
+both. Check the ordered flags and the actual instructions in the next model
+request, including when only one channel asks for a follow-up.
 The copied install and update use a loopback git marketplace.
 
 Every Copilot run also checks the Claude-settings exclusion (ADR-0033): in a
