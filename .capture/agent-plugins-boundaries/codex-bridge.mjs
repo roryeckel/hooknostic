@@ -10,12 +10,19 @@ import { verifyCompanion, writeCompanion } from "./codex-mixed.mjs";
 import { delegation, verifyDelegation } from "./codex-sessions.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
-const schema = "https://agent-plugins.org/schemas/1.1.0/";
+export const schema = "https://agent-plugins.org/schemas/1.1.0/";
 const kinds = ["good", "good", "noisy", "invalid", "exit", "late", "overflow"];
 const literal = 'x & y "quoted" $HOME ${UNSET} 🧪';
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
 
-function build(cwd, config) {
+export function installSdk(source) {
+  const sdk = join(source, "node_modules/@hooknostic/sdk");
+  mkdirSync(sdk, { recursive: true });
+  for (const file of ["dist", "package.json", "LICENSE"])
+    cpSync(join(repo, "packages/sdk", file), join(sdk, file), { recursive: true });
+}
+
+export function build(cwd, config) {
   writeFileSync(join(cwd, "hooknostic.config.ts"), `export default ${JSON.stringify(config)};`);
   return JSON.parse(
     execFileSync(process.execPath, [join(repo, "packages/cli/bin/hooknostic.mjs"), "build", "--json"], {
@@ -32,10 +39,7 @@ export async function driveBridge({ run, project, capture, json, install, turn }
     const work = join(run, market);
     const source = join(work, "source");
     const plugin = join(source, "plugin");
-    const sdk = join(source, "node_modules/@hooknostic/sdk");
-    mkdirSync(sdk, { recursive: true });
-    for (const file of ["dist", "package.json", "LICENSE"])
-      cpSync(join(repo, "packages/sdk", file), join(sdk, file), { recursive: true });
+    installSdk(source);
     json(join(plugin, "plugin.json"), {
       $schema: `${schema}plugin.schema.json`,
       name: "state",
@@ -89,7 +93,7 @@ export async function driveBridge({ run, project, capture, json, install, turn }
     // Only the mixed control also gets a new entry and its own SDK.
     const consumer = join(work, `consumer-${release}`);
     cpSync(join(source, "export"), join(consumer, "input"), { recursive: true });
-    if (mixed) cpSync(sdk, join(consumer, "node_modules/@hooknostic/sdk"), { recursive: true });
+    if (mixed) installSdk(consumer);
     const report = build(consumer, {
       ...(mixed && writeCompanion(consumer, key, release, capture)),
       components: { root: "input" },

@@ -492,6 +492,25 @@ export const sessionCompanionEvidence = ["0.179.0", "0.180.0-alpha.8"].map((vers
   what: "Windows and Linux x64, exec and local marketplaces: native session.start and prompt.before ran alongside translated SessionStart. Resume ran native starts only. Delegated prompts received their own context without another start. Denials and a failing native guard process under onHookError: block prevented model requests.",
 }));
 
+/** The Stop drives install both Stop alone and Stop with SessionStart. */
+export const stopBridgeEvidence = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+  id: `codex-stop-bridge-${version}`,
+  version,
+  date: "2026-12-19",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-boundaries",
+  what: "Windows and Linux x64, exec and local marketplaces: two installed 1.1 exports supplied their successful Stop reasons to one follow-up. All commands ran again with continuation_active true, including in an installation that abstained. No third request. A new submission reset the flag, delegation preserved it, failed commands alone caused no continuation.",
+}));
+
+export const stopCompanionEvidence = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+  id: `codex-stop-companion-${version}`,
+  version,
+  date: "2026-12-19",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-boundaries",
+  what: "Windows and Linux x64, exec and local marketplaces: native session.start and prompt.before ran alongside translated Stop, with and without translated SessionStart. Continuations did not repeat prompt hooks. Delegation got independent native context, native denial prevented both the model request and Stop.",
+}));
+
 /**
  * Codex CLI capability data. Where docs and the binary disagreed, the binary
  * won (e.g. `permissionDecision` uses "ask", not an escalate variant) -- and
@@ -987,6 +1006,8 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
         })),
         ...sessionBridgeEvidence,
         ...sessionCompanionEvidence,
+        ...stopBridgeEvidence,
+        ...stopCompanionEvidence,
         {
           id: "codex-plugin-stop-inputs",
           version: "0.179.0",

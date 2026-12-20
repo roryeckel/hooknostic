@@ -554,20 +554,30 @@ export interface DirectAgentPluginProfile {
   problems(source: AgentPluginPackageV1_1, inventory: DirectPackageInventory): string[];
 }
 
-/** A native wrapper around an isolated, validated 1.1 package. Its proof is
- * independent of both native hook ratings and direct package consumption. */
-export interface AgentPluginSessionBridge {
-  readonly specVersion: "1.1.0";
+export const SESSION_BRIDGE_EVENTS = ["SessionStart", "Stop"] as const;
+export type SessionBridgeEvent = (typeof SESSION_BRIDGE_EVENTS)[number];
+export type SessionBridgePlans = Partial<Record<SessionBridgeEvent, StandardSessionPlan>>;
+
+export interface SessionBridgeProfile {
   readonly scope: string;
   readonly validatedOn: DirectAgentPluginProfile["validatedOn"];
   readonly nativeCompanion?: NativeCompanionProfile;
+}
+
+/** A native wrapper around an isolated, validated 1.1 package. Its proof is
+ * independent of both native hook ratings and direct package consumption.
+ * Each event must work alone and alongside the other advertised events. */
+export interface AgentPluginSessionBridge {
+  readonly specVersion: "1.1.0";
+  readonly scope: string;
+  readonly events: Readonly<Partial<Record<SessionBridgeEvent, SessionBridgeProfile>>>;
   /** Relative directory in the wrapper, invisible to native hook discovery. */
   readonly packageRoot: string;
-  problems(source: AgentPluginPackageV1_1, plan: StandardSessionPlan, deferredRoots: readonly string[]): string[];
-  entry(plan: StandardSessionPlan): string;
+  problems(source: AgentPluginPackageV1_1, deferredRoots: readonly string[]): string[];
+  entry(plans: SessionBridgePlans): string;
   compile(
     manifest: AgentPluginPackageV1_1["manifest"],
-    timeoutSeconds: number,
+    timeoutSeconds: Partial<Record<SessionBridgeEvent, number>>,
     bundle: RuntimeBundle,
     /** The complete output of the native compiler when the entry also targets this package. */
     native?: readonly GeneratedArtifact[],

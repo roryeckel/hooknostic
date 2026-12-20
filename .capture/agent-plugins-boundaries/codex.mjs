@@ -11,6 +11,7 @@ import { assertScratchInstall, npmGlobalModules, reportProfileLimit } from "../.
 import { driveBridge, driveBridgeSizes } from "./codex-bridge.mjs";
 import { codexProbe } from "./codex-probe.mjs";
 import { driveSessions } from "./codex-sessions.mjs";
+import { driveStopBridge } from "./codex-stop-bridge.mjs";
 import { driveStops } from "./codex-stop.mjs";
 
 const {
@@ -23,9 +24,10 @@ const {
     sessions: { type: "string" },
   },
 });
+const modes = ["hooks", "mcp", "bridge", "sizes", "mixed", "stop", "stop-bridge", "stop-mixed"];
 assert(
-  prefix && binary && scratch && (!sessions || ["hooks", "mcp", "bridge", "sizes", "mixed", "stop"].includes(sessions)),
-  "Usage: codex.mjs --prefix <npm prefix> --binary <native executable> --scratch <dir> [--sessions hooks|mcp|bridge|sizes|mixed|stop]",
+  prefix && binary && scratch && (!sessions || modes.includes(sessions)),
+  `Usage: codex.mjs --prefix <npm prefix> --binary <native executable> --scratch <dir> [--sessions ${modes.join("|")}]`,
 );
 const exe = resolve(binary);
 assertScratchInstall(exe, resolve(prefix), npmGlobalModules());
@@ -50,6 +52,8 @@ if (sessions === "bridge" || sessions === "mixed") {
   await driveBridgeSizes(probe, version.split(" ").at(-1));
 } else if (sessions === "stop") {
   await driveStops(probe);
+} else if (sessions === "stop-bridge" || sessions === "stop-mixed") {
+  await driveStopBridge(probe, version.split(" ").at(-1), sessions === "stop-mixed");
 } else if (sessions) {
   await driveSessions(probe, sessions);
 } else {

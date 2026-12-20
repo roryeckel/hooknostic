@@ -352,7 +352,6 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
   });
 
   const direct = options.delivery === "project" ? undefined : resolveDirectAgentPlugin(adapter, version);
-  const bridge = options.delivery === "project" ? undefined : resolveSessionBridge(adapter, version);
   const hookRows = (
     hookEvent
       ? [hookEvent]
@@ -361,11 +360,13 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
         : []
   ).map((event) => {
     const component = `agent-plugin.hooks.${event}`;
-    if (event === "SessionStart" && bridge)
+    const bridge = options.delivery === "project" ? undefined : resolveSessionBridge(adapter, version, event);
+    if (bridge)
       return {
         component,
         level: "emulated",
-        rationale: `Translated Agent Plugins ${bridge.profile.specVersion} with hookBridge: {}. ${bridge.profile.scope} Requires a named package build; checkAgainst requires direct consumption. Native entry hooks verified alongside: ${bridge.nativeEvidence ? bridge.profile.nativeCompanion!.events.join(", ") : "none"}.`,
+        rationale: `Translated Agent Plugins ${bridge.specVersion} with hookBridge: {}. ${bridge.scope} ${bridge.profile.scope} Requires a named package build; checkAgainst requires direct consumption. Native entry hooks verified alongside: ${bridge.nativeEvidence ? bridge.profile.nativeCompanion!.events.join(", ") : "none"}.`,
+        ...(event === "Stop" && { maxConsecutiveContinuations: 1 }),
         evidence: bridge.evidence,
         ...(bridge.nativeEvidence && { nativeEvidence: bridge.nativeEvidence }),
       };

@@ -383,3 +383,50 @@ the new message, so history cannot satisfy the assertion.
 
 These are native `decision: "block"` controls. They do not establish
 delivery of a portable `Stop` command or a continuation budget for one.
+
+### Translated Stop
+
+Can two installed exports independently run every `Stop` command but
+request just one follow-up, including when only one installation asked
+for it? Use the same prefixes and isolation as the session drives:
+
+```sh
+pnpm run bundle
+node --experimental-strip-types .capture/agent-plugins-boundaries/codex.mjs --prefix "$prefix" --binary "$binary" --scratch "$scratch" --sessions stop-bridge
+node --experimental-strip-types .capture/agent-plugins-boundaries/codex.mjs --prefix "$prefix" --binary "$binary" --scratch "$scratch" --sessions stop-mixed
+```
+
+**Live probes, 2026-12-19.** Codex CLI 0.179.0 and 0.180.0-alpha.8,
+Windows and Linux x64, `exec` and local marketplaces. Linux used a
+loopback-only network namespace. [The drive](codex-stop-bridge.mjs)
+builds two same-name 1.1 packages with eight authored commands and an
+exported TypeScript `turn.stop` group each, moves the exports and runs
+the production compiler again. A starts with just `Stop`; B also has
+`SessionStart`. Updating A adds `SessionStart` and changes the installed
+root but preserves its private data. Both drives run in offline playback.
+
+- `new`: an empty response triggered both sets of nine commands. Both
+  occurrences of a repeated command, a whitespace-only reason and the
+  exported group's reason from each installation appeared once in the
+  same next request. Both groups then wrote a new token in their own data
+  directory and requested continuation again. All 18 commands saw true.
+  There was no third request. The headless client did not display the
+  shim's stderr notice about the limit.
+- `resume`: the same session received new input. Neither portable start
+  ran. Both installations saw false and only B requested continuation.
+  Both then saw true and ran again. The second request carried only B's
+  new reasons; the verifier checks the new message separately from history.
+- `failed`: each installation had commands which wrote replies and then
+  exited 1, timed out or overflowed the combined byte budget, plus a double
+  JSON reply. The others abstained. There was one model request.
+- `updated`: the follow-up delegated work. The child completed and the
+  parent waited. There was no portable stop for the child or during the
+  wait. All commands saw true on the parent's second response. The
+  [recorder](codex-stop-command.mjs) checks the installed manifest; the
+  verifier compares session, cwd, installation bindings and all wire fields
+  on each call, including those inside the generated group.
+- `stop-mixed` repeats these turns with the native dispatcher from the
+  mixed start drive. Only actual submissions triggered native prompt
+  hooks. The child's context stayed in its own request. A denied prompt
+  after the update ran both starts but made no model request and produced
+  no `Stop`. No native `turn.stop` companion is qualified here.

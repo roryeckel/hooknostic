@@ -1,8 +1,22 @@
-import { type AgentPluginFile, type AgentPluginPackageV1_1, serializeAgentPlugin } from "@hooknostic/agent-plugin";
-import { STANDARD_COMMAND_CONCURRENCY, standardCommandBudgetMs, type StandardSessionPlan } from "@hooknostic/runtime";
+import {
+  type AgentPluginFile,
+  type AgentPluginHookEvent,
+  type AgentPluginPackageV1_1,
+  serializeAgentPlugin,
+} from "@hooknostic/agent-plugin";
+import { STANDARD_COMMAND_CONCURRENCY, standardCommandBudgetMs } from "@hooknostic/runtime";
 import type { HooknosticConfig } from "@hooknostic/sdk";
 
-import type { AgentPluginSessionBridge, GeneratedArtifact, HarnessAdapter, TargetSpec } from "./adapter.js";
+import {
+  type AgentPluginSessionBridge,
+  type GeneratedArtifact,
+  type HarnessAdapter,
+  SESSION_BRIDGE_EVENTS,
+  type SessionBridgeEvent,
+  type SessionBridgePlans,
+  type SessionBridgeProfile,
+  type TargetSpec,
+} from "./adapter.js";
 import { diagnosticsFromAgentPluginIssues } from "./agent-plugin.js";
 import type { AgentPluginTargetReport } from "./build.js";
 import { type Diagnostic, hasFatal } from "./diagnostics.js";
@@ -18,21 +32,27 @@ export interface SessionBridgeReport extends NativeCompanionReport {
   timeoutMs: number;
   maxOutputBytes: number;
   concurrency: number;
+  /** Longest registration deadline. Each event uses its own budget. */
   nativeTimeoutSeconds: number;
+  nativeTimeoutSecondsByEvent: Partial<Record<SessionBridgeEvent, number>>;
+  maxConsecutiveContinuations?: 1;
   node: string;
   scope?: string;
-  evidence?: AgentPluginSessionBridge["validatedOn"];
+  evidence?: SessionBridgeProfile["validatedOn"];
   packageRoot?: string;
 }
 
-export function resolveSessionBridge(adapter: HarnessAdapter, version: string) {
-  const profile = adapter.sessionBridge;
-  if (profile?.specVersion !== "1.1.0") return;
+export function resolveSessionBridge(adapter: HarnessAdapter, version: string, requested: AgentPluginHookEvent) {
+  const bridge = adapter.sessionBridge;
+  const event = SESSION_BRIDGE_EVENTS.find((name) => name === requested);
+  if (bridge?.specVersion !== "1.1.0" || !event) return;
+  const profile = bridge.events[event];
+  if (!profile) return;
   const evidence = packageEvidence(profile.validatedOn, version);
   if (evidence) {
     const companion = profile.nativeCompanion;
     const nativeEvidence = companion && packageEvidence(companion.validatedOn, version);
-    return { profile, evidence, nativeEvidence };
+    return { event, specVersion: bridge.specVersion, scope: bridge.scope, profile, evidence, nativeEvidence };
   }
 }
 
@@ -55,16 +75,19 @@ function inventory(
     materializedPaths: new Set(materialized.map((file) => file.path)),
   });
   const diagnostics = diagnosticsFromAgentPluginIssues(output.issues, target.id);
-  const plan: StandardSessionPlan = {
-    commands: (output.package?.hooks ?? []).map(({ handler }) => handler.args ?? []),
-    timeoutMs: limits.timeoutMs,
-    maxOutputBytes: limits.maxOutputBytes,
-  };
+  const plans: SessionBridgePlans = {};
   if (output.package) {
-    for (const message of profile.problems(output.package, plan, deferredRoots))
+    for (const message of profile.problems(output.package, deferredRoots))
       diagnostics.push({ target: target.id, severity: "error", code: "HN205", message });
+    for (const event of SESSION_BRIDGE_EVENTS) {
+      if (limits.nativeTimeoutSecondsByEvent[event] === undefined) continue;
+      const commands = (output.package.hooks ?? [])
+        .filter((hook) => hook.event === event)
+        .map(({ handler }) => handler.args ?? []);
+      plans[event] = { commands, timeoutMs: limits.timeoutMs, maxOutputBytes: limits.maxOutputBytes };
+    }
   }
-  return { output, plan, diagnostics };
+  return { output, plans, diagnostics };
 }
 
 export function planSessionBridge(
@@ -75,11 +98,20 @@ export function planSessionBridge(
   config: HooknosticConfig,
   deferredRoots: readonly string[],
 ) {
-  const route = resolveSessionBridge(adapter, target.version);
   const { timeoutMs = 5_000, maxOutputBytes = 1024 * 1024 } = config.targets[target.id]!.hookBridge!;
   const authored = authoredCommands(source);
-  const selected = nativeCompanion(entry, adapter, target, route?.profile.nativeCompanion);
-  const budget = standardCommandBudgetMs(authored.length, timeoutMs);
+  const allowance = effectiveRuntime(config).processAllowanceMs;
+  const events = [...new Set(authored.map((command) => command.event))];
+  const groups = events.map((event) => ({
+    commands: authored.filter((command) => command.event === event),
+    route: resolveSessionBridge(adapter, target.version, event),
+  }));
+  const selected = nativeCompanion(
+    entry,
+    adapter,
+    target,
+    ...groups.map(({ route }) => route?.profile.nativeCompanion),
+  );
   const bridge: SessionBridgeReport = {
     specVersion: source.specVersion,
     route: "unavailable",
@@ -88,25 +120,40 @@ export function planSessionBridge(
     timeoutMs,
     maxOutputBytes,
     concurrency: STANDARD_COMMAND_CONCURRENCY,
-    nativeTimeoutSeconds: Math.ceil((budget + effectiveRuntime(config).processAllowanceMs) / 1000),
+    nativeTimeoutSeconds: 0,
+    nativeTimeoutSecondsByEvent: {},
     node: STANDARD_NODE,
-    ...(route ? { scope: route.profile.scope, evidence: route.evidence, packageRoot: route.profile.packageRoot } : {}),
   };
   const report: AgentPluginTargetReport = { status: "failed", components: {}, omissions: [], bridge };
   const diagnostics: Diagnostic[] = [];
   const reject = (message: string) =>
     diagnostics.push({ target: target.id, severity: "error", code: "HN205", message });
-  if (!route) {
-    reject(`No verified Agent Plugins ${source.specVersion} hookBridge for "${target.id}" over ${target.version}.`);
-    return { report, diagnostics };
+  if (!authored.length) reject("hookBridge requires at least one selected command.");
+  const scopes = [];
+  const evidence = [];
+  for (const { commands, route } of groups) {
+    if (!route) {
+      reject(
+        `No verified Agent Plugins ${source.specVersion} hookBridge for "${target.id}" over ${target.version}: ${commands.map((c) => c.pointer).join(", ")}.`,
+      );
+      continue;
+    }
+    const seconds = Math.ceil((standardCommandBudgetMs(commands.length, timeoutMs) + allowance) / 1000);
+    bridge.nativeTimeoutSecondsByEvent[route.event] = seconds;
+    bridge.nativeTimeoutSeconds = Math.max(bridge.nativeTimeoutSeconds, seconds);
+    if (route.event === "Stop") bridge.maxConsecutiveContinuations = 1;
+    scopes.push(route.profile.scope);
+    evidence.push(...route.evidence);
   }
+  if (!adapter.sessionBridge || hasFatal(diagnostics)) return { report, diagnostics };
+  bridge.packageRoot = adapter.sessionBridge.packageRoot;
+  bridge.scope = [adapter.sessionBridge.scope, ...scopes].join(" ");
+  bridge.evidence = evidence;
   if (config.components?.runtimePackage || Object.keys(config.components?.mcpEnvironment ?? {}).length)
     reject("hookBridge cannot install runtimePackage or forward mcpEnvironment.");
   for (const problem of selected.problems) reject(problem);
-  if (!authored.length) reject("hookBridge requires at least one selected SessionStart command.");
-  for (const { pointer, event, command } of authored)
-    if (event !== "SessionStart" || command !== "node")
-      reject(`${pointer}: hookBridge covers only SessionStart commands using node.`);
+  for (const { pointer, command } of authored)
+    if (command !== "node") reject(`${pointer}: hookBridge covers only commands using node.`);
   const policy = effectiveCompatibility(config, target.id);
   if (policy.minimum === "exact")
     diagnostics.push({
@@ -114,10 +161,10 @@ export function planSessionBridge(
       code: "HN206",
       severity: policy.onBelowMinimum,
       support: "emulated",
-      message: "Agent Plugins SessionStart translation is emulated, below exact.",
+      message: `Agent Plugins ${events.join(", ")} translation is emulated, below exact.`,
     });
   if (!hasFatal(diagnostics))
-    diagnostics.push(...inventory(source, entry, route.profile, target, bridge, [], deferredRoots).diagnostics);
+    diagnostics.push(...inventory(source, entry, adapter.sessionBridge, target, bridge, [], deferredRoots).diagnostics);
   if (!hasFatal(diagnostics)) report.status = "success";
   return { report, diagnostics };
 }
@@ -133,30 +180,33 @@ export function prepareSessionBridge(
   deferredRoots: readonly string[],
 ) {
   const bridge = report.bridge!;
-  const { output, plan, diagnostics } = inventory(source, entry, profile, target, bridge, materialized, deferredRoots);
+  const { output, plans, diagnostics } = inventory(source, entry, profile, target, bridge, materialized, deferredRoots);
   if (!output.package || hasFatal(diagnostics)) return { diagnostics };
   const prefix = (path: string) => `${profile.packageRoot}/${path}`;
   const emitted = new Set(output.files);
-  const count = plan.commands.length;
   return {
     diagnostics,
-    entry: profile.entry(plan),
+    entry: profile.entry(plans),
     emit(bundle: Parameters<AgentPluginSessionBridge["compile"]>[2]) {
       const wrapper = profile.compile(
         output.package!.manifest,
-        bridge.nativeTimeoutSeconds,
+        bridge.nativeTimeoutSecondsByEvent,
         bundle,
         bridge.native.length ? compiled : undefined,
       );
       const files = output.files.map((file) => ({ ...file, path: prefix(file.path) }));
       bridge.route = deferredRoots.length ? "deferred" : "translated";
       report.components["agent-plugin.manifest"] = { support: "emulated", discovered: 1, emitted: 1, skipped: 0 };
-      report.components["agent-plugin.hooks.SessionStart"] = {
-        support: "emulated",
-        discovered: count,
-        emitted: count,
-        skipped: 0,
-      };
+      for (const event of SESSION_BRIDGE_EVENTS) {
+        const count = plans[event]?.commands.length;
+        if (count)
+          report.components[`agent-plugin.hooks.${event}`] = {
+            support: "emulated",
+            discovered: count,
+            emitted: count,
+            skipped: 0,
+          };
+      }
       return {
         files: [...wrapper, ...files],
         directories: [profile.packageRoot, ...output.directories.map(prefix)],
