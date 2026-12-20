@@ -10,6 +10,7 @@ import {
   loadAgentPlugin,
   loadProjectComponents,
   packageComponents,
+  serializeAgentPlugin,
   validateContainedCommands,
 } from "./index.js";
 
@@ -259,6 +260,27 @@ describe("Agent Plugins 1.1", () => {
   const hooks = `${schema}hooks.schema.json`;
   const writeHooks = (root: string, events: unknown) =>
     writeFile(join(root, "hooks.json"), JSON.stringify({ $schema: hooks, hooks: events }));
+
+  it("keeps the exported inventory digest when reloaded from disk with the same modes", async () => {
+    const exported = serializeAgentPlugin({
+      entry: { name: "portable-tools" },
+      append: [{ event: "Stop", handler: { command: "./bin/check" } }],
+      additionalFiles: [
+        { path: "bin/check", mode: 0o755, contents: Buffer.from("check") },
+        { path: "bin.txt", mode: 0o644, contents: Buffer.from("notes") },
+      ],
+    });
+    expect(exported.issues).toEqual([]);
+    const root = await packageRoot();
+    await mkdir(join(root, "bin"));
+    for (const file of exported.files) await writeFile(join(root, file.path), file.contents);
+    const loaded = await loadAgentPlugin({ root, executableFiles: ["bin/check"] });
+    expect(loaded.issues).toEqual([]);
+    expect(loaded.package!.contentDigest).toBe(exported.package!.contentDigest);
+    await writeFile(join(root, "bin.txt"), "edited");
+    const changed = await loadAgentPlugin({ root, executableFiles: ["bin/check"] });
+    expect(changed.package!.contentDigest).not.toBe(exported.package!.contentDigest);
+  });
 
   it("selects a release by canonical manifest id and keeps 1.0 root hooks opaque", async () => {
     const root = await packageRoot({ version: "1.1.0", displayName: "New", extensions: { bad: false } });

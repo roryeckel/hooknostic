@@ -609,9 +609,10 @@ async function projectionExcludes(
   return [...exclusions];
 }
 
+/** Hash files in the caller's package order. The 1.1 writer already orders them by full path. */
 function artifactDigest(artifacts: readonly GeneratedArtifact[], directories: readonly string[]): string {
   const hash = createHash("sha256");
-  for (const artifact of [...artifacts].sort((a, b) => a.path.localeCompare(b.path))) {
+  for (const artifact of artifacts) {
     hash.update(artifact.path);
     hash.update("\0");
     hash.update(String(artifact.mode ?? (artifact.executable ? 0o755 : 0o644)));
@@ -682,7 +683,11 @@ function projectionReport(
   }
   return {
     status: "success",
-    contentDigest: artifactDigest(artifacts, directories),
+    // Preserve the existing collation of 1.0 native projections.
+    contentDigest: artifactDigest(
+      [...artifacts].sort((a, b) => a.path.localeCompare(b.path)),
+      directories,
+    ),
     copiedFileCount: summary.copiedPaths.length,
     ...(directories.length === 0 ? {} : { directories }),
     components,
@@ -992,18 +997,25 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       }
     }
     if (!components) return fail();
-    const unionFiles = [
-      ...new Map(
-        [...packages.values()].flatMap((source) => source.files.map((file) => [file.path, file] as const)),
-      ).values(),
-    ].sort((a, b) => a.path.localeCompare(b.path));
+    const union = new Map(
+      [...packages.values()].flatMap((source) => source.files.map((file) => [file.path, file] as const)),
+    );
+    const sourceFiles = [...union.keys()].sort();
+    let contentDigest = components.contentDigest;
+    if (exclusions.size) {
+      // 1.1 hashes in sourceFiles order even when no one target sees the
+      // whole package. Only the legacy union used locale collation.
+      const paths =
+        components.specVersion === "1.0.0" ? [...union.keys()].sort((a, b) => a.localeCompare(b)) : sourceFiles;
+      contentDigest = agentPluginContentDigest(paths.map((path) => union.get(path)!));
+    }
     report.components = {
       root: relative(configDir, agentPluginRoot).replaceAll("\\", "/") || ".",
       specVersion: components.specVersion,
       targets: config.components.targets ?? Object.keys(config.targets),
-      sourceFileCount: unionFiles.length,
-      sourceFiles: unionFiles.map((file) => file.path).sort(),
-      contentDigest: exclusions.size ? agentPluginContentDigest(unionFiles) : components.contentDigest,
+      sourceFileCount: sourceFiles.length,
+      sourceFiles,
+      contentDigest,
     };
 
     // A name that matches no server forwards nothing. Warn rather than fail:

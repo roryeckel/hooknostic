@@ -1607,7 +1607,11 @@ directories. `components.exclude` globs add to that set and apply before compone
 discovery: excluding `mcp.json`, a skill directory, or its `SKILL.md` removes that
 component, while `plugin.json` cannot be excluded. The build report lists every
 inventoried file under `components.sourceFiles`; the source content digest covers
-those files' paths, bytes, and modes. Claude
+those files' paths, bytes, and modes. A 1.1 package uses the order of
+`sourceFiles` for this digest, so the same inventory has the same digest
+when exported, reloaded or assembled from per-target inventories. The
+separate 1.1 output digest uses the same locale-independent path ordering
+and includes directories. Claude
 projection retains existing package directories used as portable MCP working
 directories, even when they are empty; these appear in the target projection's
 `directories` list and content digest. Staging validates their paths and file

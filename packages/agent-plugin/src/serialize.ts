@@ -34,6 +34,7 @@ export interface SerializeAgentPluginOptions {
 /**
  * Assemble an offline 1.1.0 package. The compiler decides whether recoverable
  * input issues permit export; every issue with the emitted tree is fatal.
+ * Successful inventories are in full path order, as on a 1.1 reload.
  */
 export function serializeAgentPlugin(options: SerializeAgentPluginOptions) {
   const { source, entry } = options;

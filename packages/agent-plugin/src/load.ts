@@ -900,6 +900,11 @@ export function readPackageInventory(
   if (manifest === undefined) return { issues };
 
   const files = inventoried.files;
+  // A 1.1 inventory can come from a depth-first walk or the package writer.
+  // Use the same full-path order as sourceFiles, independent of the host locale.
+  // Keep 1.0's published inventory order and digests.
+  if (manifest.$schema === AGENT_PLUGIN_MANIFEST_SCHEMA_1_1)
+    files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const common = {
     root,
     skills: loadSkills(inventoried, issues),
