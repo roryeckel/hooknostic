@@ -172,6 +172,11 @@ From the first recorded direct Agent Plugins 1.1 build the Copilot lane
 also runs the [portable package drive](../.capture/agent-plugins-copilot/README.md)
 on all three routes. It compares re-exported bytes, checks protocol inputs
 and observes command counts, context, denial, resume and update behavior.
+The generated tool guard must stop a shell write despite a sibling
+`allow`, and deny unprofiled searches in the root and child agent. The
+drive checks post contexts in the next request of the right agent, including
+after a failed read. A [separate control](../.capture/agent-plugins-boundaries/README.md#does-the-call-id-identify-a-unique-pending-call)
+reuses a call id across model conversations.
 It checks that successful `Stop` reasons reach a single continuation,
 nonzero replies contribute nothing and the continuation flag resets
 on a new submission.

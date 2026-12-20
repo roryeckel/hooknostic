@@ -619,6 +619,22 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     what: "Agent Plugins 1.1, Windows and Linux x64, -p with --plugin-dir: PreToolUse saw native rewrites; denials and explicit policy beat allow. One patch combined four operations, glob and task lacked profiles, a failed read reached PostToolUse. Delegation triggered another UserPromptSubmit. Both stop reasons reached one continuation, up to eight continuations; API failure and Linux SIGINT issued no Stop. Exploratory only.",
   })),
   ...portableHookEvidence,
+  ...buildsWithBothDrives.map((version) => ({
+    id: `copilot-portable-call-ids-${version}`,
+    version,
+    date: "2026-12-19",
+    method: "live-probe" as const,
+    artifact: ".capture/agent-plugins-boundaries",
+    what: "Agent Plugins 1.1, Windows and Linux x64, -p with --plugin-dir: when independent parent and child responses supplied the same id, two pending calls shared session_id and tool_use_id in both plugins. Distinct ids survived the control. A child's denial and post contexts reached that child's next request.",
+  })),
+  ...buildsWithBothDrives.map((version) => ({
+    id: `copilot-portable-tools-${version}`,
+    version,
+    date: "2026-12-19",
+    method: "live-probe" as const,
+    artifact: ".capture/agent-plugins-copilot",
+    what: "Agent Plugins 1.1, Windows and Linux x64, headless -p via --plugin-dir and local and git marketplaces: generated PreToolUse denial beat a sibling allow and covered unprofiled root and child searches. PostToolUse contexts reached the requesting agent, including after a failed read; nonzero output was discarded. The SessionStart, UserPromptSubmit, Stop, resume and update controls passed in the same run.",
+  })),
   {
     version: "1.0.111",
     date: "2026-12-08",

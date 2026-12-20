@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "event": "tool.before",
+  "harness": { "id": "agent-plugins", "nativeEvent": "PreToolUse" },
+  "session": {
+    "id": "58753fd4-bc08-4689-8526-724479bebd28",
+    "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\compiler-Dy6CVJ\\project"
+  },
+  "correlation": { "toolCallId": "search" },
+  "tool": { "nativeName": "glob", "kind": "other", "input": { "pattern": "*.txt" } }
+}

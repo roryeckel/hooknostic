@@ -1,0 +1,8 @@
+{
+  "hook_event_name": "PreToolUse",
+  "session_id": "58753fd4-bc08-4689-8526-724479bebd28",
+  "cwd": "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\ap11-NyGFLq\\runs\\compiler-Dy6CVJ\\project",
+  "tool_use_id": "search",
+  "tool_name": "glob",
+  "tool_input": { "pattern": "*.txt" }
+}

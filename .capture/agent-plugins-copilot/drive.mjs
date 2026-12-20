@@ -15,6 +15,7 @@ import { assertScratchInstall, npmGlobalModules } from "../../scripts/isolated-l
 import { answerWithGitCgi } from "../copilot/git-cgi.mjs";
 import { COPILOT_DROP, copilotLaunch, runInLaunch, spawnInLaunch } from "../copilot/isolation.mjs";
 import { offlineIndicators } from "../copilot/stop-transcript.mjs";
+import { toolActions, verifyTools } from "./tools.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const schema = "https://agent-plugins.org/schemas/1.1.0/";
@@ -54,7 +55,12 @@ function assemble(run, market, sink, markers, namedVersion, probeMixedStop) {
     const command = { command: "node", args: ["${PLUGIN_ROOT}/record.mjs", "${PLUGIN_DATA}"] };
     json(join(dir, "hooks.json"), {
       $schema: `${schema}hooks.schema.json`,
-      hooks: { UserPromptSubmit: [command], SessionStart: [command], ...(namedVersion ? {} : { Stop: [command] }) },
+      hooks: {
+        UserPromptSubmit: [command],
+        SessionStart: [command],
+        ...(namedVersion ? {} : { Stop: [command] }),
+        ...(!namedVersion && i === 1 ? { PreToolUse: [command], PostToolUse: [command] } : {}),
+      },
     });
     writeFileSync(
       join(dir, "record.mjs"),
@@ -76,7 +82,12 @@ function assemble(run, market, sink, markers, namedVersion, probeMixedStop) {
       const verb=input.prompt?.split(" ")[0];
       if(verb==="Fail"&&kind==="b")process.exitCode=1;
       if(verb==="Deny"&&kind==="b")process.exitCode=1;
-      if(input.hook_event_name==="Stop"){
+      if(input.hook_event_name==="PreToolUse"){
+        if(input.tool_profile?.name==="shell")process.stdout.write(JSON.stringify({decision:"allow"}));
+      }else if(input.hook_event_name==="PostToolUse"){
+        if(input.tool_profile?.result?.error)process.exitCode=1;
+        process.stdout.write(JSON.stringify({additional_context:process.exitCode?marks.failure:marks.otherTool+input.tool_name}));
+      }else if(input.hook_event_name==="Stop"){
         const step=readFileSync(${JSON.stringify(join(run, "step"))},"utf8");
         if(!input.continuation_active && step!=="Abstain"){
           if(step==="Fail" || (step==="Later" && kind==="a"))process.exitCode=1;
@@ -104,11 +115,26 @@ function assemble(run, market, sink, markers, namedVersion, probeMixedStop) {
         import {join} from "node:path";
         function record(kind,event,ctx){
           writeFileSync(join(${JSON.stringify(sink)},randomUUID()+".json"),JSON.stringify({
-            kind,input:event.raw,root:ctx.plugin.root,cwd:process.cwd(),harness:ctx.harness,active:event.continuationActive
+            kind,input:event.raw,root:ctx.plugin.root,cwd:process.cwd(),harness:ctx.harness,active:event.continuationActive,
+            tool:event.tool,output:event.output
           }));
         }
         export default definePlugin({name:"${name}",hooks:[
-          ...(${Boolean(namedVersion)} ? [] : [hook("turn.stop",{
+          ...(${Boolean(namedVersion)} ? [] : [
+          hook("tool.before",{id:"guard",fields:["tool.profile"],capabilities:{block:"required"},run(e,ctx){
+            record("guard",e,ctx);
+            const profile=e.tool.profile;
+            if(profile?.name==="shell" && profile.input.command.includes("blocked.txt"))return block("${markers.blocked}");
+            if(!profile && e.tool.nativeName==="glob")return block("${markers.unknown}");
+          }}),
+          hook("tool.after",{id:"review",fields:["tool.profile"],capabilities:{"context.add":"required"},run(e,ctx){
+            record("review",e,ctx);
+            return addContext("${markers.review}"+e.tool.nativeName);
+          }}),
+          hook("tool.after",{id:"finish",capabilities:{"context.add":"required"},run(){
+            return addContext("${markers.finish}");
+          }}),
+          hook("turn.stop",{
             id:"continue",fields:["continuationActive"],capabilities:{prevent:"required"},run(e,ctx){
               record("stop",e,ctx);
               const step=readFileSync(${JSON.stringify(join(run, "step"))},"utf8");
@@ -253,6 +279,11 @@ export async function drive({ run, exe, route, playback, negative = false, named
       "stopa",
       "stopb",
       "stopts",
+      "blocked",
+      "unknown",
+      "otherTool",
+      "review",
+      "finish",
     ].map((key) => [key, randomUUID()]),
   );
   const market = join(run, "local market");
@@ -304,7 +335,9 @@ export async function drive({ run, exe, route, playback, negative = false, named
       writeFileSync(join(run, "step"), verb);
       const stopped = !namedVersion || probeMixedStop;
       const more = stopped && ["Describe", "Later", "Updated"].includes(verb);
+      const actions = namedVersion || negative ? [] : toolActions(verb);
       const server = await startModelPlayback("openai-chat", "rewrite", [
+        ...actions,
         { kind: "text", text: "done" },
         ...(more ? [{ kind: "text", text: "continued" }] : []),
       ]);
@@ -368,7 +401,7 @@ export async function drive({ run, exe, route, playback, negative = false, named
         const start = !session;
         session ??= rows.find((row) => row.kind === "a")?.input.session_id;
         assert(session);
-        const portable = rows.filter((row) => row.input.hook_event_name);
+        let portable = rows.filter((row) => row.input.hook_event_name);
         if (namedVersion) {
           const native = rows.filter((row) => !row.input.hook_event_name);
           if (probeMixedStop) {
@@ -392,7 +425,11 @@ export async function drive({ run, exe, route, playback, negative = false, named
             else assert.equal(row.input.prompt, prompt);
             assert.equal(row.root, portable.find((row) => row.kind === "a").PLUGIN_ROOT);
           }
-        } else assert.equal(rows.length, portable.length);
+        } else {
+          assert.equal(rows.length, portable.length);
+          if (actions.length)
+            portable = verifyTools({ verb, rows, project, session, markers, requests: server.requests });
+        }
         const prevented = ["Deny", "Own", "Sibling"].includes(verb);
         const stopKinds = namedVersion ? ["a", "b"] : ["a", "b", "stop"];
         const groups = [
@@ -444,9 +481,9 @@ export async function drive({ run, exe, route, playback, negative = false, named
           );
         } else {
           assert.equal(result.code, 0, result.stderr);
-          assert.equal(server.requests.length, more ? 2 : 1);
+          assert.equal(server.requests.length, actions.length + (more ? 2 : 1));
           if (more) {
-            const next = server.requests[1].messages.at(-1).content;
+            const next = server.requests.at(-1).messages.at(-1).content;
             for (const [reason, expected] of [
               [markers.stopa + verb, verb !== "Later"],
               [markers.stopb + verb, verb !== "Updated"],

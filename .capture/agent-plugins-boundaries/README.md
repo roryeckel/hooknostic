@@ -28,7 +28,8 @@ each invocation must leave new offline-mode evidence and pass the
 account check. The Linux runs had only loopback up.
 
 The packaged CLI exports a 1.1 source declaring two Node commands on
-all five events. `cross` splits the two commands across plugins, each
+all five events. `cross`, `denyUnknown`, `denyChild`, `distinctIds`
+and `sharedId` split the two commands across plugins, each
 built separately. `rewrite` also builds a native plugin separately and
 copies just its dispatcher and registration into the export, by hand.
 That assembly tests the client, not a compiler route. The loopback
@@ -67,6 +68,11 @@ Both builds on both platforms agreed:
   requesting agent. The same session id covered both agents. There
   was just one root stop, but a second `UserPromptSubmit` carried the
   internal delegation prompt, contrary to the recommendation in §7.3.5.
+- `denyUnknown` and `denyChild`: the second plugin denied an unprofiled
+  `glob` and a child's profiled read respectively. Neither call produced
+  a post event. The child's denial reason reached its own next request
+  and was absent from the parent's. The parent still received both
+  plugins' post contexts for the completed delegation.
 - `cross`: one plugin's denial beat another's `allow`. A denied call
   had no post event. Both plugins' stop reasons reached a **single**
   next request. `continuation_active` went false, true. A new external
@@ -81,18 +87,43 @@ Both builds on both platforms agreed:
   only): SIGINT to the live client while its model request was pending
   produced exit 130 and no stop.
 
+### Does the call id identify a unique pending call?
+
+`distinctIds` and `sharedId` each use two model conversations. The root
+invokes `task`; while it is pending the child invokes `view`. Each model
+emits **one** call. The child's first request contains no parent call id.
+In the control the responses supply `call_parent_1` and `call_child_1`.
+Change only the second id to `call_parent_1`. Both plugins now see this
+sequence in **one** `session_id`, on both builds and systems:
+
+```text
+PreToolUse   task   call_parent_1
+PreToolUse   view   call_parent_1
+PostToolUse  view   call_parent_1
+PostToolUse  task   call_parent_1
+```
+
+The verifier uses the script's nesting, tool names, inputs and the two
+model histories to distinguish the calls. Each response still received
+its own post contexts from both plugins, without the other call's markers.
+The control retained its two distinct ids. This shows a counterexample
+to [§7.3.6 session-wide uniqueness](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#736-pretooluse);
+the ids were scripted and say nothing about collision frequency.
+
 ### Consequences
 
 An optional profile cannot establish complete coverage for a guard
 filtered by tool kind. A mixed mutation is one decision, and a completed
 tool result can describe failure. The stop flag identifies continuation
-work, not which hook requested it or how many turns remain.
+work, not which hook requested it or how many turns remain. Two pending
+calls can share `(session_id, tool_use_id)`. Preserving a received id
+does not make it a reliable key for state shared between handlers.
 
 These are observations about authored commands in this mode. They do
 not establish SDK mappings, interactive or marketplace behavior for
 these events, other tools, sandbox or organization policy, or a checked
 route. The [installation and dispatch probe](../agent-plugins-copilot/README.md)
-is the evidence for checked session and prompt delivery.
+tests the generated dispatcher on each installation route.
 
 ## Can two native Codex plugins implement portable prompt denial?
 

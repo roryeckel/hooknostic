@@ -43,6 +43,8 @@ describe("Copilot as an Agent Plugins client", () => {
   it.each([
     ["SessionStart", "session-start"],
     ["UserPromptSubmit", "prompt-before"],
+    ["PreToolUse", "tool-unprofiled"],
+    ["PostToolUse", "tool-failed-read"],
     ["Stop", "stop-initial"],
     ["Stop", "stop-continuing"],
   ])("delivers %s to the protocol decoder", (event, stem) => {

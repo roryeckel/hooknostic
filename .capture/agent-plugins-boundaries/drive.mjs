@@ -115,6 +115,12 @@ const patch = `*** Begin Patch
 `;
 const text = { kind: "text", text: "done" };
 const shell = (callId) => ({ kind: "tool", callId, marker: `${callId}.txt` });
+const delegatedRead = (parent, child) => [
+  { kind: "tool", toolName: "task", callId: parent },
+  { kind: "tool", toolName: "view", arguments: { path: "seed.txt" }, callId: child },
+  { kind: "text", text: "child complete" },
+  text,
+];
 const scripts = {
   duplicate: [text],
   permission: [shell("plain"), shell("accepted"), shell("failedAllow"), text],
@@ -126,12 +132,12 @@ const scripts = {
     { kind: "tool", toolName: "glob", arguments: { pattern: "*.txt" }, callId: "search" },
     text,
   ],
-  subagent: [
-    { kind: "tool", toolName: "task", callId: "delegate" },
-    { kind: "tool", toolName: "view", arguments: { path: "seed.txt" }, callId: "readChild" },
-    { kind: "text", text: "child complete" },
-    text,
-  ],
+  subagent: delegatedRead("delegate", "readChild"),
+  denyChild: delegatedRead("delegate", "readChild"),
+  denyUnknown: [{ kind: "tool", toolName: "glob", arguments: { pattern: "*.txt" }, callId: "search" }, text],
+  // Each model conversation has one call. Only the second id changes.
+  distinctIds: delegatedRead("call_parent_1", "call_child_1"),
+  sharedId: delegatedRead("call_parent_1", "call_parent_1"),
   cross: [shell("accepted"), shell("blocked"), text, { kind: "text", text: "continued" }],
   limit: Array.from({ length: 12 }, (_, i) => ({ kind: "text", text: `step ${i}` })),
   failedStop: [text],
@@ -183,10 +189,9 @@ async function drive(mode) {
     ["nativeDeny", "deny", "failure", "a", "b", "stopa", "stopb"].map((key) => [key, randomUUID()]),
   );
   const params = { capture, markers, mode };
-  const plugins =
-    mode === "cross"
-      ? ["a", "b"].map((key) => portable(root, `boundary-${key}`, [key], params))
-      : [portable(root, "boundary", mode === "duplicate" ? ["a", "a", "b"] : ["a", "b"], params)];
+  const plugins = ["cross", "denyUnknown", "denyChild", "distinctIds", "sharedId"].includes(mode)
+    ? ["a", "b"].map((key) => portable(root, `boundary-${key}`, [key], params))
+    : [portable(root, "boundary", mode === "duplicate" ? ["a", "a", "b"] : ["a", "b"], params)];
   if (mode === "rewrite") addNative(root, plugins[0], params);
   const policy =
     mode === "policy"

@@ -21,6 +21,8 @@ export function verify({ step, session, project, result, rows, markers, requests
   const id = session ?? selected("a", "SessionStart")[0]?.event.session_id;
   assert(id);
   const duplicate = step === "duplicate";
+  const pairing = step === "distinctIds" || step === "sharedId";
+  const delegated = pairing || step === "subagent" || step === "denyChild";
   const continuations = step === "limit" ? 8 : step === "cross" || step === "resume" ? 1 : 0;
   for (const key of ["a", "b"]) {
     const copies = duplicate && key === "a" ? 2 : 1;
@@ -28,7 +30,7 @@ export function verify({ step, session, project, result, rows, markers, requests
     const prompts = selected(key, "UserPromptSubmit");
     const stops = selected(key, "Stop");
     assert.equal(starts.length, session ? 0 : copies);
-    assert.equal(prompts.length, step === "subagent" ? 2 : copies);
+    assert.equal(prompts.length, delegated ? 2 : copies);
     assert.deepEqual(
       stops.map(({ event }) => event.continuation_active),
       failed ? [] : [...Array(copies).fill(false), ...Array(continuations).fill(true)],
@@ -55,7 +57,7 @@ export function verify({ step, session, project, result, rows, markers, requests
   const before = selected("a", "PreToolUse").map((row) => row.event);
   const after = selected("a", "PostToolUse").map((row) => row.event);
   // Each agent has a separate first request, including the delegated one.
-  assert.equal(requests.length, before.length + continuations + (step === "subagent" ? 2 : 1));
+  assert.equal(requests.length, before.length + continuations + (delegated ? 2 : 1));
   for (const [name, events] of [
     ["PreToolUse", before],
     ["PostToolUse", after],
@@ -64,7 +66,11 @@ export function verify({ step, session, project, result, rows, markers, requests
       selected("b", name).map((row) => row.event),
       events,
     );
-    assert.equal(new Set(events.map((e) => e.tool_use_id)).size, events.length);
+    assert.equal(new Set(events.map((e) => e.tool_use_id)).size, step === "sharedId" ? 1 : events.length);
+  }
+  if (pairing) {
+    verifyPairing(step, before, after, requests, markers);
+    return id;
   }
   const call = (name) => before.find((e) => e.tool_use_id === name);
   for (const event of after) {
@@ -155,15 +161,67 @@ export function verify({ step, session, project, result, rows, markers, requests
       assert.equal(call("search").tool_profile, undefined);
       assert.equal(after[1].tool_profile, undefined);
       break;
+    case "denyUnknown":
+      ids(["search"], []);
+      assert.equal(call("search").tool_profile, undefined);
+      assert(messages(1).includes(markers.deny));
+      break;
+    case "denyChild":
     case "subagent":
-      ids(["delegate", "readChild"], ["readChild", "delegate"]);
+      ids(["delegate", "readChild"], step === "denyChild" ? ["delegate"] : ["readChild", "delegate"]);
       assert.equal(call("delegate").tool_profile, undefined);
       assert.equal(call("readChild").tool_profile.name, "file.read");
       assert.equal(call("readChild").tool_profile.input.path, join(project, "seed.txt"));
       assert.equal(selected("a", "UserPromptSubmit")[1].event.prompt, call("delegate").tool_input.prompt);
+      if (step === "denyChild") {
+        assert(messages(2).includes(markers.deny));
+        assert(!messages(3).includes(markers.deny));
+      }
       break;
     default:
       ids([], []);
   }
   return id;
+}
+
+// The root's task is still pending when the child reads. Use the known
+// nesting of this script as ground truth, never the ids under test.
+function verifyPairing(step, before, after, requests, markers) {
+  const parent = "call_parent_1";
+  const child = step === "sharedId" ? parent : "call_child_1";
+  assert.deepEqual(
+    before.map((e) => e.tool_name),
+    ["task", "view"],
+  );
+  assert.deepEqual(
+    after.map((e) => e.tool_name),
+    ["view", "task"],
+  );
+  assert.deepEqual(
+    before.map((e) => e.tool_use_id),
+    [parent, child],
+  );
+  assert(!JSON.stringify(requests[1].messages).includes(parent));
+  for (const [i, event] of after.entries()) {
+    const pending = before[1 - i];
+    assert.equal(event.tool_use_id, pending.tool_use_id);
+    assert.deepEqual(event.tool_input, pending.tool_input);
+    assert.deepEqual(event.tool_profile?.input, pending.tool_profile?.input);
+    assert(Object.hasOwn(event, "tool_result"));
+    const messages = requests[2 + i].messages;
+    const calls = messages.flatMap((message) => message.tool_calls ?? []);
+    assert.deepEqual(
+      calls.map((call) => [call.function.name, call.id]),
+      [[event.tool_name, event.tool_use_id]],
+    );
+    assert.deepEqual(
+      messages.filter((message) => message.role === "tool").map((message) => message.tool_call_id),
+      [event.tool_use_id],
+    );
+    for (const key of ["a", "b"]) {
+      const context = `${markers[key]}:${event.tool_name}:${event.tool_use_id}`;
+      assert(JSON.stringify(messages).includes(context));
+      assert(!JSON.stringify(requests[3 - i].messages).includes(context));
+    }
+  }
 }
