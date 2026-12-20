@@ -101,7 +101,11 @@ enables `checkAgainst` or mixed native delivery. The Codex lane also drives
 from the first verified build onward. It installs two packages, resumes,
 updates one installation and completes a delegated task. A second drive
 adds native session and prompt hooks, two prompt denials and a failed
-native dispatcher. Each drive starts at its own first verified build.
+native dispatcher. Claude and Codex both run these checks and the
+translated `Stop` drives with and without native hooks. A further
+[mixed package drive](../.capture/agent-plugins-boundaries/README.md#native-and-translated-stop-in-one-package)
+checks native `turn.stop` beside both translated events, starting at
+the first build with both coexistence records. Each drive starts at its own first verified build.
 A newer client runs the latest verified artifact. A rolling record
 cannot enable any of these routes.
 A build outside every profile range exits the record

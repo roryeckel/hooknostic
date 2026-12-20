@@ -41,17 +41,17 @@ export const sessionBridge: AgentPluginSessionBridge = {
       scope: "SessionStart runs for new root sessions only.",
       validatedOn: sessionBridgeEvidence,
       nativeCompanion: {
-        events: ["session.start", "prompt.before"],
+        events: ["session.start", "prompt.before", "turn.stop"],
         registration: CODEX_PLUGIN_HOOKS_PATH,
         validatedOn: sessionCompanionEvidence,
       },
     },
     Stop: {
       scope:
-        "Stop runs on normal root responses, including continuations. Translated commands can request one follow-up per chain across plugins.",
+        "Stop runs on normal root responses, including continuations. Translated commands can request one follow-up per chain across plugins. This limit does not apply to native turn.stop hooks.",
       validatedOn: stopBridgeEvidence,
       nativeCompanion: {
-        events: ["session.start", "prompt.before"],
+        events: ["session.start", "prompt.before", "turn.stop"],
         registration: CODEX_PLUGIN_HOOKS_PATH,
         validatedOn: stopCompanionEvidence,
       },

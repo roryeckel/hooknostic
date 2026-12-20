@@ -14,6 +14,7 @@ import { driveSessions } from "./codex-sessions.mjs";
 import { driveStopBridge } from "./codex-stop-bridge.mjs";
 import { driveStops } from "./codex-stop.mjs";
 import { driveChildIds, driveTools } from "./codex-tools.mjs";
+import { driveCompanions } from "./companions.mjs";
 
 const {
   values: { prefix, binary, scratch, sessions },
@@ -25,7 +26,19 @@ const {
     sessions: { type: "string" },
   },
 });
-const modes = ["hooks", "mcp", "bridge", "sizes", "mixed", "stop", "stop-bridge", "stop-mixed", "tools", "tool-ids"];
+const modes = [
+  "hooks",
+  "mcp",
+  "bridge",
+  "sizes",
+  "mixed",
+  "stop",
+  "stop-bridge",
+  "stop-mixed",
+  "companions",
+  "tools",
+  "tool-ids",
+];
 assert(
   prefix && binary && scratch && (!sessions || modes.includes(sessions)),
   `Usage: codex.mjs --prefix <npm prefix> --binary <native executable> --scratch <dir> [--sessions ${modes.join("|")}]`,
@@ -66,6 +79,8 @@ if (sessions === "bridge" || sessions === "mixed") {
   await driveStops(probe);
 } else if (sessions === "stop-bridge" || sessions === "stop-mixed") {
   await driveStopBridge(probe, version.split(" ").at(-1), sessions === "stop-mixed");
+} else if (sessions === "companions") {
+  await driveCompanions(probe, version.split(" ").at(-1), "codex");
 } else if (sessions === "tools") {
   await driveTools(probe);
 } else if (sessions === "tool-ids") {

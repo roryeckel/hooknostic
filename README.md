@@ -39,7 +39,8 @@ per chain. [Claude Code translation](docs/design.md#translating-sessionstart-and
 supports both events when the installer can keep the plugin name unique
 across all enabled plugins. Set `hookBridge: { assumeUniquePluginName: true }`
 on that target. Both translations can run alongside native TypeScript
-`session.start` and `prompt.before` hooks.
+`session.start`, `prompt.before` and `turn.stop` hooks. The one-follow-up
+limit applies only to translated commands.
 Native projection of skills, MCP and extensions still requires 1.0 input.
 
 ```text

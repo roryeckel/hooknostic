@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,10 +8,27 @@ import { afterEach, expect, it, vi } from "vitest";
 import { hostStandardSession, hostStandardStop, type StandardSessionPlan } from "./agent-plugins-host.js";
 
 const scratch: string[] = [];
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllEnvs();
-  for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true });
+  // Windows can retain the child's cwd briefly after taskkill returns.
+  for (const path of scratch.splice(0)) await rm(path, { recursive: true, force: true, maxRetries: 5 });
 });
+
+async function expectExited(path: string) {
+  const pid = Number(readFileSync(path, "utf8"));
+  expect(pid).toBeGreaterThan(0);
+  await expect
+    .poll(() => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        return false;
+      }
+    })
+    .toBe(false);
+}
 
 function setup(script: string) {
   const root = mkdtempSync(join(tmpdir(), "hooknostic ${PLUGIN_DATA} "));
@@ -172,11 +190,11 @@ it("discards a complete reply from a timed-out process without losing a sibling'
   const { run, data } = setup(`
     reply(args[0]);
     if (args[0] === "late") {
-      writeFileSync(join(process.env.PLUGIN_DATA,"ready"),"yes");
+      writeFileSync(join(process.env.PLUGIN_DATA,"ready"),String(process.pid));
       setTimeout(() => {}, 15000);
     }`);
   const result = await run([["late"], ["good"]], { timeoutMs: 3000 });
-  expect(existsSync(join(data, "ready"))).toBe(true);
+  await expectExited(join(data, "ready"));
   expect(result.contexts).toEqual(["good"]);
   expect(result.failures).toEqual([{ index: 0, reason: expect.stringContaining("timeout") }]);
 });
@@ -199,19 +217,7 @@ it("cancels running children and never launches queued occurrences", async () =>
   expect(result.contexts).toEqual([]);
   expect(result.failures.map(({ reason }) => reason)).toEqual(Array(5).fill(expect.stringContaining("cancelled")));
   expect(existsSync(join(data, "queued"))).toBe(false);
-  for (const path of live) {
-    const pid = Number(readFileSync(path, "utf8"));
-    await expect
-      .poll(() => {
-        try {
-          process.kill(pid, 0);
-          return true;
-        } catch {
-          return false;
-        }
-      })
-      .toBe(false);
-  }
+  for (const path of live) await expectExited(path);
 });
 
 it("refuses an unbound installation or malformed session before any command starts", async () => {

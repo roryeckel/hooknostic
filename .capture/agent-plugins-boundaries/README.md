@@ -429,7 +429,8 @@ root but preserves its private data. Both drives run in offline playback.
   mixed start drive. Only actual submissions triggered native prompt
   hooks. The child's context stayed in its own request. A denied prompt
   after the update ran both starts but made no model request and produced
-  no `Stop`. No native `turn.stop` companion is qualified here.
+  no `Stop`. A [separate drive](#native-and-translated-stop-in-one-package)
+  adds native `turn.stop`.
 
 ## Can Codex translate tool events?
 
@@ -813,7 +814,58 @@ and actual model requests before replaying the portable checks above.
 
 This qualifies native `session.start` and `prompt.before` alongside the
 two translated events under the existing installation assumption. It
-does not qualify portable `UserPromptSubmit` or native `turn.stop`.
+does not qualify portable `UserPromptSubmit`.
+
+## Native and translated Stop in one package
+
+**Live probes, 2026-12-20.** Codex CLI 0.179.0 and 0.180.0-alpha.8
+(`codex exec`), Claude Code 2.1.353 (`claude -p`), Windows and Linux
+x64 (Ubuntu under WSL2), Node 24.20.0. Linux had only loopback up.
+Use the [Codex](#reproduce-the-session-controls) or [Claude](#reproduce-the-installation-controls)
+setup with a fresh home and the appropriate client prefix.
+
+```sh
+pnpm run bundle
+node --experimental-strip-types .capture/agent-plugins-boundaries/codex.mjs --prefix "$prefix" --binary "$binary" --scratch "$scratch" --sessions companions
+node --experimental-strip-types .capture/agent-plugins-boundaries/claude.mjs --prefix "$prefix" --scratch "$scratch" --companions
+```
+
+Does sharing the native `Stop` group with the command host change who
+can request a continuation? Initial controls put separately compiled
+dispatchers and bridges in the same native group. Both ran on each
+root response. A native hook could ask again when the host could not.
+
+The [production drive](companions.mjs) builds and installs three plugins
+from one local marketplace (`user` scope on Claude). Each has a native
+TypeScript entry with `session.start`, `prompt.before` and `turn.stop`.
+One translates only `SessionStart`, one only `Stop` and one translates
+both. Native decisions depend on the scripted response text, independently
+of `stop_hook_active`. Both portable commands request continuation on
+active responses, writing fresh tokens to their data directories so the
+verifier can distinguish suppression from a command that never asked.
+
+All six runs recorded 106 invocations each over 12 model requests:
+
+- `portable`: only the two translated commands asked on the first response.
+  All five stop handlers saw false, then true.
+- `together`: the three native reasons and two portable reasons reached
+  one follow-up. Neither the starts nor the prompts ran again.
+- `again`: all five asked twice. Only the three new native reasons reached
+  the third request. All five handlers saw true on the last response.
+  The verifier checks the newest feedback separately from transcript
+  history and Claude's additional copy in a user message.
+- `native`: initially only native hooks asked. Both translated commands
+  still saw true on the follow-up. Their reasons did not extend the chain.
+- `reset`: an external submission resumed that session. Native starts
+  ran, portable starts did not. The first stop had false again and the
+  two portable reasons reached the follow-up.
+- `failed`: native handlers threw under `onHookError: "block"` and
+  portable commands exited 1. The client made only one request.
+
+These checks qualify the three native events separately for each
+translated event. [ADR-0056](../../docs/decisions/0056-agent-plugins-stop-bridge.md)
+limits requests from the command host. A native handler that asks on
+every response cannot rely on that limit to terminate its own loop.
 
 ## Can Claude translate tool events?
 
