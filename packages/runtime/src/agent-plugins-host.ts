@@ -103,20 +103,29 @@ function absolute(path: string) {
   return isAbsolute(path) && (process.platform !== "win32" || /^(?:[a-z]:|[\\/]{2})/i.test(path));
 }
 
-/**
- * Agent Plugins 1.1 §§7.3.3–4 and 9. The adapter establishes the new-session
- * boundary and supplies an installation binding, never a plugin-name fallback.
- */
-export async function hostStandardSession(
+interface Session {
+  id: string;
+  cwd: string;
+}
+
+interface Installation {
+  root: string;
+  data: string;
+}
+
+/** §§7.3.3 and 9. Construct exactly the portable input, never copy the
+ * native envelope or use the plugin's name as an installation binding. */
+async function runCommands(
   plan: StandardSessionPlan,
-  session: { id: string; cwd: string },
-  installation: { root: string; data: string },
+  session: Session,
+  installation: Installation,
   signal: AbortSignal,
+  event: { hook_event_name: "SessionStart" } | { hook_event_name: "Stop"; continuation_active: boolean },
 ) {
   const { root, data } = installation;
   if (!absolute(root) || !absolute(data)) throw new Error("Expected absolute plugin root and data paths.");
   if (!session.id || !absolute(session.cwd) || session.cwd.includes("\0")) throw new Error("Invalid session input.");
-  const input = JSON.stringify({ hook_event_name: "SessionStart", session_id: session.id, cwd: session.cwd });
+  const input = JSON.stringify({ ...event, session_id: session.id, cwd: session.cwd });
   const bindings = { PLUGIN_ROOT: await realpath(root), PLUGIN_DATA: data };
   await mkdir(data, { recursive: true });
   await access(data, constants.W_OK);
@@ -127,17 +136,53 @@ export async function hostStandardSession(
   const env = { ...base, ...bindings };
   const expand = (arg: string) =>
     arg.replace(/\$\{(PLUGIN_ROOT|PLUGIN_DATA)\}/g, (_, key: keyof typeof bindings) => bindings[key]);
-  const contexts: string[] = [];
+  const values: string[] = [];
   const failures: { index: number; reason: string }[] = [];
   for (let offset = 0; offset < plan.commands.length; offset += STANDARD_COMMAND_CONCURRENCY) {
     const wave = plan.commands.slice(offset, offset + STANDARD_COMMAND_CONCURRENCY);
     const results = await Promise.all(wave.map((args) => invoke(args.map(expand), input, env, plan, signal)));
-    const reply = aggregateStandardReplies("SessionStart", results);
+    const reply = aggregateStandardReplies(event.hook_event_name, results);
     for (const index of reply.failures)
       failures.push({ index: offset + index, reason: results[index]!.problem ?? "invalid reply" });
-    // SessionStart accepts only context. Release raw buffers before starting
-    // the next wave, and never apply the SDK group's context limit here.
-    if (reply.contexts) contexts.push(...reply.contexts);
+    // These events each have a single result channel. Release the raw
+    // buffers between waves without clipping values to an SDK group budget.
+    if (reply.contexts) values.push(...reply.contexts);
+    if (reply.reasons) values.push(...reply.reasons);
   }
+  return { values, failures };
+}
+
+/** The adapter establishes the new root session boundary (§7.3.4). */
+export async function hostStandardSession(
+  plan: StandardSessionPlan,
+  session: Session,
+  installation: Installation,
+  signal: AbortSignal,
+) {
+  const { values: contexts, failures } = await runCommands(plan, session, installation, signal, {
+    hook_event_name: "SessionStart",
+  });
   return { contexts, failures };
+}
+
+/** §7.3.8, ADR-0056: limit the request, never the invocations. Every
+ * installation sees the same aggregate flag, even if another hook
+ * requested the current work. No local counter can establish that. */
+export async function hostStandardStop(
+  plan: StandardSessionPlan,
+  session: Session & { continuationActive: boolean },
+  installation: Installation,
+  signal: AbortSignal,
+) {
+  const { continuationActive } = session;
+  if (typeof continuationActive !== "boolean") throw new Error("Expected a boolean continuation_active.");
+  const { values, failures } = await runCommands(plan, session, installation, signal, {
+    hook_event_name: "Stop",
+    continuation_active: continuationActive,
+  });
+  return {
+    reasons: continuationActive || signal.aborted ? [] : values,
+    limited: continuationActive && values.length > 0,
+    failures,
+  };
 }
