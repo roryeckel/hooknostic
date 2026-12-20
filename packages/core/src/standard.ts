@@ -1,13 +1,17 @@
 import { existsSync } from "node:fs";
+import { win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import semver from "semver";
 
 import {
   type AgentPluginFile,
+  type AgentPluginHookDeclaration,
   type AgentPluginHookEvent,
   type AgentPluginPackage,
   type AgentPluginPackageV1_1,
+  PLUGIN_DATA_PLACEHOLDER,
+  PLUGIN_ROOT_PLACEHOLDER,
   serializeAgentPlugin,
 } from "@hooknostic/agent-plugin";
 import { standardCapabilities, standardEvents, standardFields } from "@hooknostic/runtime";
@@ -432,6 +436,46 @@ export function analyzeStandard(
   };
 }
 
+// Only step over options with known arity. In particular, neither eval
+// source nor arguments after a wrapper's entry point are script paths.
+const NODE_FLAGS = new Set([
+  "--enable-source-maps",
+  "--no-warnings",
+  "--trace-warnings",
+  "--trace-uncaught",
+  "--no-deprecation",
+  "--preserve-symlinks",
+  "--preserve-symlinks-main",
+]);
+const NODE_VALUES = new Set(["--title", "--conditions", "-C", "--import", "--require", "-r", "--env-file"]);
+
+/** A client starts the command in the plugin root (§7.3.3). Compare direct
+ * Node script launches there, including aliases on a Windows recipient even
+ * when building on Linux. */
+function dispatcherConflict({ handler: { command, args }, event }: AgentPluginHookDeclaration, plan: StandardPlan) {
+  if (!/^node(?:\.exe)?$/i.test(command) || !args) return;
+  let index = 0;
+  while (args[index]?.startsWith("-")) {
+    const option = args[index++]!;
+    if (option === "--") break;
+    if (NODE_FLAGS.has(option)) continue;
+    if (!NODE_VALUES.has(option.split("=", 1)[0]!)) return;
+    if (!option.includes("=")) index++;
+  }
+  const script = args[index];
+  if (!script) return;
+  const path = script.replace(/^\$\{PLUGIN_ROOT\}[/\\]+/, "");
+  // An installation binding can expand to many segments. Never collapse
+  // a '..' across a placeholder whose value the compiler does not know.
+  if (path.includes(PLUGIN_DATA_PLACEHOLDER) || path.includes(PLUGIN_ROOT_PLACEHOLDER)) return;
+  if (win32.normalize(path).replaceAll("\\", "/").replace(/\/$/, "").toLowerCase() !== STANDARD_RUNTIME) return;
+  if (args[index + 1] !== event)
+    return `The generated ${STANDARD_RUNTIME} dispatcher expects ${event} after the script.`;
+  if (!plan.groups.some((group) => group.event === event))
+    return `The generated ${STANDARD_RUNTIME} dispatcher has no ${event} hooks to run for this command.`;
+  return `This command could run the generated ${STANDARD_RUNTIME} dispatcher twice for ${event}.`;
+}
+
 export function standardArtifacts(
   plan: StandardPlan,
   source: AgentPluginPackage | undefined,
@@ -443,7 +487,7 @@ export function standardArtifacts(
   const additionalFiles = [...materialized];
   if (runtime !== undefined)
     additionalFiles.push({ path: STANDARD_RUNTIME, contents: Buffer.from(runtime), mode: 0o644 });
-  const script = `\${PLUGIN_ROOT}/${STANDARD_RUNTIME}`;
+  const script = `${PLUGIN_ROOT_PLACEHOLDER}/${STANDARD_RUNTIME}`;
   const output = serializeAgentPlugin({
     ...(entry ? { entry } : {}),
     ...(source ? { source } : {}),
@@ -459,14 +503,15 @@ export function standardArtifacts(
   // Reserve our own launch when generating it; never deduplicate authored
   // commands or infer dependencies from arbitrary arguments.
   if (runtime !== undefined && source?.specVersion === "1.1.0") {
-    for (const { handler, event, index } of source.hooks ?? []) {
-      if (handler.command !== "node" || handler.args?.[0] !== script || handler.args[1] !== event) continue;
-      if (!plan.groups.some((group) => group.event === event)) continue;
+    for (const declaration of source.hooks ?? []) {
+      const conflict = dispatcherConflict(declaration, plan);
+      if (!conflict) continue;
+      const { event, index } = declaration;
       output.issues.push({
         scope: "hooks",
         severity: "error",
         path: `hooks.json#/hooks/${event}/${index}`,
-        message: `This command would run the generated ${STANDARD_RUNTIME} dispatcher twice for ${event}.`,
+        message: `${conflict} Use a separate script, remove the old registration or exclude the authored event for this target.`,
       });
     }
     if (output.issues.length) delete output.package;
