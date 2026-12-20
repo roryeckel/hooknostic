@@ -41,7 +41,7 @@ function build(helpers, cwd, config, namedVersion) {
 
 // Reconsume the exported files with no TypeScript source, SDK, or build
 // report. Never run a hand-written approximation of the generated command.
-function assemble(run, market, sink, markers, namedVersion, probeMixedStop) {
+function assemble(run, market, sink, markers, { namedVersion, probeMixedStop, probeSiblingStop }) {
   const helpers = copilotLaunch(run, { home: join(run, "build-home"), caseRoot: join(run, "build-tmp") });
   for (const [i, name] of names.entries()) {
     const cwd = join(run, name);
@@ -58,7 +58,7 @@ function assemble(run, market, sink, markers, namedVersion, probeMixedStop) {
       hooks: {
         UserPromptSubmit: [command],
         SessionStart: [command],
-        ...(namedVersion ? {} : { Stop: [command] }),
+        ...(!namedVersion || probeSiblingStop ? { Stop: [command] } : {}),
         ...(!namedVersion && i === 1 ? { PreToolUse: [command], PostToolUse: [command] } : {}),
       },
     });
@@ -143,9 +143,11 @@ function assemble(run, market, sink, markers, namedVersion, probeMixedStop) {
           })]),
           hook("prompt.before",{id:"first",capabilities:{"context.add":"required"},run(e,ctx){
             record("ts",e,ctx);
+            if(${probeSiblingStop} && e.prompt==="${markers.stopb}Intercept")return addContext("${markers.forbidden}");
             if(!e.prompt.startsWith("Abstain"))return addContext(/^(Sibling|Own)/.test(e.prompt)?"${markers.forbidden}":"${markers.first}");
           }}),
           hook("prompt.before",{id:"gate",capabilities:{block:"required"},run(e){
+            if(${probeSiblingStop} && e.prompt==="${markers.stopb}Intercept")return block("${markers.reason}");
             if(e.prompt.startsWith("Deny"))return block("${markers.reason}");
           }}),
           hook("prompt.before",{id:"last",capabilities:{"context.add":"required"},run(e){
@@ -159,10 +161,12 @@ function assemble(run, market, sink, markers, namedVersion, probeMixedStop) {
       );
     }
     const mixed = namedVersion && i === 0;
+    const components = { root: "plugin" };
+    if (mixed && probeSiblingStop) components.excludeHookEventsFor = { editor: ["Stop"] };
     const direct = build(
       helpers,
       cwd,
-      { components: { root: "plugin" }, ...(i === 0 ? { entry: "entry.ts" } : {}) },
+      { components, ...(i === 0 ? { entry: "entry.ts" } : {}) },
       mixed ? namedVersion : undefined,
     );
     mkdirSync(join(market, "plugins"), { recursive: true });
@@ -182,6 +186,7 @@ function assemble(run, market, sink, markers, namedVersion, probeMixedStop) {
     const source = join(moved, "source");
     renameSync(direct, source);
     const second = build(helpers, moved, { components: { root: "source" } }, namedVersion);
+    if (probeSiblingStop) assert.deepEqual(read(join(second, "hooks.json")).hooks.Stop, [command]);
     const inventory = (root) =>
       readdirSync(root, { recursive: true, withFileTypes: true })
         .filter((f) => f.isFile())
@@ -256,10 +261,82 @@ async function serve(run, market) {
   };
 }
 
-export async function drive({ run, exe, route, playback, negative = false, namedVersion, probeMixedStop = false }) {
+// Two independently accepted packages. The first excludes its own Stop.
+// Submit the exact text of the second's blocked continuation again as a
+// real user request: a native guard must not identify it by its content.
+export function verifySiblingStop({ rows, requests, result, markers, prompt }, verb, session, project) {
+  const reason = markers.stopb + verb;
+  const blockedReason = markers.stopb + "Intercept";
+  // [native prompts, portable stops, model requests, exit code]
+  const [prompts, flags, turns, code] = {
+    Describe: [[prompt, reason], [false, true], 2, 0],
+    Intercept: [[prompt, reason], [false], 1, 1],
+    Abstain: [[prompt], [false], 1, 0],
+    Repeat: [[blockedReason], [], 0, 1],
+  }[verb];
+  const start = verb === "Describe";
+  assert.equal(prompt, prompts[0]);
+  const native = rows.filter((row) => row.kind === "ts");
+  assert.deepEqual(native.map((row) => row.input.prompt).sort(), prompts.sort());
+  for (const { input, harness } of native) {
+    assert.deepEqual(harness, { id: "copilot", nativeEvent: "userPromptSubmitted" });
+    assert.equal(typeof input.timestamp, "number");
+    assert.deepEqual(input, { sessionId: session, cwd: project, prompt: input.prompt, timestamp: input.timestamp });
+  }
+  const starts = rows.filter((row) => row.kind === "session");
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].input.source, start ? "new" : "resume");
+  assert.equal(starts[0].input.sessionId, session);
+  const portable = rows.filter((row) => row.kind === "a" || row.kind === "b");
+  assert.equal(rows.length, native.length + starts.length + portable.length);
+  const expected = [
+    ...(start ? ["a:SessionStart", "b:SessionStart"] : []),
+    "a:UserPromptSubmit",
+    "b:UserPromptSubmit",
+    ...flags.map((active) => `b:Stop:${active}`),
+  ];
+  const observed = portable.map(({ kind, input }) => {
+    const { hook_event_name: event } = input;
+    assert.equal(input.session_id, session);
+    assert.equal(input.cwd, project);
+    if (event === "UserPromptSubmit") assert.equal(input.prompt, prompt);
+    if (event !== "Stop") return `${kind}:${event}`;
+    assert.equal(typeof input.continuation_active, "boolean");
+    return `${kind}:${event}:${input.continuation_active}`;
+  });
+  assert.deepEqual(observed.sort(), expected.sort());
+  assert.equal(result.code, code, result.stderr);
+  assert.equal(result.stderr.includes(markers.reason), code === 1);
+  assert.equal(requests.length, turns);
+  for (const request of requests) {
+    const messages = JSON.stringify(request.messages);
+    assert(!messages.includes(blockedReason));
+    assert(!messages.includes(markers.forbidden));
+    assert(!messages.includes(markers.reason));
+    assert.equal(messages.split(prompt).length - 1, 1);
+  }
+  if (turns === 2) {
+    assert(!JSON.stringify(requests[0].messages).includes(reason));
+    const next = requests[1].messages.at(-1).content;
+    assert.equal(next.split(reason).length - 1, 1);
+    assert(next.includes(markers.first + "\n\n" + markers.last));
+  }
+}
+
+export async function drive({
+  run,
+  exe,
+  route,
+  playback,
+  negative = false,
+  namedVersion,
+  probeMixedStop = false,
+  probeSiblingStop = false,
+}) {
   assert(["dir", "local", "git"].includes(route));
   assert(!(negative && namedVersion));
   assert(!probeMixedStop || namedVersion);
+  assert(!probeSiblingStop || (namedVersion && !probeMixedStop));
   const { playbackLaunch, runLaunched, startModelPlayback } = playback;
   const markers = Object.fromEntries(
     [
@@ -291,7 +368,7 @@ export async function drive({ run, exe, route, playback, negative = false, named
   const project = join(run, "project");
   mkdirSync(project);
   mkdirSync(sink);
-  assemble(run, market, sink, markers, namedVersion, probeMixedStop);
+  assemble(run, market, sink, markers, { namedVersion, probeMixedStop, probeSiblingStop });
   const launch = playbackLaunch(project, "copilot", { own: { COPILOT_HOME: "copilot-home" }, drop: COPILOT_DROP });
   const invoke = (args, extra) => runLaunched(launch, exe, args, { extra, timeoutMs: 90000 });
   const checked = async (args) => {
@@ -310,11 +387,13 @@ export async function drive({ run, exe, route, playback, negative = false, named
     const denied = [];
     const seen = new Set();
     const state = new Map();
-    const verbs = negative
-      ? ["Deny"]
-      : probeMixedStop
-        ? ["Describe"]
-        : ["Describe", "Deny", ...(namedVersion ? ["Own"] : []), "Sibling", "Later", "Fail", "Abstain", "Updated"];
+    const verbs = probeSiblingStop
+      ? ["Describe", "Intercept", "Abstain", "Repeat"]
+      : negative
+        ? ["Deny"]
+        : probeMixedStop
+          ? ["Describe"]
+          : ["Describe", "Deny", ...(namedVersion ? ["Own"] : []), "Sibling", "Later", "Fail", "Abstain", "Updated"];
     for (const verb of verbs) {
       if (verb === "Updated") {
         const manifest = join(market, "plugins", names[0], "plugin.json");
@@ -329,11 +408,11 @@ export async function drive({ run, exe, route, playback, negative = false, named
         }
         session = undefined;
       }
-      const prompt = `${verb} ${randomUUID()}`;
+      const prompt = verb === "Repeat" ? markers.stopb + "Intercept" : `${verb} ${randomUUID()}`;
       // Stop has no prompt. Tell the test handlers which reply to send
       // outside the package so copied and live installs see the same step.
       writeFileSync(join(run, "step"), verb);
-      const stopped = !namedVersion || probeMixedStop;
+      const stopped = !namedVersion || probeMixedStop || probeSiblingStop;
       const more = stopped && ["Describe", "Later", "Updated"].includes(verb);
       const actions = namedVersion || negative ? [] : toolActions(verb);
       const server = await startModelPlayback("openai-chat", "rewrite", [
@@ -375,14 +454,15 @@ export async function drive({ run, exe, route, playback, negative = false, named
             seen.add(file);
             return read(join(sink, file));
           });
-        json(join(run, `${verb}.json`), {
+        const capture = {
           result,
           prompt,
           markers,
           requests: server.requests,
           errors: server.errors,
           rows,
-        });
+        };
+        json(join(run, `${verb}.json`), capture);
         const messages = JSON.stringify(server.requests[0]?.messages ?? []);
         const count = (marker) => messages.split(marker).length - 1;
         console.log(
@@ -401,6 +481,10 @@ export async function drive({ run, exe, route, playback, negative = false, named
         const start = !session;
         session ??= rows.find((row) => row.kind === "a")?.input.session_id;
         assert(session);
+        if (probeSiblingStop) {
+          verifySiblingStop(capture, verb, session, project);
+          continue;
+        }
         let portable = rows.filter((row) => row.input.hook_event_name);
         if (namedVersion) {
           const native = rows.filter((row) => !row.input.hook_event_name);
@@ -517,7 +601,15 @@ export async function drive({ run, exe, route, playback, negative = false, named
 
 if (import.meta.main) {
   const {
-    values: { prefix, scratch, route, negative, "named-version": namedVersion, "probe-mixed-stop": probeMixedStop },
+    values: {
+      prefix,
+      scratch,
+      route,
+      negative,
+      "named-version": namedVersion,
+      "probe-mixed-stop": probeMixedStop,
+      "probe-sibling-stop": probeSiblingStop,
+    },
   } = parseArgs({
     options: {
       prefix: { type: "string" },
@@ -526,6 +618,7 @@ if (import.meta.main) {
       negative: { type: "boolean" },
       "named-version": { type: "string" },
       "probe-mixed-stop": { type: "boolean" },
+      "probe-sibling-stop": { type: "boolean" },
     },
   });
   const exe = resolve(
@@ -537,5 +630,5 @@ if (import.meta.main) {
   const playback = await import("../../packages/cli/test/harness-playback.ts");
   const run = freshRunFolder(resolve(scratch), "compiler");
   console.log(run);
-  await drive({ run, exe, route, playback, negative, namedVersion, probeMixedStop });
+  await drive({ run, exe, route, playback, negative, namedVersion, probeMixedStop, probeSiblingStop });
 }

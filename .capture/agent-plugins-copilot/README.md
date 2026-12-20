@@ -17,7 +17,9 @@ On Windows install `@github/copilot-win32-x64` instead. Repeat for `--route loca
 and `--route git`, and for 1.0.128. For each positive case run a second
 drive with `--named-version 1.0.129` (use the installed version). Add
 `--probe-mixed-stop` to that named command for the **separate**, manually
-assembled continuation counterexample below. For the negative control install 1.0.127 and
+assembled continuation counterexample below. Use `--probe-sibling-stop`
+instead to test a continuation from a second package after excluding the
+first package's `Stop`. For the negative control install 1.0.127 and
 use `--route dir --negative`. The runner checks the binary location and prints
 its version and a fresh run folder. `captured/` contains command observations;
 each `<verb>.json` holds only that invocation's rows, model traffic and result.
@@ -147,13 +149,46 @@ again. Portable `UserPromptSubmit` ran only for the original submission.
 
 This additional native invocation has no equivalent in an all-standard
 package. It is not evidence of a duplicate portable registration. The
-checked `Stop` route excludes packages with a native dispatcher, including
-a session-only companion for which there is no separate proof. A package
-check cannot inspect the other plugins a user has installed.
+checked `Stop` route excludes packages with a native dispatcher. This
+probe tested a native prompt hook, not a session-only dispatcher. A
+package check cannot inspect the other plugins a user has installed.
+
+### Can a sibling's Stop reach a native guard?
+
+**Live probe, 2026-12-20.** `--probe-sibling-stop` on Copilot CLI
+1.0.128 and 1.0.129, Windows and Linux x64, each with `--route dir`,
+`local` and `git`. Both packages
+passed the production compiler. The first used `excludeHookEventsFor` to
+remove its own `Stop`; the second installed a relocated standard export.
+Only the second had a `Stop` registration. Neither output was edited.
+
+1. `Describe`: the second plugin's reason reached the first plugin's
+   native `userPromptSubmitted` hook. The follow-up request included the
+   reason and both native context additions. The two portable
+   `UserPromptSubmit` commands ran only for the external submission.
+2. `Intercept`: after the first model response the native guard blocked
+   the new reason. The CLI returned 1 with the guard's message. There
+   was no follow-up request or second `Stop`.
+3. `Abstain`: resume with a fresh prompt. The request contained none of
+   the blocked instruction, the guard's message or the context added
+   before the block. `Stop` saw `false` again and returned nothing.
+4. `Repeat`: submit the exact blocked instruction with `-p`. Both portable
+   prompt commands ran. The native guard blocked it before any request.
+   Its input was identical to the continuation's except for `timestamp`:
+   same `sessionId`, `cwd` and `prompt`, no indication of origin.
+
+The [standard (§7.3.8)](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#738-stop)
+allows a client-specific hook to prevent a continuation. An exclusion
+controls registrations in one package. It cannot prevent native hooks
+from seeing instructions from other packages. Filtering a repeated
+string would also skip a real prompt.
+
+### Scope
 
 These observations support a **scoped** direct check for those exact builds.
 They do not establish general client conformance, interactive behavior,
 other delegation modes, attachments, arbitrary command forms, authored native
 overlays, MCP or skill loading, other events, timeout behavior, host
-limits, or the correctness of the author's executable. The scheduled playback
-uses the same assertions on newer builds; a pass does not widen the profile.
+limits, or the correctness of the author's executable. Scheduled playback
+repeats the supported package checks on newer builds, not the two separate
+`--probe-…` experiments. A pass does not widen the profile.

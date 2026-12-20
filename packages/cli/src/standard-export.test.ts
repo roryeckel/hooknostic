@@ -806,7 +806,11 @@ describe("Agent Plugins 1.1 export", () => {
     for (const report of [check, build]) {
       expect(report.targets.editor.projection).toMatchObject({
         authorExclusions: { patterns: [], matches: [], hookEvents: { requested: ["Stop"], omitted } },
-        direct: { route: "direct", authored: [{ pointer: "hooks.json#/hooks/UserPromptSubmit/0" }] },
+        direct: {
+          route: "direct",
+          authored: [{ pointer: "hooks.json#/hooks/UserPromptSubmit/0" }],
+          scope: expect.stringMatching(/native prompt hooks.*block.*another plugin's Stop/i),
+        },
       });
       expect(report.targets.portable.agentCompatibility).toBe("checked");
       expect(report.targets.portable.standard).not.toHaveProperty("authorExclusions");
@@ -921,6 +925,7 @@ describe("Agent Plugins 1.1 export", () => {
     });
     const info = JSON.parse(command(root, "inspect", "editor", "--component", "agent-plugin.hooks.Stop", "--json"));
     expect(info.components).toMatchObject([{ level: "exact", rationale: expect.stringContaining("without native") }]);
+    expect(info.components[0].rationale).toMatch(/native prompt hooks.*block.*another plugin's Stop/i);
     await writeFile(
       join(root, config),
       `export default ${JSON.stringify({ components: { root: "dist" }, targets: { editor: targets.editor } })}`,
