@@ -83,7 +83,12 @@ import {
   sdkManifestVersion,
   sdkReleaseSkew,
 } from "./sdk-resolution.js";
-import { planSessionBridge, prepareSessionBridge, type SessionBridgeReport } from "./session-bridge.js";
+import {
+  planSessionBridge,
+  prepareSessionBridge,
+  sessionBridgeAdvice,
+  type SessionBridgeReport,
+} from "./session-bridge.js";
 import { type AuthoredProjectSkill, planProjectSkillPolicies } from "./skill-policy.js";
 import { checkStandardClients, standardArtifacts, standardEntry, type StandardPlan, standardPlan } from "./standard.js";
 
@@ -1007,14 +1012,22 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       // Even without hooks, a 1.0 projector could pair its generated manifest
       // with a 1.1 mcp.json. Never silently downgrade the package.
       if (!standard && !direct && !bridge && loaded.package.specVersion !== "1.0.0") {
+        const target = config.targets[id]!;
+        const adapter = target.delivery === "package" ? adapterFor(id) : undefined;
         diagnostics.push({
           code: "HN503",
           severity: "error",
           target: id,
           location: { file: "plugin.json" },
           message: `Agent Plugins ${loaded.package.specVersion} requires a format target, verified direct consumption or an explicit verified package hookBridge.`,
-          ...(config.targets[id]!.delivery === "package" && adapterFor(id)?.sessionBridge
-            ? { remediation: "For a supported hook package, opt in with hookBridge: {} on this target." }
+          ...(adapter?.sessionBridge && !hasFatal(diagnostics)
+            ? sessionBridgeAdvice(
+                loaded.package,
+                adapter,
+                targetSpecFromConfig(id, target),
+                config,
+                materializationRoots,
+              )
             : {}),
         });
         return fail();

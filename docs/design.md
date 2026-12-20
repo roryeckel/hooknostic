@@ -1743,7 +1743,17 @@ icons, MCP and pre-existing native registrations are outside this route.
 To select just the authored starts for `editor`, use `excludeHookEventsFor`
 as above.
 
-The [native tool probes](../.capture/agent-plugins-boundaries/README.md#can-codex-translate-tool-events)
+For an unsupported event, `inspect --component` and the build diagnostic
+explain a known failure when the probes cover the full requested range.
+`inspect --json` lists those records as `counterEvidence`. For other
+ranges a missing route means support is unverified. Before suggesting
+`hookBridge: {}`, `check` tests the selected package without evaluating
+the entry or running providers. Opting in also checks the native hooks
+and final files.
+
+In the [prompt probe](../.capture/agent-plugins-boundaries/README.md#can-two-native-codex-plugins-implement-portable-prompt-denial),
+context from a denied prompt reached the model on resume. The
+[native tool probes](../.capture/agent-plugins-boundaries/README.md#can-codex-translate-tool-events)
 show why the bridge rejects `PreToolUse` and `PostToolUse`. A plugin saw
 the original command even when a sibling rewrote it before execution.
 A missing image returned an error to the model without firing a post hook.

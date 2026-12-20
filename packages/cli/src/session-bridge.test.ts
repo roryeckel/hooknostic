@@ -221,6 +221,102 @@ describe("Agent Plugins session bridge", () => {
     expect(result.report.targets.portable?.standard?.clients[0]?.route).toBe("unavailable");
   }, 45_000);
 
+  it("explains the observed bridge failures only for the tested package versions", async () => {
+    const { command } = await fixture();
+    const controls = registry.codex.sessionBridge!.counterexamples!;
+    for (const [event, reason] of [
+      ["UserPromptSubmit", /denied.*resume/],
+      ["PreToolUse", /original.*rewrit/],
+      ["PostToolUse", /view_image.*error/],
+    ] as const) {
+      const builds = controls[event]!.validatedOn.map((r) => r.version);
+      const row = JSON.parse(
+        command(
+          "inspect",
+          "codex",
+          "--version",
+          builds.join(" || "),
+          "--component",
+          `agent-plugin.hooks.${event}`,
+          "--json",
+        ),
+      ).components[0];
+      expect(row).toMatchObject({
+        level: "unsupported",
+        rationale: expect.stringMatching(reason),
+        counterEvidence: builds.map((version) => ({
+          version,
+          method: "live-probe",
+          what: expect.stringContaining(event),
+        })),
+      });
+      expect(row).not.toHaveProperty("evidence");
+    }
+    const args = ["inspect", "codex", "--component", "agent-plugin.hooks.PreToolUse", "--version"];
+    const tested = controls.PreToolUse!.validatedOn[0]!.version;
+    expect(command(...args, tested)).toMatch(/original.*rewrit/);
+    const wider = `${tested} || ${registry.codex.harness.referenceVersion}`;
+    for (const row of [
+      JSON.parse(command(...args, wider, "--json")).components[0],
+      JSON.parse(command(...args, tested, "--delivery", "project", "--json")).components[0],
+    ]) {
+      expect(row.level).toBe("unsupported");
+      expect(row.rationale).not.toContain("original");
+      expect(row).not.toHaveProperty("counterEvidence");
+    }
+  }, 30_000);
+
+  it("explains every unsupported event before and after opting in, keeping source pointers and exclusions", async () => {
+    const { hooks, config, build } = await fixture();
+    const controls = registry.codex.sessionBridge!.counterexamples!;
+    const version = controls.PreToolUse!.validatedOn.find(
+      (r) =>
+        versions.includes(r.version) && controls.PostToolUse!.validatedOn.some((post) => post.version === r.version),
+    )!.version;
+    await hooks({
+      SessionStart: [script],
+      PreToolUse: [script, script],
+      PostToolUse: [script],
+      UserPromptSubmit: [script],
+    });
+    for (const target of [editor, translated]) {
+      await config({
+        components: { root: "input", excludeHookEventsFor: { editor: ["UserPromptSubmit"] } },
+        targets: { editor: { ...target, version } },
+      });
+      const result = await build();
+      expect(result.ok).toBe(false);
+      const failures = result.report.diagnostics.filter((d) => d.code === ("hookBridge" in target ? "HN205" : "HN503"));
+      const detail = failures.map((d) => `${d.message} ${d.rationale}`).join("\n");
+      expect(detail).toMatch(/PreToolUse\/0.*PreToolUse\/1.*original.*rewrit/);
+      expect(detail).toMatch(/PostToolUse\/0.*view_image.*error/);
+      expect(detail).not.toMatch(/SessionStart|UserPromptSubmit/);
+      expect(JSON.stringify(failures)).not.toContain("hookBridge: {}");
+    }
+  });
+
+  it("suggests opting in only when the selected package clears bridge preflight", async () => {
+    const { config, hooks, build } = await fixture();
+    const advice = async (handlers: object, version = stop.validatedOn[0]!.version) => {
+      await hooks(handlers);
+      await config({ components: { root: "input" }, targets: { editor: { ...editor, version } } });
+      const result = await build();
+      expect(result.ok).toBe(false);
+      return result.report.diagnostics.find((d) => d.code === "HN503")!;
+    };
+    expect((await advice({ Stop: [script] })).remediation).toContain("hookBridge: {}");
+    const wider = `${versions[0]} || ${registry.codex.harness.referenceVersion}`;
+    for (const rejected of [
+      await advice({}),
+      await advice({ SessionStart: [script] }, wider),
+      await advice({ Stop: [{ command: "python" }] }),
+      await advice({ Stop: [{ command: "node", args: ["-e", ""] }] }),
+    ]) {
+      expect(rejected.rationale).toBeTruthy();
+      expect(rejected.remediation ?? "").not.toContain("hookBridge: {}");
+    }
+  });
+
   it("fails closed on unverified commands, metadata, package components and competing registrations", async () => {
     const { input, hooks, build, config } = await fixture();
     await config({
