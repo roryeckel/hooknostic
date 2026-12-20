@@ -1576,6 +1576,106 @@ describe("Agent Plugins 1.1 export", () => {
     await expect(readFile(join(root, "editor/hooks.json"))).rejects.toMatchObject({ code: "ENOENT" });
   }, 60_000);
 
+  it("refuses to replace an imported prompt guard with a checked session-only dispatcher", async () => {
+    const targets = { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified[0]!) };
+    const root = await project({ entry: "entry.ts", targets });
+    await source(
+      root,
+      `import {hook,definePlugin,block} from "@hooknostic/sdk";
+       export default definePlugin({name:"review",hooks:[
+         hook("prompt.before",{id:"gate",capabilities:{block:"required"},run:()=>block("wait for review")}),
+       ]});`,
+    );
+    const build = (dryRun: boolean) =>
+      buildProject({
+        configPath: join(root, config),
+        registry: { copilot: copilotAdapter() },
+        targets: ["portable"],
+        dryRun,
+      });
+    expect((await build(false)).ok).toBe(true);
+    const dir = join(root, "dist");
+    expect(run(dir, "UserPromptSubmit", "release")).toEqual({ decision: "deny", reason: "wait for review" });
+    await rename(dir, join(root, "plugin"));
+    await writeFile(
+      join(root, "entry.ts"),
+      `import {hook,definePlugin} from "@hooknostic/sdk";
+       export default definePlugin({name:"review",hooks:[hook("session.start",{id:"start",run(){}})]});`,
+    );
+    const components = { root: "plugin", excludeFor: { portable: ["runtime/hooknostic.mjs"] } };
+    await writeFile(join(root, config), `export default ${JSON.stringify({ entry: "entry.ts", components, targets })}`);
+    for (const dryRun of [true, false]) {
+      const result = await build(dryRun);
+      expect(result.ok).toBe(false);
+      expect(result.report.diagnostics).toContainEqual(
+        expect.objectContaining({
+          severity: "error",
+          code: "HN503",
+          location: { file: "hooks.json#/hooks/UserPromptSubmit/0" },
+          message: expect.stringContaining("no UserPromptSubmit"),
+        }),
+      );
+    }
+    await expect(readFile(join(dir, "hooks.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  }, 30_000);
+
+  it("rejects direct Node aliases of a regenerated dispatcher while preserving independent occurrences", async () => {
+    const runtime = "runtime/hooknostic.mjs";
+    const event = "UserPromptSubmit";
+    const components = { root: "plugin", excludeFor: { portable: [runtime] } };
+    const root = await project({ entry: "entry.ts", components, targets: { portable } });
+    await source(root);
+    const node = (...args: string[]) => ({ command: "node", args });
+    const wrapper = node("review.mjs", runtime, event);
+    const independent = [
+      wrapper,
+      wrapper,
+      node("--eval=//example/../../runtime/hooknostic.mjs", event),
+      node("--eval", runtime, event),
+      node("--no-warnings", "review.mjs", runtime, event),
+      node("--title", runtime, "review.mjs", event),
+      node("${PLUGIN_DATA}/../runtime/hooknostic.mjs", event),
+      node(`other/${runtime}`, event),
+      { command: "other", args: [runtime, event] },
+    ];
+    const dir = await plugin(root, independent);
+    await mkdir(join(dir, "runtime"));
+    await writeFile(join(dir, runtime), "throw new Error('old dispatcher')");
+    const build = (dryRun: boolean) => buildProject({ configPath: join(root, config), registry: {}, dryRun });
+    expect((await build(false)).ok).toBe(true);
+    const output = join(root, "dist/hooks.json");
+    const previous = await readFile(output, "utf8");
+    expect(JSON.parse(previous).hooks[event]).toEqual([...independent, node(`\${PLUGIN_ROOT}/${runtime}`, event)]);
+    const aliases = [
+      node(runtime, event),
+      node(`./${runtime}`, event, "extra"),
+      node("--", "${PLUGIN_ROOT}/runtime/../runtime//hooknostic.mjs", event),
+      node("--no-warnings", "--enable-source-maps", runtime, event),
+      node("--title", "review", "--", runtime, event),
+      node(runtime, "Stop"),
+      node(runtime),
+      { command: "NODE.EXE", args: [".\\Runtime\\Hooknostic.mjs", event] },
+    ];
+    await writeFile(
+      join(dir, "hooks.json"),
+      JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks: { [event]: [...independent, ...aliases] } }),
+    );
+    for (const dryRun of [true, false]) {
+      const result = await build(dryRun);
+      expect(result.ok).toBe(false);
+      expect(result.report.diagnostics.filter((d) => d.severity === "error")).toEqual(
+        aliases.map((_, index) =>
+          expect.objectContaining({
+            code: "HN503",
+            location: { file: `hooks.json#/hooks/${event}/${independent.length + index}` },
+            message: expect.stringContaining(runtime),
+          }),
+        ),
+      );
+      expect(await readFile(output, "utf8")).toBe(previous);
+    }
+  });
+
   it("rejects a portable command taking over either dispatcher and a materialized competing registration", async () => {
     const root = await project({});
     const dir = await plugin(root, [

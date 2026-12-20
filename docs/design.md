@@ -1472,8 +1472,16 @@ no harness version. The received standard input survives as `event.raw`.
   within that command runs in declaration order. A client can run the
   independent commands in any order. Re-import treats a bundled command as
   opaque; adding another entry that needs the same runtime path is an error.
-  Excluding just the old bundle also fails if its surviving command would
-  run the new dispatcher a second time.
+  Excluding just the old bundle leaves its registrations pointing at the
+  new one. A prompt command would run the new prompt hooks twice, or
+  silently stop guarding prompts if the new bundle only handles session
+  starts. Both fail with HN503. Keep the old script at a separate path and
+  update its registration, or explicitly remove the old registration.
+  `node ./runtime/hooknostic.mjs UserPromptSubmit` names the same script
+  as the generated command because the client starts it in the plugin root.
+  The check recognizes direct `node` and `node.exe` launches, including
+  `--`, common Node options and Windows path aliases. It does not follow
+  wrappers or interpret unknown options.
 - Exclude `hooks.json` via `components.excludeFor` to omit the authored file
   for one target, or use `components.excludeHookEventsFor` to omit specific
   [authored events](decisions/0053-agent-plugins-event-selection.md).
