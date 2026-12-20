@@ -227,7 +227,10 @@ portable commands, checking the two session boundaries and denial from each
 source. Three further [named builds](../.capture/agent-plugins-copilot/README.md#native-session-and-stop-hooks-alongside-portable-stop)
 per route pair portable `Stop` with native `session.start`, `turn.stop` or
 both. Check the ordered flags and the actual instructions in the next model
-request, including when only one channel asks for a follow-up.
+request, including when only one channel asks for a follow-up. Two more
+[named builds](../.capture/agent-plugins-copilot/README.md#native-stop-without-portable-stop)
+per route omit portable `Stop` entirely and check native `turn.stop` alone
+and with `session.start`, including after resume and update.
 The copied install and update use a loopback git marketplace.
 
 Every Copilot run also checks the Claude-settings exclusion (ADR-0033): in a

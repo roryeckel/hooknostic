@@ -148,9 +148,18 @@ export function resolveDirectAgentPlugin(adapter: HarnessAdapter, version: strin
   if (!evidence) return;
   const generatedEvidence = profile.generatedOnly && packageEvidence(profile.generatedOnly.validatedOn, version);
   const nativeCompanions = (profile.nativeCompanions ?? []).flatMap(
-    ({ events, portableEvents, requires, validatedOn }) => {
+    ({ events, portableEvents, requires, requiresNative, validatedOn }) => {
       const records = packageEvidence(validatedOn, version);
-      return records ? [{ events, portableEvents, ...(requires && { requires }), evidence: records }] : [];
+      if (!records) return [];
+      return [
+        {
+          events,
+          portableEvents,
+          ...(requires && { requires }),
+          ...(requiresNative && { requiresNative }),
+          evidence: records,
+        },
+      ];
     },
   );
   return { profile, evidence, generatedEvidence, nativeCompanions };

@@ -1185,7 +1185,7 @@ describe("Agent Plugins 1.1 export", () => {
       directAgentPlugin: {
         ...direct,
         nativeCompanions: direct.nativeCompanions!.map((group) =>
-          group.portableEvents.includes("Stop") === stop
+          !group.requiresNative && group.portableEvents.includes("Stop") === stop
             ? { ...group, validatedOn: group.validatedOn.slice(0, 1) }
             : group,
         ),
@@ -1202,7 +1202,7 @@ describe("Agent Plugins 1.1 export", () => {
         join(dir, "hooks.json"),
         JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks: { Stop: [commandOnly] } }),
       );
-    // A native session hook has evidence in both cases. Only one applies.
+    // All three cases include session.start. Only one applies to this chain.
     await source(
       root,
       `import {hook, definePlugin} from "@hooknostic/sdk";
@@ -1220,29 +1220,121 @@ describe("Agent Plugins 1.1 export", () => {
     );
   });
 
-  it("cannot borrow the native stop profile after excluding portable Stop", async () => {
+  it.each([
+    { events: ["turn.stop"], portableEvent: "SessionStart", exclude: true },
+    { events: ["session.start", "turn.stop"], portableEvent: "UserPromptSubmit", exclude: false },
+  ])("delivers $events beside $portableEvent without portable Stop", async ({ events, portableEvent, exclude }) => {
     const root = await project({
       entry: "entry.ts",
-      components: { root: "plugin", excludeHookEventsFor: { editor: ["Stop"] } },
-      targets: { editor: editor(verified[0]!) },
+      components: { root: "plugin", ...(exclude && { excludeHookEventsFor: { editor: ["Stop"] } }) },
+      targets: { editor: editor(verified.join(" || ")), portable },
     });
     const dir = await plugin(root, [commandOnly]);
+    const kept = { [portableEvent]: [commandOnly] };
     await writeFile(
       join(dir, "hooks.json"),
       JSON.stringify({
         $schema: `${schema}hooks.schema.json`,
-        hooks: { Stop: [commandOnly], SessionStart: [commandOnly] },
+        hooks: { ...kept, ...(exclude && { Stop: [commandOnly] }) },
       }),
     );
     await source(
       root,
       `import {hook, definePlugin} from "@hooknostic/sdk";
-      export default definePlugin({name:"review",hooks:[hook("turn.stop",{id:"native-stop",run(){}})]});`,
+      export default definePlugin({name:"review",hooks:[
+        hook("prompt.before",{id:"prompt",targets:{include:["portable"]},run(){}}),
+        ...${JSON.stringify(events)}.map(event=>hook(event,{id:event,run(){}}))
+      ]});`,
     );
-    const result = await buildProject({ configPath: join(root, config), registry: { copilot: copilotAdapter() } });
-    expect(result.ok).toBe(false);
-    expect(result.report.diagnostics).toContainEqual(
-      expect.objectContaining({ code: "HN205", message: expect.stringContaining("native turn.stop") }),
+    const adapter = copilotAdapter();
+    const profile = adapter.directAgentPlugin!;
+    const build = (nativeCompanions = profile.nativeCompanions!) =>
+      buildProject({
+        configPath: join(root, config),
+        registry: { copilot: { ...adapter, directAgentPlugin: { ...profile, nativeCompanions } } },
+        targets: ["editor"],
+      });
+    const result = await build();
+    expect(result.ok, JSON.stringify(result.report.diagnostics)).toBe(true);
+    const evidence = verified.map((version) => ({ id: `copilot-native-stop-${version}`, version }));
+    expect(result.report.targets.editor?.projection?.direct).toMatchObject({
+      route: "direct",
+      authored: [{ event: portableEvent }],
+      native: events.map((event) => ({ event })),
+      nativeEvidence: evidence,
+    });
+    const read = async (path: string) => JSON.parse(await readFile(join(root, "editor", path), "utf8")).hooks;
+    expect(await read("hooks.json")).toEqual(kept);
+    expect(Object.keys(await read("com.github.copilot/hooks/hooks.json")).sort()).toEqual(
+      events.length === 1 ? ["agentStop"] : ["agentStop", "sessionStart"],
+    );
+    // A complete portable Stop record must not fill this case's gap.
+    const limited = await build(
+      profile.nativeCompanions!.map((group) =>
+        group.requiresNative === "turn.stop" ? { ...group, validatedOn: group.validatedOn.slice(1) } : group,
+      ),
+    );
+    expect(limited.ok).toBe(false);
+    expect(limited.report.targets.editor?.projection?.direct).not.toHaveProperty("nativeEvidence");
+    expect(limited.report.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN205", message: expect.stringContaining("native") }),
+    );
+    // Overlapping adapter claims cannot be resolved by declaration order.
+    const cases = profile.nativeCompanions!;
+    const ambiguous = await build([...cases, cases.find((group) => group.requiresNative === "turn.stop")!]);
+    expect(ambiguous.ok).toBe(false);
+    expect(ambiguous.report.targets.editor?.projection?.direct).not.toHaveProperty("nativeEvidence");
+    expect(ambiguous.report.diagnostics).toContainEqual(expect.objectContaining({ code: "HN205" }));
+  });
+
+  it("shows which native chain needs turn.stop when portable Stop is absent", async () => {
+    const root = await project({ components: { root: "plugin" }, targets: { editor: editor(verified.join(" || ")) } });
+    await plugin(root, [commandOnly]);
+    const info = JSON.parse(
+      command(root, "inspect", "editor", "--component", "agent-plugin.hooks.UserPromptSubmit", "--json"),
+    );
+    expect(info.components[0].rationale).toContain("native turn.stop required");
+    expect(info.components[0].nativeCompanions).toContainEqual({
+      events: ["session.start", "turn.stop"],
+      portableEvents: ["SessionStart", "UserPromptSubmit"],
+      requiresNative: "turn.stop",
+      evidence: verified.map((version) => expect.objectContaining({ id: `copilot-native-stop-${version}` })),
+    });
+  });
+
+  it("does not combine independent prompt and stop chains or count a filtered stop hook", async () => {
+    const root = await project({
+      entry: "entry.ts",
+      components: { root: "plugin" },
+      targets: { editor: editor(verified[0]!), review: { ...editor(verified[0]!), output: "review" } },
+    });
+    await plugin(root, [commandOnly]);
+    await source(
+      root,
+      `import {hook, definePlugin} from "@hooknostic/sdk";
+      export default definePlugin({name:"review",hooks:[
+        hook("session.start",{id:"session",run(){}}),
+        hook("prompt.before",{id:"prompt",targets:{include:["review"]},run(){}}),
+        hook("turn.stop",{id:"stop",targets:{include:["review"]},run(){}})
+      ]});`,
+    );
+    const check = (target: string) =>
+      buildProject({
+        configPath: join(root, config),
+        registry: { copilot: copilotAdapter() },
+        targets: [target],
+        dryRun: true,
+      });
+    const editorOnly = await check("editor");
+    expect(editorOnly.ok).toBe(true);
+    expect(editorOnly.report.targets.editor?.projection?.direct?.nativeEvidence).toMatchObject([
+      { id: `copilot-mixed-hooks-${verified[0]}` },
+    ]);
+    const mixed = await check("review");
+    expect(mixed.ok).toBe(false);
+    expect(mixed.report.targets.review?.projection?.direct).not.toHaveProperty("nativeEvidence");
+    expect(mixed.report.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN205", message: expect.stringMatching(/prompt\.before.*turn\.stop/) }),
     );
   });
 

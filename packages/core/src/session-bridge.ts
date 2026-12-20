@@ -21,7 +21,7 @@ import { diagnosticsFromAgentPluginIssues } from "./agent-plugin.js";
 import type { AgentPluginTargetReport } from "./build.js";
 import { type Diagnostic, hasFatal } from "./diagnostics.js";
 import type { PluginIR } from "./ir.js";
-import { nativeCompanion, type NativeCompanionReport } from "./native-companion.js";
+import { nativeChain, nativeCompanion, type NativeCompanionReport } from "./native-companion.js";
 import { effectiveCompatibility, effectiveRuntime } from "./policy.js";
 import { authoredCommands, packageEvidence, STANDARD_NODE, type StandardPlan } from "./standard.js";
 
@@ -136,7 +136,7 @@ export function planSessionBridge(
     route: resolveSessionBridge(adapter, target.version, event),
   }));
   const selected = nativeCompanion(
-    entry,
+    nativeChain(entry, target),
     adapter,
     target,
     ...groups.map(({ route }) => route?.profile.nativeCompanion),

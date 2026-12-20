@@ -51,11 +51,27 @@ function assemble(
   market,
   sink,
   markers,
-  { names, namedVersion, probeMixedStop, probeSiblingStop, probeNativeStop, stopCompanion, sharedName, delegation },
+  {
+    names,
+    namedVersion,
+    probeMixedStop,
+    probeSiblingStop,
+    probeNativeStop,
+    stopCompanion,
+    withoutPortableStop,
+    sharedName,
+    delegation,
+  },
 ) {
   const checkAgainst = delegation === "standard" ? namedVersion : undefined;
   const promptIds = delegation === "mixed" || delegation === "native";
   const nativeStop = Boolean(probeNativeStop) || stopCompanion === "stop" || stopCompanion === "both";
+  const portableStop = !namedVersion || probeSiblingStop || (stopCompanion && !withoutPortableStop);
+  const nativeSteps = withoutPortableStop
+    ? ["Describe", "Later", "Updated"]
+    : nativeStop
+      ? ["Describe", "Abstain"]
+      : ["Describe"];
   const intercept = probeSiblingStop || Boolean(probeNativeStop);
   const session = stopCompanion !== "stop";
   const helpers = copilotLaunch(run, { home: join(run, "build-home"), caseRoot: join(run, "build-tmp") });
@@ -75,7 +91,7 @@ function assemble(
       hooks: {
         UserPromptSubmit: [command],
         SessionStart: [command],
-        ...(!namedVersion || probeSiblingStop || stopCompanion ? { Stop: [command] } : {}),
+        ...(portableStop ? { Stop: [command] } : {}),
         ...(!namedVersion && i === 1 ? { PreToolUse: [command], PostToolUse: [command] } : {}),
       },
     });
@@ -161,7 +177,7 @@ function assemble(
                   return preventStop("${markers.stopb}"+step);
                 return;
               }
-              if(e.continuationActive===false && (step==="Describe" || (${nativeStop} && step==="Abstain")))
+              if(e.continuationActive===false && ${JSON.stringify(nativeSteps)}.includes(step))
                 return preventStop("${markers.stopts}"+step);
             }
           })] : []),
@@ -233,7 +249,7 @@ function assemble(
       assert.deepEqual(authored, {
         UserPromptSubmit: [command],
         SessionStart: [command],
-        ...(stopCompanion && { Stop: [command] }),
+        ...(stopCompanion && portableStop && { Stop: [command] }),
       });
       const native = read(join(direct, "com.github.copilot/hooks/hooks.json")).hooks;
       assert.deepEqual(Object.keys(native).sort(), [
@@ -256,7 +272,8 @@ function assemble(
       checkAgainst ? undefined : namedVersion,
       checkAgainst,
     );
-    if (probeSiblingStop || stopCompanion) assert.deepEqual(read(join(second, "hooks.json")).hooks.Stop, [command]);
+    if (namedVersion && !checkAgainst)
+      assert.deepEqual(read(join(second, "hooks.json")).hooks.Stop, portableStop ? [command] : undefined);
     const inventory = (root) =>
       readdirSync(root, { recursive: true, withFileTypes: true })
         .filter((f) => f.isFile())
@@ -412,24 +429,27 @@ export function verifyPromptReentry({ rows, requests, result, markers, prompt },
   }
 }
 
-// The two portable commands and the native dispatcher have independent
-// inputs but share one continuation. Files are sorted by capture time;
+// The selected stop handlers share one continuation. Files are sorted by capture time;
 // compare order only within one handler, across successive model requests.
-export function verifyStopCompanion({ rows, requests, markers }, verb, companion) {
+export function verifyStopCompanion({ rows, requests, markers }, verb, companion, withoutPortableStop = false) {
   const native = companion !== "session";
   const denied = verb === "Own" || verb === "Sibling";
-  const reasons = [
-    ...(["Describe", "Updated"].includes(verb) ? [markers.stopa + verb] : []),
-    ...(["Describe", "Later"].includes(verb) ? [markers.stopb + verb] : []),
-    ...(native && ["Describe", "Abstain"].includes(verb) ? [markers.stopts + verb] : []),
-  ];
+  const reasons = withoutPortableStop
+    ? ["Describe", "Later", "Updated"].includes(verb)
+      ? [markers.stopts + verb]
+      : []
+    : [
+        ...(["Describe", "Updated"].includes(verb) ? [markers.stopa + verb] : []),
+        ...(["Describe", "Later"].includes(verb) ? [markers.stopb + verb] : []),
+        ...(native && ["Describe", "Abstain"].includes(verb) ? [markers.stopts + verb] : []),
+      ];
   const flags = denied ? [] : reasons.length ? [false, true] : [false];
   assert.equal(requests.length, flags.length);
   for (const kind of ["a", "b"]) {
     const stops = rows.filter((row) => row.kind === kind && row.input.hook_event_name === "Stop");
     assert.deepEqual(
       stops.map((row) => row.input.continuation_active),
-      flags,
+      withoutPortableStop ? [] : flags,
     );
   }
   const stops = rows.filter((row) => row.kind === "stop");
@@ -463,6 +483,7 @@ export async function drive({
   probeSiblingStop = false,
   probeNativeStop,
   stopCompanion,
+  withoutPortableStop = false,
   probePluginNames = false,
   delegation,
 }) {
@@ -480,6 +501,7 @@ export async function drive({
   if (probeNativeStop !== undefined) assert(["solo", "overlay"].includes(probeNativeStop));
   const reentry = probeSiblingStop ? "sibling" : probeNativeStop;
   if (stopCompanion !== undefined) assert(["session", "stop", "both"].includes(stopCompanion));
+  if (withoutPortableStop) assert(stopCompanion === "stop" || stopCompanion === "both");
   if (delegation !== undefined) assert(["standard", "mixed", "native"].includes(delegation));
   if (delegation === "native") assert.equal(route, "dir");
   const { playbackLaunch, runLaunched, startModelPlayback } = playback;
@@ -523,6 +545,7 @@ export async function drive({
     probeSiblingStop,
     probeNativeStop,
     stopCompanion,
+    withoutPortableStop,
     sharedName,
     delegation,
   });
@@ -630,7 +653,7 @@ export async function drive({
       const stopped = !namedVersion || probeMixedStop || reentry || Boolean(stopCompanion);
       const more =
         (stopped && ["Describe", "Later", "Updated"].includes(verb)) ||
-        (verb === "Abstain" && (stopCompanion === "stop" || stopCompanion === "both"));
+        (verb === "Abstain" && !withoutPortableStop && (stopCompanion === "stop" || stopCompanion === "both"));
       const actions = namedVersion || negative ? [] : toolActions(verb);
       const server = await startModelPlayback("openai-chat", "rewrite", [
         ...actions,
@@ -703,7 +726,7 @@ export async function drive({
               [markers.stopa + verb, markers.stopb + verb].sort(),
             );
           }
-          if (stopCompanion) verifyStopCompanion(capture, verb, stopCompanion);
+          if (stopCompanion) verifyStopCompanion(capture, verb, stopCompanion, withoutPortableStop);
           assert.deepEqual(
             native
               .filter((row) => !stopCompanion || row.kind !== "stop")
@@ -730,7 +753,7 @@ export async function drive({
             portable = verifyTools({ verb, rows, project, session, markers, requests: server.requests });
         }
         const prevented = ["Deny", "Own", "Sibling"].includes(verb);
-        const stopKinds = namedVersion ? ["a", "b"] : ["a", "b", "stop"];
+        const stopKinds = withoutPortableStop ? [] : namedVersion ? ["a", "b"] : ["a", "b", "stop"];
         const groups = [
           ["SessionStart", start ? (namedVersion ? ["a", "b"] : ["a", "b", "session"]) : []],
           ["UserPromptSubmit", namedVersion ? ["a", "b"] : ["a", "b", "ts"]],
@@ -838,6 +861,7 @@ if (import.meta.main) {
       "probe-names": probePluginNames,
       "probe-delegation": delegation,
       "stop-companion": stopCompanion,
+      "without-portable-stop": withoutPortableStop,
     },
   } = parseArgs({
     options: {
@@ -852,6 +876,7 @@ if (import.meta.main) {
       "probe-names": { type: "boolean" },
       "probe-delegation": { type: "string" },
       "stop-companion": { type: "string" },
+      "without-portable-stop": { type: "boolean" },
     },
   });
   const exe = resolve(
@@ -874,6 +899,7 @@ if (import.meta.main) {
     probeSiblingStop,
     probeNativeStop,
     stopCompanion,
+    withoutPortableStop,
     probePluginNames,
     delegation,
   });

@@ -55,3 +55,11 @@ mistake them for user input. There is no reliable origin signal, and a
 text filter would also skip a matching user request. Use a checked
 all-standard export for that combination. A package cannot control a
 native guard in a sibling installation.
+
+Without portable `Stop`, the [native stop case](../../.capture/agent-plugins-copilot/README.md#native-stop-without-portable-stop)
+requires a selected `turn.stop` hook. It can include `session.start`.
+A session hook alone still qualifies under the original session and
+prompt evidence. Excluding `Stop` can therefore change which evidence
+is needed even though it never removes a TypeScript hook. A native
+prompt hook and a native stop hook do not qualify together by combining
+the two cases.

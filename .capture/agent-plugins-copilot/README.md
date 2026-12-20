@@ -17,7 +17,9 @@ On Windows install `@github/copilot-win32-x64` instead. Repeat for `--route loca
 and `--route git`, and for 1.0.128. For each positive case run a second
 drive with `--named-version 1.0.129` (use the installed version). Repeat
 that named drive with `--stop-companion session`, `--stop-companion stop`
-and `--stop-companion both`. Omit `--stop-companion` and add
+and `--stop-companion both`. Repeat `stop` and `both` with
+`--without-portable-stop` to request follow-ups only from native hooks.
+Omit `--stop-companion` and add
 `--probe-mixed-stop` to that named command for the **separate**, manually
 assembled continuation counterexample below. Use `--probe-sibling-stop`
 instead to test a continuation from a second package after excluding the
@@ -217,6 +219,29 @@ prevention. These are normal root completions.
 
 The verifier checks flag order within each handler across responses.
 It makes no assumption about the order of independent handlers or reasons.
+
+### Native stop without portable Stop
+
+**Live probe, 2026-12-20.** Same two builds, systems, `-p` and three
+installation routes. With `--without-portable-stop`, both packages
+declare only `SessionStart` and `UserPromptSubmit` in their source
+`hooks.json`. The first package also has native `turn.stop` alone
+(`--stop-companion stop`) or with `session.start` (`both`). Neither
+package has native prompt hooks. Install the compiler outputs directly
+after relocation; the second package goes through re-import as above.
+
+- `Describe`, `Later` on resume and `Updated` after the version change:
+  the native reason reached one follow-up, exactly once. The native
+  `stop_hook_active` and SDK `continuationActive` were both `false`,
+  then `true`. No portable command ran on the follow-up.
+- `Own` and `Sibling`: either portable guard prevented the model request
+  and the native stop. The next request included neither denied prompt
+  nor its context.
+- `Fail` and `Abstain`: one response, one native stop with `false`, no
+  continuation. A failing prompt command's context was discarded.
+- Both plugins retained their own data after the update. With `both`,
+  the native session context changed on resume while the portable starts
+  ran only on new sessions. With `stop`, there was no native session context.
 
 ### Native prompt hooks and portable Stop
 
