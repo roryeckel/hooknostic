@@ -539,7 +539,7 @@ export const sessionBridgeEvidence = ["0.179.0", "0.180.0-alpha.8"].map((version
 }));
 
 /** Independent of the bridge-only proof. Do not extend with that list. */
-export const sessionCompanionEvidence = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+const sessionPromptControls = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
   id: `codex-session-companion-${version}`,
   version,
   date: "2026-12-19",
@@ -558,13 +558,32 @@ export const stopBridgeEvidence = ["0.179.0", "0.180.0-alpha.8"].map((version) =
   what: "Windows and Linux x64, exec and local marketplaces: two installed 1.1 exports supplied their successful Stop reasons to one follow-up. All commands ran again with continuation_active true, including in an installation that abstained. No third request. A new submission reset the flag, delegation preserved it, failed commands alone caused no continuation.",
 }));
 
-export const stopCompanionEvidence = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+const stopPromptControls = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
   id: `codex-stop-companion-${version}`,
   version,
   date: "2026-12-19",
   method: "live-probe" as const,
   artifact: ".capture/agent-plugins-boundaries",
   what: "Windows and Linux x64, exec and local marketplaces: native session.start and prompt.before ran alongside translated Stop, with and without translated SessionStart. Continuations did not repeat prompt hooks. Delegation got independent native context, native denial prevented both the model request and Stop.",
+}));
+
+// Only the drives with all three native events qualify this dispatcher.
+export const sessionCompanionEvidence = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+  id: `codex-session-with-native-stop-${version}`,
+  version,
+  date: "2026-12-20",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-boundaries",
+  what: "Windows and Linux x64, exec and local marketplace: native session.start, prompt.before and turn.stop ran alongside translated SessionStart, with and without translated Stop. Resume repeated only native starts. A native continuation did not replay the prompt or starts.",
+}));
+
+export const stopCompanionEvidence = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+  id: `codex-stop-with-native-stop-${version}`,
+  version,
+  date: "2026-12-20",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-boundaries",
+  what: "Windows and Linux x64, exec and local marketplace: native session.start, prompt.before and turn.stop ran alongside translated Stop, with and without translated SessionStart. All five reasons reached one follow-up. Only native hooks could request another. A new submission reset the flag. Failures alone requested nothing.",
 }));
 
 /**
@@ -1055,8 +1074,10 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           what: "Windows and Linux x64, exec and resume: two same-name installations from distinct local marketplaces each contributed SessionStart context on startup and resume, not a second start for the delegated task. One hook's nonzero exit lost only its own context. Hooks received distinct PLUGIN_DATA paths, initially absent; markers in the hook-created directories survived updating one package. Native stdio servers received neither reserved variable and saw literal ${PLUGIN_DATA} in argv.",
         })),
         ...sessionBridgeEvidence,
-        ...sessionCompanionEvidence,
+        ...sessionPromptControls,
         ...stopBridgeEvidence,
+        ...stopPromptControls,
+        ...sessionCompanionEvidence,
         ...stopCompanionEvidence,
         {
           id: "codex-plugin-stop-inputs",

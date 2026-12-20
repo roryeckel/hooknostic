@@ -16,6 +16,7 @@ import { driveClaudePrompts } from "./claude-prompts.mjs";
 import { driveClaudeStopBridge } from "./claude-stop-bridge.mjs";
 import { driveClaudeTools } from "./claude-tools.mjs";
 import { verifyInstallations } from "./claude-verify.mjs";
+import { driveCompanions } from "./companions.mjs";
 
 const {
   values: { prefix, scratch, mixed, ...modes },
@@ -28,13 +29,14 @@ const {
     sizes: { type: "boolean" },
     prompts: { type: "boolean" },
     stop: { type: "boolean" },
+    companions: { type: "boolean" },
     tools: { type: "boolean" },
   },
 });
 const selected = Object.keys(modes).filter((key) => modes[key]);
 assert(
   prefix && scratch && selected.length <= 1 && (!mixed || modes.bridge || modes.stop),
-  "Usage: claude.mjs --prefix <npm prefix> --scratch <dir> [--bridge [--mixed] | --sizes | --prompts | --stop [--mixed] | --tools]",
+  "Usage: claude.mjs --prefix <npm prefix> --scratch <dir> [--bridge [--mixed] | --sizes | --prompts | --stop [--mixed] | --companions | --tools]",
 );
 const exe = resolve(
   prefix,
@@ -59,6 +61,7 @@ if (modes.bridge) await driveClaudeBridge(probe, probe.version.split(" ")[0], mi
 else if (modes.sizes) await driveClaudeSizes(probe, probe.version.split(" ")[0]);
 else if (modes.prompts) await driveClaudePrompts(probe);
 else if (modes.stop) await driveClaudeStopBridge(probe, probe.version.split(" ")[0], mixed);
+else if (modes.companions) await driveCompanions(probe, probe.version.split(" ")[0], "claude");
 else if (modes.tools) await driveClaudeTools(probe);
 else await installations();
 

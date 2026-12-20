@@ -48,17 +48,17 @@ export const sessionBridge: AgentPluginSessionBridge = {
         "SessionStart runs on startup and --fork-session, not on same-session resume or delegation. Claude may show a preview with a path to the full context.",
       validatedOn: sessionBridgeEvidence,
       nativeCompanion: {
-        events: ["session.start", "prompt.before"],
+        events: ["session.start", "prompt.before", "turn.stop"],
         registration: paths.registration,
         validatedOn: sessionCompanionEvidence,
       },
     },
     Stop: {
       scope:
-        "Stop runs on normal root responses, including continuations. Translated commands can request one follow-up per chain across plugins. Claude may present large reasons as a preview with a path to the full text.",
+        "Stop runs on normal root responses, including continuations. Translated commands can request one follow-up per chain across plugins. This limit does not apply to native turn.stop hooks. Claude may present large reasons as a preview with a path to the full text.",
       validatedOn: stopBridgeEvidence,
       nativeCompanion: {
-        events: ["session.start", "prompt.before"],
+        events: ["session.start", "prompt.before", "turn.stop"],
         registration: paths.registration,
         validatedOn: stopCompanionEvidence,
       },

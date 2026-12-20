@@ -928,9 +928,31 @@ describe("Agent Plugins session bridge", () => {
         );
       }
       await source("turn.stop");
-      expect((await build()).report.diagnostics).toContainEqual(
-        expect.objectContaining({ code: "HN205", message: expect.stringContaining("turn.stop") }),
-      );
+      const nativeStop = await build();
+      expect(nativeStop.ok, JSON.stringify(nativeStop.report.diagnostics)).toBe(true);
+      expect(nativeStop.report.targets.editor?.projection?.bridge).toMatchObject({
+        maxConsecutiveContinuations: 1,
+        native: [{ hookId: "native", event: "turn.stop" }],
+      });
+      const entries = JSON.parse(await readFile(registration, "utf8")).hooks;
+      expect(entries.Stop).toEqual([{ hooks: [expect.anything(), entries.SessionStart[0].hooks[0]] }]);
+      const [dispatcher, host] = entries.Stop[0].hooks;
+      expect(JSON.stringify(dispatcher)).toContain("/hooknostic.mjs");
+      expect(JSON.stringify(host)).toContain("/bridge.mjs");
+      for (const event of ["SessionStart", "Stop"] as const) {
+        const profile = bridge.events[event]!;
+        const native = profile.nativeCompanion!;
+        const lacking = await attempt({
+          ...bridge.events,
+          [event]: {
+            ...profile,
+            nativeCompanion: { ...native, events: native.events.filter((e) => e !== "turn.stop") },
+          },
+        });
+        expect(lacking.report.diagnostics).toContainEqual(
+          expect.objectContaining({ code: "HN205", message: expect.stringContaining("turn.stop") }),
+        );
+      }
     },
   );
 

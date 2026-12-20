@@ -1768,11 +1768,13 @@ A missing image returned an error to the model without firing a post hook.
 The native call id could also repeat within one session.
 
 You can also set `entry: "./hooks.ts"` in the same config. On these
-builds, `session.start` and `prompt.before` hooks targeting `editor` run
+builds, `session.start`, `prompt.before` and `turn.stop` hooks targeting `editor` run
 in the normal Codex dispatcher. They see `ctx.harness.id === "codex"` and
 `ctx.plugin.root` points at the installed `portable/` directory. Native
-starts also see resume; native prompts can see delegated tasks. Both
-keep their own handler order, deadlines and error policy. There is no
+starts also see resume; native prompts can see delegated tasks. A
+[native stop](../.capture/agent-plugins-boundaries/README.md#native-and-translated-stop-in-one-package)
+can request work even during a continuation. The native dispatcher
+keeps its own handler order, deadlines and error policy. There is no
 ordering guarantee between the dispatcher and the translated commands.
 Use TypeScript target selectors to scope out other entry events or a hook
 you already included in a previous export. An imported command is opaque:
@@ -1851,16 +1853,18 @@ the native identity. The complete standard package under `portable/`
 supplies `PLUGIN_ROOT` and the child working directory. `PLUGIN_DATA`
 uses the directory Claude assigned this installation.
 
-You can add `entry: "./hooks.ts"` with `session.start` and `prompt.before`
+You can add `entry: "./hooks.ts"` with `session.start`, `prompt.before` and `turn.stop`
 hooks targeting `editor`. These [native hooks](../.capture/agent-plugins-boundaries/README.md#native-hooks-alongside-claude-translation)
 see `ctx.harness.id === "claude"` and the installed `portable/` directory
 as `ctx.plugin.root`. A native start also runs on same-session resume.
 A native prompt guard sees the external submission, not the continuation
 reasons or a delegated task. It can block the submission before a model
-request or `Stop`. The native dispatcher keeps its own chain order,
+request or `Stop`. Claude combines [native and translated stop reasons](../.capture/agent-plugins-boundaries/README.md#native-and-translated-stop-in-one-package)
+in the same follow-up. Only the translated commands have the bridge's
+one-follow-up limit. The native dispatcher keeps its own chain order,
 deadlines and error policy. There is no ordering guarantee relative to
-translated commands. Use target selectors to exclude other entry events,
-including `turn.stop`, or hooks already bundled in an imported export.
+translated commands. Use target selectors to exclude other entry events
+or hooks already bundled in an imported export.
 `projection.bridge.native` lists selected entry hooks; `nativeEvidence`
 reports the separate coexistence checks for each translated event.
 

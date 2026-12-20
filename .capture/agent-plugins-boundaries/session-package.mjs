@@ -19,12 +19,18 @@ export function installSdk(source) {
 
 export function build(cwd, config) {
   writeFileSync(join(cwd, "hooknostic.config.ts"), `export default ${JSON.stringify(config)};`);
-  return JSON.parse(
-    execFileSync(process.execPath, [join(repo, "packages/cli/bin/hooknostic.mjs"), "build", "--json"], {
-      cwd,
-      encoding: "utf8",
-    }),
-  );
+  try {
+    return JSON.parse(
+      execFileSync(process.execPath, [join(repo, "packages/cli/bin/hooknostic.mjs"), "build", "--json"], {
+        cwd,
+        encoding: "utf8",
+      }),
+    );
+  } catch (error) {
+    // Vitest otherwise prints only the command, hiding the failed route.
+    if (error.stdout) error.message += `\n${error.stdout}`;
+    throw error;
+  }
 }
 
 export function sessionPackage({ work, json, capture, name, key, release, markers }) {

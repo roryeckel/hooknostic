@@ -170,6 +170,12 @@ hooks](../.capture/agent-plugins-boundaries/README.md#native-hooks-alongside-cla
 on builds with separate coexistence evidence. The mixed drives check both
 forms of context, native resume and prompt delivery, denial by either
 installation and a native guard process that exits 1.
+
+On both clients a [three-plugin drive](../.capture/agent-plugins-boundaries/README.md#native-and-translated-stop-in-one-package)
+adds native `turn.stop`. It installs all three nonempty selections of
+the two translated events. It checks that a native request can continue
+the work a second time and that the translated reasons stay out of that
+request, even when the portable commands asked again.
 Use `HOOKNOSTIC_PLAYBACK_VERSION` to drive that build when the reference
 predates it. A successful watch run does not qualify a new build.
 
