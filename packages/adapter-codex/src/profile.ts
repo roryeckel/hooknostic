@@ -509,6 +509,25 @@ const CODEX_MODEL_REQUEST_MATRIX: CapabilityProfile["matrix"] = {
   },
 };
 
+/** Negative controls for independent native marketplace registrations. */
+export const promptBridgeControls = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+  id: `codex-plugin-prompt-resume-${version}`,
+  version,
+  date: "2026-12-19",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-boundaries",
+  what: "Windows and Linux x64, exec and resume, two native marketplace plugins: either UserPromptSubmit block prevented the request, but the sibling's additionalContext from the denied submission reached the next request as a developer message. Independent native plugin registrations cannot provide Agent Plugins 1.1 prompt discard across plugins.",
+}));
+
+export const toolBridgeControls = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
+  id: `codex-plugin-tool-controls-${version}`,
+  version,
+  date: "2026-12-19",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-boundaries",
+  what: "Windows and Linux x64, exec and local marketplaces: both PreToolUse hooks saw the original command when either plugin rewrote it. Only the replacement marker was written. A sibling denial prevented execution. A missing image returned an error without PostToolUse. Reused model call ids survived delegation and resume. Independent native plugins cannot provide Agent Plugins 1.1 tool boundaries.",
+}));
+
 /** Only these live installations qualify for Agent Plugins translation. */
 export const sessionBridgeEvidence = ["0.179.0", "0.180.0-alpha.8"].map((version) => ({
   id: `codex-session-bridge-${version}`,
@@ -1018,14 +1037,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
             "carry it as model.id (ADR-0049). The key lists of .capture/codex-tool-cwd also record model on this build's " +
             "SessionStart, UserPromptSubmit and Stop, without values, which back no rating.",
         },
-        ...["0.179.0", "0.180.0-alpha.8"].map((version) => ({
-          id: `codex-plugin-prompt-resume-${version}`,
-          version,
-          date: "2026-12-19",
-          method: "live-probe" as const,
-          artifact: ".capture/agent-plugins-boundaries",
-          what: "Windows and Linux x64, exec and resume, two native marketplace plugins: either UserPromptSubmit block prevented the request, but the sibling's additionalContext from the denied submission reached the next request as a developer message. Independent native plugin registrations cannot provide Agent Plugins 1.1 prompt discard across plugins.",
-        })),
+        ...promptBridgeControls,
         {
           id: "codex-plugin-session-inputs",
           version: "0.179.0",
@@ -1070,14 +1082,7 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
           artifact: "fixtures/codex/0.148",
           what: "Windows marketplace: spawn_agent and the child's Bash call shared session_id and tool_use_id but had different turn ids. Only the child carried agent_id, both before and after the call. A successful view_image supplied an array in tool_response.",
         },
-        ...["0.179.0", "0.180.0-alpha.8"].map((version) => ({
-          id: `codex-plugin-tool-controls-${version}`,
-          version,
-          date: "2026-12-19",
-          method: "live-probe" as const,
-          artifact: ".capture/agent-plugins-boundaries",
-          what: "Windows and Linux x64, exec and local marketplaces: both PreToolUse hooks saw the original command when either plugin rewrote it. Only the replacement marker was written. A sibling denial prevented execution. A missing image returned an error without PostToolUse. Reused model call ids survived delegation and resume. Independent native plugins cannot provide Agent Plugins 1.1 tool boundaries.",
-        })),
+        ...toolBridgeControls,
         ...laterChildTools.records,
       ],
       notes: [

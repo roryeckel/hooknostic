@@ -6,10 +6,12 @@ import type { AgentPluginSessionBridge, GeneratedArtifact } from "@hooknostic/co
 
 import { CODEX_PLUGIN_HOOKS_PATH, CODEX_PLUGIN_MANIFEST_PATH, CODEX_PLUGIN_RUNTIME_PATH } from "./generate.js";
 import {
+  promptBridgeControls,
   sessionBridgeEvidence,
   sessionCompanionEvidence,
   stopBridgeEvidence,
   stopCompanionEvidence,
+  toolBridgeControls,
 } from "./profile.js";
 import { wellFormed } from "./well-formed.js";
 
@@ -17,6 +19,8 @@ const scriptPath = /^(?:runtime\/)?[\w.-]+\.mjs$/;
 const prefix = "${PLUGIN_ROOT}/";
 const packageRoot = "portable";
 const companionPath = "hooknostic/bridge.mjs";
+const controlScope = "In codex exec with two local marketplace plugins (Windows/Linux x64),";
+const toolIdLimit = "Codex also reused tool_use_id within a session.";
 
 // Only the adapter's own generated document can reach this merge. Keep the
 // native dispatcher's deadlines and failure policy, including prompt guards.
@@ -42,6 +46,20 @@ export const sessionBridge: AgentPluginSessionBridge = {
   specVersion: "1.1.0",
   scope:
     "Windows/Linux x64, codex exec, local marketplace, Node on PATH; packaged .mjs scripts at the root or under runtime/. Codex may present large output as a preview with a full-output file.",
+  counterexamples: {
+    UserPromptSubmit: {
+      rationale: `${controlScope} context from a denied prompt reached the model on resume (§7.3.5).`,
+      validatedOn: promptBridgeControls,
+    },
+    PreToolUse: {
+      rationale: `${controlScope} both saw only the original command, so neither could check a sibling's rewrite before execution (§7.3.6). ${toolIdLimit}`,
+      validatedOn: toolBridgeControls,
+    },
+    PostToolUse: {
+      rationale: `${controlScope} view_image returned a missing-file error to the model without running either post hook (§7.3.7). ${toolIdLimit}`,
+      validatedOn: toolBridgeControls,
+    },
+  },
   events: {
     SessionStart: {
       scope: "SessionStart runs for new root sessions only.",

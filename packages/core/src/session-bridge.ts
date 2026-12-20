@@ -56,6 +56,17 @@ export function resolveSessionBridge(adapter: HarnessAdapter, version: string, r
   }
 }
 
+/** Only explain a failed package route by an observation when the controls
+ * cover the requested builds. Missing evidence alone says nothing about why. */
+export function sessionBridgeCounterexample(adapter: HarnessAdapter, version: string, event: AgentPluginHookEvent) {
+  const bridge = adapter.sessionBridge;
+  if (bridge?.specVersion !== "1.1.0") return;
+  const control = bridge.counterexamples?.[event];
+  if (!control) return;
+  const counterEvidence = packageEvidence(control.validatedOn, version);
+  if (counterEvidence) return { rationale: control.rationale, counterEvidence };
+}
+
 /** Only this inventory may supply a child: never use a script from the wrapper. */
 function inventory(
   source: AgentPluginPackageV1_1,
@@ -90,6 +101,8 @@ function inventory(
   return { output, plans, diagnostics };
 }
 
+/** Also used for the missing opt-in diagnostic. This preflight is entirely
+ * in memory; only a target with hookBridge set can proceed to emission. */
 export function planSessionBridge(
   source: AgentPluginPackageV1_1,
   entry: PluginIR | undefined,
@@ -98,11 +111,12 @@ export function planSessionBridge(
   config: HooknosticConfig,
   deferredRoots: readonly string[],
 ) {
-  const { timeoutMs = 5_000, maxOutputBytes = 1024 * 1024 } = config.targets[target.id]!.hookBridge!;
+  const { timeoutMs = 5_000, maxOutputBytes = 1024 * 1024 } = config.targets[target.id]!.hookBridge ?? {};
   const authored = authoredCommands(source);
   const allowance = effectiveRuntime(config).processAllowanceMs;
   const events = [...new Set(authored.map((command) => command.event))];
   const groups = events.map((event) => ({
+    event,
     commands: authored.filter((command) => command.event === event),
     route: resolveSessionBridge(adapter, target.version, event),
   }));
@@ -131,11 +145,16 @@ export function planSessionBridge(
   if (!authored.length) reject("hookBridge requires at least one selected command.");
   const scopes = [];
   const evidence = [];
-  for (const { commands, route } of groups) {
+  for (const { event, commands, route } of groups) {
     if (!route) {
-      reject(
-        `No verified Agent Plugins ${source.specVersion} hookBridge for "${target.id}" over ${target.version}: ${commands.map((c) => c.pointer).join(", ")}.`,
-      );
+      const control = sessionBridgeCounterexample(adapter, target.version, event);
+      diagnostics.push({
+        target: target.id,
+        severity: "error",
+        code: "HN205",
+        message: `No verified Agent Plugins ${source.specVersion} hookBridge for "${target.id}" over ${target.version}: ${commands.map((c) => c.pointer).join(", ")}.`,
+        ...(control && { rationale: control.rationale }),
+      });
       continue;
     }
     const seconds = Math.ceil((standardCommandBudgetMs(commands.length, timeoutMs) + allowance) / 1000);
@@ -167,6 +186,25 @@ export function planSessionBridge(
     diagnostics.push(...inventory(source, entry, adapter.sessionBridge, target, bridge, [], deferredRoots).diagnostics);
   if (!hasFatal(diagnostics)) report.status = "success";
   return { report, diagnostics };
+}
+
+/** HN503 is raised before evaluating the entry or running providers. Never
+ * prescribe opt-in for commands that the package alone already rules out. */
+export function sessionBridgeAdvice(
+  source: AgentPluginPackageV1_1,
+  adapter: HarnessAdapter,
+  target: TargetSpec,
+  config: HooknosticConfig,
+  deferredRoots: readonly string[],
+): Pick<Diagnostic, "rationale" | "remediation"> {
+  const { diagnostics } = planSessionBridge(source, undefined, adapter, target, config, deferredRoots);
+  const failures = diagnostics.filter((d) => d.severity === "error");
+  if (failures.length)
+    return {
+      rationale: failures.map((d) => [d.message, d.rationale].filter(Boolean).join(" ")).join("\n  "),
+      remediation: "Use a format target to export the package or select a client and range that support it.",
+    };
+  return { remediation: "To request translation, set hookBridge: {} on this target and run check." };
 }
 
 export function prepareSessionBridge(

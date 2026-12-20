@@ -571,6 +571,11 @@ export interface AgentPluginSessionBridge {
   readonly specVersion: "1.1.0";
   readonly scope: string;
   readonly events: Readonly<Partial<Record<SessionBridgeEvent, SessionBridgeProfile>>>;
+  /** Observed failures of native translation. Explanations only: these
+   * records must never contribute to a route's positive evidence. */
+  readonly counterexamples?: Readonly<
+    Partial<Record<AgentPluginHookEvent, { rationale: string; validatedOn: DirectAgentPluginProfile["validatedOn"] }>>
+  >;
   /** Relative directory in the wrapper, invisible to native hook discovery. */
   readonly packageRoot: string;
   problems(source: AgentPluginPackageV1_1, deferredRoots: readonly string[]): string[];

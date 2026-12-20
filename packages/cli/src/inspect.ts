@@ -12,6 +12,7 @@ import {
   resolveDirectAgentPlugin,
   resolveSessionBridge,
   resolveTargetAdapter,
+  sessionBridgeCounterexample,
 } from "@hooknostic/core";
 import { standardCapabilities, standardEvents, standardFields } from "@hooknostic/runtime";
 import type { AgentPluginsTargetConfig, CapabilityId, EventFieldId } from "@hooknostic/sdk";
@@ -384,6 +385,8 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
         rationale: `No verified authored ${event} route. ${direct.profile.scope}. ${direct.profile.generatedOnly.scope}`,
         generatedEvidence: direct.generatedEvidence,
       };
+    const control = options.delivery === "project" ? undefined : sessionBridgeCounterexample(adapter, version, event);
+    if (control) return { component, level: "unsupported", ...control };
     return {
       component,
       level: "unsupported",
