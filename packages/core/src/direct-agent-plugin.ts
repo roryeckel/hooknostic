@@ -7,7 +7,7 @@ import type { AgentPluginTargetReport } from "./build.js";
 import type { Diagnostic } from "./diagnostics.js";
 import { hasFatal } from "./diagnostics.js";
 import type { PluginIR } from "./ir.js";
-import { nativeCompanion, type NativeCompanionReport } from "./native-companion.js";
+import { nativeChain, nativeCompanion, type NativeCompanionReport } from "./native-companion.js";
 import {
   authoredCommands,
   directAgentPluginCounterexample,
@@ -24,14 +24,23 @@ export interface DirectPackageReport extends NativeCompanionReport {
   authored: StandardPlan["authored"];
 }
 
-function companionFor(profile: DirectAgentPluginProfile, source: AgentPluginPackageV1_1) {
+function companionFor(
+  profile: DirectAgentPluginProfile,
+  source: AgentPluginPackageV1_1,
+  native: NativeCompanionReport["native"],
+) {
   const hooks = source.hooks ?? [];
-  const matches = profile.nativeCompanions?.filter(
+  const candidates = profile.nativeCompanions?.filter(
     (candidate) =>
       (!candidate.requires || hooks.some(({ event }) => event === candidate.requires)) &&
+      (!candidate.requiresNative || native.some(({ event }) => event === candidate.requiresNative)) &&
       hooks.every(({ event }) => candidate.portableEvents.includes(event)),
   );
-  return matches?.length === 1 ? matches[0] : undefined;
+  // Let nativeCompanion diagnose individual conflicts when there is only
+  // one candidate. Otherwise only the complete chain can disambiguate.
+  if (!candidates || candidates.length <= 1) return candidates?.[0];
+  const matches = candidates.filter(({ events }) => native.every(({ event }) => events.includes(event)));
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 /** One plan per named package. Authored commands are never folded into the
@@ -45,8 +54,9 @@ export function planDirectPackage(
   deferredRoots: readonly string[],
 ) {
   const route = resolveDirectAgentPlugin(adapter, target.version);
-  const companion = route && companionFor(route.profile, source);
-  const selected = nativeCompanion(entry, adapter, target, companion);
+  const native = nativeChain(entry, target);
+  const companion = route && companionFor(route.profile, source, native);
+  const selected = nativeCompanion(native, adapter, target, companion);
   const direct: DirectPackageReport = {
     specVersion: source.specVersion,
     route: "unavailable",
@@ -74,7 +84,10 @@ export function planDirectPackage(
     reject("Direct Agent Plugins delivery cannot install runtimePackage or forward mcpEnvironment.");
   const context = companion
     ? direct.authored.find(({ event }) => event === companion.requires)?.pointer
-    : direct.authored.map(({ pointer }) => pointer).join(", ");
+    : [
+        ...direct.authored.map(({ pointer }) => pointer),
+        ...native.map(({ event, hookId }) => `${event} "${hookId}"`),
+      ].join(", ");
   for (const problem of selected.problems) reject(context ? `${context}: ${problem}` : problem);
   // Before invoking a provider, check the same inventory with the native
   // paths reserved. Only a script in a provider's destination can be missing.
@@ -110,7 +123,7 @@ export function emitDirectPackage(
 ) {
   const direct = report.direct!;
   const profile = adapter.directAgentPlugin!;
-  const companion = companionFor(profile, source);
+  const companion = companionFor(profile, source, direct.native);
   const nativeFiles = new Set<string>();
   const additionalFiles = [...materialized];
   if (direct.native.length) {
@@ -145,7 +158,7 @@ export function emitDirectPackage(
   });
   const diagnostics = diagnosticsFromAgentPluginIssues(output.issues, target.id);
   if (output.package) {
-    if (direct.native.length && companionFor(profile, output.package) !== companion)
+    if (direct.native.length && companionFor(profile, output.package, direct.native) !== companion)
       diagnostics.push({
         target: target.id,
         severity: "error",

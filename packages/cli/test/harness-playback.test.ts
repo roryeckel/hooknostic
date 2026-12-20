@@ -6152,16 +6152,25 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
   // for drift as well as observing the decisions and contexts by effect.
   const direct = adapter?.directAgentPlugin;
   const version = playbackVersion ?? adapter?.harness.referenceVersion;
-  const mixed = direct?.nativeCompanions?.find((group) => !group.portableEvents.includes("Stop"));
+  const mixed = direct?.nativeCompanions?.find((group) => group.events.includes("prompt.before"));
   const withStop = direct?.nativeCompanions?.find((group) => group.requires === "Stop");
-  for (const { label, profile, named, stopCompanion } of [
-    { label: "re-exported", profile: direct, named: false, stopCompanion: undefined },
-    { label: "native and authored", profile: mixed, named: true, stopCompanion: undefined },
+  const nativeStop = direct?.nativeCompanions?.find((group) => group.requiresNative === "turn.stop");
+  for (const { label, profile, named, stopCompanion, withoutPortableStop } of [
+    { label: "re-exported", profile: direct, named: false },
+    { label: "native and authored", profile: mixed, named: true },
     ...["session", "stop", "both"].map((mode) => ({
       label: `Stop with native companion ${mode}`,
       profile: withStop,
       named: true,
       stopCompanion: mode,
+      withoutPortableStop: false,
+    })),
+    ...["stop", "both"].map((mode) => ({
+      label: `native ${mode === "both" ? "session and stop" : "stop"} without portable Stop`,
+      profile: nativeStop,
+      named: true,
+      stopCompanion: mode,
+      withoutPortableStop: true,
     })),
   ]) {
     const directBuilds = profile?.validatedOn.map((record) => record.version).sort(semver.compare);
@@ -6184,6 +6193,7 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
             exe: "copilot",
             route,
             stopCompanion,
+            withoutPortableStop,
             // On a later watch build, run the newest verified package without
             // pretending the compiler already has evidence for that client.
             ...(named ? { namedVersion: directBuilds!.find((v) => v === version) ?? directBuilds!.at(-1) } : {}),

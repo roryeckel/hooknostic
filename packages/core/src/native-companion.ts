@@ -9,17 +9,20 @@ export interface NativeCompanionReport {
   nativeEvidence?: DirectAgentPluginProfile["validatedOn"];
 }
 
+export function nativeChain(entry: PluginIR | undefined, target: TargetSpec) {
+  return (entry?.hooks ?? [])
+    .filter((hook) => hookAppliesToTarget(hook, target.id))
+    .map(({ id, event }) => ({ hookId: id, event }));
+}
+
 /** The native chain stays intact. Qualifying the package alone cannot
  * qualify the combination, even for an otherwise supported native hook. */
 export function nativeCompanion(
-  entry: PluginIR | undefined,
+  native: NativeCompanionReport["native"],
   adapter: HarnessAdapter,
   target: TargetSpec,
   ...companions: (NativeCompanionProfile | undefined)[]
 ) {
-  const native = (entry?.hooks ?? [])
-    .filter((hook) => hookAppliesToTarget(hook, target.id))
-    .map(({ id, event }) => ({ hookId: id, event }));
   const report: NativeCompanionReport = { native };
   const problems: string[] = [];
   const files = new Set<string>();

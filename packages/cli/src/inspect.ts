@@ -385,10 +385,11 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
       };
     if (direct?.profile.events.includes(event)) {
       const nativeCompanions = direct.nativeCompanions.filter((group) => group.portableEvents.includes(event));
-      const combinations = nativeCompanions.map(
-        ({ events, portableEvents, requires }) =>
-          `${events.join(", ")} alongside ${portableEvents.join(", ")}${requires ? ` (${requires} required)` : ""}`,
-      );
+      const combinations = nativeCompanions.map(({ events, portableEvents, requires, requiresNative }) => {
+        const required = [requires, requiresNative && `native ${requiresNative}`].filter(Boolean);
+        const condition = required.length ? ` (${required.join(" and ")} required)` : "";
+        return `${events.join(", ")} alongside ${portableEvents.join(", ")}${condition}`;
+      });
       return {
         component,
         level: "exact",

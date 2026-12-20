@@ -549,12 +549,13 @@ export interface DirectAgentPluginProfile {
     readonly scope: string;
     readonly validatedOn: DirectAgentPluginProfile["validatedOn"];
   };
-  /** Disjoint cases for the complete portable event set after exclusions.
-   * A case covers any subset of portableEvents containing its required
-   * event, if any. Never combine dispatchers or evidence across cases. */
+  /** Disjoint cases for the portable events after exclusions and the native
+   * chain after target selection. Both sets must fit one case, including
+   * its required events. Never combine dispatchers or evidence across cases. */
   readonly nativeCompanions?: readonly (NativeCompanionProfile & {
     readonly portableEvents: readonly AgentPluginHookEvent[];
     readonly requires?: AgentPluginHookEvent;
+    readonly requiresNative?: HookIR["event"];
   })[];
   /** Other limits of this route, checked against the final package. */
   problems(source: AgentPluginPackageV1_1, inventory: DirectPackageInventory): string[];
