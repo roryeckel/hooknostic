@@ -20,8 +20,11 @@ import type { AppliedEffect, HandlerError, HookResult, RuntimeDiagnosticCode } f
 import { RUNTIME_DIAGNOSTIC_CODES } from "./result.js";
 import type { RequirementLevel, SupportLevel } from "./support.js";
 import { SUPPORT_LEVELS } from "./support.js";
+import { toolProfileSchema } from "./tool-profile-schema.js";
 import type { ShellDialect, ToolInvocation, ToolKind, ToolMatch } from "./tools.js";
 import { SHELL_DIALECTS, TOOL_KINDS } from "./tools.js";
+
+export { readToolProfile, toolProfileSchema } from "./tool-profile-schema.js";
 
 /**
  * Runtime validation for canonical objects. Canonical schemas are strict for
@@ -72,33 +75,39 @@ const packageMaterializerSchema = z.custom<PackageMaterializer>(
   { message: "must be a PackageMaterializer with a non-empty id and plan function" },
 );
 
-export const toolInvocationSchema = z
-  .object({
-    kind: toolKindSchema,
-    nativeName: z.string(),
-    input: z.unknown(),
-    mcp: z.object({ server: z.string().optional(), tool: z.string().optional() }).strict().optional(),
-    shell: z
-      .object({
-        command: z.string(),
-        cwd: z.string().optional(),
-        commandKey: z.string(),
-        cwdKey: z.string().optional(),
-        dialect: shellDialectSchema.optional(),
-      })
-      .strict()
-      .optional(),
-    file: z
-      .object({
-        paths: z.array(z.string()),
-        pathKey: z.string().optional(),
-        patchKey: z.string().optional(),
-      })
-      .strict()
-      .optional(),
-    cwd: z.string().optional(),
-  })
-  .strict();
+// A native shim needs the effect schema, not the Agent Plugins profile
+// parser. Keep this object extendable while letting bundlers omit it.
+export const toolInvocationSchema = /* @__PURE__ */ makeToolInvocationSchema();
+function makeToolInvocationSchema() {
+  return z
+    .object({
+      kind: toolKindSchema,
+      nativeName: z.string(),
+      input: z.unknown(),
+      profile: toolProfileSchema.optional(),
+      mcp: z.object({ server: z.string().optional(), tool: z.string().optional() }).strict().optional(),
+      shell: z
+        .object({
+          command: z.string(),
+          cwd: z.string().optional(),
+          commandKey: z.string(),
+          cwdKey: z.string().optional(),
+          dialect: shellDialectSchema.optional(),
+        })
+        .strict()
+        .optional(),
+      file: z
+        .object({
+          paths: z.array(z.string()),
+          pathKey: z.string().optional(),
+          patchKey: z.string().optional(),
+        })
+        .strict()
+        .optional(),
+      cwd: z.string().optional(),
+    })
+    .strict();
+}
 
 export const baseHookEventSchema = z
   .object({
@@ -696,9 +705,9 @@ export const hookResultSchema = z
  * key remapping keeps every other modifier, so a `readonly` on one side only
  * still fails.
  *
- * Five schemas are checked against their root type with a documented
- * difference applied: `effectSchema` and `hookResultSchema` output plain
- * objects where every `Effect` field is readonly; `compatibilityPolicySchema`
+ * Six schemas are checked against their root type with a documented
+ * difference applied: `effectSchema`, `hookResultSchema` and `toolInvocationSchema`
+ * output plain objects where `Effect` fields and the `profile` slot are readonly; `compatibilityPolicySchema`
  * and `targetConfigSchema` accept any `accept` string and refine it at
  * runtime, where `FieldAcceptance` is a template literal; and
  * `toolMatchSchema` outputs mutable arrays where `ToolMatch` also accepts
@@ -756,7 +765,7 @@ type _SchemasMatchRootTypes = [
   Assert<Matches<typeof requirementLevelSchema, RequirementLevel>>,
   Assert<Matches<typeof toolKindSchema, ToolKind>>,
   Assert<Matches<typeof shellDialectSchema, ShellDialect>>,
-  Assert<Matches<typeof toolInvocationSchema, ToolInvocation>>,
+  Assert<Matches<typeof toolInvocationSchema, Writable<ToolInvocation>>>,
   Assert<Matches<typeof effectSchema, Writable<Effect>>>,
   Assert<Matches<typeof runtimePolicySchema, RuntimePolicy>>,
   Assert<Matches<typeof targetScopeSchema, TargetScope>>,

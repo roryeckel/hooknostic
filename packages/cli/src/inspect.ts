@@ -12,7 +12,7 @@ import {
   resolveDirectAgentPlugin,
   resolveTargetAdapter,
 } from "@hooknostic/core";
-import { standardCapabilities, standardEvents } from "@hooknostic/runtime";
+import { standardCapabilities, standardEvents, standardFields } from "@hooknostic/runtime";
 import type { AgentPluginsTargetConfig, CapabilityId, EventFieldId } from "@hooknostic/sdk";
 import { ALL_CAPABILITY_IDS, ALL_EVENT_FIELD_IDS, isCapabilityId, isEventFieldId } from "@hooknostic/sdk";
 
@@ -73,7 +73,7 @@ export function inspectStandard(
     return inspectFailure(options, [`Unknown capability "${capability}".`]);
   const encodings =
     typeof field === "string"
-      ? { [field]: "unsupported" }
+      ? { [field]: standardFields.has(field as EventFieldId) ? "exact" : "unsupported" }
       : Object.fromEntries(
           ALL_CAPABILITY_IDS.filter((id) => capability === undefined || id === capability).map((id) => [
             id,
@@ -92,6 +92,20 @@ export function inspectStandard(
       wire: standardEvents["prompt.before"],
       section: "§7.3.5",
       boundary: "External user submission; additional_context or deny with reason",
+    },
+    {
+      event: "tool.before",
+      wire: standardEvents["tool.before"],
+      section: "§7.3.6",
+      boundary:
+        "Pending call after transformations; deny with reason. Optional tool.profile; guards must be unfiltered",
+    },
+    {
+      event: "tool.after",
+      wire: standardEvents["tool.after"],
+      section: "§7.3.7",
+      boundary:
+        "Completed result including reported failure; additional_context. Optional tool.profile; names are client-specific",
     },
   ];
   const summary = `Agent Plugins ${config.specVersion}: wire encoding only; agent compatibility: not checked`;

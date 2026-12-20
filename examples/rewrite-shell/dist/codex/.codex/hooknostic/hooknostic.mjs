@@ -188,8 +188,9 @@ var init_fields = __esm({
       "prompt.before": [...MODEL_FIELDS],
       "model.request.before": [...MODEL_FIELDS],
       // tool.cwd: the call's working directory, where established (ADR-0045).
-      "tool.before": ["tool.cwd", ...MODEL_FIELDS],
-      "tool.after": ["tool.cwd", ...MODEL_FIELDS],
+      // tool.profile: the client's optional Agent Plugins projection (ADR-0051).
+      "tool.before": ["tool.cwd", "tool.profile", ...MODEL_FIELDS],
+      "tool.after": ["tool.cwd", "tool.profile", ...MODEL_FIELDS],
       "tool.error": ["error.message", "tool.cwd", ...MODEL_FIELDS],
       "permission.request": ["tool.cwd", ...MODEL_FIELDS],
       "context.compact.before": ["trigger", ...MODEL_FIELDS],
@@ -494,7 +495,7 @@ function inheritsToJson(prototype, origin) {
 function dataValue(descriptor) {
   return descriptor !== void 0 && "value" in descriptor ? { value: descriptor.value } : void 0;
 }
-function inspect(current, path, stop, checks) {
+function inspect(current, path, stop, checks, wire) {
   const keys = Reflect.ownKeys(current);
   const prototype = Object.getPrototypeOf(current);
   const array2 = Array.isArray(current);
@@ -528,7 +529,7 @@ function inspect(current, path, stop, checks) {
   }
   const descriptors = [];
   for (const key of keys) {
-    if (typeof key !== "string" || key === "toJSON")
+    if (typeof key !== "string" || !wire && key === "toJSON")
       return stop(path);
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
     if (descriptor?.enumerable !== true)
@@ -544,7 +545,7 @@ function inspect(current, path, stop, checks) {
   }
   return { array: false, prototype, children };
 }
-function walk(value, copy, state, checks) {
+function walk(value, copy, state, checks, wire = false) {
   const stop = (path) => {
     state.stoppedAt = path;
     throw STOP;
@@ -567,7 +568,7 @@ function walk(value, copy, state, checks) {
     if (ancestors.has(current))
       return stop(path);
     try {
-      const inspected = inspect(current, path, stop, checks);
+      const inspected = inspect(current, path, stop, checks, wire);
       ancestors.add(current);
       const childPath = (key) => inspected.array ? `${path}[${key}]` : `${path}.${key}`;
       let result;
@@ -7207,6 +7208,11 @@ init_fields();
 init_json();
 init_result();
 init_support();
+
+// ../../packages/sdk/dist/tool-profile-schema.js
+init_json();
+
+// ../../packages/sdk/dist/schemas.js
 init_tools();
 var hookEventNameSchema = _enum(HOOK_EVENT_NAMES);
 var capabilityIdSchema = _enum(ALL_CAPABILITY_IDS);
@@ -7226,25 +7232,6 @@ var packageMaterializerSchema = custom((value) => {
   const materializer = value;
   return typeof materializer.id === "string" && materializer.id.length > 0 && typeof materializer.plan === "function" && (materializer.validate === void 0 || typeof materializer.validate === "function") && (materializer.postprocess === void 0 || typeof materializer.postprocess === "function");
 }, { message: "must be a PackageMaterializer with a non-empty id and plan function" });
-var toolInvocationSchema = object({
-  kind: toolKindSchema,
-  nativeName: string2(),
-  input: unknown(),
-  mcp: object({ server: string2().optional(), tool: string2().optional() }).strict().optional(),
-  shell: object({
-    command: string2(),
-    cwd: string2().optional(),
-    commandKey: string2(),
-    cwdKey: string2().optional(),
-    dialect: shellDialectSchema.optional()
-  }).strict().optional(),
-  file: object({
-    paths: array(string2()),
-    pathKey: string2().optional(),
-    patchKey: string2().optional()
-  }).strict().optional(),
-  cwd: string2().optional()
-}).strict();
 var baseHookEventSchema = object({
   schemaVersion: literal(1),
   event: hookEventNameSchema,
@@ -7691,8 +7678,12 @@ function createCapabilitySet(levels) {
 function toolOf(event) {
   return "tool" in event ? event.tool : void 0;
 }
+function invalidateProfile(tool) {
+  delete tool.profile;
+}
 function setToolInput(tool, input, options, established, eventDirectory) {
   tool.input = input;
+  invalidateProfile(tool);
   const shell = options.shellCodec?.classify(tool.nativeName, input);
   if (shell !== void 0)
     tool.shell = shell.dialect === void 0 && established !== void 0 ? { ...shell, dialect: established } : shell;
@@ -7909,7 +7900,10 @@ async function dispatch(hooks, event, options) {
         break;
       }
       case "replaceOutput": {
-        if (event.event === "tool.after") event.output = effect.output;
+        if (event.event === "tool.after") {
+          event.output = effect.output;
+          invalidateProfile(event.tool);
+        }
         result.effects.push({ hookId: hook2.id, effect });
         break;
       }

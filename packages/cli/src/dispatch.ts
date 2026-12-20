@@ -1,4 +1,5 @@
 import { dirname, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import type {
   AdapterRegistry,
@@ -421,17 +422,24 @@ function completeEvent(
 /** Simulate only data the generated command can receive. Require real
  * session data in the fixture rather than manufacturing a wire identity. */
 function completeStandardEvent(value: unknown) {
-  if (!isRecord(value) || (value.event !== "prompt.before" && value.event !== "session.start"))
-    throw new Error("Expected an encodable Agent Plugins event: prompt.before or session.start.");
-  const wire = standardEvents[value.event];
+  if (!isRecord(value) || typeof value.event !== "string" || !Object.hasOwn(standardEvents, value.event))
+    throw new Error(`Expected an encodable Agent Plugins event: ${Object.keys(standardEvents).join(", ")}.`);
+  const wire = standardEvents[value.event as keyof typeof standardEvents];
+  const isTool = value.event === "tool.before" || value.event === "tool.after";
   const fields = ["schemaVersion", "event", "session", "harness", "correlation", "raw"];
   if (value.event === "prompt.before") fields.push("prompt");
+  if (isTool) fields.push("tool");
+  if (value.event === "tool.after") fields.push("output");
   const extra = Object.keys(value).find((key) => !fields.includes(key));
   if (extra) throw new Error(`Agent Plugins cannot supply ${extra} on ${value.event}.`);
   if (!isRecord(value.session) || Object.keys(value.session).some((key) => key !== "id" && key !== "cwd"))
     throw new Error("Expected session.id and session.cwd.");
   if (value.schemaVersion !== undefined && value.schemaVersion !== 1) throw new Error("Expected schemaVersion 1.");
-  if (value.correlation !== undefined && (!isRecord(value.correlation) || Object.keys(value.correlation).length))
+  if (
+    !isTool &&
+    value.correlation !== undefined &&
+    (!isRecord(value.correlation) || Object.keys(value.correlation).length)
+  )
     throw new Error("Agent Plugins supplies no correlation fields on this event.");
   if (
     value.harness !== undefined &&
@@ -441,18 +449,35 @@ function completeStandardEvent(value: unknown) {
       ))
   )
     throw new Error("Harness fields must agree with the Agent Plugins protocol.");
-  const raw = {
+  const raw: Record<string, unknown> = {
     hook_event_name: wire,
     session_id: value.session.id,
     cwd: value.session.cwd,
     ...(value.event === "prompt.before" ? { prompt: value.prompt } : {}),
   };
+  let profile: unknown;
+  if (isTool) {
+    if (!isRecord(value.correlation) || Object.keys(value.correlation).some((key) => key !== "toolCallId"))
+      throw new Error("Expected only correlation.toolCallId on a tool call.");
+    if (!isRecord(value.tool)) throw new Error("Expected tool.nativeName and tool.input.");
+    const extraTool = Object.keys(value.tool).find((key) => !["nativeName", "input", "profile"].includes(key));
+    if (extraTool !== undefined)
+      throw new Error(`Omit tool.${extraTool}; supply nativeName, input and optional profile.`);
+    raw.tool_use_id = value.correlation.toolCallId;
+    raw.tool_name = value.tool.nativeName;
+    raw.tool_input = value.tool.input;
+    if (value.event === "tool.after") raw.tool_result = value.output;
+    profile = value.tool.profile;
+  }
   if (value.raw != null) {
     const provided = value.raw;
-    if (!isRecord(provided) || Object.entries(raw).some(([key, field]) => provided[key] !== field))
+    if (!isRecord(provided) || Object.entries(raw).some(([key, field]) => !isDeepStrictEqual(provided[key], field)))
       throw new Error("raw must agree with the Agent Plugins event.");
-  }
-  return decodeStandardEvent(wire, value.raw ?? raw);
+  } else if (profile !== undefined) raw.tool_profile = profile;
+  const decoded = decodeStandardEvent(wire, value.raw ?? raw);
+  if (profile !== undefined && (!("tool" in decoded) || !isDeepStrictEqual(profile, decoded.tool.profile)))
+    throw new Error("tool.profile must be a recognized profile for this event and agree with raw.");
+  return decoded;
 }
 
 /**

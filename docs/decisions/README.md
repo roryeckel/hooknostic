@@ -56,6 +56,7 @@ Read these when you want to know *why* something works the way it does, not just
 | [0048 — A `nativeName` selection covers its harness's captured aliases (proposed)](0048-native-name-aliases.md) | Why can a Bash-only guard on Claude Code miss Monitor commands, and how should a hook say "this tool and its aliases"? |
 | [0049 — An event can carry the model the harness reports](0049-harness-reported-model.md) | How does a hook read which model the harness says it is running, and where is that not sent? |
 | [0050 — Import a package, build it in, or copy it](0050-third-party-code.md) | When does Hooknostic depend on a package, when does it build one into what it ships, and when may it copy code? |
+| [0051 — Agent Plugins tool profiles](0051-agent-plugins-tool-profiles.md) | How can a guard see every tool call when a client may omit the profile or combine operations? |
 
 Each record is immutable once accepted; a change of course gets a new record that
 supersedes the old one rather than a silent edit.

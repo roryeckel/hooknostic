@@ -17,6 +17,31 @@ export const TOOL_KINDS = [
 
 export type ToolKind = (typeof TOOL_KINDS)[number];
 
+/** One requested modification, not an independently decidable call. */
+export type FileOperation =
+  | { readonly kind: "edit" | "write" | "delete"; readonly path: string }
+  | { readonly kind: "move"; readonly from: string; readonly to: string };
+
+type Profile<Name, Input, Result> = {
+  readonly name: Name;
+  readonly input: Readonly<Input>;
+  /** Present on completed calls only. The native result is still `event.output`. */
+  readonly result?: Readonly<Result>;
+};
+type TextContent = { readonly type: "text"; readonly text: string };
+type BinaryContent = { readonly type: "binary"; readonly media_type: string; readonly data: string };
+type SearchItem = { readonly url: string; readonly title: string; readonly snippet?: string };
+type McpObject = Readonly<Record<string, unknown>>;
+
+/** Agent Plugins 1.1 §§7.3.6–7. A partial, client-reported view, in wire spelling. */
+export type ToolProfile =
+  | Profile<"mcp", { name: string; arguments: McpObject }, McpObject>
+  | Profile<"shell", { command: string }, { output: string; exit_code: number }>
+  | Profile<"file.read", { path: string }, { content: readonly (TextContent | BinaryContent)[] } | { error: string }>
+  | Profile<"file.modify", { operations: readonly FileOperation[] }, { error?: string }>
+  | Profile<"web.fetch", { url: string }, { status_code: number; content: readonly TextContent[] }>
+  | Profile<"web.search", { queries: readonly string[] }, { items: readonly SearchItem[] } | { error: string }>;
+
 export interface ToolInvocation {
   kind: ToolKind;
 
@@ -25,6 +50,13 @@ export interface ToolInvocation {
 
   /** The tool input exactly as the harness reports it. */
   input: unknown;
+
+  /**
+   * On Agent Plugins tool.before and tool.after, the recognized profile for
+   * this call, when supplied and understood. Never inferred from the name or
+   * native arguments. Declare `fields: ["tool.profile"]` and handle absence.
+   */
+  readonly profile?: ToolProfile;
 
   /** Present when the tool is an MCP tool and the harness exposes the split. */
   mcp?: {

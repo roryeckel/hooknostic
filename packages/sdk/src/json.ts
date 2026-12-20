@@ -93,7 +93,8 @@ interface Inspected {
  *     (which would read an inherited element) and no extra property, which
  *     JSON drops;
  * (c) an object has only enumerable string keys, which JSON drops otherwise,
- *     and no own `toJSON`, refused by its key without a lookup;
+ *     and no own `toJSON`, refused by its key without a lookup (except
+ *     when reading opaque JSON data from the wire, see copyReportedObject);
  * (d) nothing on the validated prototype's chain has a `toJSON`;
  * (e) every element and property is a data property: an accessor is refused
  *     without being called, and no getter or `get` trap ever runs;
@@ -144,7 +145,7 @@ interface Inspected {
  *     only the object's own enumerable data properties, each a JSON value by
  *     these same rules.
  */
-function inspect(current: object, path: string, stop: Stop, checks: readonly SlotCheck[]): Inspected {
+function inspect(current: object, path: string, stop: Stop, checks: readonly SlotCheck[], wire: boolean): Inspected {
   const keys = Reflect.ownKeys(current);
   const prototype = Object.getPrototypeOf(current) as object | null;
   const array = Array.isArray(current);
@@ -171,7 +172,7 @@ function inspect(current: object, path: string, stop: Stop, checks: readonly Slo
   }
   const descriptors: [string, PropertyDescriptor][] = [];
   for (const key of keys) {
-    if (typeof key !== "string" || key === "toJSON") return stop(path);
+    if (typeof key !== "string" || (!wire && key === "toJSON")) return stop(path);
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
     if (descriptor?.enumerable !== true) return stop(path);
     descriptors.push([key, descriptor]);
@@ -200,6 +201,7 @@ function walk(
   copy: { freeze: boolean } | undefined,
   state: { stoppedAt?: string },
   checks: readonly SlotCheck[],
+  wire = false,
 ): unknown {
   const stop: Stop = (path) => {
     state.stoppedAt = path;
@@ -221,7 +223,7 @@ function walk(
     if (current === null) return null;
     if (ancestors.has(current)) return stop(path); // cycle
     try {
-      const inspected = inspect(current, path, stop, checks);
+      const inspected = inspect(current, path, stop, checks, wire);
       ancestors.add(current);
       const childPath = (key: string) => (inspected.array ? `${path}[${key}]` : `${path}.${key}`);
       let result: unknown;
@@ -254,6 +256,22 @@ function walk(
     }
   };
   return visit(value, "$");
+}
+
+/**
+ * Opaque objects read from a protocol, never replacement payloads. An own
+ * `toJSON` here is data like `__proto__`; it still cannot be a method or
+ * accessor. Detach before freezing so the raw event stays untouched.
+ * @internal
+ */
+export function copyReportedObject(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  try {
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      return walk(value, { freeze: true }, {}, RUNTIME_SLOT_CHECKS, true) as Readonly<Record<string, unknown>>;
+    }
+  } catch {
+    return undefined;
+  }
 }
 
 /**

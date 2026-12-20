@@ -14,6 +14,7 @@ import type {
   ShellDialect,
   SupportLevel,
   ToolInvocation,
+  ToolProfile,
 } from "@hooknostic/sdk";
 import {
   canonicalCapability,
@@ -95,6 +96,12 @@ function toolOf(event: HookEvent): ToolInvocation | undefined {
   return "tool" in event ? event.tool : undefined;
 }
 
+// A client-reported projection cannot be re-derived from a new native
+// payload. Only the dispatcher may invalidate this read-only hook view.
+function invalidateProfile(tool: { profile?: ToolProfile }): void {
+  delete tool.profile;
+}
+
 /**
  * Replace a tool invocation's input and re-derive the normalized views (shell
  * and file) and `tool.cwd` from it. `tool.shell` is documented as derived from `input`; leaving the
@@ -118,6 +125,7 @@ function setToolInput(
   eventDirectory: string,
 ): void {
   tool.input = input;
+  invalidateProfile(tool);
   const shell = options.shellCodec?.classify(tool.nativeName, input);
   if (shell !== undefined)
     tool.shell = shell.dialect === undefined && established !== undefined ? { ...shell, dialect: established } : shell;
@@ -466,7 +474,10 @@ export async function dispatch(
         break;
       }
       case "replaceOutput": {
-        if (event.event === "tool.after") event.output = effect.output;
+        if (event.event === "tool.after") {
+          event.output = effect.output;
+          invalidateProfile(event.tool);
+        }
         result.effects.push({ hookId: hook.id, effect });
         break;
       }
