@@ -1,10 +1,15 @@
-import { AGENT_PLUGIN_COMPONENT_IDS, type AgentPluginComponentId } from "@hooknostic/agent-plugin";
+import {
+  AGENT_PLUGIN_COMPONENT_IDS,
+  AGENT_PLUGIN_HOOK_EVENTS,
+  type AgentPluginComponentId,
+} from "@hooknostic/agent-plugin";
 import type { AdapterRegistry, Diagnostic } from "@hooknostic/core";
 import {
   formatDiagnostics,
   mcpIdentityApplies,
   profileFieldsFor,
   resolveAgentPluginProjection,
+  resolveDirectAgentPlugin,
   resolveTargetAdapter,
 } from "@hooknostic/core";
 import { standardCapabilities, standardEvents } from "@hooknostic/runtime";
@@ -134,12 +139,14 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
     );
     return inspectFailure(options, errors);
   }
+  const hookEvent = AGENT_PLUGIN_HOOK_EVENTS.find((event) => options.component === `agent-plugin.hooks.${event}`);
   if (
     options.component !== undefined &&
+    !hookEvent &&
     !AGENT_PLUGIN_COMPONENT_IDS.includes(options.component as AgentPluginComponentId)
   ) {
     errors.push(
-      `unknown component "${options.component}"; valid Agent Plugin component IDs: ${AGENT_PLUGIN_COMPONENT_IDS.join(", ")}.`,
+      `unknown component "${options.component}"; valid Agent Plugin component IDs: ${[...AGENT_PLUGIN_COMPONENT_IDS, ...AGENT_PLUGIN_HOOK_EVENTS.map((event) => `agent-plugin.hooks.${event}`)].join(", ")}.`,
     );
     return inspectFailure(options, errors);
   }
@@ -274,7 +281,7 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
         : undefined
       : adapter.agentPluginProjector;
   const projection =
-    options.capability === undefined && options.field === undefined && projector
+    !hookEvent && options.capability === undefined && options.field === undefined && projector
       ? resolveAgentPluginProjection(
           {
             id: adapter.id,
@@ -296,7 +303,9 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
       ? single === undefined
         ? [...AGENT_PLUGIN_COMPONENT_IDS]
         : []
-      : [options.component as AgentPluginComponentId];
+      : hookEvent
+        ? []
+        : [options.component as AgentPluginComponentId];
   const componentRows = componentIds.map((id) => {
     const entry = projection?.matrix?.[id];
     return {
@@ -317,6 +326,25 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
               id: `${adapter.id}:${degradation.id}`,
             })),
           }),
+    };
+  });
+
+  const direct = options.delivery === "project" ? undefined : resolveDirectAgentPlugin(adapter, version);
+  const hookRows = (
+    hookEvent
+      ? [hookEvent]
+      : single === undefined && adapter.directAgentPlugin && options.delivery !== "project"
+        ? AGENT_PLUGIN_HOOK_EVENTS
+        : []
+  ).map((event) => {
+    const supported = direct !== undefined && direct.profile.events.includes(event);
+    return {
+      component: `agent-plugin.hooks.${event}`,
+      level: supported ? "exact" : "unsupported",
+      rationale: supported
+        ? `Direct Agent Plugins ${direct.profile.specVersion} under these conditions: ${direct.profile.scope}. Run check to verify the package.`
+        : `No verified direct ${event} route for this delivery and version range.`,
+      ...(supported ? { evidence: direct.evidence } : {}),
     };
   });
 
@@ -351,7 +379,7 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
                   rationale: adapter.toolCwd.rationale,
                   evidence: adapter.toolCwd.evidence,
                 },
-          components: componentRows,
+          components: [...componentRows, ...hookRows],
           projectionProfiles: projection?.profilesUsed ?? [],
         },
         null,
@@ -412,6 +440,8 @@ export async function runInspect(options: InspectCommandOptions): Promise<number
     options.io.stdout("");
     options.io.stdout(`${source.padEnd(12)} tool.cwd source\n             ${rationale} (${evidence})`);
   }
+  for (const row of hookRows)
+    options.io.stdout(`${row.level.padEnd(12)} ${row.component}\n             ${row.rationale}`);
   if (componentRows.length > 0) {
     options.io.stdout("");
     for (const row of componentRows) {

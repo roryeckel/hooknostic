@@ -45,7 +45,10 @@ OpenCode also supports package delivery for both families; the v2 entry differs 
 
 ## GitHub Copilot CLI
 
-Package delivery emits an Agent Plugins 1.0 package. Load it for one run with
+Package delivery defaults to Agent Plugins 1.0. For a 1.1 source, see the
+[direct package requirements](design.md#named-agent-plugins-11-packages)
+before installation. Use the exact Copilot build checked for that output;
+an older client can silently skip the portable commands. Load it for one run with
 `copilot --plugin-dir ./dist/copilot`, or install it through a local
 marketplace:
 
@@ -63,11 +66,15 @@ reaches Copilot only after `copilot plugin update`. No route runs a dependency
 install; bundle a package's Node dependencies. A plugin's
 `com.github.copilot/hooks/hooks.json` runs even in `-p` sessions, and from
 1.0.119 also in a folder you have not trusted (captured on 1.0.123). Its MCP
-servers get `PLUGIN_ROOT` and `PLUGIN_DATA` in their environment; its hooks get
+servers get `PLUGIN_ROOT` and `PLUGIN_DATA` in their environment; its native hooks get
 `PLUGIN_ROOT`, and from 1.0.123 (not probed earlier) `COPILOT_PLUGIN_DATA`, but
 no `PLUGIN_DATA`. With Copilot's sandbox on (`--sandbox`), a plugin hook may
 write its data directory, the project and the temp directory, not its own
 plugin root; the generated dispatcher writes nothing.
+
+On the verified 1.1 route the root `hooks.json` commands receive both
+`PLUGIN_ROOT` and `PLUGIN_DATA`. The latter survived a plugin update on
+each [tested install path](../.capture/agent-plugins-copilot/README.md).
 
 Project delivery writes `.github/hooks/hooknostic.json`, copies selected skills
 to `.agents/skills/`, and declares MCP servers in the root `.mcp.json`. Copilot

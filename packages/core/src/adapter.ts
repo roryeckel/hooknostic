@@ -514,6 +514,13 @@ export interface ShimEntryOptions {
   hooks?: readonly HookIR[];
 }
 
+export interface DirectPackageInventory {
+  /** Compiler-owned paths, never candidates for portable commands. */
+  nativeFiles?: ReadonlySet<string>;
+  /** Only for preflight or a diagnostic dry run that skipped materializers. */
+  deferredRoots?: readonly string[];
+}
+
 /** Direct consumption of an unchanged package. Native capabilities, native
  * projections and the scheduled playback record cannot establish this route.
  * Each record covers one exact build, under the stated conditions only. */
@@ -523,8 +530,15 @@ export interface DirectAgentPluginProfile {
   readonly validatedOn: readonly (ValidationRecord & { id: string; method: "live-probe"; artifact: string })[];
   /** All valid results for each listed event, including cross-plugin composition. */
   readonly events: readonly AgentPluginHookEvent[];
+  /** Only when these builds also ran a native dispatcher alongside the
+   * standard commands. The shared writer owns plugin.json in both cases. */
+  readonly nativeCompanion?: {
+    readonly events: readonly HookIR["event"][];
+    readonly registration: string;
+    readonly validatedOn: DirectAgentPluginProfile["validatedOn"];
+  };
   /** Other limits of this route, checked against the final package. */
-  problems(source: AgentPluginPackageV1_1): string[];
+  problems(source: AgentPluginPackageV1_1, inventory: DirectPackageInventory): string[];
 }
 
 export interface HarnessAdapter {

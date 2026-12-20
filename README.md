@@ -28,7 +28,9 @@ To [export Agent Plugins 1.1](docs/design.md#131-standalone-agent-plugins-11-exp
 use a format target. Combine existing `hooks.json` commands with TypeScript
 prompt and session hooks, or use either source alone. This checks the package
 format independently of whether a particular agent runs the hooks.
-Native projections of a source package still require 1.0 input.
+For [verified Copilot builds](docs/design.md#named-agent-plugins-11-packages),
+you can also deliver 1.1 commands directly beside native TypeScript hooks.
+Native projection of skills, MCP and extensions still requires 1.0 input.
 
 ```text
 Agent Plugins 1.0 package ─┐                 ┌─ Claude Code plugin → marketplace

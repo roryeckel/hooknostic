@@ -355,11 +355,262 @@ describe("Agent Plugins 1.1 export", () => {
   const captures = copilotCapabilityProfiles
     .flatMap((profile) => profile.source.validatedOn)
     .filter((record) => record.artifact === ".capture/agent-plugins-copilot");
-  const verified = captures
-    .filter((record) => record.id !== "copilot-portable-hooks-absent")
-    .map((record) => record.version);
+  const verified = copilotAdapter().directAgentPlugin!.validatedOn.map((record) => record.version);
   const older = captures.find((record) => record.id === "copilot-portable-hooks-absent")!.version;
   const editor = (version: string) => ({ adapter: "copilot", version, delivery: "package", output: "editor" });
+  const commandOnly = { command: "node", args: declaration.args };
+
+  it("delivers opaque handlers to a named package without an entry or a second dispatcher", async () => {
+    const targets = { editor: editor(verified.join(" || ")) };
+    const root = await project({ components: { root: "plugin" }, targets });
+    await plugin(root, [commandOnly, commandOnly]);
+    const checked = JSON.parse(command(root, "check", "--json"));
+    expect(checked.schemaVersion).toBe(1);
+    expect(checked.targets.editor.projection).toMatchObject({
+      components: {
+        "agent-plugin.hooks.UserPromptSubmit": { support: "exact", discovered: 2, emitted: 2, skipped: 0 },
+      },
+      direct: {
+        specVersion: "1.1.0",
+        route: "direct",
+        evidence: verified.map((version) => ({ version })),
+        authored: [
+          { pointer: "hooks.json#/hooks/UserPromptSubmit/0" },
+          { pointer: "hooks.json#/hooks/UserPromptSubmit/1" },
+        ],
+        native: [],
+      },
+    });
+    expect(command(root, "build")).toContain("--plugin-dir");
+    const loaded = await loadAgentPlugin({ root: join(root, "editor") });
+    expect(loaded.issues).toEqual([]);
+    expect(loaded.package?.files.map((f) => f.path).sort()).toEqual(["hooks.json", "plugin.json", "review.mjs"]);
+    expect(loaded.package).toMatchObject({
+      specVersion: "1.1.0",
+      hooks: [{ handler: commandOnly }, { handler: commandOnly }],
+    });
+    const info = JSON.parse(
+      command(root, "inspect", "editor", "--component", "agent-plugin.hooks.UserPromptSubmit", "--json"),
+    );
+    expect(info.components).toMatchObject([{ level: "exact", rationale: expect.stringContaining("--plugin-dir") }]);
+  }, 60_000);
+
+  it("keeps native TypeScript ownership and target scope beside authored 1.1 commands", async () => {
+    const root = await project({
+      entry: "entry.ts",
+      components: { root: "plugin" },
+      targets: { editor: editor(verified.join(" || ")), portable },
+    });
+    await source(root);
+    await plugin(root, [commandOnly]);
+    const built = JSON.parse(command(root, "build", "--json"));
+    expect(built.targets.editor.projection.direct).toMatchObject({
+      route: "direct",
+      native: [{ hookId: "gate", event: "prompt.before" }, { hookId: "last" }, { hookId: "startup" }],
+    });
+    expect(built.targets.portable.standard.groups[0].hookIds).toEqual(["first", "gate", "last"]);
+    const dir = join(root, "editor");
+    const read = async (path: string) => JSON.parse(await readFile(join(dir, path), "utf8"));
+    expect(await read("plugin.json")).toMatchObject({ ...manifest, version: "2" });
+    expect((await read("hooks.json")).hooks).toEqual({ UserPromptSubmit: [commandOnly] });
+    const native = (await read("com.github.copilot/hooks/hooks.json")).hooks;
+    expect(Object.keys(native).sort()).toEqual(["sessionStart", "userPromptSubmitted"]);
+    expect(native.userPromptSubmitted).toHaveLength(1);
+    const reply = spawnSync(process.execPath, ["runtime/hooknostic.mjs", "userPromptSubmitted"], {
+      cwd: dir,
+      encoding: "utf8",
+      input: JSON.stringify({ sessionId: "s", cwd: dir, prompt: "hello", timestamp: 1 }),
+    });
+    expect(reply.status, reply.stderr).toBe(0);
+    expect(JSON.parse(reply.stdout)).toEqual({ additionalContext: "last copilot" });
+    const standard = await loadAgentPlugin({ root: join(root, "dist") });
+    await writeFile(
+      join(root, config),
+      `export default ${JSON.stringify({ components: { root: "dist" }, targets: { editor: editor(verified[0]!) } })}`,
+    );
+    command(root, "build");
+    expect((await loadAgentPlugin({ root: dir })).package?.contentDigest).toBe(standard.package!.contentDigest);
+  }, 60_000);
+
+  it("requires separate evidence for native coexistence over the full target range", async () => {
+    const adapter = copilotAdapter();
+    const direct = adapter.directAgentPlugin!;
+    const companion = direct.nativeCompanion!;
+    const limited = {
+      ...adapter,
+      directAgentPlugin: {
+        ...direct,
+        nativeCompanion: { ...companion, validatedOn: companion.validatedOn.slice(0, 1) },
+      },
+    };
+    const root = await project({
+      entry: "entry.ts",
+      components: { root: "plugin" },
+      targets: { editor: editor(verified.join(" || ")), portable },
+    });
+    await plugin(root, [commandOnly]);
+    await source(root);
+    const result = await buildProject({ configPath: join(root, config), registry: { copilot: limited }, dryRun: true });
+    expect(result.ok).toBe(false);
+    expect(result.report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN205",
+        target: "editor",
+        message: expect.stringContaining("native"),
+      }),
+    );
+  });
+
+  it("refuses a partial named route and never pairs portable handlers with an unverified native event", async () => {
+    const root = await project({});
+    const dir = await plugin(root, [commandOnly]);
+    const attempt = async (version: string, settings: object = {}) => {
+      await writeFile(
+        join(root, config),
+        `export default ${JSON.stringify({
+          components: { root: "plugin", onUnsupported: "warn", onInvalid: "warn" },
+          targets: { editor: editor(version) },
+          ...settings,
+        })}`,
+      );
+      const result = await buildProject({ configPath: join(root, config), registry: { copilot: copilotAdapter() } });
+      expect(result.ok).toBe(false);
+      return result.report.diagnostics
+        .filter((d) => d.severity === "error")
+        .map((d) => d.message)
+        .join("\n");
+    };
+    expect(await attempt(`${older} || ${verified[0]}`)).toContain("No verified direct");
+    await source(
+      root,
+      `import {hook,definePlugin} from "@hooknostic/sdk"; export default definePlugin({
+      name:"review",hooks:[hook("tool.before",{id:"unverified",capabilities:{block:"required"},run:()=>undefined})]
+    })`,
+    );
+    expect(await attempt(verified[0]!, { entry: "entry.ts" })).toContain("unverified");
+    await writeFile(
+      join(dir, "hooks.json"),
+      JSON.stringify({
+        $schema: `${schema}hooks.schema.json`,
+        hooks: { UserPromptSubmit: [commandOnly, { command: "./missing" }] },
+      }),
+    );
+    expect(await attempt(verified[0]!)).toContain("missing");
+    await writeFile(
+      join(dir, "hooks.json"),
+      JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks: { Stop: [commandOnly] } }),
+    );
+    expect(await attempt(verified[0]!)).toContain("hooks.json#/hooks/Stop/0");
+    await expect(readFile(join(root, "editor/hooks.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  }, 60_000);
+
+  it("rejects a portable command taking over either dispatcher and a materialized competing registration", async () => {
+    const root = await project({});
+    const dir = await plugin(root, [
+      { command: "node", args: ["${PLUGIN_ROOT}/runtime/hooknostic.mjs", "UserPromptSubmit"] },
+    ]);
+    await source(root);
+    const targets = { editor: editor(verified[0]!), portable };
+    const build = (target = "editor") =>
+      buildProject({ configPath: join(root, config), registry: { copilot: copilotAdapter() }, targets: [target] });
+    await writeFile(
+      join(root, config),
+      `export default ${JSON.stringify({ entry: "entry.ts", components: { root: "plugin" }, targets })}`,
+    );
+    const conflict = await build();
+    expect(conflict.ok).toBe(false);
+    expect(conflict.report.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN205", message: expect.stringContaining("UserPromptSubmit/0") }),
+    );
+    // The old command survived but the old bundle did not. A file collision
+    // check alone would let both occurrences dispatch the new chain.
+    const duplicate = await build("portable");
+    expect(duplicate.ok).toBe(false);
+    expect(duplicate.report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN503",
+        location: { file: "hooks.json#/hooks/UserPromptSubmit/0" },
+        message: expect.stringContaining("runtime/hooknostic.mjs"),
+      }),
+    );
+    await writeFile(
+      join(dir, "hooks.json"),
+      JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks: { UserPromptSubmit: [commandOnly] } }),
+    );
+    await mkdir(join(root, "editor"));
+    await writeFile(join(root, "editor/previous"), "keep");
+    await writeFile(
+      join(root, config),
+      `
+      const provider={id:"fixture",plan({outputDir}){
+        return {command:process.execPath,args:["-e","require('fs').writeFileSync(require('path').join(process.argv[1],'hooks.json'),'{}')",outputDir]};
+      }};
+      export default {components:{root:"plugin",materialize:[{provider,inputs:{},into:"com.github.copilot/hooks"}]},targets:${JSON.stringify(targets)}};`,
+    );
+    const bad = await build();
+    expect(bad.ok).toBe(false);
+    expect(bad.report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN205",
+        message: expect.stringContaining("com.github.copilot/hooks/hooks.json"),
+      }),
+    );
+    expect(await readFile(join(root, "editor/previous"), "utf8")).toBe("keep");
+  }, 60_000);
+
+  it("rejects unsupported handlers before materialization and defers only provider-owned scripts for diagnostics", async () => {
+    const root = await project({});
+    const dir = await plugin(root, [commandOnly]);
+    const targets = { editor: editor(verified[0]!), portable: { ...portable, checkAgainst: ["editor"] } };
+    const marker = join(root, "ran");
+    await writeFile(
+      join(root, config),
+      `
+      const provider={id:"fixture",plan({outputDir}){
+        return {command:process.execPath,args:["-e","const fs=require('fs');fs.writeFileSync(process.argv[2],'ran');fs.writeFileSync(require('path').join(process.argv[1],'review.mjs'),'')",outputDir,${JSON.stringify(marker)}]};
+      }};
+      export default {components:{root:"plugin",materialize:[{provider,inputs:{},into:"runtime"}]},targets:${JSON.stringify(targets)}};`,
+    );
+    const build = (executeMaterializers: boolean, selected = Object.keys(targets)) =>
+      buildProject({
+        configPath: join(root, config),
+        registry: { copilot: copilotAdapter() },
+        dryRun: true,
+        executeMaterializers,
+        targets: selected,
+      });
+    const declare = (event: string, script: string) =>
+      writeFile(
+        join(dir, "hooks.json"),
+        JSON.stringify({
+          $schema: `${schema}hooks.schema.json`,
+          hooks: { [event]: [{ command: "node", args: ["${PLUGIN_ROOT}/" + script] }] },
+        }),
+      );
+    await declare("Stop", "runtime/review.mjs");
+    for (const name of Object.keys(targets)) {
+      expect((await build(true, [name])).ok).toBe(false);
+      await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    await declare("UserPromptSubmit", "runtime/review.mjs");
+    const deferred = await build(false);
+    expect(deferred.ok, JSON.stringify(deferred.report.diagnostics)).toBe(true);
+    expect(deferred.report.targets.editor?.projection?.direct?.route).toBe("deferred");
+    expect(deferred.report.targets.portable?.agentCompatibility).toBe("unverified");
+    await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    const checked = await build(true);
+    expect(checked.ok, JSON.stringify(checked.report.diagnostics)).toBe(true);
+    expect(checked.report.targets.editor?.projection?.direct?.route).toBe("direct");
+    expect(checked.report.targets.portable?.agentCompatibility).toBe("checked");
+    expect(await readFile(marker, "utf8")).toBe("ran");
+    await declare("UserPromptSubmit", "runtime/absent.mjs");
+    const missing = await build(true);
+    expect(missing.ok).toBe(false);
+    expect(missing.report.targets.portable?.standard?.clients[0]?.route).toBe("unavailable");
+    expect(missing.report.targets.editor?.projection?.direct?.route).toBe("unavailable");
+    await declare("UserPromptSubmit", "absent.mjs");
+    expect((await build(false)).ok).toBe(false);
+  });
 
   it("checks the exported bytes across captured builds without selecting the client or changing hook scope", async () => {
     const root = await project({ entry: "entry.ts", targets: { portable } });

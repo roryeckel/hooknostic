@@ -25,12 +25,12 @@ function json(path, value) {
   writeFileSync(path, JSON.stringify(value, null, 2));
 }
 
-function build(helpers, cwd, config) {
+function build(helpers, cwd, config, namedVersion) {
   const portable = { format: "agent-plugins", specVersion: "1.1.0", output: "dist" };
-  writeFileSync(
-    join(cwd, "hooknostic.config.ts"),
-    `export default ${JSON.stringify({ ...config, targets: { portable } })};`,
-  );
+  const targets = namedVersion
+    ? { editor: { adapter: "copilot", delivery: "package", version: namedVersion, output: "dist" } }
+    : { portable };
+  writeFileSync(join(cwd, "hooknostic.config.ts"), `export default ${JSON.stringify({ ...config, targets })};`);
   runInLaunch(helpers, process.execPath, [join(repo, "packages/cli/bin/hooknostic.mjs"), "build"], {
     cwd,
     encoding: "utf8",
@@ -40,7 +40,7 @@ function build(helpers, cwd, config) {
 
 // Reconsume the exported files with no TypeScript source, SDK, or build
 // report. Never run a hand-written approximation of the generated command.
-function assemble(run, market, sink, markers) {
+function assemble(run, market, sink, markers, namedVersion) {
   const helpers = copilotLaunch(run, { home: join(run, "build-home"), caseRoot: join(run, "build-tmp") });
   for (const [i, name] of names.entries()) {
     const cwd = join(run, name);
@@ -76,10 +76,11 @@ function assemble(run, market, sink, markers) {
       const verb=input.prompt?.split(" ")[0];
       if(verb==="Fail"&&kind==="b")process.exitCode=1;
       if(verb==="Deny"&&kind==="b")process.exitCode=1;
-      if(verb==="Sibling"&&kind==="b")process.stdout.write(JSON.stringify({decision:"deny",reason:marks.sibling}));
+      if(verb==="Own"&&kind==="a")process.stdout.write(JSON.stringify({decision:"deny",reason:marks.own}));
+      else if(verb==="Sibling"&&kind==="b")process.stdout.write(JSON.stringify({decision:"deny",reason:marks.sibling}));
       else if(verb!=="Abstain"){
         const marker=!verb?marks["start"+kind]:process.exitCode?marks.failure:
-          verb==="Deny"||verb==="Sibling"?marks.forbidden:marks[kind];
+          verb==="Deny"||verb==="Sibling"||verb==="Own"?marks.forbidden:marks[kind];
         process.stdout.write(JSON.stringify({additional_context:marker}));
       }
     `,
@@ -96,13 +97,13 @@ function assemble(run, market, sink, markers) {
         import {join} from "node:path";
         function record(kind,event,ctx){
           writeFileSync(join(${JSON.stringify(sink)},randomUUID()+".json"),JSON.stringify({
-            kind,input:event.raw,root:ctx.plugin.root,cwd:process.cwd()
+            kind,input:event.raw,root:ctx.plugin.root,cwd:process.cwd(),harness:ctx.harness
           }));
         }
         export default definePlugin({name:"${name}",hooks:[
           hook("prompt.before",{id:"first",capabilities:{"context.add":"required"},run(e,ctx){
             record("ts",e,ctx);
-            if(!e.prompt.startsWith("Abstain"))return addContext(e.prompt.startsWith("Sibling")?"${markers.forbidden}":"${markers.first}");
+            if(!e.prompt.startsWith("Abstain"))return addContext(/^(Sibling|Own)/.test(e.prompt)?"${markers.forbidden}":"${markers.first}");
           }}),
           hook("prompt.before",{id:"gate",capabilities:{block:"required"},run(e){
             if(e.prompt.startsWith("Deny"))return block("${markers.reason}");
@@ -111,18 +112,36 @@ function assemble(run, market, sink, markers) {
             if(!e.prompt.startsWith("Abstain"))return addContext("${markers.last}");
           }}),
           hook("session.start",{id:"session",capabilities:{"context.add":"required"},run(e,ctx){
-            record("session",e,ctx);return addContext("${markers.session}");
+            record("session",e,ctx);return addContext(e.how==="resume"?"${markers.resumed}":"${markers.session}");
           }})
         ]})
       `,
       );
     }
-    const direct = build(helpers, cwd, { components: { root: "plugin" }, ...(i === 0 ? { entry: "entry.ts" } : {}) });
+    const mixed = namedVersion && i === 0;
+    const direct = build(
+      helpers,
+      cwd,
+      { components: { root: "plugin" }, ...(i === 0 ? { entry: "entry.ts" } : {}) },
+      mixed ? namedVersion : undefined,
+    );
+    mkdirSync(join(market, "plugins"), { recursive: true });
+    if (mixed) {
+      // Native hooks deliberately keep their own protocol. Reimporting a
+      // package with a pre-existing native registration must be rejected.
+      const authored = read(join(direct, "hooks.json")).hooks;
+      assert.deepEqual(authored, { UserPromptSubmit: [command], SessionStart: [command] });
+      const native = read(join(direct, "com.github.copilot/hooks/hooks.json")).hooks;
+      assert.deepEqual(Object.keys(native).sort(), ["sessionStart", "userPromptSubmitted"]);
+      for (const handlers of Object.values(native)) assert.equal(handlers.length, 1);
+      renameSync(direct, join(market, "plugins", name));
+      continue;
+    }
     const moved = join(run, "relocated", name);
     mkdirSync(moved, { recursive: true });
     const source = join(moved, "source");
     renameSync(direct, source);
-    const second = build(helpers, moved, { components: { root: "source" } });
+    const second = build(helpers, moved, { components: { root: "source" } }, namedVersion);
     const inventory = (root) =>
       readdirSync(root, { recursive: true, withFileTypes: true })
         .filter((f) => f.isFile())
@@ -131,7 +150,6 @@ function assemble(run, market, sink, markers) {
     assert.deepEqual(inventory(second), inventory(source));
     for (const path of inventory(source))
       assert.deepEqual(readFileSync(join(second, path)), readFileSync(join(source, path)));
-    mkdirSync(join(market, "plugins"), { recursive: true });
     renameSync(second, join(market, "plugins", name));
   }
   json(join(market, ".github/plugin/marketplace.json"), {
@@ -188,20 +206,33 @@ async function serve(run, market) {
   };
 }
 
-export async function drive({ run, exe, route, playback, negative = false }) {
+export async function drive({ run, exe, route, playback, negative = false, namedVersion }) {
   assert(["dir", "local", "git"].includes(route));
+  assert(!(negative && namedVersion));
   const { playbackLaunch, runLaunched, startModelPlayback } = playback;
   const markers = Object.fromEntries(
-    ["a", "b", "starta", "startb", "first", "last", "reason", "sibling", "session", "forbidden", "failure"].map(
-      (key) => [key, randomUUID()],
-    ),
+    [
+      "a",
+      "b",
+      "starta",
+      "startb",
+      "first",
+      "last",
+      "reason",
+      "sibling",
+      "own",
+      "session",
+      "resumed",
+      "forbidden",
+      "failure",
+    ].map((key) => [key, randomUUID()]),
   );
   const market = join(run, "local market");
   const sink = join(run, "captured");
   const project = join(run, "project");
   mkdirSync(project);
   mkdirSync(sink);
-  assemble(run, market, sink, markers);
+  assemble(run, market, sink, markers, namedVersion);
   const launch = playbackLaunch(project, "copilot", { own: { COPILOT_HOME: "copilot-home" }, drop: COPILOT_DROP });
   const invoke = (args, extra) => runLaunched(launch, exe, args, { extra, timeoutMs: 90000 });
   const checked = async (args) => {
@@ -209,7 +240,7 @@ export async function drive({ run, exe, route, playback, negative = false }) {
     assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
     console.log(result.stdout.trim());
   };
-  await checked(["--version"]);
+  await checked(["--version", "--no-auto-update"]);
   const hosted = route === "git" ? await serve(run, market) : undefined;
   try {
     if (route !== "dir") {
@@ -220,7 +251,9 @@ export async function drive({ run, exe, route, playback, negative = false }) {
     const denied = [];
     const seen = new Set();
     const state = new Map();
-    const verbs = negative ? ["Deny"] : ["Describe", "Deny", "Sibling", "Later", "Fail", "Abstain", "Updated"];
+    const verbs = negative
+      ? ["Deny"]
+      : ["Describe", "Deny", ...(namedVersion ? ["Own"] : []), "Sibling", "Later", "Fail", "Abstain", "Updated"];
     for (const verb of verbs) {
       if (verb === "Updated") {
         const manifest = join(market, "plugins", names[0], "plugin.json");
@@ -295,13 +328,28 @@ export async function drive({ run, exe, route, playback, negative = false }) {
           continue;
         }
         const start = !session;
-        session ??= rows[0]?.input.session_id;
+        session ??= rows.find((row) => row.kind === "a")?.input.session_id;
         assert(session);
+        const portable = rows.filter((row) => row.input.hook_event_name);
+        if (namedVersion) {
+          const native = rows.filter((row) => !row.input.hook_event_name);
+          assert.deepEqual(native.map((row) => row.kind).sort(), ["session", "ts"]);
+          for (const row of native) {
+            const isStart = row.kind === "session";
+            assert.equal(row.harness.id, "copilot");
+            assert.equal(row.harness.nativeEvent, isStart ? "sessionStart" : "userPromptSubmitted");
+            assert.equal(row.input.sessionId, session);
+            assert.equal(row.input.cwd, project);
+            if (isStart) assert.equal(row.input.source, start ? "new" : "resume");
+            else assert.equal(row.input.prompt, prompt);
+            assert.equal(row.root, portable.find((row) => row.kind === "a").PLUGIN_ROOT);
+          }
+        } else assert.equal(rows.length, portable.length);
         for (const [event, kinds] of [
-          ["SessionStart", start ? ["a", "b", "session"] : []],
-          ["UserPromptSubmit", ["a", "b", "ts"]],
+          ["SessionStart", start ? (namedVersion ? ["a", "b"] : ["a", "b", "session"]) : []],
+          ["UserPromptSubmit", namedVersion ? ["a", "b"] : ["a", "b", "ts"]],
         ]) {
-          const group = rows.filter((row) => row.input.hook_event_name === event);
+          const group = portable.filter((row) => row.input.hook_event_name === event);
           assert.deepEqual(group.map((row) => row.kind).sort(), kinds);
           for (const row of group) {
             assert.deepEqual(row.input, {
@@ -326,19 +374,24 @@ export async function drive({ run, exe, route, playback, negative = false }) {
           }
         }
         assert.notEqual(state.get("a"), state.get("b"));
-        if (verb === "Deny" || verb === "Sibling") {
+        if (verb === "Deny" || verb === "Own" || verb === "Sibling") {
           denied.push(prompt);
           assert.equal(server.requests.length, 0);
           assert.equal(result.code, 1);
-          assert(result.stderr.includes(verb === "Deny" ? markers.reason : markers.sibling));
+          assert(
+            result.stderr.includes(verb === "Deny" ? markers.reason : verb === "Own" ? markers.own : markers.sibling),
+          );
         } else {
           assert.equal(result.code, 0, result.stderr);
           assert.equal(server.requests.length, 1);
           assert.equal(count(prompt), 1);
           for (const marker of [...denied, markers.forbidden, markers.failure]) assert.equal(count(marker), 0);
-          for (const key of ["starta", "startb", "session"]) assert.equal(count(markers[key]), 1, key);
+          for (const key of ["starta", "startb"]) assert.equal(count(markers[key]), 1, key);
+          const resumed = namedVersion && !start;
+          assert.equal(count(markers.session), resumed ? 0 : 1);
+          assert.equal(count(markers.resumed), resumed ? 1 : 0);
           const expected = start ? 1 : verb === "Later" ? 2 : 3;
-          assert.equal(count(markers.first + "\\n" + markers.last), expected);
+          assert.equal(count(markers.first + (namedVersion ? "\\n\\n" : "\\n") + markers.last), expected);
           assert.equal(count(markers.a), expected);
           assert.equal(count(markers.b), Math.min(expected, 2));
         }
@@ -353,13 +406,14 @@ export async function drive({ run, exe, route, playback, negative = false }) {
 
 if (import.meta.main) {
   const {
-    values: { prefix, scratch, route, negative },
+    values: { prefix, scratch, route, negative, "named-version": namedVersion },
   } = parseArgs({
     options: {
       prefix: { type: "string" },
       scratch: { type: "string" },
       route: { type: "string", default: "dir" },
       negative: { type: "boolean" },
+      "named-version": { type: "string" },
     },
   });
   const exe = resolve(
@@ -371,5 +425,5 @@ if (import.meta.main) {
   const playback = await import("../../packages/cli/test/harness-playback.ts");
   const run = freshRunFolder(resolve(scratch), "compiler");
   console.log(run);
-  await drive({ run, exe, route, playback, negative });
+  await drive({ run, exe, route, playback, negative, namedVersion });
 }

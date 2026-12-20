@@ -567,13 +567,23 @@ const copilotLegacyToolCallIdValidationRecords: AgentPluginProjectionProfile["so
 
 // A direct read of a standard package is independent of the 1.0 projector
 // and the native hook matrix. Each observation covers just that build.
-export const portableHookEvidence = ["1.0.128", "1.0.129"].map((version) => ({
+const buildsWithBothDrives = ["1.0.128", "1.0.129"];
+export const portableHookEvidence = buildsWithBothDrives.map((version) => ({
   id: `copilot-portable-hooks-${version}`,
   version,
   date: "2026-12-19",
   method: "live-probe" as const,
   artifact: ".capture/agent-plugins-copilot",
   what: "Agent Plugins 1.1.0, Windows and Linux x64, -p, --plugin-dir and local and git marketplaces: the relocated, re-exported package delivered SessionStart once per new session and UserPromptSubmit on every submission. Contexts from two plugins reached the model, either denial prevented the request and its context on resume, nonzero output was discarded, and per-plugin data survived updates.",
+}));
+
+export const mixedHookEvidence = buildsWithBothDrives.map((version) => ({
+  id: `copilot-mixed-hooks-${version}`,
+  version,
+  date: "2026-12-19",
+  method: "live-probe" as const,
+  artifact: ".capture/agent-plugins-copilot",
+  what: "Agent Plugins 1.1.0 with generated native hooks, Windows and Linux x64, -p, --plugin-dir and local and git marketplaces: native sessionStart ran on new sessions and resume, portable SessionStart only on new sessions. Each prompt handler ran once. Denials from the native chain, a local portable command and a second plugin each prevented the request and its context on resume. Context, abstention, nonzero exit and update controls passed.",
 }));
 
 /** Records from the builds of {@link COPILOT_RANGE}; the newer profile cites them. */
@@ -587,6 +597,7 @@ const copilotCurrentValidationRecords: AgentPluginProjectionProfile["source"]["v
     what: "On Windows and Linux x64, -p with --plugin-dir ran none of the re-exported Agent Plugins 1.1.0 SessionStart or UserPromptSubmit commands. The prompt the guard would deny reached the model.",
   },
   ...portableHookEvidence,
+  ...mixedHookEvidence,
   {
     version: "1.0.111",
     date: "2026-12-08",

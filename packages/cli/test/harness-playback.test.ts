@@ -6079,29 +6079,38 @@ export default definePlugin({ name: "pi-sync-playback", hooks: [
   // Watch newer builds too, without widening the checked range. The reference
   // build predates portable execution. The drive checks the actual wire inputs
   // for drift as well as observing the decisions and contexts by effect.
-  const directFloor = adapter?.directAgentPlugin?.validatedOn.map((record) => record.version).sort(semver.compare)[0];
+  const direct = adapter?.directAgentPlugin;
   const version = playbackVersion ?? adapter?.harness.referenceVersion;
-  for (const route of ["dir", "local", "git"]) {
-    it.skipIf(
-      adapter?.id !== "copilot" ||
-        !directFloor ||
-        !version ||
-        !semver.valid(version) ||
-        semver.lt(version, directFloor),
-    )(
-      `executes re-exported Agent Plugins hooks once across plugins, resume and update (${route})`,
-      { timeout: 240_000 },
-      async () => {
-        const run = await mkdtemp(join(tmpdir(), "hooknostic-portable-"));
-        tempDirs.push(run);
-        await drivePortableCopilot({
-          run,
-          exe: "copilot",
-          route,
-          playback: { playbackLaunch, runLaunched, startModelPlayback },
-        });
-      },
-    );
+  for (const named of [false, true]) {
+    const directBuilds = (named ? direct?.nativeCompanion : direct)?.validatedOn
+      .map((record) => record.version)
+      .sort(semver.compare);
+    const directFloor = directBuilds?.[0];
+    for (const route of ["dir", "local", "git"]) {
+      it.skipIf(
+        adapter?.id !== "copilot" ||
+          !directFloor ||
+          !version ||
+          !semver.valid(version) ||
+          semver.lt(version, directFloor),
+      )(
+        `executes ${named ? "native and authored" : "re-exported"} Agent Plugins hooks once across plugins, resume and update (${route})`,
+        { timeout: 240_000 },
+        async () => {
+          const run = await mkdtemp(join(tmpdir(), "hooknostic-portable-"));
+          tempDirs.push(run);
+          await drivePortableCopilot({
+            run,
+            exe: "copilot",
+            route,
+            // On a later watch build, run the newest verified package without
+            // pretending the compiler already has evidence for that client.
+            ...(named ? { namedVersion: directBuilds!.find((v) => v === version) ?? directBuilds!.at(-1) } : {}),
+            playback: { playbackLaunch, runLaunched, startModelPlayback },
+          });
+        },
+      );
+    }
   }
 
   // From 1.0.111 Copilot delivers userPromptSubmitted additionalContext from
