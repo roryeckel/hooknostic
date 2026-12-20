@@ -556,16 +556,31 @@ observed, and on 2.0.17 `run --standalone` exited before a background command fi
 so no result arrived at all. `hooknostic inspect <target>` prints the
 `tool.after.observe` and `tool.after.output.replace` ratings with their rationales.
 
-## Copilot can pass continuation instructions to a native prompt guard
+## Who sent this prompt?
+
+Suppose you type “Review the release”. Now suppose Copilot gives a helper
+that exact task. In the [paired Copilot runs](../.capture/agent-plugins-copilot/README.md#can-a-guard-identify-a-delegated-prompt),
+the portable `UserPromptSubmit` commands received identical input, down
+to the session ID. A guard can block the helper while the parent continues.
+It cannot tell that a person approved anything. A reminder that applies to
+both requests is a good fit; a record of human consent is not.
+
+A [checked package](tutorials/05-portable-hooks.md#check-a-specific-client)
+reports this behavior. Don't suppress duplicate text: a real user may
+submit it again. A native Copilot `prompt.before` hook can declare
+`fields: ["correlation.agentId", "correlation.parentAgentId"]` to see
+the IDs when supplied. Missing IDs don't prove the prompt came from a user.
+
+### Copilot can pass continuation instructions to a native prompt guard
 
 On Copilot CLI 1.0.128 and 1.0.129 in `-p` mode, a native `prompt.before`
 hook received [another plugin's `Stop` reason](../.capture/agent-plugins-copilot/README.md#can-a-siblings-stop-reach-a-native-guard)
 even when its own package excluded `Stop`. Calling `block` prevented
 the follow-up. The same text submitted by the user looked identical
 apart from the timestamp. Don't skip a guard based on matching text.
-For a hook that should run only on external submissions, use the
-[standard export](design.md#131-standalone-agent-plugins-11-export)
-for these root text sessions.
+The [standard export](design.md#131-standalone-agent-plugins-11-export)
+avoided that extra call on a `Stop` continuation. It still ran for
+delegated tasks.
 
 ## A stop hook that prevents must know when to stop
 

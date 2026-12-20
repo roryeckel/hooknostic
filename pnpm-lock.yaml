@@ -349,6 +349,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/sdk
 
+  examples/portable-hooks:
+    dependencies:
+      '@hooknostic/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+
   examples/rewrite-shell:
     dependencies:
       '@hooknostic/sdk':

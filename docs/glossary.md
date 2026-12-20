@@ -100,7 +100,8 @@ handlers → apply → compare against the expected native result.
 ## The ecosystem
 
 **Agent Plugins** — a vendor-neutral packaging standard for portable agent extensions
-(skills, MCP config, `plugin.json` manifest). Hooknostic integrates with it as a peer
+(skills, MCP config, `plugin.json` manifest and, in [1.1, `hooks.json`](tutorials/05-portable-hooks.md)).
+Hooknostic integrates with it as a peer
 ([Decision 0011](decisions/0011-agent-plugin-native-projection.md)); the integration is
 optional and the source package is immutable.
 

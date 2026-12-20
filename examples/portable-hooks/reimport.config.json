@@ -1,0 +1,6 @@
+{
+  "components": { "root": "./dist/portable" },
+  "targets": {
+    "copy": { "format": "agent-plugins", "specVersion": "1.1.0", "output": "./dist/copy" }
+  }
+}

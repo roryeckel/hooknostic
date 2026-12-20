@@ -12,7 +12,12 @@ authoring entry, `@hooknostic/sdk`, needs no Zod; the runtime validation schemas
 are a separate `@hooknostic/sdk/schemas` entry for tooling. Direct skills
 and MCP sources can also be synchronized into a repository without a manifest.
 
-Choose package or project delivery per target. `build` writes native output; `sync`
+With [Agent Plugins 1.1](tutorials/05-portable-hooks.md), `hooks.json`
+can travel with the package. A format target exports that file, combining
+existing commands with compiled TypeScript hooks. `checkAgainst` asks
+whether a named client can run the resulting package.
+
+Choose package or project delivery for native targets. `build` writes output; `sync`
 maintains project discovery files and ownership state, and `verify` detects drift.
 Component support has the same four levels as hook capabilities, with explicit
 [shortfall policies](configuration.md#compatibility-and-component-policies).

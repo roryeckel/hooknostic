@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "release-review",
+  "version": "1.0.0",
+  "description": "Review a release before shipping it"
+}

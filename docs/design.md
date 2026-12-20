@@ -1506,6 +1506,8 @@ handler fails with HN205, even if a native projection could support it.
 Submitting the exact task text externally in the same session produced
 identical input. A guard can block the child request while the parent
 continues. Do not filter repeated text: that would skip a real submission.
+See [the worked example](tutorials/05-portable-hooks.md#check-a-specific-client)
+and [ADR-0058](decisions/0058-agent-plugins-prompt-origin.md).
 
 When passing multiple `--plugin-dir` arguments, use **distinct `name`
 values in `plugin.json`**. Copilot [warned and skipped the second directory](../.capture/agent-plugins-copilot/README.md#what-if-two-plugins-have-the-same-name)
@@ -1705,7 +1707,7 @@ TypeScript hooks can run natively in the **same** package:
 Combining portable `Stop` with a native `prompt.before` fails with HN205.
 Copilot sends the [continuation instructions](../.capture/agent-plugins-copilot/README.md#native-prompt-hooks-and-portable-stop)
 through the native prompt handler again. Portable `UserPromptSubmit` ran
-only for the user submission in these root sessions. To keep a prompt
+for the submission and skipped the continuation. To keep a prompt
 guard and `Stop` together, build the standard package with
 `checkAgainst: ["editor"]` or scope the TypeScript prompt hook to
 `portable` and keep an authored portable guard in `editor`.
