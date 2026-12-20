@@ -1,15 +1,35 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import type { AgentPluginSessionBridge } from "@hooknostic/core";
+import { contentsText } from "@hooknostic/agent-plugin";
+import type { AgentPluginSessionBridge, GeneratedArtifact } from "@hooknostic/core";
 
 import { CODEX_PLUGIN_HOOKS_PATH, CODEX_PLUGIN_MANIFEST_PATH, CODEX_PLUGIN_RUNTIME_PATH } from "./generate.js";
-import { sessionBridgeEvidence } from "./profile.js";
+import { sessionBridgeEvidence, sessionCompanionEvidence } from "./profile.js";
 import { wellFormed } from "./well-formed.js";
 
 const scriptPath = /^(?:runtime\/)?[\w.-]+\.mjs$/;
 const prefix = "${PLUGIN_ROOT}/";
 const packageRoot = "portable";
+const companionPath = "hooknostic/bridge.mjs";
+
+// Only the adapter's own generated document can reach this merge. Keep the
+// native dispatcher's deadlines and failure policy, including prompt guards.
+function companion(files: readonly GeneratedArtifact[]) {
+  const runtime = files.find((file) => file.path === CODEX_PLUGIN_RUNTIME_PATH);
+  const registration = files.find((file) => file.path === CODEX_PLUGIN_HOOKS_PATH);
+  if (
+    !runtime ||
+    !registration ||
+    files.length !== 3 ||
+    !files.some((file) => file.path === CODEX_PLUGIN_MANIFEST_PATH)
+  )
+    throw new Error("Expected the compiled native Codex plugin beside hookBridge.");
+  const document = JSON.parse(contentsText(registration.contents)) as {
+    hooks: Record<string, { hooks: unknown[] }[]>;
+  };
+  return { runtime, document };
+}
 
 /** The nested package owns its files and cwd. Only the outer registration
  * is discoverable by Codex (.capture/agent-plugins-boundaries). */
@@ -18,6 +38,11 @@ export const sessionBridge: AgentPluginSessionBridge = {
   scope:
     "Windows/Linux x64, codex exec, local marketplace, Node on PATH; new root sessions only, packaged SessionStart .mjs scripts at the root or under runtime/. Codex may present large context as a preview with a full-output file.",
   validatedOn: sessionBridgeEvidence,
+  nativeCompanion: {
+    events: ["session.start", "prompt.before"],
+    registration: CODEX_PLUGIN_HOOKS_PATH,
+    validatedOn: sessionCompanionEvidence,
+  },
   packageRoot,
   problems(source, plan, deferredRoots) {
     const problems: string[] = [];
@@ -48,7 +73,7 @@ export const sessionBridge: AgentPluginSessionBridge = {
     return `import { runSessionBridge } from ${JSON.stringify(shim.replaceAll("\\", "/"))};
 await runSessionBridge(${JSON.stringify(plan)}, ${JSON.stringify(packageRoot)});`;
   },
-  compile(manifest, timeout, bundle) {
+  compile(manifest, timeout, bundle, compiled) {
     // As in the native 1.0 projector. Keep the entire 1.1 manifest available
     // to the scripts, including URLs with no established native equivalent.
     const native = {
@@ -63,12 +88,17 @@ await runSessionBridge(${JSON.stringify(plan)}, ${JSON.stringify(packageRoot)});
       hooks: `./${CODEX_PLUGIN_HOOKS_PATH}`,
       ...(manifest.displayName === undefined ? {} : { interface: { displayName: manifest.displayName } }),
     };
-    const command = `node "\${PLUGIN_ROOT}/${CODEX_PLUGIN_RUNTIME_PATH}"`;
-    const hooks = { SessionStart: [{ hooks: [{ type: "command", command, timeout }] }] };
+    const nativeHooks = compiled && companion(compiled);
+    const path = nativeHooks ? companionPath : CODEX_PLUGIN_RUNTIME_PATH;
+    const command = `node "\${PLUGIN_ROOT}/${path}"`;
+    const document = nativeHooks?.document ?? { hooks: {} };
+    const groups = (document.hooks.SessionStart ??= [{ hooks: [] }]);
+    groups[0]!.hooks.push({ type: "command", command, timeout });
     return [
       { path: CODEX_PLUGIN_MANIFEST_PATH, contents: JSON.stringify(native, null, 2) + "\n" },
-      { path: CODEX_PLUGIN_HOOKS_PATH, contents: JSON.stringify({ hooks }, null, 2) + "\n" },
-      { path: CODEX_PLUGIN_RUNTIME_PATH, contents: bundle.code },
+      { path: CODEX_PLUGIN_HOOKS_PATH, contents: JSON.stringify(document, null, 2) + "\n" },
+      ...(nativeHooks ? [nativeHooks.runtime] : []),
+      { path, contents: bundle.code },
     ];
   },
 };

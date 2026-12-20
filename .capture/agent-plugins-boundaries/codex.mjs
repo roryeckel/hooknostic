@@ -23,8 +23,8 @@ const {
   },
 });
 assert(
-  prefix && binary && scratch && (!sessions || ["hooks", "mcp", "bridge", "sizes"].includes(sessions)),
-  "Usage: codex.mjs --prefix <npm prefix> --binary <native executable> --scratch <dir> [--sessions hooks|mcp|bridge|sizes]",
+  prefix && binary && scratch && (!sessions || ["hooks", "mcp", "bridge", "sizes", "mixed"].includes(sessions)),
+  "Usage: codex.mjs --prefix <npm prefix> --binary <native executable> --scratch <dir> [--sessions hooks|mcp|bridge|sizes|mixed]",
 );
 const exe = resolve(binary);
 assertScratchInstall(exe, resolve(prefix), npmGlobalModules());
@@ -43,9 +43,10 @@ reportProfileLimit("codex", project);
 writeCodexAccountSkillRules({ codexHome: launch.values.CODEX_HOME, projectDir: project, root: launch.root });
 const probe = await codexProbe({ run, launch, exe, playbackQuiet, runLaunched, startModelPlayback });
 const { capture, install, json, turn, version } = probe;
-if (sessions === "bridge" || sessions === "sizes") {
-  const drive = sessions === "bridge" ? driveBridge : driveBridgeSizes;
-  await drive(probe, version.split(" ").at(-1));
+if (sessions === "bridge" || sessions === "mixed") {
+  await driveBridge(probe, version.split(" ").at(-1), sessions === "mixed");
+} else if (sessions === "sizes") {
+  await driveBridgeSizes(probe, version.split(" ").at(-1));
 } else if (sessions) {
   await driveSessions(probe, sessions);
 } else {

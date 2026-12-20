@@ -1,16 +1,17 @@
 import { type AgentPluginFile, type AgentPluginPackageV1_1, serializeAgentPlugin } from "@hooknostic/agent-plugin";
 import { STANDARD_COMMAND_CONCURRENCY, standardCommandBudgetMs, type StandardSessionPlan } from "@hooknostic/runtime";
-import { hookAppliesToTarget, type HooknosticConfig } from "@hooknostic/sdk";
+import type { HooknosticConfig } from "@hooknostic/sdk";
 
-import type { AgentPluginSessionBridge, HarnessAdapter, TargetSpec } from "./adapter.js";
+import type { AgentPluginSessionBridge, GeneratedArtifact, HarnessAdapter, TargetSpec } from "./adapter.js";
 import { diagnosticsFromAgentPluginIssues } from "./agent-plugin.js";
 import type { AgentPluginTargetReport } from "./build.js";
 import { type Diagnostic, hasFatal } from "./diagnostics.js";
 import type { PluginIR } from "./ir.js";
+import { nativeCompanion, type NativeCompanionReport } from "./native-companion.js";
 import { effectiveCompatibility, effectiveRuntime } from "./policy.js";
 import { authoredCommands, packageEvidence, STANDARD_NODE, type StandardPlan } from "./standard.js";
 
-export interface SessionBridgeReport {
+export interface SessionBridgeReport extends NativeCompanionReport {
   specVersion: "1.1.0";
   route: "unavailable" | "deferred" | "translated";
   authored: StandardPlan["authored"];
@@ -28,7 +29,11 @@ export function resolveSessionBridge(adapter: HarnessAdapter, version: string) {
   const profile = adapter.sessionBridge;
   if (profile?.specVersion !== "1.1.0") return;
   const evidence = packageEvidence(profile.validatedOn, version);
-  if (evidence) return { profile, evidence };
+  if (evidence) {
+    const companion = profile.nativeCompanion;
+    const nativeEvidence = companion && packageEvidence(companion.validatedOn, version);
+    return { profile, evidence, nativeEvidence };
+  }
 }
 
 /** Only this inventory may supply a child: never use a script from the wrapper. */
@@ -73,11 +78,13 @@ export function planSessionBridge(
   const route = resolveSessionBridge(adapter, target.version);
   const { timeoutMs = 5_000, maxOutputBytes = 1024 * 1024 } = config.targets[target.id]!.hookBridge!;
   const authored = authoredCommands(source);
+  const selected = nativeCompanion(entry, adapter, target, route?.profile.nativeCompanion);
   const budget = standardCommandBudgetMs(authored.length, timeoutMs);
   const bridge: SessionBridgeReport = {
     specVersion: source.specVersion,
     route: "unavailable",
     authored,
+    ...selected.report,
     timeoutMs,
     maxOutputBytes,
     concurrency: STANDARD_COMMAND_CONCURRENCY,
@@ -95,11 +102,7 @@ export function planSessionBridge(
   }
   if (config.components?.runtimePackage || Object.keys(config.components?.mcpEnvironment ?? {}).length)
     reject("hookBridge cannot install runtimePackage or forward mcpEnvironment.");
-  for (const hook of entry?.hooks ?? [])
-    if (hookAppliesToTarget(hook, target.id))
-      reject(
-        `Native hook "${hook.id}" has no verified dispatcher beside hookBridge. Export and re-import a standard group or scope it out.`,
-      );
+  for (const problem of selected.problems) reject(problem);
   if (!authored.length) reject("hookBridge requires at least one selected SessionStart command.");
   for (const { pointer, event, command } of authored)
     if (event !== "SessionStart" || command !== "node")
@@ -125,6 +128,7 @@ export function prepareSessionBridge(
   profile: AgentPluginSessionBridge,
   target: TargetSpec,
   report: AgentPluginTargetReport,
+  compiled: readonly GeneratedArtifact[],
   materialized: AgentPluginFile[],
   deferredRoots: readonly string[],
 ) {
@@ -138,7 +142,12 @@ export function prepareSessionBridge(
     diagnostics,
     entry: profile.entry(plan),
     emit(bundle: Parameters<AgentPluginSessionBridge["compile"]>[2]) {
-      const wrapper = profile.compile(output.package!.manifest, bridge.nativeTimeoutSeconds, bundle);
+      const wrapper = profile.compile(
+        output.package!.manifest,
+        bridge.nativeTimeoutSeconds,
+        bundle,
+        bridge.native.length ? compiled : undefined,
+      );
       const files = output.files.map((file) => ({ ...file, path: prefix(file.path) }));
       bridge.route = deferredRoots.length ? "deferred" : "translated";
       report.components["agent-plugin.manifest"] = { support: "emulated", discovered: 1, emitted: 1, skipped: 0 };

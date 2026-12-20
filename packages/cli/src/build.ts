@@ -14,15 +14,14 @@ import type { CommandIO } from "./check.js";
 export function describePackageHooks(target: BuildTargetReport): string[] {
   const selection = (target.standard ?? target.projection)?.authorExclusions?.hookEvents;
   const lines = (selection?.omitted ?? []).map(({ pointer }) => `excluded authored command: ${pointer}`);
-  const direct = target.projection?.direct;
-  if (direct)
-    lines.push(
-      `Agent Plugins ${direct.specVersion}: ${direct.route}, ${direct.authored.length} authored commands, ${direct.native.length} native hooks${direct.scope ? ` — ${direct.scope}` : ""}`,
-    );
   const bridge = target.projection?.bridge;
+  const hooks = bridge ?? target.projection?.direct;
+  if (hooks)
+    lines.push(
+      `Agent Plugins ${hooks.specVersion}: ${hooks.route}, ${hooks.authored.length} authored commands, ${hooks.native.length} native hooks${hooks.scope ? ` — ${hooks.scope}` : ""}`,
+    );
   if (bridge)
     lines.push(
-      `Agent Plugins ${bridge.specVersion}: ${bridge.route}, ${bridge.authored.length} authored commands${bridge.scope ? ` — ${bridge.scope}` : ""}`,
       `hookBridge: ${bridge.timeoutMs} ms, ${bridge.maxOutputBytes} combined stdout/stderr bytes per command, ${bridge.concurrency} concurrent, ${bridge.nativeTimeoutSeconds} s native timeout; Node ${bridge.node}`,
     );
   for (const client of target.standard?.clients ?? [])

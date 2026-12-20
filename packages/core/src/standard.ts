@@ -116,7 +116,14 @@ export function packageEvidence(records: DirectAgentPluginProfile["validatedOn"]
   const reading = readingOf(version);
   const requested = targetSpans(version, reading);
   const evidence = records.filter(
-    (record) => semver.valid(record.version) && reaches(requested, targetSpans(record.version, reading)),
+    // Adapter registries can also come from JavaScript. Enforce the same
+    // named live-probe contract here as in the type: rolling records lack an id.
+    (record) =>
+      record.id &&
+      record.artifact &&
+      record.method === "live-probe" &&
+      semver.valid(record.version) &&
+      reaches(requested, targetSpans(record.version, reading)),
   );
   if (
     !evidence.length ||

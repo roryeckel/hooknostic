@@ -6,6 +6,7 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { verifyCompanion, writeCompanion } from "./codex-mixed.mjs";
 import { delegation, verifyDelegation } from "./codex-sessions.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
@@ -24,7 +25,7 @@ function build(cwd, config) {
   );
 }
 
-export async function driveBridge({ run, project, capture, json, install, turn }, targetVersion) {
+export async function driveBridge({ run, project, capture, json, install, turn }, targetVersion, mixed = false) {
   const markers = { a: randomUUID(), b: randomUUID() };
   async function add(key, release) {
     const market = `bridge-${key}`;
@@ -85,10 +86,12 @@ export async function driveBridge({ run, project, capture, json, install, turn }
       components: { root: "plugin" },
       targets: { portable: { format: "agent-plugins", specVersion: "1.1.0", output: "export" } },
     });
-    // The compiler of the native package gets only the relocated export.
+    // Only the mixed control also gets a new entry and its own SDK.
     const consumer = join(work, `consumer-${release}`);
     cpSync(join(source, "export"), join(consumer, "input"), { recursive: true });
+    if (mixed) cpSync(sdk, join(consumer, "node_modules/@hooknostic/sdk"), { recursive: true });
     const report = build(consumer, {
+      ...(mixed && writeCompanion(consumer, key, release, capture)),
       components: { root: "input" },
       targets: {
         editor: { adapter: "codex", delivery: "package", version: targetVersion, output: "native", hookBridge: {} },
@@ -100,6 +103,9 @@ export async function driveBridge({ run, project, capture, json, install, turn }
     const portable = read(join(pkg, "portable/hooks.json"));
     assert.equal(portable.hooks.SessionStart.length, 8);
     assert.deepEqual(portable, read(join(consumer, "input/hooks.json")));
+    // Fail just the native dispatcher in a new scratch release. Its
+    // onFailure policy must protect the prompt; the bridge must still run.
+    if (release === "1.0.2") writeFileSync(join(pkg, "hooknostic/hooknostic.mjs"), "process.exitCode=1;");
     if (release === "1.0.0") {
       json(join(work, ".agents/plugins/marketplace.json"), {
         name: market,
@@ -113,12 +119,18 @@ export async function driveBridge({ run, project, capture, json, install, turn }
   await add("a", "1.0.0");
   await add("b", "1.0.0");
   const first = await turn("new", markers);
-  const session = first.rows[0]?.input.session_id;
+  const session = first.rows.find((row) => row.input)?.input.session_id;
   assert(session, first.result.stderr);
   const resume = await turn("resume", markers, session);
   await add("a", "1.0.1");
   const updated = await turn("updated", markers, undefined, delegation());
-  verifyBridge({ first, resume, updated }, project);
+  const steps = { first, resume, updated };
+  if (!mixed) return verifyBridge(steps, project);
+  const denyA = await turn("deny-a", markers);
+  const denyB = await turn("deny-b", markers, session);
+  await add("a", "1.0.2");
+  const failure = await turn("failure", markers);
+  verifyBridge(verifyCompanion({ ...steps, denyA, denyB, failure }, project, kinds.length), project);
 }
 
 export function verifyBridge({ first, resume, updated }, project) {

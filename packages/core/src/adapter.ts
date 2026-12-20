@@ -522,6 +522,13 @@ export interface DirectPackageInventory {
   deferredRoots?: readonly string[];
 }
 
+/** Coexistence needs its own evidence, independently for each route. */
+export interface NativeCompanionProfile {
+  readonly events: readonly HookIR["event"][];
+  readonly registration: string;
+  readonly validatedOn: DirectAgentPluginProfile["validatedOn"];
+}
+
 /** Direct consumption of an unchanged package. Native capabilities, native
  * projections and the scheduled playback record cannot establish this route.
  * Each record covers one exact build, under the stated conditions only. */
@@ -542,11 +549,7 @@ export interface DirectAgentPluginProfile {
   };
   /** Only when these builds also ran a native dispatcher alongside the
    * standard commands. The shared writer owns plugin.json in both cases. */
-  readonly nativeCompanion?: {
-    readonly events: readonly HookIR["event"][];
-    readonly registration: string;
-    readonly validatedOn: DirectAgentPluginProfile["validatedOn"];
-  };
+  readonly nativeCompanion?: NativeCompanionProfile;
   /** Other limits of this route, checked against the final package. */
   problems(source: AgentPluginPackageV1_1, inventory: DirectPackageInventory): string[];
 }
@@ -557,6 +560,7 @@ export interface AgentPluginSessionBridge {
   readonly specVersion: "1.1.0";
   readonly scope: string;
   readonly validatedOn: DirectAgentPluginProfile["validatedOn"];
+  readonly nativeCompanion?: NativeCompanionProfile;
   /** Relative directory in the wrapper, invisible to native hook discovery. */
   readonly packageRoot: string;
   problems(source: AgentPluginPackageV1_1, plan: StandardSessionPlan, deferredRoots: readonly string[]): string[];
@@ -565,6 +569,8 @@ export interface AgentPluginSessionBridge {
     manifest: AgentPluginPackageV1_1["manifest"],
     timeoutSeconds: number,
     bundle: RuntimeBundle,
+    /** The complete output of the native compiler when the entry also targets this package. */
+    native?: readonly GeneratedArtifact[],
   ): GeneratedArtifact[];
 }
 

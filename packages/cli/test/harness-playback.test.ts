@@ -4869,34 +4869,41 @@ describe.skipIf(adapter === undefined)(`offline harness playback: ${selected || 
 
   // Watch later clients with a verified package. Passing playback alone
   // never extends the range the compiler accepts.
-  const bridgeBuilds = adapter?.sessionBridge?.validatedOn.map((record) => record.version).sort(semver.compare);
   const bridgeClient = playbackVersion ?? adapter?.harness.referenceVersion;
-  it.skipIf(
-    adapter?.id !== "codex" ||
-      !bridgeBuilds?.[0] ||
-      !bridgeClient ||
-      !semver.valid(bridgeClient) ||
-      semver.lt(bridgeClient, bridgeBuilds[0]),
-  )(
-    "hosts translated Agent Plugins SessionStart across installs, resume, delegation and update",
-    async () => {
-      const run = await mkdtemp(join(tmpdir(), "hooknostic-bridge-"));
-      tempDirs.push(run);
-      const project = join(run, "project");
-      await mkdir(project);
-      const probe = await codexProbe({
-        run,
-        launch: codexLaunch(project),
-        exe: "codex",
-        playbackQuiet,
-        runLaunched,
-        startModelPlayback,
-      });
-      expect(probe.version.split(" ").at(-1)).toBe(bridgeClient);
-      await driveBridge(probe, bridgeBuilds!.find((v) => v === bridgeClient) ?? bridgeBuilds!.at(-1));
-    },
-    240_000,
-  );
+  for (const mixed of [false, true]) {
+    const bridge = adapter?.sessionBridge;
+    const builds = (mixed ? bridge?.nativeCompanion : bridge)?.validatedOn
+      .map((record) => record.version)
+      .sort(semver.compare);
+    it.skipIf(
+      adapter?.id !== "codex" ||
+        !builds?.[0] ||
+        !bridgeClient ||
+        !semver.valid(bridgeClient) ||
+        semver.lt(bridgeClient, builds[0]),
+    )(
+      mixed
+        ? "hosts translated SessionStart beside native session and prompt hooks"
+        : "hosts translated Agent Plugins SessionStart across installs, resume, delegation and update",
+      async () => {
+        const run = await mkdtemp(join(tmpdir(), "hooknostic-bridge-"));
+        tempDirs.push(run);
+        const project = join(run, "project");
+        await mkdir(project);
+        const probe = await codexProbe({
+          run,
+          launch: codexLaunch(project),
+          exe: "codex",
+          playbackQuiet,
+          runLaunched,
+          startModelPlayback,
+        });
+        expect(probe.version.split(" ").at(-1)).toBe(bridgeClient);
+        await driveBridge(probe, builds!.find((v) => v === bridgeClient) ?? builds!.at(-1), mixed);
+      },
+      240_000,
+    );
+  }
 
   // The Codex half of the same claim the Claude lane above establishes, and the
   // reason no paid probe is needed for it: `.capture/codex-native-mcp` already
