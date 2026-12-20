@@ -105,6 +105,41 @@ outputs and roots, the actual files, and the next model messages. A
 byte-identical re-export tests execution; it cannot recover the original
 TypeScript field declarations from the command.
 
+### What does onHookError cover in a generated command?
+
+**Live probe, 2026-12-20.** Copilot CLI 1.0.128 and 1.0.129, Windows
+and Linux x64, headless `-p`, `--plugin-dir`. Fresh homes and loopback
+chat completions as above. Build a checked portable export containing
+`prompt.before` and `tool.before`, each with required `block`. Run
+separately with `runtime.onHookError` set to `"continue"` and `"block"`.
+Move the package to a new directory. Change the test instruction in an
+external file, so each policy's package stays byte-identical across cases.
+
+For the prompt check, count actual model requests. For the tool check,
+script one `view` of a fresh file with a random marker and look for
+the marker in the tool reply in the model's next request. Use a new
+session per case. Record entry into the module or handler. Replay the
+generated command with the same input (the allowed control's input for
+a module that never loaded) to distinguish a successful empty reply
+from a nonzero exit.
+
+- Explicit `block` denied under either policy. A successful handler
+  returning nothing let the prompt or read through.
+- Throwing in `run` and exceeding a 100 ms handler timeout yielded
+  exit 0 and a `deny` under `"block"`. Copilot printed the reason and
+  made no request for a blocked prompt. A blocked read returned the
+  reason instead of the marker. Under `"continue"` the command exited
+  0 with no reply and the action proceeded.
+- Throwing at module load, before `run`, produced exit 1, no stdout,
+  and an internal error on stderr. Both policies let the prompt reach
+  the model and the read return the marker.
+
+The standard assigns no decision to a failed process. It leaves the
+choice of preventing a [prompt](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#735-userpromptsubmit)
+or a [tool call](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#736-pretooluse)
+on that failure to the client. These runs tested a caught import error,
+not a missing executable, client deadline or process crash.
+
 ### Continuations in a standard package
 
 `Stop` has no prompt. A file outside the installed packages tells the

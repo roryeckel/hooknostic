@@ -104,8 +104,8 @@ async function plugin(root: string, handlers: unknown[], version = "1.1.0") {
   return dir;
 }
 
-function run(root: string, event: string, payload?: string | object) {
-  const result = spawnSync(process.execPath, ["runtime/hooknostic.mjs", event], {
+function invoke(root: string, event: string, payload?: string | object) {
+  return spawnSync(process.execPath, ["runtime/hooknostic.mjs", event], {
     cwd: root,
     input: JSON.stringify({
       hook_event_name: event,
@@ -116,6 +116,10 @@ function run(root: string, event: string, payload?: string | object) {
     encoding: "utf8",
     timeout: 15_000,
   });
+}
+
+function run(root: string, event: string, payload?: string | object) {
+  const result = invoke(root, event, payload);
   expect(result.status, result.stderr).toBe(0);
   return result.stdout === "" ? "" : JSON.parse(result.stdout);
 }
@@ -303,6 +307,98 @@ describe("Agent Plugins 1.1 export", () => {
     expect(result.stderr).toMatch(/event 3: .*profile/);
     expect(result.stderr).toMatch(/event 4: .*correlation/);
   }, 30_000);
+
+  it("distinguishes a generated handler denial from a failed module load in both reports and the shipped command", async () => {
+    const targets = {
+      portable: { ...portable, checkAgainst: ["editor"] },
+      editor: editor(verified[0]!),
+      prompt: { ...portable, output: "prompt" },
+    };
+    const runtime = { onHookError: "block" };
+    const root = await project({ entry: "entry.ts", runtime, targets });
+    await source(
+      root,
+      `import {hook,definePlugin} from "@hooknostic/sdk";
+       import {existsSync} from "node:fs";
+       if (existsSync("broken-import")) throw new Error("policy failed to load");
+       const run=()=>{throw new Error("policy failed in run")};
+       export default definePlugin({name:"review",hooks:[
+         hook("prompt.before",{id:"prompt",run}),
+         hook("tool.before",{id:"read",targets:{include:["portable"]},run}),
+         hook("session.start",{id:"start",run}),
+       ]});`,
+    );
+    for (const action of ["check", "build"]) {
+      const args = [action, "--target", "portable"];
+      const target = JSON.parse(command(root, ...args, "--json")).targets.portable;
+      expect(target.agentCompatibility).toBe("checked");
+      expect(target.standard.failurePolicy).toEqual({
+        onHookError: "block",
+        denyOnHandlerError: { UserPromptSubmit: "prompt.before.block", PreToolUse: "tool.before.block" },
+        moduleLoadFailure: "failed-invocation",
+        processFailure: "client-decides",
+      });
+      expect(command(root, ...args)).toMatch(/onHookError: block.*UserPromptSubmit.*PreToolUse.*module.*client/);
+    }
+    const standalone = JSON.parse(command(root, "check", "--target", "prompt", "--json")).targets.prompt;
+    expect(standalone.standard.failurePolicy.denyOnHandlerError).toEqual({ UserPromptSubmit: "prompt.before.block" });
+    const dist = join(root, "dist");
+    const denial = { decision: "deny", reason: expect.stringContaining("policy failed in run") };
+    expect(run(dist, "UserPromptSubmit", "review")).toEqual(denial);
+    expect(run(dist, "PreToolUse", { tool_name: "read", tool_input: {}, tool_use_id: "c" })).toEqual(denial);
+    expect(run(dist, "SessionStart")).toBe("");
+    await writeFile(join(dist, "broken-import"), "");
+    const failed = invoke(dist, "UserPromptSubmit", "review");
+    expect(failed.status, failed.stderr).toBe(1);
+    expect(failed.stderr).toContain("policy failed to load");
+    expect(failed.stdout).toBe("");
+    await rm(join(dist, "broken-import"));
+    await writeFile(
+      join(root, config),
+      `export default ${JSON.stringify({ components: { root: "dist" }, runtime, targets: { prompt: targets.prompt } })}`,
+    );
+    const copy = JSON.parse(command(root, "check", "--json")).targets.prompt;
+    expect(copy.standard.authored).toHaveLength(3);
+    expect(copy.standard).not.toHaveProperty("failurePolicy");
+  }, 60_000);
+
+  it("requires denial evidence for a generated observer only when its error policy can deny", async () => {
+    const targets = { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified[0]!) };
+    const root = await project({ entry: "entry.ts", targets });
+    await source(
+      root,
+      `import {hook,definePlugin} from "@hooknostic/sdk";export default definePlugin({
+       name:"review",hooks:[hook("tool.before",{id:"observer",run:()=>undefined})]})`,
+    );
+    const adapter = copilotAdapter();
+    const profile = adapter.directAgentPlugin!;
+    const rule = profile.generatedOnly!;
+    const generatedOnly = { ...rule, capabilities: rule.capabilities.filter((id) => id !== "tool.before.block") };
+    const check = () =>
+      buildProject({
+        configPath: join(root, config),
+        registry: { copilot: { ...adapter, directAgentPlugin: { ...profile, generatedOnly } } },
+        targets: ["portable"],
+        dryRun: true,
+      });
+    const allowed = await check();
+    expect(allowed.ok).toBe(true);
+    await writeFile(
+      join(root, config),
+      `export default {entry:"entry.ts",runtime:{onHookError:"block"},targets:${JSON.stringify(targets)}}`,
+    );
+    const refused = await check();
+    expect(refused.ok).toBe(false);
+    expect(refused.report.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "HN205",
+        message: expect.stringMatching(/PreToolUse\/0.*tool.before.block.*onHookError/),
+      }),
+    );
+    expect(allowed.report.targets.portable?.standard).toMatchObject({
+      failurePolicy: { onHookError: "continue", denyOnHandlerError: {} },
+    });
+  });
 
   it("checks independent tool groups but refuses the identical opaque re-import", async () => {
     const targets = { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified.join(" || ")) };

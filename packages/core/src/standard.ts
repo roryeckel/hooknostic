@@ -12,7 +12,7 @@ import {
 } from "@hooknostic/agent-plugin";
 import { standardCapabilities, standardEvents, standardFields } from "@hooknostic/runtime";
 import type { AgentPluginsTargetConfig, CapabilityId, HooknosticConfig, SupportLevel } from "@hooknostic/sdk";
-import { hookAppliesToTarget, observeCapability } from "@hooknostic/sdk";
+import { capabilityForEffect, hookAppliesToTarget, observeCapability } from "@hooknostic/sdk";
 
 import {
   type AdapterRegistry,
@@ -42,6 +42,14 @@ export interface StandardIdentity {
 
 export interface StandardPlan {
   groups: { event: AgentPluginHookEvent; hookIds: string[]; pointer: string }[];
+  /** This build's generated groups only. An imported command owns its own policy. */
+  failurePolicy?: {
+    onHookError: "continue" | "block";
+    denyOnHandlerError: Partial<Record<AgentPluginHookEvent, CapabilityId>>;
+    moduleLoadFailure: "failed-invocation";
+    /** Only the client can prevent a prompt or tool call on a failed invocation. */
+    processFailure: "client-decides";
+  };
   authored: { event: AgentPluginHookEvent; pointer: string; command: string }[];
   requirements: CapabilityResolution[];
   clients: {
@@ -71,12 +79,17 @@ export function standardPlan(
 ): StandardPlan {
   const id = analysis.target;
   const byEvent = new Map<AgentPluginHookEvent, string[]>();
+  const { onHookError } = effectiveRuntime(config);
+  const denyOnHandlerError: Partial<Record<AgentPluginHookEvent, CapabilityId>> = {};
   for (const hook of ir.hooks) {
     const event = standardEvent(hook.event);
     if (!event || !hookAppliesToTarget(hook, id)) continue;
     const ids = byEvent.get(event) ?? [];
     ids.push(hook.id);
     byEvent.set(event, ids);
+    // Dispatch can deny on a throw or timeout even in an observer (ADR-0039).
+    const block = capabilityForEffect(hook.event, "block");
+    if (onHookError === "block" && block && standardCapabilities[block] === "exact") denyOnHandlerError[event] = block;
   }
   const authored = source?.specVersion === "1.1.0" ? authoredCommands(source) : [];
   const external = new Set(authored.map((h) => h.command).filter((command) => !command.startsWith("./")));
@@ -103,7 +116,15 @@ export function standardPlan(
         : [];
     }),
     externalCommands: [...external],
-    ...(byEvent.size ? { node: STANDARD_NODE } : {}),
+    ...(byEvent.size > 0 && {
+      node: STANDARD_NODE,
+      failurePolicy: {
+        onHookError,
+        denyOnHandlerError,
+        moduleLoadFailure: "failed-invocation",
+        processFailure: "client-decides",
+      },
+    }),
   };
 }
 
@@ -225,9 +246,16 @@ export function directProblems(
         if (!rule.fields.includes(field))
           problems.push(`${pointer}: hook "${hook.id}" requires ${field}. ${rule.scope}`);
     }
-    for (const { hookId, capability, support } of generated.plan.requirements)
-      if (ids.has(hookId) && support !== "unsupported" && !rule.capabilities.includes(capability))
+    const policyBlock = generated.plan.failurePolicy?.denyOnHandlerError[event];
+    let declaredBlock = false;
+    for (const { hookId, capability, support } of generated.plan.requirements) {
+      if (!ids.has(hookId) || support === "unsupported") continue;
+      if (capability === policyBlock) declaredBlock = true;
+      if (!rule.capabilities.includes(capability))
         problems.push(`${pointer}: no verified generated ${capability} for hook "${hookId}".`);
+    }
+    if (policyBlock && !declaredBlock && !rule.capabilities.includes(policyBlock))
+      problems.push(`${pointer}: no verified generated ${policyBlock} for runtime.onHookError: "block".`);
   }
   return problems.concat(profile.problems(source, inventory));
 }
