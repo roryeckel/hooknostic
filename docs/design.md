@@ -2053,8 +2053,9 @@ inventoried file under `components.sourceFiles`; the source content digest cover
 those files' paths, bytes, and modes. A 1.1 package uses the order of
 `sourceFiles` for this digest, so the same inventory has the same digest
 when exported, reloaded or assembled from per-target inventories. The
-separate 1.1 output digest uses the same locale-independent path ordering
-and includes directories. Claude
+separate 1.1 output digest includes directories. Both that digest and
+`authorExclusions.matches` use the same locale-independent full path
+order as `sourceFiles`. Claude
 projection retains existing package directories used as portable MCP working
 directories, even when they are empty; these appear in the target projection's
 `directories` list and content digest. Staging validates their paths and file
