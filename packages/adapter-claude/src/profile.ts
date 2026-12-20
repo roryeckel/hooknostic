@@ -536,6 +536,22 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           artifact: "fixtures/claude/2.1/model",
           what: 'The same session\'s PreToolUse, PostToolUse and Stop payloads (pre-tool-bash-model, post-tool-bash-model, stop-model), decoded for 2.1.347 on: model is the --model name ("hooknostic-drift"), as model.id, and no provider (ADR-0049).',
         },
+        {
+          id: "claude-plugin-installations-2.1.238",
+          version: "2.1.238",
+          date: "2026-12-19",
+          method: "live-probe",
+          artifact: ".capture/agent-plugins-boundaries",
+          what: "Windows and Linux x64, -p: no Agent Plugins 1.1 SessionStart, UserPromptSubmit or Stop command ran via --plugin-dir or a local marketplace. Only one of two enabled same-name native installs ran hooks. Disabling it let the other run and retain state across update. Two distinct names, harbor@lab-tests and harbor-lab@tests, shared saved data. Separate same-name --plugin-dir runs also shared state.",
+        },
+        {
+          id: "claude-plugin-installations-2.1.353",
+          version: "2.1.353",
+          date: "2026-12-19",
+          method: "live-probe",
+          artifact: ".capture/agent-plugins-boundaries",
+          what: "Windows and Linux x64, -p: no Agent Plugins 1.1 SessionStart, UserPromptSubmit or Stop command ran via --plugin-dir or a local marketplace. Only one of two enabled same-name native installs ran hooks. Disabling it let the other run and retain state across update. The installer refused harbor-lab@tests because it would share saved data with harbor@lab-tests. Separate same-name --plugin-dir runs shared state.",
+        },
       ],
       notes: [
         "https://code.claude.com/docs/en/hooks (fetched 2026-08-20)",

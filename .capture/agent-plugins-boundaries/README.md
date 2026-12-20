@@ -503,3 +503,80 @@ The native decoder already copies this optional field to
 `correlation.agentId`. These controls back its rating in each profile.
 They do not give the portable protocol an agent id or make the native
 call id unique.
+
+## Which Claude Code installations run hooks?
+
+**Live probes, 2026-12-19.** Claude Code 2.1.238 and 2.1.353, Windows
+and Linux x64 (Ubuntu under WSL2), Node 24.20.0, headless `-p`. Does
+installing an export run its commands? Could a native registration per
+plugin reach every enabled installation and give each its own data?
+
+### Reproduce the installation controls
+
+Run `pnpm run bundle` at the workspace root. Use an empty absolute npm
+prefix per build and a scratch directory outside the checkout:
+
+```sh
+npm install --prefix "$prefix" --ignore-scripts --no-save --package-lock=false @anthropic-ai/claude-code-linux-x64@2.1.353
+node --experimental-strip-types .capture/agent-plugins-boundaries/claude.mjs --prefix "$prefix" --scratch "$scratch"
+```
+
+Repeat with 2.1.238. On Windows use `@anthropic-ai/claude-code-win32-x64`.
+The [runner](claude.mjs) prints a new run folder. It uses a fresh
+`CLAUDE_CONFIG_DIR` and project, user-scope installs from two local
+marketplaces and a loopback model scripted to answer with text. Linux
+had only loopback up. Keep `operations.json`, `captured/`, the per-turn
+records and `installations.json` local. The [verifier](claude-verify.mjs)
+compares `plugin list --json` with the actual invocations and checks
+fresh context markers in the request **messages**. Every turn made one
+agent request. The verifier ignores requests without tools.
+
+### Direct delivery
+
+The production CLI built a hook-only 1.1 export with a packaged Node
+command on `SessionStart`, `UserPromptSubmit` and `Stop`. The runner
+moved the directory, checked its declarations and invoked the script
+once with a constructed start. The [script](claude-hook.mjs) writes
+a record before parsing stdin. This self-check is separate from the
+Claude sessions.
+
+Neither build produced a portable invocation record, whether the export
+was the only test plugin or ran alongside native controls. This held
+with `--plugin-dir` and after `plugin install portable@tests` succeeded
+and the list showed it enabled. That establishes the missing execution,
+not the stage at which the client lost it.
+
+### Native registration and state
+
+Each native plugin had its own script filename, the same three events in
+`hooks/hooks.json` and a distinct per-invocation token. The native process
+ran in the project. The `CLAUDE_PLUGIN_ROOT` and `CLAUDE_PLUGIN_DATA`
+environment values matched the corresponding expanded arguments. The
+root was the local source directory. The data directory existed before
+the hook wrote its first marker.
+
+- **Two source directories, one name.** In separate `--plugin-dir`
+  sessions the two `harbor` plugins both used `plugins/data/harbor-inline`
+  under the config directory. The second read the first's marker.
+- **Two marketplaces, one name.** After installing `harbor@tests` and
+  then `harbor@lab-tests`, the client listed both as enabled. Only
+  `harbor@tests` recorded the three events, on startup and resume. The
+  distinct `control@tests` ran beside it. Native `SessionStart` ran
+  again on resume with `source: "resume"` and the same session id.
+  Disabling just `harbor@tests` let `harbor@lab-tests` run all three
+  hooks. Its data was distinct, and the updated plugin (1.0.0 → 1.1.0)
+  read its original marker. This is the observed installation order;
+  the probe does not infer a general precedence rule.
+- **Two names, one data path.** On 2.1.238 `harbor-lab@tests` installed
+  alongside `harbor@lab-tests`. Both ran and the former read the latter's
+  marker in `plugins/data/harbor-lab-tests`. On 2.1.353 installation
+  failed with an explicit shared-data diagnostic. The existing plugin
+  and the control kept running. Each platform recorded 39 native
+  invocations on 2.1.238 and 36 on 2.1.353.
+
+A bridge inside a plugin cannot run handlers for an enabled installation
+that receives no callback ([§7.3.3](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#733-command-execution-and-results)).
+Nor does a writable directory alone establish the
+[per-installation state contract](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#91-subprocess-environment).
+The newer installer's refusal addresses the tested data-path conflict,
+not the missing callbacks. These controls qualify no portable route.

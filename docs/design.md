@@ -1500,6 +1500,13 @@ delivery under the reported conditions, not the behavior of your code.
 An uncovered build, missing route, additional component or unverified
 handler fails with HN205, even if a native projection could support it.
 
+Successful installation alone is insufficient. In the
+[Claude Code probes](../.capture/agent-plugins-boundaries/README.md#which-claude-code-installations-run-hooks)
+the marketplace listed the standard export as enabled, but its session,
+prompt and stop commands never ran. With two enabled native plugins of
+the same name from different marketplaces, only one ran hooks. Neither
+direct delivery nor translation is verified for Claude Code.
+
 Format targets use neither `adapter`, `version`, `delivery` nor native
 packaging options and have no `sync` or `verify` placement.
 
