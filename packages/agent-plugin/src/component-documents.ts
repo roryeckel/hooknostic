@@ -1,4 +1,4 @@
-import { parseDocumentJson } from "./document-json.js";
+import { type DuplicateKeys, parseDocumentJson } from "./document-json.js";
 import { isJsonObject } from "./json.js";
 import { classifyStdioCwd } from "./placeholders.js";
 import {
@@ -47,11 +47,31 @@ export function isExecutableToken(command: unknown): command is string {
   return command !== "." && command !== ".." && !/[\s/]/.test(command);
 }
 
+function reportDuplicateHookKeys(
+  value: unknown,
+  path: string,
+  duplicates: DuplicateKeys,
+  issues: AgentPluginIssue[],
+): boolean {
+  const keys = isJsonObject(value) && duplicates.get(value);
+  if (!keys) return false;
+  for (const key of keys) {
+    issues.push({
+      severity: "warn",
+      scope: "hooks",
+      path: `${path}/${pointerToken(key)}`,
+      message: `Duplicate key ${JSON.stringify(key)} in hooks.json. Specify each key only once.`,
+    });
+  }
+  return true;
+}
+
 /** Only the outer document fails as a unit (§§7.2.2, 7.3.2). */
 export function readComponent(
   inventory: InventoryResult,
   issues: AgentPluginIssue[],
   schema: AgentPluginMcpConfig["$schema"] | typeof AGENT_PLUGIN_HOOKS_SCHEMA_1_1,
+  duplicates?: DuplicateKeys,
 ): Record<string, unknown> | undefined {
   const scope = schema === AGENT_PLUGIN_HOOKS_SCHEMA_1_1 ? "hooks" : "mcp";
   const key = scope === "hooks" ? "hooks" : "mcpServers";
@@ -71,11 +91,12 @@ export function readComponent(
   }
   let value: unknown;
   try {
-    value = parseDocumentJson(file.contents);
+    value = parseDocumentJson(file.contents, duplicates);
   } catch (error) {
     disable(`could not be loaded: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
   }
+  if (duplicates && reportDuplicateHookKeys(value, "hooks.json#", duplicates, issues)) return undefined;
   if (!isJsonObject(value) || value["$schema"] !== schema) {
     disable(`must target ${schema}`);
     return undefined;
@@ -107,11 +128,21 @@ export function loadHooks(
   issues: AgentPluginIssue[],
   selection: Pick<LoadAgentPluginOptions, "excludeHookEvents" | "onExcludeHook">,
 ): AgentPluginHookDeclaration[] | undefined {
-  const events = readComponent(inventory, issues, AGENT_PLUGIN_HOOKS_SCHEMA_1_1);
+  const duplicates: DuplicateKeys = new WeakMap();
+  const events = readComponent(inventory, issues, AGENT_PLUGIN_HOOKS_SCHEMA_1_1, duplicates);
   if (!events) return undefined;
   const hooks: AgentPluginHookDeclaration[] = [];
   for (const [event, handlers] of Object.entries(events)) {
     const path = `hooks.json#/hooks/${pointerToken(event)}`;
+    if (duplicates.get(events)?.has(event)) {
+      issues.push({
+        severity: "warn",
+        scope: "hooks",
+        path,
+        message: `Duplicate event key ${JSON.stringify(event)} in hooks.json. Put all commands for the event in one array.`,
+      });
+      continue;
+    }
     if (!isHookEvent(event) || !Array.isArray(handlers) || handlers.length === 0) {
       issues.push({
         severity: "warn",
@@ -128,12 +159,17 @@ export function loadHooks(
       continue;
     }
     for (const [index, handler] of handlers.entries()) {
+      const pointer = `${path}/${index}`;
+      if (isJsonObject(handler)) {
+        if (reportDuplicateHookKeys(handler, pointer, duplicates, issues)) continue;
+        if (reportDuplicateHookKeys(handler["extensions"], `${pointer}/extensions`, duplicates, issues)) continue;
+      }
       if (isHandler(handler)) hooks.push({ event, index, handler });
       else
         issues.push({
           severity: "warn",
           scope: "hooks",
-          path: `${path}/${index}`,
+          path: pointer,
           message: `${event} handler ${index} was skipped: expected an executable command, optional string args and optional extension objects only.`,
         });
     }

@@ -798,6 +798,38 @@ describe("Agent Plugins 1.1 export", () => {
     }
   });
 
+  it("stops check and build on duplicate event keys before replacing an existing guard", async () => {
+    const root = await project({
+      components: { root: "plugin", onInvalid: "warn", onUnsupported: "warn" },
+      targets: { portable },
+    });
+    const dir = await plugin(root, [declaration]);
+    const build = (dryRun: boolean) => buildProject({ configPath: join(root, config), registry: {}, dryRun });
+    expect((await build(false)).ok).toBe(true);
+    const output = join(root, "dist/hooks.json");
+    const previous = await readFile(output, "utf8");
+    await writeFile(
+      join(dir, "hooks.json"),
+      `{"$schema":"${schema}hooks.schema.json","hooks":{
+        "UserPromptSubmit":[${JSON.stringify(declaration)}],
+        "UserPromptSubmit":[{"command":"observe"}]
+      }}`,
+    );
+    for (const dryRun of [true, false]) {
+      const result = await build(dryRun);
+      expect(result.ok).toBe(false);
+      expect(result.report.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: "HN503",
+          severity: "error",
+          location: { file: "hooks.json#/hooks/UserPromptSubmit" },
+          message: expect.stringMatching(/duplicate.*UserPromptSubmit/i),
+        }),
+      );
+      expect(await readFile(output, "utf8")).toBe(previous);
+    }
+  });
+
   it("requires an explicit node_modules exclusion when re-importing a materialized guard", async () => {
     const root = await project({});
     const input = await plugin(root, [commandOnly]);

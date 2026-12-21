@@ -30,9 +30,46 @@ function visitNumbers(
   }
 }
 
-export function parseDocumentJson(contents: Uint8Array): unknown {
+export type DuplicateKeys = WeakMap<object, Set<string>>;
+
+// JSON.parse keeps only the last value for a key. Walk the validated text
+// alongside the model so the caller can reject an ambiguous member at its
+// own recovery boundary. Only a string followed by a colon names a key.
+function collectDuplicateKeys(text: string, model: unknown, duplicates: DuplicateKeys) {
+  type Frame = { holder: Container | undefined; key: string | number; seen: Set<string> };
+  const stack: Frame[] = [];
+  let frame: Frame = { holder: { "": model }, key: "", seen: new Set() };
+  for (const [token, name, colon] of text.matchAll(/("[^"\\]*(?:\\.[^"\\]*)*")(\s*:)?|[[\]{},]/g)) {
+    if (token === "{" || token === "[") {
+      const { holder, key } = frame;
+      const child = holder && Object.hasOwn(holder, key) ? holder[key] : undefined;
+      stack.push(frame);
+      frame = {
+        holder: child && typeof child === "object" ? (child as Container) : undefined,
+        key: 0,
+        seen: new Set(),
+      };
+    } else if (token === "}" || token === "]") {
+      frame = stack.pop()!;
+    } else if (token === "," && typeof frame.key === "number") {
+      frame.key++;
+    } else if (colon && frame.holder) {
+      const key: string = JSON.parse(name!);
+      if (frame.seen.has(key)) {
+        const repeated = duplicates.get(frame.holder) ?? new Set<string>();
+        repeated.add(key);
+        duplicates.set(frame.holder, repeated);
+      }
+      frame.seen.add(key);
+      frame.key = key;
+    }
+  }
+}
+
+export function parseDocumentJson(contents: Uint8Array, duplicates?: DuplicateKeys): unknown {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(contents);
   const model: unknown = JSON.parse(text);
+  if (duplicates) collectDuplicateKeys(text, model, duplicates);
   // Only tokenize valid JSON. Skip entire strings, including escaped
   // quotes, and quote numbers that would not survive a Number round trip.
   const quoted = text.replace(/"[^"\\]*(?:\\.[^"\\]*)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (token) =>
