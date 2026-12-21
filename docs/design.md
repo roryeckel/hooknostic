@@ -1500,7 +1500,10 @@ no harness version. The received standard input survives as `event.raw`.
 - Exclude `hooks.json` via `components.excludeFor` to omit the authored file
   for one target, or use `components.excludeHookEventsFor` to omit specific
   [authored events](decisions/0053-agent-plugins-event-selection.md).
-  An invalid selected handler always fails the build. For a
+  An invalid selected handler always fails the build. HN503 points to
+  `/command` or `/args/N` for a NUL character or an unpaired surrogate:
+  the command could fail to launch or receive a different policy string.
+  Empty arguments, spaces and valid Unicode pass through literally. For a
   `./` command, declare its path in `components.executableFiles` or provide
   it as a materialized executable. Bare commands are host requirements.
   `check` and `build` never run authored handlers to test availability.

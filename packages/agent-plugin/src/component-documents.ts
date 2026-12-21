@@ -133,6 +133,29 @@ function isHandler(value: unknown): value is AgentPluginHookHandler {
   );
 }
 
+// JSON escapes can carry text that a process cannot receive intact. Check
+// each token separately: surrogates in adjacent arguments cannot form a pair.
+function reportInvalidLaunchText(handler: Record<string, unknown>, pointer: string, issues: AgentPluginIssue[]) {
+  const before = issues.length;
+  const check = (value: unknown, field: string) => {
+    if (typeof value !== "string") return;
+    let problem: string;
+    if (value.includes("\0")) problem = "a NUL character";
+    else if (/[\ud800-\udfff]/u.test(value)) problem = "an unpaired surrogate";
+    else return;
+    issues.push({
+      severity: "warn",
+      scope: "hooks",
+      path: `${pointer}/${field}`,
+      message: `Hook handler skipped: ${field} contains ${problem}. Use Unicode text without NUL.`,
+    });
+  };
+  check(handler["command"], "command");
+  const args = handler["args"];
+  if (Array.isArray(args)) args.forEach((arg, index) => check(arg, `args/${index}`));
+  return issues.length > before;
+}
+
 export function loadHooks(
   inventory: InventoryResult,
   issues: AgentPluginIssue[],
@@ -173,6 +196,7 @@ export function loadHooks(
       if (isJsonObject(handler)) {
         if (reportDuplicateKeys(handler, pointer, duplicates, issues, "hooks")) continue;
         if (reportDuplicateKeys(handler["extensions"], `${pointer}/extensions`, duplicates, issues, "hooks")) continue;
+        if (reportInvalidLaunchText(handler, pointer, issues)) continue;
       }
       if (isHandler(handler)) hooks.push({ event, index, handler });
       else

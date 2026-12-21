@@ -689,6 +689,36 @@ describe("Agent Plugins 1.1", () => {
     expect(() => packageComponents(result.package!)).toThrow(/1\.1\.0/);
   });
 
+  it("skips only hooks with unrepresentable process text and reports each affected field", async () => {
+    const root = await packageRoot(manifest);
+    const keep = {
+      command: "tool-𐐀",
+      args: ["", "two words", "\\u0000", "\ud800\udc00", "${PLUGIN_DATA}"],
+      extensions: { "org.example": { args: ["\0", "\ud800"] } },
+    };
+    const bad = [
+      { command: "tool\0name", args: ["ok", "a\udfff"] },
+      { command: "tool\ud800" },
+      { command: "node", args: ["bad\0value", "\ud800\ud800\udc00"] },
+    ];
+    await writeHooks(root, { Stop: [keep, ...bad, keep] });
+    const loaded = await loadAgentPlugin({ root });
+    expect(loaded.issues.map((issue) => issue.path)).toEqual(
+      ["1/command", "1/args/1", "2/command", "3/args/0", "3/args/1"].map((key) => `hooks.json#/hooks/Stop/${key}`),
+    );
+    expect(loaded.package).toMatchObject({ hooks: [0, 4].map((index) => ({ event: "Stop", index, handler: keep })) });
+    expect((await loadAgentPlugin({ root, excludeHookEvents: ["Stop"] })).issues).toEqual([]);
+    const output = serializeAgentPlugin({
+      entry: { name: "test" },
+      append: [{ event: "SessionStart", handler: bad[2]! }],
+      additionalFiles: [],
+    });
+    expect(output.package).toBeUndefined();
+    expect(output.issues.map((issue) => issue.path)).toEqual(
+      [0, 1].map((i) => `hooks.json#/hooks/SessionStart/0/args/${i}`),
+    );
+  });
+
   it("checks packaged commands against included paths and declared modes, never arguments or PATH", async () => {
     const root = await packageRoot(manifest);
     await mkdir(join(root, "bin"));

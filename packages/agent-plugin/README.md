@@ -43,7 +43,9 @@ including identical array entries, in source order. A missing, excluded or inval
 document leaves `hooks` absent. An empty configuration yields `[]`.
 Individual errors identify the original JSON pointer and preserve valid
 siblings. `./` commands must name included, declared executables. Bare
-commands and arguments are kept literally. Loading never executes a handler.
+commands and arguments are kept literally. A NUL or unpaired surrogate
+in a command or argument skips its handler. The issue points to `/command`
+or `/args/N`. Loading never executes a handler.
 
 Use each JSON key once in `hooks.json`. A repeated outer key disables the
 component, a repeated event skips that event, and a repeated setting such

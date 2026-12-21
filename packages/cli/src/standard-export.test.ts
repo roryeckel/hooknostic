@@ -848,6 +848,28 @@ describe("Agent Plugins 1.1 export", () => {
     }
   });
 
+  it("fails on an altered guard argument before entry evaluation, even under warn policies", async () => {
+    const root = await project({
+      entry: "entry.ts",
+      components: { root: "plugin", onInvalid: "warn", onUnsupported: "warn" },
+      targets: { portable },
+    });
+    await writeFile(join(root, "entry.ts"), `throw new Error("unexpected entry evaluation");`);
+    await plugin(root, [declaration, { command: "node", args: ["${PLUGIN_ROOT}/review.mjs", "policy\ud800"] }]);
+    for (const dryRun of [true, false]) {
+      const result = await buildProject({ configPath: join(root, config), registry: {}, dryRun });
+      expect(result.ok).toBe(false);
+      expect(result.report.diagnostics.filter((d) => d.severity === "error")).toEqual([
+        expect.objectContaining({
+          code: "HN503",
+          target: "portable",
+          location: { file: "hooks.json#/hooks/UserPromptSubmit/1/args/1" },
+          message: expect.stringContaining("unpaired surrogate"),
+        }),
+      ]);
+    }
+  });
+
   it("stops check and build on duplicate event keys before replacing an existing guard", async () => {
     const root = await project({
       components: { root: "plugin", onInvalid: "warn", onUnsupported: "warn" },
