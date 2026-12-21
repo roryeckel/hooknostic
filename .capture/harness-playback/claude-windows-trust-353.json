@@ -1,0 +1,18 @@
+{
+  "harness": "Claude Code",
+  "version": "2.1.353",
+  "date": "2026-12-21",
+  "platform": "win32",
+  "provenance": "captured-terminal",
+  "method": "Fresh isolated ConPTY session; seeded onboarding, no prompt submitted. Starting frame and cumulative frame after one arrow-up key at a 600ms interval. Raw frames.",
+  "frames": [
+    {
+      "action": "startup",
+      "raw": "\u001b[?9001h\u001b[?1004h\u001b[?25l\u001b[2J\u001b[m\u001b[H\u001b]0;claude\u0007\u001b[?25h\u001b[?2004h\u001b[?2031h\u001b[?1004h\u001b[?2026h\u001b[?2026l\u001b[>0q\u001b[?u\u001b]7501;?\u0007\u001b[?25l\u001b[38;5;220m\r\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────\u001b[1m\u001b[3;2HTrust\u001b[1Cthis\u001b[1Cfolder?\u001b[m\u001b[1m\u001b[5;2HC:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-trust-capture-spT91C\\project\u001b[22m\u001b[7;2HFiles\u001b[1Chere\u001b[1Ccan\u001b[1Crun\u001b[1Ccode\u001b[1Cwithout\u001b[1Casking.\u001b[38;5;248m\u001b]8;id=u-tq3bj3%8716821836583597276;https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust\u001b\\\u001b[1CLearn more: https://code.claude.com/docs/en/permissions\u001b[38;5;153m\u001b]8;;\u001b\\\u001b[9;2H❯\u001b[1CNo,\u001b[1Cexit\u001b[m\u001b[10;4HYes,\u001b[1CI\u001b[1Ctrust\u001b[1Cthis\u001b[1Cfolder\u001b[38;5;248m\u001b[12;2Henter\u001b[1Cto\u001b[1Cconfirm\u001b[1C·\u001b[1Cesc\u001b[1Cto\u001b[1Ccancel"
+    },
+    {
+      "action": "arrow-up",
+      "raw": "\u001b[?9001h\u001b[?1004h\u001b[?25l\u001b[2J\u001b[m\u001b[H\u001b]0;claude\u0007\u001b[?25h\u001b[?2004h\u001b[?2031h\u001b[?1004h\u001b[?2026h\u001b[?2026l\u001b[>0q\u001b[?u\u001b]7501;?\u0007\u001b[?25l\u001b[38;5;220m\r\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────\u001b[1m\u001b[3;2HTrust\u001b[1Cthis\u001b[1Cfolder?\u001b[m\u001b[1m\u001b[5;2HC:\\Users\\user\\AppData\\Local\\Temp\\hooknostic-trust-capture-spT91C\\project\u001b[22m\u001b[7;2HFiles\u001b[1Chere\u001b[1Ccan\u001b[1Crun\u001b[1Ccode\u001b[1Cwithout\u001b[1Casking.\u001b[38;5;248m\u001b]8;id=u-tq3bj3%8716821836583597276;https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust\u001b\\\u001b[1CLearn more: https://code.claude.com/docs/en/permissions\u001b[38;5;153m\u001b]8;;\u001b\\\u001b[9;2H❯\u001b[1CNo,\u001b[1Cexit\u001b[m\u001b[10;4HYes,\u001b[1CI\u001b[1Ctrust\u001b[1Cthis\u001b[1Cfolder\u001b[38;5;248m\u001b[12;2Henter\u001b[1Cto\u001b[1Cconfirm\u001b[1C·\u001b[1Cesc\u001b[1Cto\u001b[1Ccancel\u001b[?2026h\u001b[?2026l\u001b[m\u001b[9;2H \u001b[1CNo, exit\u001b[38;5;153m\u001b[10;2H❯\u001b[1CYes, I trust this folder\u001b[m"
+    }
+  ]
+}

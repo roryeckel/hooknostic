@@ -92,6 +92,13 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
           what: "The same non-numeric timeoutSec tolerance on the current build: the entry ran and the settings file's env reached it (claude-tolerance-probe.mjs).",
         },
         {
+          version: "2.1.353",
+          date: "2026-12-21",
+          method: "live-probe",
+          artifact: ".capture/harness-playback",
+          what: 'Claude Code 2.1.353 heads the folder-trust dialog "Trust this folder?" instead of "Quick safety check", with the same Yes/No options and No preselected (claude-windows-trust-353.json). Both pty playback scenarios passed against the loopback model once the first-run walk recognized the new heading.',
+        },
+        {
           version: "2.1.295",
           date: "2026-10-17",
           method: "live-probe",
