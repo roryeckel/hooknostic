@@ -1596,6 +1596,11 @@ package-specific problems. For a generated-only route, `generatedEvidence`
 lists the additional installation probes covering the requested builds.
 Native-only selections
 keep build schema 2 and check schema 1. All selected outputs commit together.
+If a 1.1 build stops before generation, `SKIP` means the target never
+reached final validation. `check --json` reports `ok: false, skipped: true`
+for that target. Run `check --target portable` to check it independently.
+When validation does run, `check` keeps each completed verdict. A failed
+`build` marks uncommitted siblings `skipped` even if they passed validation.
 
 #### Tool hooks in a standard package
 

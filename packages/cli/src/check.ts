@@ -39,6 +39,8 @@ interface CheckReport {
     string,
     TargetIdentity &
       Pick<AnalysisResult["targets"][string], "ok" | "counts" | "resolutions"> & {
+        /** Generation stopped before this target could receive a verdict. */
+        skipped?: true;
         standard?: BuildTargetReport["standard"];
         agentCompatibility?: BuildTargetReport["agentCompatibility"];
         /** Paths `build` would generate for this target (no target artifacts are written by `check`). */
@@ -106,6 +108,7 @@ export async function runCheck(options: CheckOptions): Promise<number> {
             id,
             {
               ok: built?.status === "success",
+              ...(built?.status === "skipped" && { skipped: true as const }),
               ...(t.format
                 ? {
                     format: t.format,
@@ -136,14 +139,14 @@ export async function runCheck(options: CheckOptions): Promise<number> {
     options.io.stdout("");
   }
   for (const [id, target] of Object.entries(analysis.targets)) {
-    const ok = result.report.targets[id]?.status === "success";
+    const built = result.report.targets[id];
+    const verdict = built?.status === "skipped" ? "SKIP" : built?.status === "success" ? "PASS" : "FAIL";
     const summary = `${target.counts.exact} exact, ${target.counts.emulated} emulated, ${target.counts.approximate} approximate, ${target.counts.unsupported} unsupported`;
     options.io.stdout(
       target.format
-        ? `${ok ? "PASS" : "FAIL"}  ${id}  (Agent Plugins ${target.specVersion}) — agent compatibility: ${result.report.targets[id]?.agentCompatibility}`
-        : `${ok ? "PASS" : "FAIL"}  ${id}  (${target.adapter}, harness ${target.requestedVersion}) — ${summary}`,
+        ? `${verdict}  ${id}  (Agent Plugins ${target.specVersion}) — agent compatibility: ${built?.agentCompatibility}`
+        : `${verdict}  ${id}  (${target.adapter}, harness ${target.requestedVersion}) — ${summary}`,
     );
-    const built = result.report.targets[id];
     if (built) for (const line of describePackageHooks(built)) options.io.stdout(`      ${line}`);
     const projection = built?.projection;
     if (projection !== undefined) options.io.stdout(`      ${describeProjection(projection)}`);

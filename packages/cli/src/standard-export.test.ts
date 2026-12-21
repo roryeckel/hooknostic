@@ -2210,6 +2210,56 @@ describe("Agent Plugins 1.1 export", () => {
     });
   }, 60_000);
 
+  it("does not pass or claim to build 1.1 packages when a sibling stops generation", async () => {
+    const root = await project({
+      components: { root: "plugin" },
+      targets: {
+        portable,
+        checked: { ...portable, output: "checked", checkAgainst: ["editor"] },
+        editor: editor(verified[0]!),
+        wide: { ...editor(`^${verified[0]}`), output: "wide" },
+      },
+    });
+    const dir = await plugin(root, [commandOnly]);
+    await rm(join(dir, "review.mjs"));
+    const failed = (...args: string[]) => {
+      const result = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: "utf8", timeout: 30_000 });
+      expect(result.status, result.stdout + result.stderr).toBe(2);
+      return result.stdout;
+    };
+    // Each package would reject the missing guard. The unverified range
+    // stops the transaction before any of those final checks can run.
+    const check = JSON.parse(failed("check", "--json"));
+    const build = JSON.parse(failed("build", "--json"));
+    expect(check.targets.wide).toMatchObject({ ok: false });
+    expect(check.targets.wide).not.toHaveProperty("skipped");
+    expect(build.targets.wide.status).toBe("failed");
+    for (const name of ["portable", "checked", "editor"]) {
+      expect(check.targets[name]).toMatchObject({ ok: false, skipped: true });
+      expect(build.targets[name].status).toBe("skipped");
+      expect(build.targets[name]).not.toHaveProperty("artifacts");
+    }
+    expect(build.targets.editor.projection.status).toBe("skipped");
+    expect(check.targets.checked.agentCompatibility).toBe("unverified");
+    for (const op of ["check", "build"]) {
+      const text = failed(op);
+      expect(text).toMatch(/^SKIP\s+portable\b/m);
+      expect(text).toMatch(/^FAIL\s+wide\b/m);
+      expect(text).not.toMatch(/^(PASS|BUILT)\s/m);
+    }
+    // With the early failure removed, both targets reach generation.
+    // A completed dry-run verdict survives a sibling's later failure.
+    await writeFile(join(dir, "review.mjs"), "");
+    await writeFile(join(dir, "extra.txt"), "outside the checked profile");
+    const subset = ["--target", "portable,checked", "--json"];
+    const completed = JSON.parse(failed("check", ...subset));
+    expect(completed.targets.portable.ok).toBe(true);
+    expect(completed.targets.checked.ok).toBe(false);
+    expect(completed.targets.checked).not.toHaveProperty("skipped");
+    expect(JSON.parse(failed("build", ...subset)).targets.portable.status).toBe("skipped");
+    await expect(readFile(join(root, "dist/hooks.json"))).rejects.toMatchObject({ code: "ENOENT" });
+  }, 60_000);
+
   it("requires direct evidence for every build of every client, including explicitly admitted prereleases", async () => {
     for (const version of [
       `${older} || ${verified[0]}`,

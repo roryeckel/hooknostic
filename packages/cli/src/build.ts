@@ -107,10 +107,11 @@ export async function runBuild(options: BuildCommandOptions): Promise<number> {
   }
   for (const [id, target] of Object.entries(result.report.targets)) {
     const counts = target.capabilities;
+    const verdict = target.status === "skipped" ? "SKIP " : target.status === "success" ? "BUILT" : "FAIL ";
     options.io.stdout(
       target.format
-        ? `${target.status === "success" ? "BUILT" : "FAIL "}  ${id} → ${target.output}  (Agent Plugins ${target.specVersion}) — agent compatibility: ${target.agentCompatibility}`
-        : `${target.status === "success" ? "BUILT" : "FAIL "}  ${id} → ${target.output}  (${target.adapter}, harness ${target.requestedVersion}) — ${counts.exact} exact, ${counts.emulated} emulated, ${counts.approximate} approximate, ${counts.unsupported} unsupported`,
+        ? `${verdict}  ${id} → ${target.output}  (Agent Plugins ${target.specVersion}) — agent compatibility: ${target.agentCompatibility}`
+        : `${verdict}  ${id} → ${target.output}  (${target.adapter}, harness ${target.requestedVersion}) — ${counts.exact} exact, ${counts.emulated} emulated, ${counts.approximate} approximate, ${counts.unsupported} unsupported`,
     );
     for (const line of describePackageHooks(target)) options.io.stdout(`         ${line}`);
     if (target.standard?.externalCommands.length)
