@@ -208,3 +208,18 @@ for a load failure at the top level:
 - **Claude.** Its stand-in holds `tool_name`, `tool_input` and, on
   `tool.after`, `tool_response`. Its output-replacement checks therefore read
   the original output, whatever earlier hooks replaced.
+
+## Amendment — 2026-12-21: Checked Agent Plugins exports
+
+An invented tool-call ID can make a test pass even when the target's client
+cannot supply the identity the hook requires. With `checkAgainst`, dispatch
+applies the [generated-group rules](0054-agent-plugins-generated-groups.md)
+to every TypeScript hook selected for the format target, across every
+requested client range, before running any handler. The test input does not
+narrow that selection. Use a standalone format target to test the protocol
+alone.
+
+Dispatch knows the declarations and the runtime error policy. It does not
+load `hooks.json`, so it names the event rather than guessing a registration
+index. `check` and `build` still establish ownership against the actual
+inventory and validate the package as a whole.

@@ -78,7 +78,7 @@ function standardEvent(event: HookIR["event"]) {
 export function standardPlan(
   ir: PluginIR,
   config: HooknosticConfig,
-  analysis: TargetAnalysis,
+  analysis: Pick<TargetAnalysis, "target" | "resolutions">,
   source?: AgentPluginPackage,
 ): StandardPlan {
   const id = analysis.target;
@@ -217,38 +217,38 @@ function directClient(config: HooknosticConfig, name: string, adapters: AdapterR
   return { adapter: selected.adapter, route: resolveDirectAgentPlugin(selected.adapter, target.version) };
 }
 
-export function directProblems(
+interface GeneratedCheck {
+  plan: StandardPlan;
+  ir: PluginIR;
+  verified: boolean;
+}
+
+function directHookProblems(
   profile: DirectAgentPluginProfile,
-  source: AgentPluginPackageV1_1,
-  inventory: DirectPackageInventory = {},
-  generated?: { plan: StandardPlan; ir: PluginIR; verified: boolean },
+  hooks: readonly { event: AgentPluginHookEvent; label: string; hookIds: readonly string[] | undefined }[],
+  generated?: GeneratedCheck,
 ) {
   const problems: string[] = [];
   const rule = profile.generatedOnly;
-  for (const { event, index } of source.hooks ?? []) {
+  for (const { event, label, hookIds } of hooks) {
     if (profile.events.includes(event)) continue;
-    const pointer = `hooks.json#/hooks/${event}/${index}`;
     if (!rule?.events.includes(event)) {
-      problems.push(`${pointer}: no verified direct ${event} execution and result handling.`);
+      problems.push(`${label}: no verified direct ${event} execution and result handling.`);
       continue;
     }
-    // Match this build's append position in the validated output. Neither
-    // argv nor an earlier build report establishes ownership (ADR-0054).
-    const group = generated?.plan.groups.find((g) => g.pointer === pointer && g.event === event);
-    if (!group) {
-      problems.push(`${pointer}: cannot verify an authored or re-imported command's dependencies. ${rule.scope}`);
+    if (!hookIds) {
+      problems.push(`${label}: cannot verify an authored or re-imported command's dependencies. ${rule.scope}`);
       continue;
     }
     if (!generated?.verified) {
-      problems.push(`${pointer}: no generated ${event} evidence for the entire requested range.`);
+      problems.push(`${label}: no generated ${event} evidence for the entire requested range.`);
       continue;
     }
-    const ids = new Set(group.hookIds);
+    const ids = new Set(hookIds);
     for (const hook of generated.ir.hooks) {
       if (!ids.has(hook.id)) continue;
       for (const field of hook.fields ?? [])
-        if (!rule.fields.includes(field))
-          problems.push(`${pointer}: hook "${hook.id}" requires ${field}. ${rule.scope}`);
+        if (!rule.fields.includes(field)) problems.push(`${label}: hook "${hook.id}" requires ${field}. ${rule.scope}`);
     }
     const policyBlock = generated.plan.failurePolicy?.denyOnHandlerError[event];
     let declaredBlock = false;
@@ -256,12 +256,28 @@ export function directProblems(
       if (!ids.has(hookId) || support === "unsupported") continue;
       if (capability === policyBlock) declaredBlock = true;
       if (!rule.capabilities.includes(capability))
-        problems.push(`${pointer}: no verified generated ${capability} for hook "${hookId}".`);
+        problems.push(`${label}: no verified generated ${capability} for hook "${hookId}".`);
     }
     if (policyBlock && !declaredBlock && !rule.capabilities.includes(policyBlock))
-      problems.push(`${pointer}: no verified generated ${policyBlock} for runtime.onHookError: "block".`);
+      problems.push(`${label}: no verified generated ${policyBlock} for runtime.onHookError: "block".`);
   }
-  return problems.concat(profile.problems(source, inventory));
+  return problems;
+}
+
+export function directProblems(
+  profile: DirectAgentPluginProfile,
+  source: AgentPluginPackageV1_1,
+  inventory: DirectPackageInventory = {},
+  generated?: GeneratedCheck,
+) {
+  const hooks = (source.hooks ?? []).map(({ event, index }) => {
+    // Match this build's append position in the validated output. Neither
+    // argv nor an earlier build report establishes ownership (ADR-0054).
+    const pointer = `hooks.json#/hooks/${event}/${index}`;
+    const group = generated?.plan.groups.find((g) => g.pointer === pointer && g.event === event);
+    return { event, label: pointer, hookIds: group?.hookIds };
+  });
+  return directHookProblems(profile, hooks, generated).concat(profile.problems(source, inventory));
 }
 
 export function checkStandardClients(
@@ -305,8 +321,9 @@ export function analyzeStandard(
   ir: PluginIR,
   config: HooknosticConfig,
   adapters: AdapterRegistry,
-  source?: AgentPluginPackage,
+  packages?: ReadonlyMap<string, AgentPluginPackage>,
 ): TargetAnalysis {
+  const source = packages?.get(target);
   const diagnostics: Diagnostic[] = [];
   const resolutions: CapabilityResolution[] = [];
   const counts: Record<SupportLevel, number> = { exact: 0, emulated: 0, approximate: 0, unsupported: 0 };
@@ -400,6 +417,13 @@ export function analyzeStandard(
       severity: "error",
       message: `"${target}" has no applicable hooks or source package to export.`,
     });
+  // Dispatch stops at declaration analysis. Check all selected groups here,
+  // without claiming a registration offset or inspecting package files.
+  // A build instead checks the groups at their actual output positions.
+  const plan =
+    packages === undefined && format.checkAgainst && !hasFatal(diagnostics)
+      ? standardPlan(ir, config, { target, resolutions })
+      : undefined;
   for (const name of format.checkAgainst ?? []) {
     const client = Object.hasOwn(config.targets, name) ? config.targets[name] : undefined;
     if (client?.delivery !== "package") {
@@ -409,9 +433,10 @@ export function analyzeStandard(
         severity: "error",
         message: `checkAgainst "${name}" must name a configured native package target.`,
       });
-    } else {
-      const selected = directClient(config, name, adapters);
-      if (selected?.route) continue;
+      continue;
+    }
+    const selected = directClient(config, name, adapters);
+    if (!selected?.route) {
       const control = selected && directAgentPluginCounterexample(selected.adapter, client.version, events);
       diagnostics.push({
         target,
@@ -422,7 +447,19 @@ export function analyzeStandard(
         remediation:
           "Select a package client and range with direct evidence for every build. Native compatibility applies only to the native output.",
       });
+      continue;
     }
+    if (!plan) continue;
+    const { profile, generatedEvidence } = selected.route;
+    const groups = plan.groups.map(({ event, hookIds }) => ({ event, label: `TypeScript ${event}`, hookIds }));
+    for (const problem of directHookProblems(profile, groups, { plan, ir, verified: !!generatedEvidence }))
+      diagnostics.push({
+        target,
+        code: "HN205",
+        severity: "error",
+        message: `checkAgainst "${name}" (${client.adapter ?? name} ${client.version}): ${problem}`,
+        remediation: "To test the hook without checking client support, use a format target without checkAgainst.",
+      });
   }
   return {
     target,

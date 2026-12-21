@@ -1525,6 +1525,11 @@ output or changing which hooks apply. With a 1.1 source, set
 `components.targets: ["portable"]` if you also build the native target with
 just the entry. A native build checks its own distinct artifact.
 
+[`dispatch`](testing-your-hooks.md#agent-plugins-11-exports) checks each
+client's support for all selected TypeScript groups before running the first
+event. It uses the standard protocol for the simulation. Only `check` and
+`build` validate the actual package and its authored commands.
+
 The first [direct client profile](../.capture/agent-plugins-copilot/README.md)
 covers Copilot CLI 1.0.128 and 1.0.129 on Windows and Linux x64 for headless
 `-p` root sessions and text prompts, via `--plugin-dir`, a local marketplace
