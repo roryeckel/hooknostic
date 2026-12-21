@@ -53,6 +53,15 @@ handlers. Contents within a namespace are opaque. As with other hook
 errors, the loader recovers valid siblings and the build fails with HN503
 at the repeated key.
 
+## Process arguments
+
+Reject NUL and unpaired surrogates in each selected hook's `command` and
+`args`. JSON can represent both with escapes, but a NUL can prevent launch
+and a replacement character can change a guard's decision. Report the
+offending field without printing its contents. Keep the same recovery
+boundary as other handler errors, including when validating the final
+package. Arguments are separate tokens; never join or repair them.
+
 ## Source dependencies (2026-12-20)
 
 Project files and target outputs are excluded from the inventory even
