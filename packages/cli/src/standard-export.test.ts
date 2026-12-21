@@ -1878,12 +1878,59 @@ describe("Agent Plugins 1.1 export", () => {
     expect((await build(false)).ok).toBe(true);
   });
 
+  it("requires exact relative Node entry files without resolving directories or inferring extensions", async () => {
+    const root = await project({ components: { root: "plugin", exclude: ["review.mjs"] }, targets: { portable } });
+    const node = (...args: string[]) => ({ command: "node", args });
+    const keep = [
+      node("tools/index.js", "review.mjs"),
+      node("--", "./release.js"),
+      node("bin/guard"),
+      node("--", "-"),
+      node("../outside.mjs"),
+      node("/opt/external.mjs"),
+      node("C:\\external.mjs"),
+      node("\\\\server\\share\\external.mjs"),
+    ];
+    const dir = await plugin(root, keep);
+    await mkdir(join(dir, "tools"));
+    await mkdir(join(dir, "bin"));
+    for (const file of ["tools/index.js", "release.js", "bin/guard", "review.mjs.js"]) {
+      await writeFile(join(dir, file), "");
+    }
+    const build = (dryRun: boolean) => buildProject({ configPath: join(root, config), registry: {}, dryRun });
+    const first = await build(false);
+    expect(first.ok, JSON.stringify(first.report.diagnostics)).toBe(true);
+    const missing = [
+      node("review.mjs"),
+      node("--no-warnings", "./review.mjs"),
+      node("--title", "test", "--", "tools/../review.mjs"),
+      node("tools"),
+      node("./release"),
+      node("."),
+      node("${PLUGIN_ROOT}"),
+    ];
+    const hooks = { UserPromptSubmit: [...keep, ...missing] };
+    await writeFile(join(dir, "hooks.json"), JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks }));
+    for (const dryRun of [true, false]) {
+      const result = await build(dryRun);
+      expect(result.report.diagnostics.filter((d) => d.severity === "error")).toEqual(
+        missing.map((_, i) =>
+          expect.objectContaining({
+            code: "HN503",
+            location: { file: `hooks.json#/hooks/UserPromptSubmit/${keep.length + i}` },
+          }),
+        ),
+      );
+      expect(JSON.parse(await readFile(join(root, "dist/hooks.json"), "utf8")).hooks.UserPromptSubmit).toEqual(keep);
+    }
+  });
+
   it("defers a standalone Node script only inside a provider's destination and checks the filtered result", async () => {
     const root = await project({});
     const dir = await plugin(root, [declaration]);
     const marker = join(root, "ran");
     const configure = async (script: string, exclude: string[] = []) => {
-      const hooks = { Stop: [{ command: "node", args: ["${PLUGIN_ROOT}/" + script] }] };
+      const hooks = { Stop: ["${PLUGIN_ROOT}/", "./"].map((prefix) => ({ command: "node", args: [prefix + script] })) };
       await writeFile(join(dir, "hooks.json"), JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks }));
       await writeFile(
         join(root, config),
@@ -1901,9 +1948,11 @@ describe("Agent Plugins 1.1 export", () => {
     };
     const build = (executeMaterializers = true) =>
       buildProject({ configPath: join(root, config), registry: {}, dryRun: true, executeMaterializers });
-    const missing = expect.objectContaining({ code: "HN503", location: { file: "hooks.json#/hooks/Stop/0" } });
+    const missing = [0, 1].map((index) =>
+      expect.objectContaining({ code: "HN503", location: { file: `hooks.json#/hooks/Stop/${index}` } }),
+    );
     await configure("tools/../tools2/stop.mjs");
-    expect((await build()).report.diagnostics).toContainEqual(missing);
+    expect((await build()).report.diagnostics).toEqual(expect.arrayContaining(missing));
     await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
     await configure("tools/./stop.mjs");
     expect((await build(false)).ok).toBe(true);
@@ -1911,7 +1960,7 @@ describe("Agent Plugins 1.1 export", () => {
     expect((await build()).ok).toBe(true);
     expect(await readFile(marker, "utf8")).toBe("ran");
     await configure("tools/stop.mjs", ["tools/stop.mjs"]);
-    expect((await build()).report.diagnostics).toContainEqual(missing);
+    expect((await build()).report.diagnostics).toEqual(expect.arrayContaining(missing));
   });
 
   it("refuses to replace an imported prompt guard with a checked session-only dispatcher", async () => {
@@ -1977,6 +2026,8 @@ describe("Agent Plugins 1.1 export", () => {
       { command: "other", args: [runtime, event] },
     ];
     const dir = await plugin(root, independent);
+    await mkdir(join(dir, "other/runtime"), { recursive: true });
+    await writeFile(join(dir, "other", runtime), "throw new Error('independent script')");
     await mkdir(join(dir, "runtime"));
     await writeFile(join(dir, runtime), "throw new Error('old dispatcher')");
     const build = (dryRun: boolean) => buildProject({ configPath: join(root, config), registry: {}, dryRun });
