@@ -967,6 +967,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       if (!componentTargetIds.has(id) || !config.targets[id]) continue;
       const excludeFor = ownEntry(config.components.excludeFor, id);
       const hookEvents = exclusions.get(id)?.hookEvents;
+      const skippedDocuments: string[] = [];
       const skippedDependencies: string[] = [];
       const standard = config.targets[id]!.format === "agent-plugins";
       const loaded = await loadAgentPlugin({
@@ -974,6 +975,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         ...(excludeFor === undefined ? {} : { excludeFor }),
         onExclude: (path) => {
           recordExcluded(id, path);
+          if (/^(?:hooks|mcp)\.json$/i.test(path)) skippedDocuments.push(path);
           if (posix.basename(path).toLowerCase() === "node_modules") skippedDependencies.push(path);
         },
         ...(hookEvents && {
@@ -1016,11 +1018,30 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       );
       if (!loaded.package) return fail();
       components = loaded.package;
+      const explicitlyExcluded = (path: string) =>
+        excludedByTarget(path, config.components?.exclude) || excludedByTarget(path, excludeFor);
+      // Even an unselected target's output is excluded from discovery.
+      // It must not silently stand in for an author's file selection.
+      if (standard || components.specVersion === "1.1.0") {
+        for (const path of skippedDocuments.sort()) {
+          if (explicitlyExcluded(path)) continue;
+          diagnostics.push({
+            code: "HN503",
+            severity: "error",
+            target: id,
+            location: { file: path },
+            message: `An automatically excluded project path hides ${path} in the source package.`,
+            remediation:
+              "Check the entry and all target output paths, including unselected targets. " +
+              "To omit this file deliberately, match it in components.exclude or components.excludeFor.",
+          });
+        }
+      }
       // An opaque command may import dependencies shipped by a previous build.
       // Require author intent after event selection, without traversing the skipped tree.
       if (loaded.package.specVersion === "1.1.0" && loaded.package.hooks?.length) {
         for (const path of skippedDependencies.sort()) {
-          if (excludedByTarget(path, config.components.exclude) || excludedByTarget(path, excludeFor)) continue;
+          if (explicitlyExcluded(path)) continue;
           diagnostics.push({
             code: "HN503",
             severity: "error",

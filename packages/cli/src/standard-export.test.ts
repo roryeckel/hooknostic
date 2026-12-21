@@ -880,6 +880,76 @@ describe("Agent Plugins 1.1 export", () => {
     }
   });
 
+  it("does not let an unselected client's output hide the guard from a checked export", async () => {
+    const root = await project({});
+    await source(root);
+    await plugin(root, [commandOnly]);
+    const configure = (output: string, excludeFor?: object) => {
+      const targets = {
+        portable: { ...portable, checkAgainst: ["editor"] },
+        editor: { ...editor(verified[0]!), output },
+      };
+      const components = { root: "plugin", onInvalid: "warn", excludeFor };
+      return writeFile(
+        join(root, config),
+        `export default ${JSON.stringify({ entry: "entry.ts", components, targets })}`,
+      );
+    };
+    const build = (dryRun: boolean) =>
+      buildProject({
+        configPath: join(root, config),
+        registry: { copilot: copilotAdapter() },
+        targets: ["portable"],
+        dryRun,
+      });
+    await configure("plugin/dist/editor");
+    const first = await build(false);
+    expect(first.report.targets.portable!.agentCompatibility).toBe("checked");
+    const output = join(root, "dist/hooks.json");
+    const before = await readFile(output, "utf8");
+    expect(JSON.parse(before).hooks.UserPromptSubmit[0]).toEqual(commandOnly);
+    await configure("plugin/HOOKS.JSON", { editor: ["hooks.json"] });
+    for (const dryRun of [true, false]) {
+      const result = await build(dryRun);
+      expect(result.report.diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: "HN503",
+          target: "portable",
+          severity: "error",
+          location: { file: "hooks.json" },
+        }),
+      );
+      expect(await readFile(output, "utf8")).toBe(before);
+    }
+    await configure("plugin/HOOKS.JSON", { portable: ["hooks.json"] });
+    const selected = await build(false);
+    expect(selected.ok).toBe(true);
+    expect(selected.report.targets.portable!.standard!.authored).toEqual([]);
+    expect(run(join(root, "dist"), "UserPromptSubmit", "reject")).toMatchObject({ decision: "deny" });
+  });
+
+  it.each(["1.0.0", "1.1.0"])("requires an explicit file exclusion when an output masks %s MCP", async (version) => {
+    const targets = { portable, other: { ...portable, output: "plugin/mcp.json" } };
+    const root = await project({ components: { root: "plugin", onInvalid: "warn" }, targets });
+    const dir = await plugin(root, [], version);
+    await rm(join(dir, "hooks.json"));
+    await writeFile(
+      join(dir, "mcp.json"),
+      JSON.stringify({
+        $schema: `${schema.replace("1.1.0", version)}mcp.schema.json`,
+        mcpServers: { docs: { type: "stdio", command: "server" } },
+      }),
+    );
+    const check = () =>
+      buildProject({ configPath: join(root, config), registry: {}, targets: ["portable"], dryRun: true });
+    expect((await check()).report.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN503", severity: "error", location: { file: "mcp.json" } }),
+    );
+    const components = { root: "plugin", exclude: ["mcp.json"] };
+    await writeFile(join(root, config), `export default ${JSON.stringify({ components, targets })}`);
+    expect((await check()).ok).toBe(true);
+  });
+
   it("requires an explicit node_modules exclusion when re-importing a materialized guard", async () => {
     const root = await project({});
     const input = await plugin(root, [commandOnly]);

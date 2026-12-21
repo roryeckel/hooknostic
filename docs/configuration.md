@@ -194,6 +194,10 @@ avoid that shared destination. See [ADR-0037](decisions/0037-skill-context-token
   It is not a portable dependency installer. See [runtime dependencies](installing-artifacts.md#the-npm-case).
 - `components.exclude` adds exclusions to the built-in filters for repository data,
   secrets files, source config/hooks, dependency directories, and target output.
+  Every target's output is filtered, even when building just one target. If a
+  project path hides the package's `hooks.json` or `mcp.json` on a 1.1 read
+  or export, HN503 stops the build. Point `output` at a separate directory.
+  To omit a whole document deliberately, use `exclude` or `excludeFor`.
 - `components.excludeFor` adds exclusions for configured target names, including
   aliases, on package and project delivery. For example,
   `excludeFor: { example: ["mcp.json", "server/**"] }` omits MCP and its server

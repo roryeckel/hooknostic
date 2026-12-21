@@ -55,6 +55,14 @@ at the repeated key.
 
 ## Source dependencies (2026-12-20)
 
+Project files and target outputs are excluded from the inventory even
+for targets the author did not select. An output set to `plugin/hooks.json`
+could therefore hide a guard from another target's `checkAgainst`. When
+reading or exporting 1.1, require an explicit file exclusion for any root
+`hooks.json` or `mcp.json` such a filter would hide. An event exclusion
+cannot authorize skipping the whole file. A 1.0 upgrade still requires an
+explicit choice about its opaque `hooks.json`.
+
 A package may ship a prompt guard that imports a policy from `node_modules`.
 Re-importing it used to keep the command but omit the policy. A failed
 import gives the client no denial. The same directory in a development
