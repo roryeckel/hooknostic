@@ -16,6 +16,7 @@ import {
   pointerToken,
   readComponent,
 } from "./component-documents.js";
+import { parseDocumentJson } from "./document-json.js";
 import { isJsonObject as object } from "./json.js";
 import { classifyStdioCwd } from "./placeholders.js";
 import {
@@ -889,7 +890,7 @@ export function readPackageInventory(
   }
   let manifestValue: unknown;
   try {
-    manifestValue = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(manifestFile.contents));
+    manifestValue = parseDocumentJson(manifestFile.contents);
   } catch (error) {
     issue(
       issues,

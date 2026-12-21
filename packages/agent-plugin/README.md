@@ -47,6 +47,12 @@ appends the supplied commands, revalidates all documents and `./` commands
 against the final inventory, and returns `files`, `directories` and `issues`.
 Do not emit a result with issues.
 
+Pass the loaded extension objects through to `serializeAgentPlugin` to
+preserve numeric IDs and decimals. For example, JavaScript reads the JSON
+number `9007199254740993` as `9007199254740992`. The writer retains the
+original number in `plugin.json`, `mcp.json` and `hooks.json`. Cloning the
+objects or using `JSON.stringify` yourself loses that information.
+
 Native projectors require **1.0.0** input. A 1.0 package's root `hooks.json`
 is an ordinary file, so migrate or exclude it before exporting to 1.1.
 See the [packaging tutorial](https://github.com/roryeckel/hooknostic/blob/master/docs/tutorials/04-packaging-with-agent-plugins.md)

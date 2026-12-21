@@ -1,3 +1,4 @@
+import { stringifyDocumentJson } from "./document-json.js";
 import { readPackageInventory } from "./load.js";
 import { projectSkillText } from "./skill-text.js";
 import { isRejectedSkillPath } from "./skills.js";
@@ -72,7 +73,7 @@ export function serializeAgentPlugin(options: SerializeAgentPluginOptions) {
   const directories = new Set<string>();
   const rejected = source && isRejectedSkillPath(source);
   const document = (path: string, value: unknown) => {
-    files.push({ path, contents: Buffer.from(`${JSON.stringify(value, null, 2)}\n`), mode: 0o644 });
+    files.push({ path, contents: Buffer.from(`${stringifyDocumentJson(value)}\n`), mode: 0o644 });
   };
   // Canonicalize the field order on the first write, including fields filled
   // from the entry, so a second pass with no entry is byte-stable.

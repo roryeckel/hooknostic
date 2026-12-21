@@ -323,6 +323,52 @@ describe("Agent Plugins 1.1", () => {
     expect(changed.package!.contentDigest).not.toBe(exported.package!.contentDigest);
   });
 
+  it("preserves opaque extension numbers on the first export, including across handler selection", async () => {
+    const root = await packageRoot(manifest);
+    const data = String.raw`{"id":9007199254740993,"label":"\"1e400\"","limits":[1e400,1e-400,-0,0.123456789012345678]}`;
+    const extension = `"extensions":{"org.example":${data}}`;
+    await writeFile(join(root, "plugin.json"), `{"$schema":"${manifest.$schema}","name":"review",${extension}}`);
+    await writeFile(
+      join(root, "mcp.json"),
+      `{"$schema":"${mcp}","mcpServers":{"demo":{"type":"stdio","command":"node",${extension}}}}`,
+    );
+    await writeFile(
+      join(root, "hooks.json"),
+      `{"$schema":"${hooks}","hooks":{"Stop":[{"command":"skip"}],"SessionStart":[{"command":"node",${extension}}]}}`,
+    );
+    const loaded = await loadAgentPlugin({ root, excludeHookEvents: ["Stop"] });
+    expect(loaded.issues).toEqual([]);
+    const source = loaded.package!;
+    const policy = source.manifest.extensions!["org.example"]!;
+    expect(typeof policy["id"]).toBe("number");
+    const emit = () => {
+      const output = serializeAgentPlugin({ source, append: [], additionalFiles: [] });
+      expect(output.issues).toEqual([]);
+      return Object.fromEntries(output.files.map((file) => [file.path, new TextDecoder().decode(file.contents)]));
+    };
+    const documents = emit();
+    for (const path of ["plugin.json", "mcp.json", "hooks.json"]) {
+      expect(documents[path]!.replace(/\s/g, "")).toContain(data);
+    }
+    expect(documents["hooks.json"]).not.toContain("Stop");
+    policy["id"] = 42;
+    expect(JSON.parse(emit()["plugin.json"]!).extensions["org.example"].id).toBe(42);
+  });
+
+  it("loads deep extension data without a recursive JSON callback on either manifest version", async () => {
+    const root = await packageRoot();
+    const value = "[".repeat(2_000) + "9007199254740993" + "]".repeat(2_000);
+    for (const id of [AGENT_PLUGIN_MANIFEST_SCHEMA, manifest.$schema]) {
+      await writeFile(
+        join(root, "plugin.json"),
+        `{"$schema":"${id}","name":"review","extensions":{"org.example":{"data":${value}}}}`,
+      );
+      const loaded = await loadAgentPlugin({ root });
+      expect(loaded.issues).toEqual([]);
+      expect(loaded.package!.manifest.$schema).toBe(id);
+    }
+  });
+
   it("selects a release by canonical manifest id and keeps 1.0 root hooks opaque", async () => {
     const root = await packageRoot({ version: "1.1.0", displayName: "New", extensions: { bad: false } });
     await writeHooks(root, { Stop: [{ command: "node" }] });
