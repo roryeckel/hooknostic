@@ -1907,7 +1907,10 @@ of up to four children gets the timeout plus five seconds for possible
 tree termination. Each event's deadline counts only its own waves, adds
 `runtime.processAllowanceMs` once and rounds up to seconds. These are separate from `runtime.timeoutMs`
 and `runtime.contextCharLimit` inside an exported group. Each failed child
-loses only its own reply. Codex receives the combined output and can
+loses only its own reply. For example, if one command writes two `reason`
+fields in a single `Stop` reply, the bridge reports `invalid reply` for that
+command. If two commands return the same reason, both copies count.
+Codex receives the combined output and can
 present large output as a preview with a path to the complete text.
 See [ADR-0055](decisions/0055-agent-plugins-command-host.md).
 
