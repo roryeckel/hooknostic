@@ -78,6 +78,15 @@ or copy them implicitly. A materializer can still supply a replacement
 after a global source exclusion. As in ADR-0038, a target-specific
 exclusion would also filter that replacement.
 
+For a direct `node ${PLUGIN_ROOT}/review.mjs` hook, removing `review.mjs`
+can turn a denial into a failed invocation or even run `review.mjs.js`
+instead. Require the exact file in a standalone export. Check selected
+commands before materialization, defer only files under declared provider
+destinations, and check again against the filtered output. This is a
+compiler rule for explicit Node entry files. The format reader still
+treats arguments as opaque (§4.1), and client profiles check their own
+supported launches.
+
 ## Direct coexistence (2026-12-20)
 
 Check the selected portable events and the whole target's native chain

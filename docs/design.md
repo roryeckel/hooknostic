@@ -1490,6 +1490,13 @@ no harness version. The received standard input survives as `event.raw`.
   The check recognizes direct `node` and `node.exe` launches, including
   `--`, common Node options and Windows path aliases. It does not follow
   wrappers or interpret unknown options.
+- For a standalone hook such as `node ${PLUGIN_ROOT}/tools/guard.mjs`,
+  include that exact file, with matching case, or supply it with
+  `components.materialize`. HN503 points to the command if the script
+  is missing after exclusions. Name the entry file explicitly, for example
+  `tools/index.js` rather than `tools`. Node's fallback lookup can run a
+  different file after an exclusion. This packaging check only applies to
+  the script named under `${PLUGIN_ROOT}`, not to its arguments or imports.
 - Exclude `hooks.json` via `components.excludeFor` to omit the authored file
   for one target, or use `components.excludeHookEventsFor` to omit specific
   [authored events](decisions/0053-agent-plugins-event-selection.md).

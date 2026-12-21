@@ -116,6 +116,11 @@ The [second config](../../examples/portable-hooks/reimport.config.json) points
 `groups` is empty. The second build sees commands, not the TypeScript source
 that produced one of them.
 
+Try leaving out `review.mjs` or `runtime/hooknostic.mjs` when copying
+the first package. `check` and `build` report HN503 at the command that
+needs the missing script. Restore the file with the same spelling, or
+use `components.materialize` to supply it during the build.
+
 ### What if a command imports a dependency?
 
 Hooknostic skips `node_modules` even inside a previously built package.
