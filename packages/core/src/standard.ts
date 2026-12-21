@@ -449,10 +449,9 @@ const NODE_FLAGS = new Set([
 ]);
 const NODE_VALUES = new Set(["--title", "--conditions", "-C", "--import", "--require", "-r", "--env-file"]);
 
-/** A client starts the command in the plugin root (§7.3.3). Compare direct
- * Node script launches there, including aliases on a Windows recipient even
- * when building on Linux. */
-function dispatcherConflict({ handler: { command, args }, event }: AgentPluginHookDeclaration, plan: StandardPlan) {
+/** A client starts the command in the plugin root (§7.3.3). Recognize
+ * direct launches there, including Windows aliases when building on Linux. */
+function nodeLaunch({ command, args }: AgentPluginHookDeclaration["handler"]) {
   if (!/^node(?:\.exe)?$/i.test(command) || !args) return;
   let index = 0;
   while (args[index]?.startsWith("-")) {
@@ -464,13 +463,17 @@ function dispatcherConflict({ handler: { command, args }, event }: AgentPluginHo
   }
   const script = args[index];
   if (!script) return;
-  const path = script.replace(/^\$\{PLUGIN_ROOT\}[/\\]+/, "");
+  const relative = script.replace(/^\$\{PLUGIN_ROOT\}[/\\]+/, "");
   // An installation binding can expand to many segments. Never collapse
   // a '..' across a placeholder whose value the compiler does not know.
-  if (path.includes(PLUGIN_DATA_PLACEHOLDER) || path.includes(PLUGIN_ROOT_PLACEHOLDER)) return;
-  if (win32.normalize(path).replaceAll("\\", "/").replace(/\/$/, "").toLowerCase() !== STANDARD_RUNTIME) return;
-  if (args[index + 1] !== event)
-    return `The generated ${STANDARD_RUNTIME} dispatcher expects ${event} after the script.`;
+  if (relative.includes(PLUGIN_DATA_PLACEHOLDER) || relative.includes(PLUGIN_ROOT_PLACEHOLDER)) return;
+  const path = win32.normalize(relative).replaceAll("\\", "/").replace(/\/$/, "");
+  if (path === ".." || path.startsWith("../")) return;
+  return { path, rooted: relative !== script, argument: args[index + 1] };
+}
+
+function dispatcherConflict(plan: StandardPlan, event: AgentPluginHookEvent, argument: string | undefined) {
+  if (argument !== event) return `The generated ${STANDARD_RUNTIME} dispatcher expects ${event} after the script.`;
   if (!plan.groups.some((group) => group.event === event))
     return `The generated ${STANDARD_RUNTIME} dispatcher has no ${event} hooks to run for this command.`;
   return `This command could run the generated ${STANDARD_RUNTIME} dispatcher twice for ${event}.`;
@@ -499,19 +502,34 @@ export function standardArtifacts(
       handler: { command: "node", args: [script, event] },
     })),
   });
-  // A re-import can exclude the old bundle but keep its registration.
-  // Reserve our own launch when generating it; never deduplicate authored
-  // commands or infer dependencies from arbitrary arguments.
-  if (runtime !== undefined && source?.specVersion === "1.1.0") {
-    for (const declaration of source.hooks ?? []) {
-      const conflict = dispatcherConflict(declaration, plan);
-      if (!conflict) continue;
-      const { event, index } = declaration;
+  if (source?.specVersion === "1.1.0" && source.hooks?.length) {
+    // Checked clients already qualify scripts against their own package
+    // profiles. Standalone exports still need the exact file named by a
+    // direct ${PLUGIN_ROOT} launch, even if Node could find a fallback.
+    const files = plan.clients.length ? undefined : new Set(output.files.map((file) => file.path));
+    for (const { event, index, handler } of source.hooks) {
+      const launch = nodeLaunch(handler);
+      if (!launch) continue;
+      const { path, rooted, argument } = launch;
+      let message: string;
+      if (runtime !== undefined && path.toLowerCase() === STANDARD_RUNTIME) {
+        // A re-import can exclude the old bundle but keep its registration.
+        message =
+          dispatcherConflict(plan, event, argument) +
+          " Use a separate script, remove the old registration or exclude the authored event for this target.";
+      } else if (
+        rooted &&
+        files &&
+        !files.has(path) &&
+        !deferredCommandRoots.some((root) => path.startsWith(`${root}/`))
+      ) {
+        message = `The package is missing Node script ${JSON.stringify(path)}. Include the exact file or supply it with components.materialize.`;
+      } else continue;
       output.issues.push({
         scope: "hooks",
         severity: "error",
         path: `hooks.json#/hooks/${event}/${index}`,
-        message: `${conflict} Use a separate script, remove the old registration or exclude the authored event for this target.`,
+        message,
       });
     }
     if (output.issues.length) delete output.package;

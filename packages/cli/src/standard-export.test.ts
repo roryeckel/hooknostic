@@ -1812,6 +1812,86 @@ describe("Agent Plugins 1.1 export", () => {
     await expect(readFile(join(root, "editor/hooks.json"))).rejects.toMatchObject({ code: "ENOENT" });
   }, 60_000);
 
+  it("requires the named Node script even if Node could load a different file after exclusion", async () => {
+    const root = await project({});
+    const script = "${PLUGIN_ROOT}/review.mjs";
+    const node = (...args: string[]) => ({ command: "node", args });
+    const independent = [
+      node("--eval", script),
+      node("--title", script, "${PLUGIN_ROOT}/wrapper.mjs", script),
+      node("${PLUGIN_DATA}/review.mjs"),
+      node("${PLUGIN_ROOT}/../external.mjs"),
+      { command: "other", args: [script] },
+    ];
+    const dir = await plugin(root, [...independent, node("--no-warnings", "--", script)]);
+    await writeFile(join(dir, "wrapper.mjs"), "");
+    await writeFile(join(dir, "review.mjs"), `console.log('{"decision":"deny","reason":"review"}')`);
+    await writeFile(join(dir, "review.mjs.js"), `console.log('{"additional_context":"reminder"}')`);
+    const configure = (exclude: string[], omit = false) => {
+      const components = {
+        root: "plugin",
+        onInvalid: "warn",
+        exclude,
+        ...(omit && { excludeHookEventsFor: { portable: ["UserPromptSubmit"] } }),
+      };
+      return writeFile(join(root, config), `export default ${JSON.stringify({ components, targets: { portable } })}`);
+    };
+    const build = (dryRun: boolean) => buildProject({ configPath: join(root, config), registry: {}, dryRun });
+    await configure([]);
+    expect((await build(false)).ok).toBe(true);
+    await configure(["review.mjs"]);
+    for (const dryRun of [true, false]) {
+      const result = await build(dryRun);
+      expect(result.report.diagnostics.filter((d) => d.severity === "error")).toEqual([
+        expect.objectContaining({
+          code: "HN503",
+          location: { file: `hooks.json#/hooks/UserPromptSubmit/${independent.length}` },
+          message: expect.stringContaining("review.mjs"),
+        }),
+      ]);
+      const previous = spawnSync(process.execPath, ["review.mjs"], { cwd: join(root, "dist"), encoding: "utf8" });
+      expect(JSON.parse(previous.stdout)).toEqual({ decision: "deny", reason: "review" });
+    }
+    await configure(["review.mjs"], true);
+    expect((await build(false)).ok).toBe(true);
+  });
+
+  it("defers a standalone Node script only inside a provider's destination and checks the filtered result", async () => {
+    const root = await project({});
+    const dir = await plugin(root, [declaration]);
+    const marker = join(root, "ran");
+    const configure = async (script: string, exclude: string[] = []) => {
+      const hooks = { Stop: [{ command: "node", args: ["${PLUGIN_ROOT}/" + script] }] };
+      await writeFile(join(dir, "hooks.json"), JSON.stringify({ $schema: `${schema}hooks.schema.json`, hooks }));
+      await writeFile(
+        join(root, config),
+        `const provider={id:"supply",plan({outputDir}){
+           return {command:process.execPath,args:["-e",
+             "const fs=require('fs');fs.writeFileSync(process.argv[1],'ran');fs.writeFileSync(require('path').join(process.argv[2],'stop.mjs'),'')",
+             ${JSON.stringify(marker)},outputDir]};
+         }};
+         export default {
+           components:{root:"plugin",excludeFor:{portable:${JSON.stringify(exclude)}},
+             materialize:[{provider,inputs:{},into:"tools"}]},
+           targets:{portable:${JSON.stringify(portable)}}
+         };`,
+      );
+    };
+    const build = (executeMaterializers = true) =>
+      buildProject({ configPath: join(root, config), registry: {}, dryRun: true, executeMaterializers });
+    const missing = expect.objectContaining({ code: "HN503", location: { file: "hooks.json#/hooks/Stop/0" } });
+    await configure("tools/../tools2/stop.mjs");
+    expect((await build()).report.diagnostics).toContainEqual(missing);
+    await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    await configure("tools/./stop.mjs");
+    expect((await build(false)).ok).toBe(true);
+    await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await build()).ok).toBe(true);
+    expect(await readFile(marker, "utf8")).toBe("ran");
+    await configure("tools/stop.mjs", ["tools/stop.mjs"]);
+    expect((await build()).report.diagnostics).toContainEqual(missing);
+  });
+
   it("refuses to replace an imported prompt guard with a checked session-only dispatcher", async () => {
     const targets = { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified[0]!) };
     const root = await project({ entry: "entry.ts", targets });
