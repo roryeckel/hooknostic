@@ -96,6 +96,12 @@ compiler rule for explicit Node entry files. The format reader still
 treats arguments as opaque (§4.1), and client profiles check their own
 supported launches.
 
+Apply the same rule to `node review.mjs` and `node ./review.mjs` because
+the handler starts in the package root (§7.3.3). Require a file, even
+when Node could resolve a directory or infer an extension. An actual
+extensionless file is valid. Leave external paths and installation-dependent
+arguments alone.
+
 ## Direct coexistence (2026-12-20)
 
 Check the selected portable events and the whole target's native chain

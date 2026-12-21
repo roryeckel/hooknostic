@@ -462,14 +462,16 @@ function nodeLaunch({ command, args }: AgentPluginHookDeclaration["handler"]) {
     if (!option.includes("=")) index++;
   }
   const script = args[index];
-  if (!script) return;
-  const relative = script.replace(/^\$\{PLUGIN_ROOT\}[/\\]+/, "");
+  // "-" reads stdin. An absolute or drive-qualified path is external;
+  // win32.parse also recognizes POSIX roots, regardless of the build host.
+  if (!script || script === "-" || win32.parse(script).root) return;
+  const relative = script.replace(/^\$\{PLUGIN_ROOT\}(?:[/\\]+|$)/, "");
   // An installation binding can expand to many segments. Never collapse
   // a '..' across a placeholder whose value the compiler does not know.
   if (relative.includes(PLUGIN_DATA_PLACEHOLDER) || relative.includes(PLUGIN_ROOT_PLACEHOLDER)) return;
   const path = win32.normalize(relative).replaceAll("\\", "/").replace(/\/$/, "");
   if (path === ".." || path.startsWith("../")) return;
-  return { path, rooted: relative !== script, argument: args[index + 1] };
+  return { path, argument: args[index + 1] };
 }
 
 function dispatcherConflict(plan: StandardPlan, event: AgentPluginHookEvent, argument: string | undefined) {
@@ -505,25 +507,20 @@ export function standardArtifacts(
   if (source?.specVersion === "1.1.0" && source.hooks?.length) {
     // Checked clients already qualify scripts against their own package
     // profiles. Standalone exports still need the exact file named by a
-    // direct ${PLUGIN_ROOT} launch, even if Node could find a fallback.
+    // direct package launch, even if Node could find a fallback.
     const files = plan.clients.length ? undefined : new Set(output.files.map((file) => file.path));
     for (const { event, index, handler } of source.hooks) {
       const launch = nodeLaunch(handler);
       if (!launch) continue;
-      const { path, rooted, argument } = launch;
+      const { path, argument } = launch;
       let message: string;
       if (runtime !== undefined && path.toLowerCase() === STANDARD_RUNTIME) {
         // A re-import can exclude the old bundle but keep its registration.
         message =
           dispatcherConflict(plan, event, argument) +
           " Use a separate script, remove the old registration or exclude the authored event for this target.";
-      } else if (
-        rooted &&
-        files &&
-        !files.has(path) &&
-        !deferredCommandRoots.some((root) => path.startsWith(`${root}/`))
-      ) {
-        message = `The package is missing Node script ${JSON.stringify(path)}. Include the exact file or supply it with components.materialize.`;
+      } else if (files && !files.has(path) && !deferredCommandRoots.some((root) => path.startsWith(`${root}/`))) {
+        message = `Node entry ${JSON.stringify(path)} must name an exact file in the package. Specify the full filename or supply the file with components.materialize.`;
       } else continue;
       output.issues.push({
         scope: "hooks",
