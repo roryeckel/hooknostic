@@ -15,8 +15,9 @@ import {
   loadHooks,
   pointerToken,
   readComponent,
+  reportDuplicateKeys,
 } from "./component-documents.js";
-import { parseDocumentJson } from "./document-json.js";
+import { type DuplicateKeys, parseDocumentJson } from "./document-json.js";
 import { isJsonObject as object } from "./json.js";
 import { classifyStdioCwd } from "./placeholders.js";
 import {
@@ -31,6 +32,7 @@ import {
   type AgentPluginMcpConfig,
   type AgentPluginMcpServer,
   type AgentPluginPackage,
+  type AgentPluginPackageV1_0,
   type AgentPluginSkill,
   type LoadAgentPluginOptions,
   type LoadAgentPluginResult,
@@ -65,12 +67,51 @@ function validOptionalString(manifest: Record<string, unknown>, key: string): bo
   return manifest[key] === undefined || typeof manifest[key] === "string";
 }
 
-function validateManifest(value: unknown, issues: AgentPluginIssue[]): AgentPluginManifest | undefined {
+function readManifest(file: AgentPluginFile, issues: AgentPluginIssue[]) {
+  try {
+    return parseDocumentJson(file.contents);
+  } catch (error) {
+    issue(
+      issues,
+      "error",
+      "manifest",
+      `could not read plugin.json: ${error instanceof Error ? error.message : String(error)}`,
+      "plugin.json",
+    );
+    return undefined;
+  }
+}
+
+function ambiguousManifest(value: Record<string, unknown>, duplicates: DuplicateKeys, issues: AgentPluginIssue[]) {
+  // Unknown root fields must be reported and ignored, even when repeated.
+  const path = "plugin.json#";
+  return (
+    reportDuplicateKeys(value, path, duplicates, issues, "manifest", MANIFEST_KEYS_1_1) ||
+    reportDuplicateKeys(value["author"], `${path}/author`, duplicates, issues, "manifest") ||
+    reportDuplicateKeys(value["extensions"], `${path}/extensions`, duplicates, issues, "manifest")
+  );
+}
+
+function validateManifest(
+  { value, duplicates, conflictingSchema }: ReturnType<typeof parseDocumentJson>,
+  issues: AgentPluginIssue[],
+  forExport = false,
+): AgentPluginManifest | undefined {
   if (!object(value)) {
     issue(issues, "error", "manifest", "plugin.json must contain a JSON object.", "plugin.json");
     return undefined;
   }
   const schema = value["$schema"];
+  if (conflictingSchema) {
+    issue(
+      issues,
+      "error",
+      "manifest",
+      "Conflicting $schema declarations in plugin.json. Specify one version.",
+      "plugin.json#/$schema",
+    );
+    return undefined;
+  }
   if (schema !== AGENT_PLUGIN_MANIFEST_SCHEMA && schema !== AGENT_PLUGIN_MANIFEST_SCHEMA_1_1) {
     issue(
       issues,
@@ -82,6 +123,7 @@ function validateManifest(value: unknown, issues: AgentPluginIssue[]): AgentPlug
     return undefined;
   }
   const v11 = schema === AGENT_PLUGIN_MANIFEST_SCHEMA_1_1;
+  if ((v11 || forExport) && ambiguousManifest(value, duplicates, issues)) return undefined;
   const keys = v11 ? MANIFEST_KEYS_1_1 : MANIFEST_KEYS;
   for (const key of Object.keys(value)) {
     if (!keys.has(key)) {
@@ -473,17 +515,45 @@ function validateServer(
   return undefined;
 }
 
+function ambiguousServer(
+  entries: Record<string, unknown>,
+  name: string,
+  duplicates: DuplicateKeys,
+  issues: AgentPluginIssue[],
+) {
+  const path = `mcp.json#/mcpServers/${pointerToken(name)}`;
+  if (duplicates.get(entries)?.has(name)) {
+    issue(
+      issues,
+      "warn",
+      "mcp",
+      `Duplicate MCP server name ${JSON.stringify(name)} was skipped. Specify each server only once.`,
+      path,
+    );
+    return true;
+  }
+  const server = entries[name];
+  if (!object(server)) return false;
+  if (reportDuplicateKeys(server, path, duplicates, issues, "mcp")) return true;
+  return ["env", "headers", "extensions"].some((key) =>
+    reportDuplicateKeys(server[key], `${path}/${key}`, duplicates, issues, "mcp"),
+  );
+}
+
 function loadMcp<Schema extends AgentPluginMcpConfig["$schema"]>(
   root: string,
   inventory: InventoryResult,
   issues: AgentPluginIssue[],
   schema: Schema,
-  direct?: { projectRoot: string | undefined },
+  options: { direct?: { projectRoot: string | undefined }; forExport?: boolean } = {},
 ): AgentPluginMcpConfig<Schema> | undefined {
-  const entries = readComponent(inventory, issues, schema);
-  if (!entries) return undefined;
+  const { direct } = options;
+  const document = readComponent(inventory, issues, schema, options.forExport);
+  if (!document) return undefined;
+  const { entries, duplicates } = document;
   const serverEntries: [string, AgentPluginMcpServer][] = [];
   for (const [name, server] of Object.entries(entries)) {
+    if (ambiguousServer(entries, name, duplicates, issues)) continue;
     const valid = validateServer(root, name, server, issues, direct ? "direct" : schema, direct?.projectRoot);
     if (valid !== undefined) serverEntries.push([name, valid]);
   }
@@ -492,6 +562,24 @@ function loadMcp<Schema extends AgentPluginMcpConfig["$schema"]>(
   // setter and silently omit that schema-valid server name.
   const servers = Object.fromEntries(serverEntries) as Record<string, AgentPluginMcpServer>;
   return { $schema: schema, mcpServers: servers };
+}
+
+// A library caller may export a package loaded under legacy rules. Look at
+// the original bytes, since the normalized model can no longer show repeats.
+// Respect selections already made by the loader, including skipped servers.
+export function checkUpgradeKeys(source: AgentPluginPackageV1_0, issues: AgentPluginIssue[]): void {
+  const manifest = source.files.find((file) => file.path === "plugin.json");
+  if (manifest) {
+    const parsed = readManifest(manifest, issues);
+    if (parsed && object(parsed.value)) ambiguousManifest(parsed.value, parsed.duplicates, issues);
+  }
+  if (!source.mcp) return;
+  const inventory = { files: source.files, directories: new Set<string>() };
+  const document = readComponent(inventory, issues, AGENT_PLUGIN_MCP_SCHEMA, true);
+  if (!document) return;
+  for (const name of Object.keys(source.mcp.mcpServers)) {
+    ambiguousServer(document.entries, name, document.duplicates, issues);
+  }
 }
 
 function extractFrontmatter(text: string): unknown {
@@ -875,7 +963,7 @@ export function readPackageInventory(
   commands: Parameters<typeof validateContainedCommands>[2],
   // Source discovery only. The writer must validate every emitted command,
   // including a generated group for an excluded authored event.
-  selection: Pick<LoadAgentPluginOptions, "excludeHookEvents" | "onExcludeHook"> = {},
+  selection: Pick<LoadAgentPluginOptions, "excludeHookEvents" | "onExcludeHook" | "forExport"> = {},
 ): LoadAgentPluginResult {
   const manifestFile = inventoried.files.find((file) => file.path === "plugin.json");
   if (manifestFile === undefined) {
@@ -888,20 +976,9 @@ export function readPackageInventory(
     );
     return { issues };
   }
-  let manifestValue: unknown;
-  try {
-    manifestValue = parseDocumentJson(manifestFile.contents);
-  } catch (error) {
-    issue(
-      issues,
-      "error",
-      "manifest",
-      `could not read plugin.json: ${error instanceof Error ? error.message : String(error)}`,
-      "plugin.json",
-    );
-    return { issues };
-  }
-  const manifest = validateManifest(manifestValue, issues);
+  const document = readManifest(manifestFile, issues);
+  if (!document) return { issues };
+  const manifest = validateManifest(document, issues, selection.forExport);
   if (manifest === undefined) return { issues };
   if (manifest.$schema === AGENT_PLUGIN_MANIFEST_SCHEMA && selection.excludeHookEvents?.length) {
     issue(
@@ -928,7 +1005,7 @@ export function readPackageInventory(
     contentDigest: agentPluginContentDigest(files),
   };
   const packageMcp = <Schema extends AgentPluginMcpConfig["$schema"]>(schema: Schema) => {
-    const mcp = loadMcp(root, inventoried, issues, schema);
+    const mcp = loadMcp(root, inventoried, issues, schema, selection);
     if (!mcp) return {};
     issues.push(...validateContainedCommands(mcp, files, commands));
     return { mcp };
@@ -1118,7 +1195,7 @@ export async function loadProjectComponents(options: {
       const root = resolve(direct.path, "..");
       const projectRoot = options.projectRoot === undefined ? undefined : await canonicalCandidate(options.projectRoot);
       const config = loadMcp(root, { files: [file], directories: new Set() }, issues, AGENT_PLUGIN_MCP_SCHEMA, {
-        projectRoot,
+        direct: { projectRoot },
       });
       if (config) {
         await validateDirectMcpPaths(config, root, issues, options.projectRoot);

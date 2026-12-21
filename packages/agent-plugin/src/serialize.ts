@@ -1,5 +1,5 @@
 import { stringifyDocumentJson } from "./document-json.js";
-import { readPackageInventory } from "./load.js";
+import { checkUpgradeKeys, readPackageInventory } from "./load.js";
 import { projectSkillText } from "./skill-text.js";
 import { isRejectedSkillPath } from "./skills.js";
 import {
@@ -40,6 +40,10 @@ export interface SerializeAgentPluginOptions {
 export function serializeAgentPlugin(options: SerializeAgentPluginOptions) {
   const { source, entry } = options;
   const issues: AgentPluginIssue[] = [];
+  if (source?.specVersion === "1.0.0") {
+    checkUpgradeKeys(source, issues);
+    for (const issue of issues) issue.severity = "error";
+  }
   const reject = (path: string, message: string) => {
     issues.push({ scope: "file", severity: "error", path, message });
   };

@@ -146,6 +146,8 @@ export type AgentPluginPackage = AgentPluginPackageV1_0 | AgentPluginPackageV1_1
 
 export interface LoadAgentPluginOptions {
   root: string;
+  /** Apply 1.1 duplicate-key checks to 1.0 source documents before export. */
+  forExport?: boolean;
   /** Target-specific rules, applied before discovery; excluded executable declarations are ignored. */
   excludeFor?: string[];
   onExclude?: (path: string) => void;

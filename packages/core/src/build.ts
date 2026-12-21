@@ -968,7 +968,9 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       const excludeFor = ownEntry(config.components.excludeFor, id);
       const hookEvents = exclusions.get(id)?.hookEvents;
       const skippedDependencies: string[] = [];
+      const standard = config.targets[id]!.format === "agent-plugins";
       const loaded = await loadAgentPlugin({
+        forExport: standard,
         ...(excludeFor === undefined ? {} : { excludeFor }),
         onExclude: (path) => {
           recordExcluded(id, path);
@@ -999,7 +1001,6 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
           config.components.exclude ?? [],
         ),
       });
-      const standard = config.targets[id]!.format === "agent-plugins";
       const direct =
         loaded.package?.specVersion === "1.1.0" &&
         config.targets[id]!.delivery === "package" &&
