@@ -4,6 +4,7 @@ import { classifyStdioCwd } from "./placeholders.js";
 import {
   AGENT_PLUGIN_HOOK_EVENTS,
   AGENT_PLUGIN_HOOKS_SCHEMA_1_1,
+  AGENT_PLUGIN_MCP_SCHEMA,
   type AgentPluginExtensions,
   type AgentPluginFile,
   type AgentPluginHookDeclaration,
@@ -47,23 +48,27 @@ export function isExecutableToken(command: unknown): command is string {
   return command !== "." && command !== ".." && !/[\s/]/.test(command);
 }
 
-function reportDuplicateHookKeys(
+export function reportDuplicateKeys(
   value: unknown,
   path: string,
   duplicates: DuplicateKeys,
   issues: AgentPluginIssue[],
+  scope: "manifest" | "hooks" | "mcp",
+  recognized?: ReadonlySet<string>,
 ): boolean {
   const keys = isJsonObject(value) && duplicates.get(value);
   if (!keys) return false;
+  const before = issues.length;
   for (const key of keys) {
+    if (recognized && !recognized.has(key)) continue;
     issues.push({
-      severity: "warn",
-      scope: "hooks",
+      severity: scope === "manifest" ? "error" : "warn",
+      scope,
       path: `${path}/${pointerToken(key)}`,
-      message: `Duplicate key ${JSON.stringify(key)} in hooks.json. Specify each key only once.`,
+      message: `Duplicate key ${JSON.stringify(key)} in ${scope === "manifest" ? "plugin" : scope}.json. Specify each key only once.`,
     });
   }
-  return true;
+  return issues.length !== before;
 }
 
 /** Only the outer document fails as a unit (§§7.2.2, 7.3.2). */
@@ -71,8 +76,8 @@ export function readComponent(
   inventory: InventoryResult,
   issues: AgentPluginIssue[],
   schema: AgentPluginMcpConfig["$schema"] | typeof AGENT_PLUGIN_HOOKS_SCHEMA_1_1,
-  duplicates?: DuplicateKeys,
-): Record<string, unknown> | undefined {
+  forExport = false,
+) {
   const scope = schema === AGENT_PLUGIN_HOOKS_SCHEMA_1_1 ? "hooks" : "mcp";
   const key = scope === "hooks" ? "hooks" : "mcpServers";
   const path = `${scope}.json`;
@@ -89,14 +94,19 @@ export function readComponent(
     if (inventory.directories.has(path)) disable("is not a regular file");
     return undefined;
   }
-  let value: unknown;
+  let document;
   try {
-    value = parseDocumentJson(file.contents, duplicates);
+    document = parseDocumentJson(file.contents);
   } catch (error) {
     disable(`could not be loaded: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
   }
-  if (duplicates && reportDuplicateHookKeys(value, "hooks.json#", duplicates, issues)) return undefined;
+  const { value, conflictingSchema } = document;
+  // Only a 1.0-only MCP reader can accept repeats, and only once all
+  // declarations agree on the document's version.
+  const legacy = schema === AGENT_PLUGIN_MCP_SCHEMA && !forExport && !conflictingSchema;
+  const duplicates: DuplicateKeys = legacy ? new WeakMap() : document.duplicates;
+  if (reportDuplicateKeys(value, `${path}#`, duplicates, issues, scope)) return undefined;
   if (!isJsonObject(value) || value["$schema"] !== schema) {
     disable(`must target ${schema}`);
     return undefined;
@@ -106,7 +116,7 @@ export function readComponent(
     disable(`must contain only $schema and a ${key} object`);
     return undefined;
   }
-  return entries;
+  return { entries, duplicates };
 }
 
 function isHookEvent(name: string): name is AgentPluginHookEvent {
@@ -128,9 +138,9 @@ export function loadHooks(
   issues: AgentPluginIssue[],
   selection: Pick<LoadAgentPluginOptions, "excludeHookEvents" | "onExcludeHook">,
 ): AgentPluginHookDeclaration[] | undefined {
-  const duplicates: DuplicateKeys = new WeakMap();
-  const events = readComponent(inventory, issues, AGENT_PLUGIN_HOOKS_SCHEMA_1_1, duplicates);
-  if (!events) return undefined;
+  const document = readComponent(inventory, issues, AGENT_PLUGIN_HOOKS_SCHEMA_1_1);
+  if (!document) return undefined;
+  const { entries: events, duplicates } = document;
   const hooks: AgentPluginHookDeclaration[] = [];
   for (const [event, handlers] of Object.entries(events)) {
     const path = `hooks.json#/hooks/${pointerToken(event)}`;
@@ -161,8 +171,8 @@ export function loadHooks(
     for (const [index, handler] of handlers.entries()) {
       const pointer = `${path}/${index}`;
       if (isJsonObject(handler)) {
-        if (reportDuplicateHookKeys(handler, pointer, duplicates, issues)) continue;
-        if (reportDuplicateHookKeys(handler["extensions"], `${pointer}/extensions`, duplicates, issues)) continue;
+        if (reportDuplicateKeys(handler, pointer, duplicates, issues, "hooks")) continue;
+        if (reportDuplicateKeys(handler["extensions"], `${pointer}/extensions`, duplicates, issues, "hooks")) continue;
       }
       if (isHandler(handler)) hooks.push({ event, index, handler });
       else

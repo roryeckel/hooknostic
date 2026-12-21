@@ -261,6 +261,113 @@ describe("Agent Plugins 1.1", () => {
   const writeHooks = (root: string, events: unknown) =>
     writeFile(join(root, "hooks.json"), JSON.stringify({ $schema: hooks, hooks: events }));
 
+  it("rejects conflicting schema declarations before discovery regardless of their order", async () => {
+    const root = await packageRoot();
+    await writeFile(join(root, "hooks.json"), "{");
+    const old = AGENT_PLUGIN_MANIFEST_SCHEMA;
+    const current = manifest.$schema;
+    for (const pair of [
+      [old, current],
+      [current, old],
+      [old, current, old],
+      [current, current],
+    ]) {
+      const fields = pair.map((id, i) => `"${i ? "$sch\\u0065ma" : "$schema"}":"${id}"`);
+      await writeFile(join(root, "plugin.json"), `{"name":"review",${fields.join(",")}}`);
+      const loaded = await loadAgentPlugin({ root });
+      expect(loaded.package).toBeUndefined();
+      expect(loaded.issues).toEqual([
+        expect.objectContaining({ severity: "error", scope: "manifest", path: "plugin.json#/$schema" }),
+      ]);
+    }
+    await writeFile(
+      join(root, "plugin.json"),
+      `{"$schema":"${old}","$schema":"${old.replace("https", "\\u0068ttps")}","name":"review"}`,
+    );
+    const legacy = await loadAgentPlugin({ root });
+    expect(legacy.issues).toEqual([]);
+    expect(legacy.package?.specVersion).toBe("1.0.0");
+  });
+
+  it("rejects repeated standard manifest fields but ignores unknown fields and opaque namespace contents", async () => {
+    const root = await packageRoot();
+    const load = async (fields: string) => {
+      await writeFile(join(root, "plugin.json"), `{"$schema":"${manifest.$schema}","name":"demo",${fields}}`);
+      return loadAgentPlugin({ root });
+    };
+    for (const [fields, path] of [
+      ['"name":"other"', "name"],
+      ['"author":{"name":"one","name":"two"}', "author/name"],
+      ['"extensions":{"a~/b":{},"a~/b":{}}', "extensions/a~0~1b"],
+    ] as const) {
+      const result = await load(fields);
+      expect(result.package).toBeUndefined();
+      expect(result.issues).toEqual([
+        expect.objectContaining({
+          severity: "error",
+          path: `plugin.json#/${path}`,
+          message: expect.stringMatching(/duplicate/i),
+        }),
+      ]);
+    }
+    const ok = await load('"custom":1,"custom":2,"extensions":{"org.example":{"name":"one","name":"two"}}');
+    expect(ok.package).toBeDefined();
+    expect(ok.issues).toEqual([expect.objectContaining({ severity: "info" })]);
+  });
+
+  it("isolates repeated MCP keys by document, server and nested setting", async () => {
+    const root = await packageRoot(manifest);
+    const server = '{"type":"stdio","command":"node"}';
+    const load = async (members: string) => {
+      await writeFile(join(root, "mcp.json"), `{"$schema":"${mcp}",${members}}`);
+      return loadAgentPlugin({ root });
+    };
+    const outer = await load('"mcpServers":{},"mcpServers":{}');
+    expect(outer.package?.mcp).toBeUndefined();
+    expect(outer.issues[0]?.path).toBe("mcp.json#/mcpServers");
+    const result = await load(String.raw`"mcpServers":{
+      "a/b~":${server},"a\u002fb~":${server},
+      "local":{"type":"stdio","command":"node","args":[],"args":["other"]},
+      "env":{"type":"stdio","command":"node","env":{"MODE":"test","MODE":"live"}},
+      "remote":{"type":"sse","url":"https://example.org","headers":{"X-ID":"a","X-ID":"b"}},
+      "extension":{"type":"stdio","command":"node","extensions":{"ns":{},"ns":{}}},
+      "keep":{"type":"stdio","command":"node","extensions":{"ns":{"args":[],"args":[]}}}
+    }`);
+    expect(Object.keys(result.package!.mcp!.mcpServers)).toEqual(["keep"]);
+    expect(result.issues.map((i) => i.path)).toEqual(
+      ["a~1b~0", "local/args", "env/env/MODE", "remote/headers/X-ID", "extension/extensions/ns"].map(
+        (path) => `mcp.json#/mcpServers/${path}`,
+      ),
+    );
+    expect(result.issues.every((i) => i.scope === "mcp" && i.severity === "warn")).toBe(true);
+  });
+
+  it("checks repeated legacy fields on library export without changing a 1.0-only load", async () => {
+    const root = await packageRoot();
+    await writeFile(join(root, "plugin.json"), `{"$schema":"${AGENT_PLUGIN_MANIFEST_SCHEMA}","name":"a","name":"b"}`);
+    await writeFile(
+      join(root, "mcp.json"),
+      `{"$schema":"${AGENT_PLUGIN_MCP_SCHEMA}","mcpServers":{"x":{"type":"stdio","command":"a","command":"b"}}}`,
+    );
+    const legacy = await loadAgentPlugin({ root });
+    expect(legacy.issues).toEqual([]);
+    expect(legacy.package).toMatchObject({ manifest: { name: "b" }, mcp: { mcpServers: { x: { command: "b" } } } });
+    const output = serializeAgentPlugin({ source: legacy.package!, append: [], additionalFiles: [] });
+    expect(output.issues.map((i) => i.path)).toEqual(["plugin.json#/name", "mcp.json#/mcpServers/x/command"]);
+    expect(output.package).toBeUndefined();
+  });
+
+  it("disables even a legacy MCP document when its schema declarations conflict", async () => {
+    const root = await packageRoot();
+    await writeFile(
+      join(root, "mcp.json"),
+      `{"$schema":"${mcp}","$schema":"${AGENT_PLUGIN_MCP_SCHEMA}","mcpServers":{}}`,
+    );
+    const result = await loadAgentPlugin({ root });
+    expect(result.package?.mcp).toBeUndefined();
+    expect(result.issues).toEqual([expect.objectContaining({ path: "mcp.json#/$schema", severity: "warn" })]);
+  });
+
   it("disables only hooks on duplicate outer keys, including escaped spellings", async () => {
     const root = await packageRoot(manifest);
     await writeFile(join(root, "mcp.json"), JSON.stringify({ $schema: mcp, mcpServers: {} }));

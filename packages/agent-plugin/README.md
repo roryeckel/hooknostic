@@ -31,6 +31,12 @@ the plugin's own version. The original schema constants still name 1.0.0.
 The 1.1.0 schemas are available under `@hooknostic/agent-plugin/schemas/1.1.0/`
 as `plugin.schema.json`, `mcp.schema.json` and `hooks.schema.json`.
 
+Conflicting `$schema` declarations invalidate the document on either
+version. In 1.1 a repeated standard manifest field rejects the package.
+A repeated `mcpServers` key disables MCP; a repeated server name or setting
+skips just that server. The CLI treats MCP issues as errors by default.
+With `components.onInvalid: "warn"` it reports the omission and continues.
+
 For 1.1, `icons` lists root `assets/icon.png`, `.svg` and `.webp` candidates
 without rendering them. `hooks` contains one entry per valid declaration,
 including identical array entries, in source order. A missing, excluded or invalid outer
@@ -61,6 +67,11 @@ objects or using `JSON.stringify` yourself loses that information.
 
 Native projectors require **1.0.0** input. A 1.0 package's root `hooks.json`
 is an ordinary file, so migrate or exclude it before exporting to 1.1.
+Use `loadAgentPlugin({ root, forExport: true })` for a 1.1 export to catch
+repeated keys before upgrading a 1.0 source. The writer checks the original
+documents too. A 1.0-only load keeps its previous last-value behavior when
+all version declarations agree.
+
 See the [packaging tutorial](https://github.com/roryeckel/hooknostic/blob/master/docs/tutorials/04-packaging-with-agent-plugins.md)
 and [project documentation](https://github.com/roryeckel/hooknostic#readme).
 Licensed under Apache-2.0.

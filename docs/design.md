@@ -1466,6 +1466,14 @@ no harness version. The received standard input survives as `event.raw`.
   opaque root `hooks.json` first. Direct project skills/MCP, `runtimePackage`,
   `mcpEnvironment`, native skill tokens and invocation policies cannot be
   projected into a standalone standard package.
+- Declare `$schema` once. Conflicting versions invalidate a document even
+  for a 1.0 target: the order of two manifest keys must never decide whether
+  a guard is discovered. Reading or exporting 1.1 also checks for repeated
+  standard fields in `plugin.json` and `mcp.json`, including on upgrade.
+  A repeated plugin name is fatal. A repeated server name or setting fails
+  by default; `components.onInvalid: "warn"` skips that server and reports
+  its JSON pointer. A repeated `mcpServers` key affects the whole component.
+  A 1.0-only build keeps the last value when the version is unambiguous.
 - All five authored event arrays are supported. Commands, repeated entries
   and extensions retain their order and contents. One generated command per
   applicable event follows the authored ones. Only the TypeScript chain

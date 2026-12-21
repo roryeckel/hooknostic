@@ -715,6 +715,56 @@ describe("Agent Plugins 1.1 export", () => {
     expect(result.package).not.toHaveProperty("hooks");
   });
 
+  it("checks repeated keys per export target and skips only ambiguous servers under warn", async () => {
+    const root = await project({});
+    const dir = await plugin(root, [], "1.0.0");
+    await rm(join(dir, "hooks.json"));
+    const old = schema.replace("1.1.0", "1.0.0");
+    const writeManifest = (extra: string) =>
+      writeFile(join(dir, "plugin.json"), `{"$schema":"${old}plugin.schema.json",${extra}"name":"review"}`);
+    await writeManifest('"name":"other",');
+    const targets = { portable, editor: editor(verified[0]!) };
+    const configure = (onInvalid: string) =>
+      writeFile(
+        join(root, config),
+        `export default ${JSON.stringify({ components: { root: "plugin", onInvalid }, targets })}`,
+      );
+    const build = (target: string, dryRun = false) =>
+      buildProject({
+        configPath: join(root, config),
+        registry: { copilot: copilotAdapter() },
+        targets: [target],
+        dryRun,
+      });
+    await configure("warn");
+    expect((await build("editor")).ok).toBe(true);
+    expect((await build("portable", true)).report.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "HN503", severity: "error", location: { file: "plugin.json#/name" } }),
+    );
+    await writeManifest("");
+    const server = '{"type":"stdio","command":"node"}';
+    await writeFile(
+      join(dir, "mcp.json"),
+      `{"$schema":"${old}mcp.schema.json","mcpServers":{"review":${server},"review":${server},"keep":${server}}}`,
+    );
+    const diagnostic = { code: "HN503", location: { file: "mcp.json#/mcpServers/review" } };
+    await configure("error");
+    for (const dryRun of [true, false]) {
+      const result = await build("portable", dryRun);
+      expect(result.ok).toBe(false);
+      expect(result.report.diagnostics).toContainEqual(expect.objectContaining({ ...diagnostic, severity: "error" }));
+    }
+    await configure("warn");
+    const result = await build("portable");
+    expect(result.ok).toBe(true);
+    expect(result.report.diagnostics).toContainEqual(expect.objectContaining({ ...diagnostic, severity: "warn" }));
+    expect((await build("editor")).ok).toBe(true);
+    const names = async (output: string) =>
+      Object.keys(JSON.parse(await readFile(join(root, output, "mcp.json"), "utf8")).mcpServers);
+    expect(await names("dist")).toEqual(["keep"]);
+    expect(await names("editor")).toEqual(["review", "keep"]);
+  });
+
   it("keeps the source digest when target exclusions split the same inventory", async () => {
     const root = await project({
       components: { root: "plugin", excludeFor: { portable: ["data.mjs"], second: ["data"] } },
