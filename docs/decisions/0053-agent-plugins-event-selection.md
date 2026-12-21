@@ -39,6 +39,20 @@ Authors must keep events that share state together when needed. Excluding
 a declaration neither removes scripts nor disables providers. The remaining
 package must still qualify for its delivery route.
 
+## Repeated keys in hooks.json
+
+Two `UserPromptSubmit` keys can silently replace a guard with a reminder
+when a JSON reader keeps the last value. Reject the ambiguity rather than
+choosing one list or activating both. A single array may contain any number
+of independent commands, including identical entries.
+
+Check outer keys and event names before event selection. Compare decoded
+names, so a JSON escape cannot make a second spelling distinct. Check
+settings such as `args` and extension namespace names only on retained
+handlers. Contents within a namespace are opaque. As with other hook
+errors, the loader recovers valid siblings and the build fails with HN503
+at the repeated key.
+
 ## Source dependencies (2026-12-20)
 
 A package may ship a prompt guard that imports a policy from `node_modules`.

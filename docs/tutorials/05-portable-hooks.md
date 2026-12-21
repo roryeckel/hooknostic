@@ -59,6 +59,12 @@ The client gives each command the same input. Neither receives the other's
 reply. If you add another TypeScript hook on this event, it joins the second
 command in declaration order. The client can run the two commands in either order.
 
+When editing `plugin/hooks.json`, put all prompt commands in **one**
+`UserPromptSubmit` array. Two identical entries run twice. Two keys named
+`UserPromptSubmit` can hide a guard, so `check` and `build` stop with HN503
+and point to the repeated key. If the pointer ends in `/args`, give that
+command a single argument list.
+
 ## Try both prompts
 
 Still in `examples/portable-hooks`, simulate the TypeScript command:

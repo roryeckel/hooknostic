@@ -261,6 +261,70 @@ describe("Agent Plugins 1.1", () => {
   const writeHooks = (root: string, events: unknown) =>
     writeFile(join(root, "hooks.json"), JSON.stringify({ $schema: hooks, hooks: events }));
 
+  it("disables only hooks on duplicate outer keys, including escaped spellings", async () => {
+    const root = await packageRoot(manifest);
+    await writeFile(join(root, "mcp.json"), JSON.stringify({ $schema: mcp, mcpServers: {} }));
+    const file = join(root, "hooks.json");
+    for (const [key, member] of [
+      ["$schema", `"$schema":"${hooks}"`],
+      ["hooks", String.raw`"h\u006foks":{"Stop":[{"command":"guard"}]}`],
+    ] as const) {
+      await writeFile(file, `{${member},"$schema":"${hooks}","hooks":{}}`);
+      const loaded = await loadAgentPlugin({ root });
+      expect(loaded.issues).toEqual([
+        expect.objectContaining({
+          scope: "hooks",
+          path: `hooks.json#/${key}`,
+          message: expect.stringMatching(/duplicate/i),
+        }),
+      ]);
+      expect(loaded.package?.mcp).toBeDefined();
+      expect(loaded.package).not.toHaveProperty("hooks");
+    }
+    expect((await loadAgentPlugin({ root, excludeFor: ["hooks.json"] })).issues).toEqual([]);
+  });
+
+  it("rejects duplicate event keys before selection and duplicate settings only on retained handlers", async () => {
+    const root = await packageRoot(manifest);
+    const keep = { command: "node", args: ['"}, "args": [', "guard.mjs"] };
+    const valid = JSON.stringify(keep);
+    await writeFile(
+      join(root, "hooks.json"),
+      String.raw`{"$schema":"${hooks}","hooks":{
+        "UserPromptSubmit":[${valid}],"UserPromptSubmi\u0074" : [{"command":"observe"}],
+        "SessionStart":[null,${valid},{"command":"node","args":["guard"],"a\u0072gs":["observe"]},${valid}],
+        "Stop":[{"command":"guard","command":"observe"}]
+      }}`,
+    );
+    const loaded = await loadAgentPlugin({ root, excludeHookEvents: ["UserPromptSubmit", "Stop"] });
+    expect(loaded.issues.map((issue) => issue.path)).toEqual([
+      "hooks.json#/hooks/UserPromptSubmit",
+      "hooks.json#/hooks/SessionStart/0",
+      "hooks.json#/hooks/SessionStart/2/args",
+    ]);
+    expect(loaded.issues[0]?.message).toMatch(/duplicate.*UserPromptSubmit/i);
+    expect(loaded.issues[2]?.message).toMatch(/duplicate.*args/i);
+    const retained = [1, 3].map((index) => ({ event: "SessionStart", index, handler: keep }));
+    expect(loaded.package).toMatchObject({ hooks: retained });
+    const full = await loadAgentPlugin({ root });
+    expect(full.issues.at(-1)?.path).toBe("hooks.json#/hooks/Stop/0/command");
+    expect(full.package).toMatchObject({ hooks: retained });
+  });
+
+  it("checks duplicate namespace names without validating keys inside an opaque namespace", async () => {
+    const root = await packageRoot(manifest);
+    await writeFile(
+      join(root, "hooks.json"),
+      `{"$schema":"${hooks}","hooks":{"Stop":[
+        {"command":"skip","extensions":{"a~/b":{},"a~/b":{}}},
+        {"command":"keep","extensions":{"org.example":{"args":0,"args":1}}}
+      ]}}`,
+    );
+    const loaded = await loadAgentPlugin({ root });
+    expect(loaded.issues.map((issue) => issue.path)).toEqual(["hooks.json#/hooks/Stop/0/extensions/a~0~1b"]);
+    expect(loaded.package).toMatchObject({ hooks: [{ index: 1, handler: { command: "keep" } }] });
+  });
+
   it("selects authored events before handler checks without changing the source or forgiving other errors", async () => {
     const root = await packageRoot(manifest);
     const keep = { command: "node" };

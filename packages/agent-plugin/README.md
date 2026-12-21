@@ -33,11 +33,17 @@ as `plugin.schema.json`, `mcp.schema.json` and `hooks.schema.json`.
 
 For 1.1, `icons` lists root `assets/icon.png`, `.svg` and `.webp` candidates
 without rendering them. `hooks` contains one entry per valid declaration,
-including duplicates, in source order. A missing, excluded or invalid outer
+including identical array entries, in source order. A missing, excluded or invalid outer
 document leaves `hooks` absent. An empty configuration yields `[]`.
 Individual errors identify the original JSON pointer and preserve valid
 siblings. `./` commands must name included, declared executables. Bare
 commands and arguments are kept literally. Loading never executes a handler.
+
+Use each JSON key once in `hooks.json`. A repeated outer key disables the
+component, a repeated event skips that event, and a repeated setting such
+as `args` skips its handler. The CLI rejects all three with HN503. Put all
+commands for one event in a single array. Keys inside an extension namespace
+belong to that extension and are not checked.
 
 The CLI's `format: "agent-plugins"` target writes **1.1.0** packages.
 `serializeAgentPlugin` assembles their files in memory. Check the loader's
