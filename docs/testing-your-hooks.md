@@ -35,6 +35,15 @@ For a `format: "agent-plugins"` target, supply `session.id` and an absolute
 prints the standard command's reply in `native`. It doesn't run authored
 commands in `hooks.json`. Try [the two sample prompts](tutorials/05-portable-hooks.md#try-both-prompts).
 
+With `checkAgainst`, `dispatch` first checks **all TypeScript hooks selected
+for that target** against every named client. For example, a tool hook that
+requires `correlation.toolCallId` can prevent even a prompt test from running
+on a [checked Copilot export](design.md#tool-hooks-in-a-standard-package).
+The CLI reports HN205 and exits with code 2 before any handler runs. To
+test the same code against the standard alone, select a format target
+without `checkAgainst`. Use `check` or `build` to validate the full package,
+including authored commands and files supplied by materializers.
+
 ## Events
 
 For native targets, an event is a JSON object in the shape your hooks

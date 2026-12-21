@@ -158,6 +158,8 @@ function fieldDiagnostic(
 /**
  * Capability analysis (design §7.7). Pure semantic analysis — requires no
  * adapter emission, so fake adapters can prove the model.
+ * @param packages Builds provide a map (even when empty) and check the actual
+ * registrations later. Without it, check the TypeScript declarations for dispatch.
  */
 export function analyzeCapabilities(
   ir: PluginIR,
@@ -239,7 +241,7 @@ export function analyzeCapabilities(
     const targetConfig = Object.hasOwn(config.targets, targetId) ? config.targets[targetId] : undefined;
     if (!targetConfig) continue;
     if (targetConfig.format === "agent-plugins") {
-      const analyzed = analyzeStandard(targetId, targetConfig, ir, config, adapters, packages?.get(targetId));
+      const analyzed = analyzeStandard(targetId, targetConfig, ir, config, adapters, packages);
       targets[targetId] = analyzed;
       diagnostics.push(...analyzed.diagnostics);
       continue;

@@ -11,6 +11,8 @@ import { loadAgentPlugin } from "@hooknostic/agent-plugin";
 import { buildProject } from "@hooknostic/core";
 import { makeFakeAdapter, syntheticSource } from "@hooknostic/testkit";
 
+import { dispatchEvents } from "./dispatch.js";
+
 const cli = fileURLToPath(new URL("../bin/hooknostic.mjs", import.meta.url));
 const sdk = fileURLToPath(new URL("../../sdk/", import.meta.url));
 const schema = "https://agent-plugins.org/schemas/1.1.0/";
@@ -459,6 +461,101 @@ describe("Agent Plugins 1.1 export", () => {
           }),
         );
   }, 60_000);
+
+  it("checks every selected TypeScript group against the client before dispatching even an unrelated prompt", async () => {
+    const root = await project({
+      entry: "entry.ts",
+      targets: {
+        portable,
+        checked: { ...portable, output: "checked", checkAgainst: ["editor"] },
+        independent: { ...portable, output: "independent", checkAgainst: ["editor"] },
+        editor: editor(verified.join(" || ")),
+      },
+    });
+    const ran = join(root, "ran");
+    await source(
+      root,
+      `import { writeFileSync } from "node:fs";
+       import { hook, definePlugin, block } from "@hooknostic/sdk";
+       export default definePlugin({name:"review",hooks:[
+         hook("prompt.before",{id:"prompt",capabilities:{block:"required"},run(){
+           writeFileSync(${JSON.stringify(ran)}, "ran");
+           return block("review first");
+         }}),
+         hook("tool.after",{id:"receipt",fields:["correlation.toolCallId"],
+           targets:{include:["portable","checked"]},run(){}}),
+         hook("tool.before",{id:"observe",fields:["tool.profile"],run(){}}),
+       ]});`,
+    );
+    await writeFile(
+      join(root, "event.jsonl"),
+      JSON.stringify({ event: "prompt.before", session: { id: "s", cwd: root }, prompt: "review" }),
+    );
+    const args = ["dispatch", "--events", "event.jsonl", "--target"];
+    const refused = spawnSync(process.execPath, [cli, ...args, "checked"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect(refused.status, refused.stdout + refused.stderr).toBe(2);
+    expect(refused.stdout).toBe("");
+    expect(refused.stderr).toMatch(/HN205[\s\S]*editor.*PostToolUse.*receipt.*correlation.toolCallId/);
+    expect(refused.stderr).not.toContain("hooks.json#");
+    await expect(readFile(ran)).rejects.toMatchObject({ code: "ENOENT" });
+    for (const target of ["portable", "independent"])
+      expect(JSON.parse(command(root, ...args, target)).native.body).toEqual({
+        decision: "deny",
+        reason: "review first",
+      });
+  }, 60_000);
+
+  it("checks generated evidence and error-policy effects for each dispatch client without checking package files", async () => {
+    const root = await project({
+      entry: "entry.ts",
+      components: { root: "not-built-yet" },
+      runtime: { onHookError: "block" },
+      targets: {
+        portable: { ...portable, checkAgainst: ["first", "second"] },
+        first: editor(verified[0]!),
+        second: { ...editor(verified.join(" || ")), adapter: "limited", output: "second" },
+      },
+    });
+    await source(
+      root,
+      `import { hook, definePlugin } from "@hooknostic/sdk";
+       export default definePlugin({name:"review",hooks:[hook("tool.before",{id:"watch",run(){}})]});`,
+    );
+    const adapter = copilotAdapter();
+    const profile = adapter.directAgentPlugin!;
+    const rule = profile.generatedOnly!;
+    const simulate = (generatedOnly: typeof rule) =>
+      dispatchEvents({
+        config: join(root, config),
+        target: "portable",
+        events: [
+          {
+            event: "tool.before",
+            session: { id: "s", cwd: root },
+            correlation: { toolCallId: "one" },
+            tool: { nativeName: "read", input: {} },
+          },
+        ],
+        registry: { copilot: adapter, limited: { ...adapter, directAgentPlugin: { ...profile, generatedOnly } } },
+      });
+    for (const [change, reason] of [
+      [{ validatedOn: rule.validatedOn.slice(0, 1) }, "entire requested range"],
+      [{ capabilities: rule.capabilities.filter((id) => id !== "tool.before.block") }, "onHookError"],
+      [{ events: [] }, "no verified direct PreToolUse"],
+    ] as const) {
+      const result = await simulate({ ...rule, ...change });
+      expect(result.ok).toBe(false);
+      const errors = result.ok ? "" : result.errors.join("\n");
+      expect(errors).toContain("HN205");
+      expect(errors).toContain('"second"');
+      expect(errors).toContain(reason);
+    }
+    expect(await simulate(rule)).toMatchObject({ ok: true, results: [{ native: { exitCode: 0 } }] });
+  });
 
   it("refuses a declared call id anywhere in a generated group before invoking a provider", async () => {
     const targets = { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified[0]!) };
