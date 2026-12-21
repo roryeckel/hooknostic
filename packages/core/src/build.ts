@@ -899,7 +899,8 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
   };
   const componentTargetIds = new Set(config.components?.targets ?? Object.keys(config.targets));
   const selectedTargetIds = new Set(options.targets ?? Object.keys(config.targets));
-  if ([...selectedTargetIds].some((id) => config.targets[id]?.format)) report.schemaVersion = 3;
+  const exportsStandard = [...selectedTargetIds].some((id) => config.targets[id]?.format);
+  if (exportsStandard) report.schemaVersion = 3;
   const selectedPackageProjection = Object.entries(config.targets).some(
     ([id, target]) =>
       selectedTargetIds.has(id) &&
@@ -1429,14 +1430,19 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
   for (const diagnostic of layout.diagnostics) {
     if (diagnostic.target && report.targets[diagnostic.target]) report.targets[diagnostic.target]!.status = "failed";
   }
-  if (!analysis.ok || hasFatal(diagnostics)) return finish({ ok: false, report, analysis });
-
   const markUnbuilt = (status: "failed" | "skipped") => {
     for (const target of Object.values(report.targets)) {
       if (target.status === "success") target.status = status;
       if (target.projection?.status === "success") target.projection.status = status;
     }
   };
+  const failBeforeGeneration = () => {
+    // A 1.1 plan still needs its final inventory and any client checks.
+    // Older selections report each target's capability verdict at this point.
+    if (exportsStandard || components?.specVersion === "1.1.0") markUnbuilt("skipped");
+    return finish({ ok: false, report, analysis });
+  };
+  if (!analysis.ok || hasFatal(diagnostics)) return failBeforeGeneration();
 
   // A configured materializer is the one build-faithful side effect of a
   // dry-run build. Diagnostic callers can disable provider execution; otherwise
@@ -1559,7 +1565,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
       if (hasFatal(resolution.diagnostics)) report.targets[id]!.status = "failed";
     }
   }
-  if (hasFatal(diagnostics)) return finish({ ok: false, report, analysis });
+  if (hasFatal(diagnostics)) return failBeforeGeneration();
 
   // A dry run (`hooknostic check`) performs every generation step — bundling,
   // compilation, Agent Plugin projection, artifact validation — in memory so
