@@ -1,3 +1,4 @@
+import { parseDocumentJson } from "./document-json.js";
 import { isJsonObject } from "./json.js";
 import { classifyStdioCwd } from "./placeholders.js";
 import {
@@ -70,7 +71,7 @@ export function readComponent(
   }
   let value: unknown;
   try {
-    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.contents));
+    value = parseDocumentJson(file.contents);
   } catch (error) {
     disable(`could not be loaded: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
