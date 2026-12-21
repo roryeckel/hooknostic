@@ -181,6 +181,29 @@ const allow = success({ decision: "allow" });
 const more = success({ decision: "continue", reason: "next" });
 
 describe("Agent Plugins 1.1 command results", () => {
+  it("discards only replies with repeated fields, including escaped spellings and identical values", () => {
+    const raw = (text: string) => ({ status: 0, stdout: Buffer.from(text) });
+    const ambiguous = raw(String.raw`{"reason":null,"decision":"deny","reas\u006fn":"new"}`);
+    const literal = 'See {"decision":"deny"}: "a:b"\\';
+    const valid = raw(`{ "additional_\\u0063ontext" \n: ${JSON.stringify(literal)} }`);
+    expect(aggregateStandardReplies("UserPromptSubmit", [valid, ambiguous, valid])).toEqual({
+      contexts: [literal, literal],
+      failures: [1],
+    });
+    expect(aggregateStandardReplies("PreToolUse", [raw('{"decision":"deny","decision":"allow"}')])).toEqual({
+      failures: [0],
+    });
+    const repeated = raw('{"additional_context":"same","additional_context":"same"}');
+    for (const event of ["SessionStart", "PostToolUse"] as const)
+      expect(aggregateStandardReplies(event, [repeated, context])).toEqual({ contexts: ["one"], failures: [0] });
+    const conflicting = raw('{"decision":"deny","decision":"continue","reason":"again"}');
+    expect(aggregateStandardReplies("Stop", [more, conflicting, more])).toEqual({
+      decision: "continue",
+      reasons: ["next", "next"],
+      failures: [1],
+    });
+  });
+
   it("rejects extra keys, junk, invalid UTF-8, wrong decisions, nonzero status and non-JSON whitespace by occurrence", () => {
     const invalid = [
       success({}),

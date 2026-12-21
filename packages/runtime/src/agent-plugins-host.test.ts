@@ -139,8 +139,13 @@ it("requires an explicit Stop flag before launch and counts no failed or abstain
     if (args[0] === "fail") {
       process.stdout.write('{"decision":"continue","reason":"discard"}');
       process.exitCode = 1;
-    }`);
-  const plan = { commands: [["test.mjs"], ["test.mjs", "fail"]], timeoutMs: 10_000, maxOutputBytes: 1024 };
+    } else if (args[0] === "duplicate")
+      process.stdout.write('{"decision":"continue","reason":"first","reason":"second"}');`);
+  const plan = {
+    commands: [["test.mjs"], ["test.mjs", "fail"], ["test.mjs", "duplicate"]],
+    timeoutMs: 10_000,
+    maxOutputBytes: 1024,
+  };
   const signal = new AbortController().signal;
   for (const flag of [undefined, null, 0, "false"])
     await expect(
@@ -151,7 +156,10 @@ it("requires an explicit Stop flag before launch and counts no failed or abstain
     expect(await hostStandardStop(plan, { ...session, continuationActive }, installation, signal)).toEqual({
       reasons: [],
       limited: false,
-      failures: [{ index: 1, reason: "exit 1" }],
+      failures: [
+        { index: 1, reason: "exit 1" },
+        { index: 2, reason: "invalid reply" },
+      ],
     });
 });
 

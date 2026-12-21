@@ -19,12 +19,27 @@ function nonempty(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
 
+// Every valid 1.1 reply is flat. In syntactically valid JSON each colon
+// outside a string introduces one member. Counting before comparing with
+// Object.keys catches repeats even when the names use different escapes.
+function memberCount(text: string): number {
+  let quoted = false;
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === '"') quoted = !quoted;
+    else if (!quoted && text[i] === ":") count++;
+  }
+  return count;
+}
+
 /** undefined means no opinion; null means the invocation failed. */
 function readReply(event: StandardEvent, completion: Completion): StandardReply | null | undefined {
   if (completion.status !== 0) return null;
+  let text: string;
   let value: unknown;
   try {
-    const text = standardText(completion.stdout);
+    text = standardText(completion.stdout);
     if (/^[ \t\r\n]*$/.test(text)) return undefined;
     value = JSON.parse(text);
   } catch {
@@ -32,6 +47,7 @@ function readReply(event: StandardEvent, completion: Completion): StandardReply 
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const keys = Object.keys(value);
+  if (memberCount(text) !== keys.length) return null;
   const { decision, reason, additional_context } = value as Record<string, unknown>;
   if (keys.length === 1) {
     if (
