@@ -1474,6 +1474,13 @@ no harness version. The received standard input survives as `event.raw`.
   by default; `components.onInvalid: "warn"` skips that server and reports
   its JSON pointer. A repeated `mcpServers` key affects the whole component.
   A 1.0-only build keeps the last value when the version is unambiguous.
+- Use a [reverse-domain namespace](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.1.0.md#8-extensions)
+  such as `org.example.editor` for each key in `extensions`. Ordinary loads
+  accept arbitrary names. When writing 1.1, including upgrades, Hooknostic
+  requires at least two nonempty dot-separated parts without whitespace,
+  control characters, `/` or `\`. HN503 points to the key in the manifest,
+  selected MCP server or selected handler, even with `onInvalid: "warn"`.
+  Hooknostic neither verifies domain ownership nor interprets nested keys.
 - All five authored event arrays are supported. Commands, repeated entries
   and extensions retain their order and contents. One generated command per
   applicable event follows the authored ones. Only the TypeScript chain

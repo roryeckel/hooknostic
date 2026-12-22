@@ -61,6 +61,13 @@ appends the supplied commands, revalidates all documents and `./` commands
 against the final inventory, and returns `files`, `directories` and `issues`.
 Do not emit a result with issues.
 
+Loading accepts arbitrary extension names. When writing 1.1, including
+upgrades from 1.0, use reverse-domain names such as `org.example.editor`
+in the manifest and on each MCP server and hook handler. The writer requires
+at least two nonempty dot-separated parts without whitespace, control
+characters, `/` or `\`. It checks only the names in the emitted `extensions`
+maps, leaving their contents to the extension.
+
 Pass the loaded extension objects through to `serializeAgentPlugin` to
 preserve numeric IDs and decimals. For example, JavaScript reads the JSON
 number `9007199254740993` as `9007199254740992`. The writer retains the
