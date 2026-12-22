@@ -1674,6 +1674,11 @@ addresses an MCP argument. Check `tool.profile` first when relying on the
 profile's meaning. Missing values, strings and invalid pointers return
 `undefined`. See [testing numeric ids](testing-your-hooks.md#testing-numeric-ids).
 
+An MCP argument or result can contain a valid JSON number outside the range
+of JavaScript numbers. The [profile stays available](decisions/0063-agent-plugins-mcp-overflow.md):
+`1e309` becomes `Infinity` in both the profile and `raw`. Use the original
+text when recording that value; `JSON.stringify` would write `null`.
+
 For `dispatch`, supply `correlation.toolCallId`, `tool.nativeName` and
 `tool.input` as well as the session. Add `output` for `tool.after`. To
 simulate a recognized call, include `tool.profile` with a result only on

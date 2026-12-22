@@ -68,6 +68,7 @@ Read these when you want to know *why* something works the way it does, not just
 | [0060 — Private events in standard commands](0060-agent-plugins-private-events.md) | Can redacting a log entry change what the next guard sees? |
 | [0061 — Original number text](0061-agent-plugins-number-text.md) | How can a guard distinguish two numeric ids that round to the same JavaScript number? |
 | [0062 — Object fixtures for standard commands](0062-agent-plugins-object-fixtures.md) | What happens when a test passes a JavaScript value that JSON would drop or change? |
+| [0063 — Numeric overflow in MCP profiles](0063-agent-plugins-mcp-overflow.md) | Does one very large number hide the tool name from a guard? |
 
 Each record is immutable once accepted; a change of course gets a new record that
 supersedes the old one rather than a silent edit.

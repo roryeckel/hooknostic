@@ -33,7 +33,9 @@ type BinaryContent = { readonly type: "binary"; readonly media_type: string; rea
 type SearchItem = { readonly url: string; readonly title: string; readonly snippet?: string };
 type McpObject = Readonly<Record<string, unknown>>;
 
-/** Agent Plugins 1.1 §§7.3.6–7. A partial, client-reported view, in wire spelling. */
+/** Agent Plugins 1.1 §§7.3.6–7. A partial, client-reported view, in wire spelling.
+ * MCP numbers follow JSON.parse, including overflow to ±Infinity. For exact
+ * digits use ctx.rawNumberText with a pointer under /tool_profile. */
 export type ToolProfile =
   | Profile<"mcp", { name: string; arguments: McpObject }, McpObject>
   | Profile<"shell", { command: string }, { output: string; exit_code: number }>

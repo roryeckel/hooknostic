@@ -274,6 +274,7 @@ function walk(
 export function copyReportedObject(
   value: unknown,
   state: { stoppedAt?: string },
+  numbers: "finite" | "decoded",
 ): Readonly<Record<string, unknown>> | undefined {
   let path = "$";
   try {
@@ -306,8 +307,11 @@ export function copyReportedObject(
       path = Array.isArray(frame.copy) ? `${frame.path}[${key}]` : reportedField(frame.path, key);
       let item = child;
       if (child !== null && typeof child === "object") item = enter(child);
-      else if (child !== null && typeof child !== "string" && typeof child !== "boolean" && !Number.isFinite(child))
-        return stop(path);
+      else if (typeof child === "number") {
+        // JSON.parse("1e309") gives Infinity, but no JSON number yields NaN.
+        // Object fixtures have no source text and must start with finite numbers.
+        if (numbers === "finite" ? !Number.isFinite(child) : Number.isNaN(child)) return stop(path);
+      } else if (child !== null && typeof child !== "string" && typeof child !== "boolean") return stop(path);
       // A literal "__proto__" is data. Define indices as well as object
       // fields so an inherited setter cannot intercept a copied value.
       Object.defineProperty(frame.copy, key, { value: item, enumerable: true });
