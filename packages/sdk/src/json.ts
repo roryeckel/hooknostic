@@ -201,7 +201,6 @@ function walk(
   copy: { freeze: boolean } | undefined,
   state: { stoppedAt?: string },
   checks: readonly SlotCheck[],
-  wire = false,
 ): unknown {
   const stop: Stop = (path) => {
     state.stoppedAt = path;
@@ -223,7 +222,7 @@ function walk(
     if (current === null) return null;
     if (ancestors.has(current)) return stop(path); // cycle
     try {
-      const inspected = inspect(current, path, stop, checks, wire);
+      const inspected = inspect(current, path, stop, checks, false);
       ancestors.add(current);
       const childPath = (key: string) => (inspected.array ? `${path}[${key}]` : `${path}.${key}`);
       let result: unknown;
@@ -261,14 +260,48 @@ function walk(
 /**
  * Opaque objects read from a protocol, never replacement payloads. An own
  * `toJSON` here is data like `__proto__`; it still cannot be a method or
- * accessor. Detach before freezing so the raw event stays untouched.
+ * accessor. Detach before freezing so the raw event stays untouched. Unlike
+ * outgoing replacements these values have already crossed the wire. Walk
+ * them iteratively: a deep argument must not cost a guard its MCP profile
+ * just because it exceeds the JS recursion limit.
  * @internal
  */
 export function copyReportedObject(value: unknown): Readonly<Record<string, unknown>> | undefined {
   try {
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-      return walk(value, { freeze: true }, {}, RUNTIME_SLOT_CHECKS, true) as Readonly<Record<string, unknown>>;
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return;
+    const stop = (): never => {
+      throw STOP;
+    };
+    const ancestors = new Set<object>();
+    const stack: { source: object; copy: object; children: Inspected["children"]; next: number }[] = [];
+    const enter = (source: object) => {
+      if (ancestors.has(source)) return stop();
+      const { array, prototype, children } = inspect(source, "$", stop, RUNTIME_SLOT_CHECKS, true);
+      const copy: object = array ? [] : Object.create(prototype);
+      ancestors.add(source);
+      stack.push({ source, copy, children, next: 0 });
+      return copy;
+    };
+    const result = enter(value);
+    while (stack.length) {
+      const frame = stack[stack.length - 1]!;
+      const entry = frame.children[frame.next++];
+      if (!entry) {
+        Object.freeze(frame.copy);
+        ancestors.delete(frame.source);
+        stack.pop();
+        continue;
+      }
+      const [key, child] = entry;
+      let item = child;
+      if (child !== null && typeof child === "object") item = enter(child);
+      else if (child !== null && typeof child !== "string" && typeof child !== "boolean" && !Number.isFinite(child))
+        return;
+      // A literal "__proto__" is data. Define indices as well as object
+      // fields so an inherited setter cannot intercept a copied value.
+      Object.defineProperty(frame.copy, key, { value: item, enumerable: true });
     }
+    return result as Readonly<Record<string, unknown>>;
   } catch {
     return undefined;
   }

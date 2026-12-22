@@ -433,6 +433,35 @@ function standardNumberSource(fixture: Record<string, unknown>) {
   return { tool_input: fixture.tool.input, tool_profile: fixture.tool.profile, tool_result: fixture.output };
 }
 
+// Tool data can be much deeper than isDeepStrictEqual's recursion limit.
+// Compare JSON by value, independent of object key order, including -0.
+function sameStandardData(a: unknown, b: unknown): boolean {
+  const pending: [unknown, unknown][] = [[a, b]];
+  const seen = new Set<object>();
+  while (pending.length) {
+    const [left, right] = pending.pop()!;
+    if (Object.is(left, right)) continue;
+    if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+    const prototype = Object.getPrototypeOf(left);
+    if (prototype !== Object.getPrototypeOf(right) || Array.isArray(left) !== Array.isArray(right)) return false;
+    // Fall back to Node's comparison for non-JSON objects and cycles in
+    // programmatic fixtures. Neither can occur in parsed JSON.
+    if (seen.has(left) || (prototype !== Object.prototype && prototype !== Array.prototype && prototype !== null)) {
+      if (!isDeepStrictEqual(left, right)) return false;
+      continue;
+    }
+    seen.add(left);
+    if (Array.isArray(left) && Array.isArray(right) && left.length !== right.length) return false;
+    const keys = Object.keys(left);
+    if (keys.length !== Object.keys(right).length) return false;
+    for (const key of keys) {
+      if (!Object.hasOwn(right, key)) return false;
+      pending.push([(left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]]);
+    }
+  }
+  return true;
+}
+
 /** Simulate only data the generated command can receive. Require real
  * session data in the fixture rather than manufacturing a wire identity. */
 function completeStandardEvent(value: unknown) {
@@ -487,11 +516,11 @@ function completeStandardEvent(value: unknown) {
   }
   if (value.raw != null) {
     const provided = value.raw;
-    if (!isRecord(provided) || Object.entries(raw).some(([key, field]) => !isDeepStrictEqual(provided[key], field)))
+    if (!isRecord(provided) || Object.entries(raw).some(([key, field]) => !sameStandardData(provided[key], field)))
       throw new Error("raw must agree with the Agent Plugins event.");
   } else if (profile !== undefined) raw.tool_profile = profile;
   const decoded = decodeStandardEvent(wire, value.raw ?? raw);
-  if (profile !== undefined && (!("tool" in decoded) || !isDeepStrictEqual(profile, decoded.tool.profile)))
+  if (profile !== undefined && (!("tool" in decoded) || !sameStandardData(profile, decoded.tool.profile)))
     throw new Error("tool.profile must be a recognized profile for this event and agree with raw.");
   return decoded;
 }
