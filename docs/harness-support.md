@@ -1584,7 +1584,7 @@ Projection validation records:
 | 1.10.0 | 2026-12-14 | captured | `fixtures/pi/1.3` | before-agent-start-isolated-1.10, before-agent-start-1.10 and before-agent-start-custom-1.10: Windows loopback sessions from .capture/pi/probe-sessions.mjs; every before_agent_start adds systemPromptOptions.model {id, name, provider}, and is otherwise the 1.3.0 shape: a submitted prompt still has messageType user and prompt, a custom-message continuation still has messageType custom, its message, and no prompt; the scheduled Linux drift capture (harness-watch run 49413878041) matched the isolated one |
 | 1.10.0 | 2026-12-14 | schema-derived | `fixtures/pi/1.3/README.md` | installed 1.10.0 dist/core/system-prompt.d.ts adds the optional BuildSystemPromptOptions.model (SystemPromptModel {id, name, provider}), and dist/core/extensions/types.d.ts declares the before_agent_start union exactly as 1.3.0 does |
 | 1.10.0 | 2026-12-14 | captured | `fixtures/pi/1.3/model` | before-agent-start-1.10 and before-agent-start-isolated-1.10 (Windows loopback sessions; the Linux drift capture matched the isolated one): systemPromptOptions.model is {id, name, provider}, each "hooknostic-playback"; decoded for 1.10.0 on, id is model.id and provider model.provider, and name stays in raw (ADR-0049). |
-| 1.10.0 | 2026-12-14 | live-probe | `.capture/harness-playback` | scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified |
+| 1.11.0 | 2026-12-22 | live-probe | `.capture/harness-playback` | scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified |
 
 #### Optional event fields
 
