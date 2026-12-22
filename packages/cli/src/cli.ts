@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { buffer } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ParseArgsOptionDescriptor } from "node:util";
 import { parseArgs } from "node:util";
@@ -155,13 +156,6 @@ function unexpectedWord(command: Command, word: string): string {
 export interface RunCliOptions {
   registry?: AdapterRegistry;
   io?: CommandIO;
-}
-
-async function readStdin(): Promise<string> {
-  let data = "";
-  process.stdin.setEncoding("utf8");
-  for await (const chunk of process.stdin) data += chunk;
-  return data;
 }
 
 /**
@@ -731,16 +725,18 @@ async function runCommand(argv: string[], options: RunCliOptions | undefined, ow
           io.stderr("dispatch requires exactly one --target, e.g. `hooknostic dispatch --target claude`.");
           return 2;
         }
-        let input: string;
+        // Keep the bytes: a format target must distinguish malformed UTF-8
+        // from a prompt that actually contains the replacement character.
+        let input: Buffer;
         if (typeof parsed.values["events"] === "string") {
           // An unreadable events file is the user's mistake, exit 2 (#208).
           try {
-            input = await readFile(resolve(parsed.values["events"]), "utf8");
+            input = await readFile(resolve(parsed.values["events"]));
           } catch (error) {
             io.stderr(`cannot read --events ${JSON.stringify(parsed.values["events"])}: ${errorMessage(error)}`);
             return 2;
           }
-        } else input = await readStdin();
+        } else input = await buffer(process.stdin);
         // Hooks run in this process. The hooknostic command owns it, so it
         // treats them as a command shim does: their stdout stays out of the
         // result lines, a handle one leaks cannot hold the process open, and,

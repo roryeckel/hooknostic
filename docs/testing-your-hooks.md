@@ -57,6 +57,12 @@ For example, a logger can edit a nested field in `tool.input` without
 changing the next guard's input or the fixture you passed to `dispatchEvents()`.
 `tool.profile` stays read-only.
 
+Use UTF-8 for JSON Lines from stdin or `--events`. Like the generated
+command, `dispatch` rejects malformed bytes rather than replacing part
+of a prompt with `�`. It exits 2 before running any event in the batch.
+A literal `�` encoded as UTF-8 is valid. `runDispatch()` takes text that
+your code has already decoded.
+
 Use each key once per object in JSON Lines. For example, `"release"` and
 `"releas\u0065"` spell the same key. A repeat reports the event and key,
 exits 2 and runs no hooks in the batch. Two objects in an array can have

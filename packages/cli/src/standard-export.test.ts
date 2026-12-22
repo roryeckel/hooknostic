@@ -476,6 +476,44 @@ describe("Agent Plugins 1.1 export", () => {
     );
   });
 
+  it.each(["stdin", "--events"])("rejects malformed UTF-8 from %s before running a valid first prompt", async (via) => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    const loaded = join(root, "loaded");
+    await source(
+      root,
+      `import {writeFileSync} from "node:fs";
+       import {definePlugin,hook,block} from "@hooknostic/sdk";
+       writeFileSync(${JSON.stringify(loaded)}, "loaded");
+       export default definePlugin({ name: "review", hooks: [
+         hook("prompt.before", { id: "gate", capabilities: {block:"required"},
+           run: ({prompt}) => prompt === "\\uFFFD" ? block("literal replacement") : undefined })
+       ] });`,
+    );
+    const line = (prompt: string) =>
+      JSON.stringify({ event: "prompt.before", session: { id: "s", cwd: root }, prompt });
+    const dispatch = async (input: Buffer) => {
+      const args = via === "stdin" ? [] : ["--events", "prompts.jsonl"];
+      if (args.length) await writeFile(join(root, "prompts.jsonl"), input);
+      return spawnSync(process.execPath, [cli, "dispatch", "--target", "portable", ...args], {
+        cwd: root,
+        input: via === "stdin" ? input : "",
+        encoding: "utf8",
+        timeout: 15_000,
+      });
+    };
+    const bad = Buffer.from(`${line("first")}\r\n${line("!")} \r\n`);
+    bad[bad.lastIndexOf("!")] = 0xff;
+    const rejected = await dispatch(bad);
+    expect(rejected.status, rejected.stderr).toBe(2);
+    expect(rejected.stderr).toMatch(/event 2: .*UTF-8/);
+    expect(rejected.stdout).toBe("");
+    await expect(readFile(loaded)).rejects.toMatchObject({ code: "ENOENT" });
+
+    const valid = await dispatch(Buffer.from(line("\uFFFD")));
+    expect(valid.status, valid.stderr).toBe(0);
+    expect(JSON.parse(valid.stdout).native.body).toEqual({ decision: "deny", reason: "literal replacement" });
+  });
+
   it("rejects repeated JSON Lines keys before loading the entry, including inside native input", async () => {
     const root = await project({ entry: "entry.ts", targets: { portable } });
     const loaded = join(root, "loaded");

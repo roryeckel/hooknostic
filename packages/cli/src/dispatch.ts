@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { dirname, resolve } from "node:path";
 
 import type {
@@ -572,7 +573,7 @@ export async function dispatchEvents(options: DispatchEventsOptions): Promise<Di
 export async function dispatchEventsWith(
   options: DispatchEventsOptions,
   hooks: DispatchEventHooks,
-  lines?: readonly string[],
+  lines?: readonly (string | null)[],
 ): Promise<DispatchOutcome> {
   const configPath = resolve(options.config ?? "hooknostic.config.ts");
   const loaded = await loadConfig(configPath, options.evaluate);
@@ -619,6 +620,7 @@ export async function dispatchEventsWith(
         // JSON.parse accepts repeated keys. Check the original line before
         // decoding; object fixtures instead need a detached JSON snapshot.
         const line = lines?.[index];
+        if (line === null) throw new Error("Expected UTF-8 JSON Lines. Check the input encoding.");
         if (line !== undefined) checkStandardInputKeys(line);
         const value = line === undefined ? standardFixture(options.events, index) : options.events[index];
         const event = completeStandardEvent(value);
@@ -787,10 +789,27 @@ export async function runDispatch(options: DispatchCommandOptions): Promise<numb
   return runDispatchWith(options, {});
 }
 
+// Only the CLI has bytes. Mark damaged lines for the standard decoder;
+// native simulations still use the parsed events. LF is a single byte
+// and cannot be part of a multibyte character, even at a chunk boundary.
+function originalLines(input: string | Buffer, lines: readonly string[]) {
+  if (typeof input === "string" || isUtf8(input)) return lines;
+  let start = 0;
+  return lines.map((line) => {
+    const lf = input.indexOf(0x0a, start);
+    const bytes = input.subarray(start, lf === -1 ? input.length : lf);
+    start += bytes.length + 1;
+    return isUtf8(bytes) ? line : null;
+  });
+}
+
 /** {@link runDispatch}, telling `hooks` as each event runs. Internal. */
-export async function runDispatchWith(options: DispatchCommandOptions, hooks: DispatchEventHooks): Promise<number> {
+export async function runDispatchWith(
+  options: Omit<DispatchCommandOptions, "input"> & { input: string | Buffer },
+  hooks: DispatchEventHooks,
+): Promise<number> {
   const { input, io, ...rest } = options;
-  const lines = input.split(/\r?\n/);
+  const lines = input.toString().split(/\r?\n/);
   if (lines.at(-1) === "") lines.pop();
   const events: unknown[] = [];
   const problems: string[] = [];
@@ -804,7 +823,7 @@ export async function runDispatchWith(options: DispatchCommandOptions, hooks: Di
   const outcome =
     problems.length > 0
       ? { ok: false as const, errors: problems }
-      : await dispatchEventsWith({ ...rest, events }, hooks, lines);
+      : await dispatchEventsWith({ ...rest, events }, hooks, originalLines(input, lines));
   if (!outcome.ok) {
     for (const error of outcome.errors) io.stderr(error);
     return 2;
