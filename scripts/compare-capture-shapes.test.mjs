@@ -746,4 +746,18 @@ describe("OpenCode v2 drift", () => {
     tool.event.tool = "unfamiliar";
     expect(compareCaptures({ harness: "opencode-v2", fixtures, captured: [...fixtures, tool] }).verdict).toBe("drift");
   });
+
+  it("needs the 2.6.6 shell result variant to compare that session clean", () => {
+    // tool-after-watch-linux-266: harness-watch run 50933090359 captured the
+    // shell execute.after result shape 2.6.6 reports; the 2.4.1 fixture lacks
+    // result.output.truncated and carries the older content text.
+    const fixtures = readFixtureInputs(FIXTURE_DIRS["opencode-v2"]);
+    const dir = join(ROOT, FIXTURE_DIRS["opencode-v2"]);
+    const current = JSON.parse(readFileSync(join(dir, "tool-after-watch-linux-266.input.json"), "utf8"));
+    const previous = JSON.parse(readFileSync(join(dir, "tool-after-watch-linux.input.json"), "utf8"));
+    const compare = (fixtureSet) =>
+      compareCaptures({ harness: "opencode-v2", fixtures: fixtureSet, captured: [current] }).verdict;
+    expect(compare(fixtures)).toBe("clean");
+    expect(compare([previous])).toBe("drift");
+  });
 });

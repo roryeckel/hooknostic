@@ -1522,6 +1522,23 @@ sequence from the 2.4.0 discovery record and the 2.5.0 record: one attempt
 before 2.5.0, two from it under default protocol selection, one with
 `protocol: "legacy"`. It still asserts that no GET reaches the endpoint.
 
+## 2.6.6 harness-watch drift
+
+The harness-watch run 50933090359 (Linux, free playback transport) passed the
+2.6.6 lane and reported drift in the shell `execute.after` callback only.
+Against the 2.4.1 `tool-after-watch-linux` snapshot, `result.output` adds
+`truncated: false`, and the empty command's `result.content` text is
+`(no output, exit code 0)` instead of `(no output)`. The report's other
+differences compare against older fixtures and were already true of the
+2.4.1 snapshot. No decoder or shim reads the added field; `tool.after` passes
+`result.content` through as before. `promote-audits.mjs watch-variants
+<events.jsonl> watch-linux-266` promoted the first unmatched shell
+`execute.after` snapshot (artifact SHA-256
+`9818a0228ea9160e1665ac73a00961cff2550fef67e891da38e9bc1b1cd32b08`), and
+the saved session compares clean (exit 0; drift, exit 4, without the fixture).
+The other compared variants matched committed shapes and were not promoted.
+No normalized view, effect or capability cell changed.
+
 ## Runner changes after these observations (2026-12)
 
 This branch changed the drive after the observations above were recorded,
