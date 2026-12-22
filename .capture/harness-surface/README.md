@@ -255,6 +255,13 @@ Later refreshes:
   The decoder maps none of the asset events, and the shim does not register
   the step hook. The snapshot is byte-identical to the `surface-opencode-v2`
   artifact from both 50808390569 and 50949110964.
+- `codex` 0.179.0 (2026-12-21, #481): the snapshot is byte-identical to
+  the `surface-codex` artifact from runs 50808390569 and 50933090359. The
+  input schemas for `PreToolUse`, `PostToolUse`, `Stop` and `SubagentStop`
+  add optional `workspace_roots` (`string[]`). Both drift runs captured
+  the first three events without that field; neither captured `SubagentStop`.
+  The decoder would preserve `workspace_roots` in `raw`. It reads `cwd`
+  for `session.cwd` and, where supported, `tool.cwd` (ADR-0045).
 
 ## Which builds are checked, and how they are reported
 

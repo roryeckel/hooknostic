@@ -6,7 +6,7 @@
         "vendor/x86_64-unknown-linux-musl/bin/codex"
       ],
       "note": "draft-07 *.command.input/output schemas embedded in the binary",
-      "package": "@openai/codex@0.177.4-linux-x64",
+      "package": "@openai/codex@0.179.0-linux-x64",
       "provenance": "schema-derived"
     },
     {
@@ -14,7 +14,7 @@
         "codex-rs/hooks/schema/generated/*.schema.json"
       ],
       "note": "the release tag's generated schemas; only differences from the binary are recorded",
-      "package": "https://github.com/openai/codex.git#rust-v0.177.4",
+      "package": "https://github.com/openai/codex.git#rust-v0.179.0",
       "provenance": "schema-derived"
     }
   ],
@@ -271,6 +271,10 @@
             "workspace_cwd": {
               "optional": true,
               "type": "string"
+            },
+            "workspace_roots": {
+              "optional": true,
+              "type": "string[]"
             }
           }
         },
@@ -437,6 +441,10 @@
             "workspace_cwd": {
               "optional": true,
               "type": "string"
+            },
+            "workspace_roots": {
+              "optional": true,
+              "type": "string[]"
             }
           }
         },
@@ -614,6 +622,10 @@
             },
             "turn_id": {
               "type": "string"
+            },
+            "workspace_roots": {
+              "optional": true,
+              "type": "string[]"
             }
           }
         },
@@ -756,6 +768,10 @@
             },
             "turn_id": {
               "type": "string"
+            },
+            "workspace_roots": {
+              "optional": true,
+              "type": "string[]"
             }
           }
         },
@@ -941,5 +957,5 @@
     "declarationPackages": {},
     "typescript": null
   },
-  "version": "0.177.4"
+  "version": "0.179.0"
 }
