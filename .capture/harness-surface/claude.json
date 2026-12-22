@@ -5,15 +5,15 @@
       "files": [
         "sdk.d.ts"
       ],
-      "note": "claudeCodeVersion 2.1.347",
-      "package": "@anthropic-ai/claude-agent-sdk@0.3.347",
+      "note": "claudeCodeVersion 2.1.354",
+      "package": "@anthropic-ai/claude-agent-sdk@0.3.354",
       "provenance": "type-derived"
     },
     {
       "files": [
         "sdk-tools.d.ts"
       ],
-      "package": "@anthropic-ai/claude-code@2.1.347",
+      "package": "@anthropic-ai/claude-code@2.1.354",
       "provenance": "type-derived"
     }
   ],
@@ -1362,6 +1362,26 @@
       "UserPromptSubmit": {
         "input": {
           "fields": {
+            "attachments": {
+              "optional": true,
+              "type": {
+                "array": {
+                  "fields": {
+                    "file_path": {
+                      "optional": true,
+                      "type": "string"
+                    },
+                    "media_type": {
+                      "optional": true,
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "\"document\" | \"image\""
+                    }
+                  }
+                }
+              }
+            },
             "hook_event_name": {
               "type": "\"UserPromptSubmit\""
             },
@@ -1663,6 +1683,10 @@
           "limit": {
             "optional": true,
             "type": "number"
+          },
+          "origin": {
+            "optional": true,
+            "type": "\"person\""
           },
           "out_dir": {
             "optional": true,
@@ -2131,6 +2155,10 @@
             "type": {
               "array": {
                 "fields": {
+                  "branch": {
+                    "optional": true,
+                    "type": "string"
+                  },
                   "category": {
                     "optional": true,
                     "type": "string"
@@ -2369,5 +2397,5 @@
     "declarationPackages": {},
     "typescript": "6.0.3"
   },
-  "version": "2.1.347"
+  "version": "2.1.354"
 }
