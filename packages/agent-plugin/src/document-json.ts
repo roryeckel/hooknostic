@@ -1,3 +1,5 @@
+import { isBoxedPrimitive } from "node:util/types";
+
 // The standard documents have no numeric fields of their own, but an
 // extension can use a 64-bit ID or a decimal outside JavaScript's range.
 // Keep ordinary numbers in the public model. Track only spellings that
@@ -11,11 +13,7 @@ const numberSources = new WeakMap<object, Map<string, string>>();
 // names can enumerate in a different order from the source text.
 type Container = Record<string, unknown>;
 
-function visitNumbers(
-  model: unknown,
-  copy: unknown,
-  visit: (holder: Container, other: Container, key: string, value: number) => void,
-) {
+function rememberNumbers(model: unknown, copy: unknown) {
   const pending: [unknown, unknown][] = [[model, copy]];
   while (pending.length) {
     const [original, counterpart] = pending.pop()!;
@@ -24,8 +22,12 @@ function visitNumbers(
     const other = counterpart as Container;
     for (const [key, value] of Object.entries(holder)) {
       if (!Object.hasOwn(other, key)) continue;
-      if (typeof value === "number") visit(holder, other, key, value);
-      else if (value && typeof value === "object") pending.push([value, other[key]]);
+      const token = other[key];
+      if (typeof value === "number" && typeof token === "string") {
+        const fields = numberSources.get(holder);
+        if (fields) fields.set(key, token);
+        else numberSources.set(holder, new Map([[key, token]]));
+      } else if (value && typeof value === "object") pending.push([value, token]);
     }
   }
 }
@@ -89,31 +91,72 @@ export function parseDocumentJson(contents: Uint8Array) {
   const quoted = text.replace(/"[^"\\]*(?:\\.[^"\\]*)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (token) =>
     token.startsWith('"') || String(Number(token)) === token ? token : `"${token}"`,
   );
-  if (quoted === text) return document;
-  visitNumbers(model, JSON.parse(quoted), (holder, other, key) => {
-    const token = other[key];
-    if (typeof token !== "string") return;
-    const fields = numberSources.get(holder);
-    if (fields) fields.set(key, token);
-    else numberSources.set(holder, new Map([[key, token]]));
-  });
+  if (quoted !== text) rememberNumbers(model, JSON.parse(quoted));
   return document;
 }
 
 // Node 22 supports rawJSON; our TS lib targets ES2022.
-const json = JSON as JSON & { rawJSON(source: string): unknown };
+const json = JSON as JSON & { isRawJSON(value: unknown): boolean };
 
-export function stringifyDocumentJson(document: unknown): string {
-  const text = JSON.stringify(document, null, 2);
-  if (!text.includes('"extensions":')) return text;
-  const copy: unknown = JSON.parse(text);
-  let changed = false;
-  visitNumbers(document, copy, (holder, other, key, value) => {
+// Leave containers for the iterative writer. Delegate escaping and ordinary
+// scalar formatting to JSON.stringify, including values edited by a caller.
+function member(holder: Container, key: string): object | string | undefined {
+  let value = holder[key];
+  if (typeof value === "number") {
     const token = numberSources.get(holder)?.get(key);
-    // A library caller may have edited the field since loading the package.
-    if (token === undefined || !Object.is(Number(token), value)) return;
-    other[key] = json.rawJSON(token);
-    changed = true;
-  });
-  return changed ? JSON.stringify(copy, null, 2) : text;
+    if (token !== undefined && Object.is(Number(token), value)) return token;
+  }
+  // Only library edits can introduce a method. A loaded "toJSON" key is data.
+  if (value && typeof value === "object") {
+    const method = (value as Container)["toJSON"];
+    if (typeof method === "function") value = Reflect.apply(method, value, [key]);
+  }
+  if (value && typeof value === "object" && !json.isRawJSON(value) && !isBoxedPrimitive(value)) return value;
+  return JSON.stringify(value);
+}
+
+// The reader can accept deeper extensions than JSON.stringify can write.
+// Keep ordinary documents indented by two spaces. Switch to compact JSON
+// after 32 levels so a long chain doesn't require quadratic whitespace.
+export function stringifyDocumentJson(document: object): string {
+  const parts: string[] = [];
+  const ancestors = new Set<object>();
+  const stack: {
+    holder: Container;
+    keys: Iterator<string | number>;
+    indent: string;
+    wrote: boolean;
+  }[] = [];
+  function open(value: object) {
+    if (ancestors.has(value)) throw new TypeError("Converting circular structure to JSON");
+    ancestors.add(value);
+    const array = Array.isArray(value);
+    const keys = array ? Array.prototype.keys.call(value) : Object.keys(value).values();
+    const indent = stack.length < 32 ? "\n" + "  ".repeat(stack.length) : "";
+    parts.push(array ? "[" : "{");
+    stack.push({ holder: value as Container, keys, indent, wrote: false });
+  }
+  open(document);
+  while (stack.length) {
+    const frame = stack.at(-1)!;
+    const { holder, keys, indent } = frame;
+    const next = keys.next();
+    if (next.done) {
+      if (frame.wrote) parts.push(indent);
+      parts.push(Array.isArray(holder) ? "]" : "}");
+      ancestors.delete(holder);
+      stack.pop();
+      continue;
+    }
+    const key = next.value;
+    const item = member(holder, String(key));
+    if (item === undefined && typeof key === "string") continue;
+    if (frame.wrote) parts.push(",");
+    if (indent) parts.push(indent, "  ");
+    if (typeof key === "string") parts.push(JSON.stringify(key), indent ? ": " : ":");
+    frame.wrote = true;
+    if (typeof item === "object") open(item);
+    else parts.push(item ?? "null");
+  }
+  return parts.join("");
 }

@@ -100,7 +100,7 @@ export function serializeAgentPlugin(options: SerializeAgentPluginOptions) {
   const files: AgentPluginFile[] = [];
   const directories = new Set<string>();
   const rejected = source && isRejectedSkillPath(source);
-  const document = (path: string, value: unknown) => {
+  const document = (path: string, value: object) => {
     files.push({ path, contents: Buffer.from(`${stringifyDocumentJson(value)}\n`), mode: 0o644 });
   };
   // Canonicalize the field order on the first write, including fields filled

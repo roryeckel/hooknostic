@@ -568,11 +568,16 @@ describe("Agent Plugins 1.1", () => {
     expect(documents["hooks.json"]).not.toContain("Stop");
     policy["id"] = 42;
     expect(JSON.parse(emit()["plugin.json"]!).extensions["org.example"].id).toBe(42);
+    // A caller can also supply its own exact replacement on Node 22+.
+    const json = JSON as JSON & { rawJSON(source: string): unknown };
+    policy["id"] = json.rawJSON("9007199254740995");
+    expect(emit()["plugin.json"]!).toContain('"id": 9007199254740995');
   });
 
-  it("loads deep extension data without a recursive JSON callback on either manifest version", async () => {
+  it("round-trips deep extensions from either manifest version without losing the numeric leaf", async () => {
     const root = await packageRoot();
-    const value = "[".repeat(2_000) + "9007199254740993" + "]".repeat(2_000);
+    const leaf = String.raw`{"id":9007199254740993,"__proto__":-0,"toJSON":"1e309","limits":[1e309,"\""]}`;
+    const value = '{"x":['.repeat(4_000) + leaf + "]}".repeat(4_000);
     for (const id of [AGENT_PLUGIN_MANIFEST_SCHEMA, manifest.$schema]) {
       await writeFile(
         join(root, "plugin.json"),
@@ -581,6 +586,13 @@ describe("Agent Plugins 1.1", () => {
       const loaded = await loadAgentPlugin({ root });
       expect(loaded.issues).toEqual([]);
       expect(loaded.package!.manifest.$schema).toBe(id);
+      const first = serializeAgentPlugin({ source: loaded.package!, append: [], additionalFiles: [] });
+      expect(first.issues).toEqual([]);
+      const text = new TextDecoder().decode(first.files[0]!.contents);
+      expect(text.replace(/\s/g, "")).toContain(value);
+      const again = serializeAgentPlugin({ source: first.package!, append: [], additionalFiles: [] });
+      expect(again.issues).toEqual([]);
+      expect(again.package!.contentDigest).toBe(first.package!.contentDigest);
     }
   });
 
