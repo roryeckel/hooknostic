@@ -438,7 +438,7 @@ Projection validation records:
 | 0.175.0 | 2026-12-09 | captured | `fixtures/codex/0.175` | The captured 0.175.0 PreToolUse (pre-tool-bash, pre-tool-apply-patch-intercepted) and PostToolUse (post-tool-apply-patch-intercepted) payloads carry a top-level model string ("hooknostic-playback") and no provider; decoded for this build they carry it as model.id (ADR-0049). post-tool-bash-projected's model is another session's, as its README says, and is not this evidence. |
 | 0.175.0 | 2026-12-09 | captured | `fixtures/codex/0.175/model` | The retained 0.175.0 SessionStart, UserPromptSubmit and Stop payloads (.capture/interrupt, the normal case, interactive TUI) and PreModelRequest payloads (fixtures/codex/0.171, .capture/codex-model-request) each carry a top-level model string ("hooknostic-playback") and no provider; decoded for this build they carry it as model.id (ADR-0049). |
 | 0.177.4 | 2026-12-14 | captured | `fixtures/codex/0.177` | The seven captured 0.177.4 PreToolUse and PostToolUse payloads each carry a top-level model string ("hooknostic-playback") and no provider; decoded for this range they carry it as model.id (ADR-0049). No 0.177.4 SessionStart, UserPromptSubmit, Stop or PreModelRequest payload was retained, so those events carry no model on 0.177.4. |
-| 0.174.0 | 2026-12-07 | live-probe | `.capture/harness-playback` | scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified |
+| 0.179.0 | 2026-12-21 | live-probe | `.capture/harness-playback` | scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified |
 
 #### Optional event fields
 
