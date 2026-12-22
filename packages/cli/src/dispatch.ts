@@ -41,6 +41,7 @@ import {
   isInstance,
   standardDeclarations,
   standardEvents,
+  standardNumberReader,
 } from "@hooknostic/runtime";
 import type {
   Effect,
@@ -424,6 +425,14 @@ function completeEvent(
   return { event: event as unknown as HookEvent, ...(dialect === undefined ? {} : { shellDialect: dialect }) };
 }
 
+// In the absence of an explicit raw object, only these parts of a portable
+// fixture can contribute numbers to the reconstructed wire input.
+function standardNumberSource(fixture: Record<string, unknown>) {
+  if (fixture.raw != null) return fixture.raw;
+  if (!isRecord(fixture.tool)) return {};
+  return { tool_input: fixture.tool.input, tool_profile: fixture.tool.profile, tool_result: fixture.output };
+}
+
 /** Simulate only data the generated command can receive. Require real
  * session data in the fixture rather than manufacturing a wire identity. */
 function completeStandardEvent(value: unknown) {
@@ -500,6 +509,7 @@ export async function dispatchEvents(options: DispatchEventsOptions): Promise<Di
 export async function dispatchEventsWith(
   options: DispatchEventsOptions,
   hooks: DispatchEventHooks,
+  lines?: readonly string[],
 ): Promise<DispatchOutcome> {
   const configPath = resolve(options.config ?? "hooknostic.config.ts");
   const loaded = await loadConfig(configPath, options.evaluate);
@@ -604,7 +614,11 @@ export async function dispatchEventsWith(
       for (const [index, event] of standard.entries()) {
         hooks.onEventStart?.(index, { id: "agent-plugins", execution: "command" });
         const plugin = (index === 0 ? first : await load()) as PluginSpec;
-        const result = await dispatchStandardEvent(plugin.hooks, event, settings);
+        const line = lines?.[index];
+        const result = await dispatchStandardEvent(plugin.hooks, event, {
+          ...settings,
+          ...(line === undefined ? {} : { rawNumberText: standardNumberReader(line, standardNumberSource) }),
+        });
         const body = encodeStandardReply(result);
         results.push({ ...result, target: options.target, native: { exitCode: 0, ...(body ? { body } : {}) } });
         await hooks.onEventEnd?.(index);
@@ -717,7 +731,7 @@ export async function runDispatchWith(options: DispatchCommandOptions, hooks: Di
   const outcome =
     problems.length > 0
       ? { ok: false as const, errors: problems }
-      : await dispatchEventsWith({ ...rest, events }, hooks);
+      : await dispatchEventsWith({ ...rest, events }, hooks, lines);
   if (!outcome.ok) {
     for (const error of outcome.errors) io.stderr(error);
     return 2;

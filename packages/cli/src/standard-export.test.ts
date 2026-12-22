@@ -11,7 +11,7 @@ import { loadAgentPlugin } from "@hooknostic/agent-plugin";
 import { buildProject } from "@hooknostic/core";
 import { makeFakeAdapter, syntheticSource } from "@hooknostic/testkit";
 
-import { dispatchEvents } from "./dispatch.js";
+import { dispatchEvents, runDispatch } from "./dispatch.js";
 
 const cli = fileURLToPath(new URL("../bin/hooknostic.mjs", import.meta.url));
 const sdk = fileURLToPath(new URL("../../sdk/", import.meta.url));
@@ -354,6 +354,126 @@ describe("Agent Plugins 1.1 export", () => {
         { errors: [], native: { body: { decision: "deny", reason: "production" } } },
       ],
     });
+  });
+
+  it("distinguishes two numeric IDs that round to the same Number in a generated guard and JSON Lines", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    await source(
+      root,
+      `import { definePlugin, hook, block } from "@hooknostic/sdk";
+       export default definePlugin({name:"review",hooks:[
+         hook("tool.before",{id:"log",run(e){e.tool.input.release=0}}),
+         hook("tool.before",{id:"review",fields:["tool.profile"],capabilities:{block:"required"},run(e,ctx){
+           if (!ctx.rawNumberText) return block("no source");
+           if (e.tool.input.release !== 9007199254740992) return block("changed type or value");
+           e.tool.input.release=0;
+           const id = ctx.rawNumberText("/tool_input/release");
+           if (id !== ctx.rawNumberText("/tool_profile/input/arguments/release")) return block("inconsistent");
+           if (id === "9007199254740993") return block("needs review");
+         }}),
+       ]});`,
+    );
+    command(root, "build");
+    const payload = { release: "TOKEN" };
+    const profile = { name: "mcp", input: { name: "release", arguments: payload } };
+    const fixture = {
+      event: "tool.before",
+      session: { id: "s", cwd: root },
+      tool: { nativeName: "publish", input: payload, profile },
+      correlation: { toolCallId: "c" },
+    };
+    const wire = {
+      hook_event_name: "PreToolUse",
+      session_id: "s",
+      cwd: root,
+      tool_name: "publish",
+      tool_use_id: "c",
+      tool_input: payload,
+      tool_profile: profile,
+    };
+    const ids = ["9007199254740992", "9007199254740993"];
+    const text = (value: object, id: string) => JSON.stringify(value).replaceAll('"TOKEN"', id);
+    const denial = { decision: "deny", reason: "needs review" };
+    for (const id of ids) {
+      const result = spawnSync(process.execPath, ["runtime/hooknostic.mjs", "PreToolUse"], {
+        cwd: join(root, "dist"),
+        input: text(wire, id),
+        encoding: "utf8",
+        timeout: 15_000,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout ? JSON.parse(result.stdout) : undefined).toEqual(id === ids[1] ? denial : undefined);
+    }
+    const lines = ids.map((id) => text(fixture, id));
+    await writeFile(join(root, "release.jsonl"), lines.join("\r\n"));
+    const results = command(root, "dispatch", "--target", "portable", "--events", "release.jsonl")
+      .trim()
+      .split(/\r?\n/);
+    expect(results.map((line) => JSON.parse(line).native.body)).toEqual([undefined, denial]);
+    const objects = await dispatchEvents({
+      config: join(root, config),
+      registry: {},
+      target: "portable",
+      events: [JSON.parse(lines[1]!)],
+    });
+    expect(objects).toMatchObject({ ok: true, results: [{ native: { body: { reason: "no source" } } }] });
+  }, 30_000);
+
+  it("reads original number tokens by raw pointer with or without a supplied wire object", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    await source(
+      root,
+      `import { definePlugin, hook, addContext } from "@hooknostic/sdk";
+       export default definePlugin({name:"review",hooks:[
+         hook("tool.after",{id:"report",capabilities:{"context.add":"required"},run(e,ctx){
+           const read = ctx.rawNumberText;
+           if (!read) return addContext("unavailable");
+           const base = "/tool_result/a~1b~0/";
+           return addContext(JSON.stringify([read(base+"0"),read(base+"1"),read(base+"2"),read(base+"3"),
+             read(base+"01"),read(base+"length"),read("/tool_result/~2"),read("/tool_result/__proto__"),
+             read("/future//~01"),read("/tool_result/missing"),read("tool_result")]));
+         }})
+       ]});`,
+    );
+    const output = String.raw`{"a\u002fb~":[-0,1.2300E-007,"42","a\"0"],"~2":5,"__proto__":1e999}`;
+    const deep = "[".repeat(8000) + "0" + "]".repeat(8000);
+    const fixture = {
+      event: "tool.after",
+      session: { id: "s", cwd: "/repo" },
+      correlation: { toolCallId: "c" },
+      tool: { nativeName: "report", input: null },
+      output: "OUTPUT",
+    };
+    const raw = {
+      hook_event_name: "PostToolUse",
+      session_id: "s",
+      cwd: "/repo",
+      tool_name: "report",
+      tool_use_id: "c",
+      tool_input: null,
+      tool_result: "OUTPUT",
+      future: "FUTURE",
+    };
+    const input = [fixture, { ...fixture, raw }]
+      .map((event) =>
+        JSON.stringify(event).replaceAll('"OUTPUT"', output).replace('"FUTURE"', `{"":{"~1":-0.00},"deep":${deep}}`),
+      )
+      .join("\n");
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const code = await runDispatch({
+      config: join(root, config),
+      target: "portable",
+      registry: {},
+      input,
+      io: { stdout: (line) => lines.push(line), stderr: (line) => errors.push(line) },
+    });
+    expect(code, errors.join("\n")).toBe(0);
+    expect(lines.map((line) => JSON.parse(line).native.body.additional_context)).toEqual(
+      [null, "-0.00"].map((extra) =>
+        JSON.stringify(["-0", "1.2300E-007", null, null, null, null, null, "1e999", extra, null, null]),
+      ),
+    );
   });
 
   it("checks the loaded declarations before any handler in the generated event runs", async () => {

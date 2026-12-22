@@ -57,6 +57,43 @@ For example, a logger can edit a nested field in `tool.input` without
 changing the next guard's input or the fixture you passed to `dispatchEvents()`.
 `tool.profile` stays read-only.
 
+### Testing numeric ids
+
+Suppose `publish` takes a release id written as a positive integer.
+`9007199254740992` and `9007199254740993` become the same JavaScript
+number. A guard can compare the original digits instead:
+
+```ts
+hook("tool.before", {
+  id: "review-release",
+  targets: { include: ["portable"] },
+  capabilities: { block: "required" },
+  run({ tool }, ctx) {
+    if (tool.nativeName !== "publish") return;
+    const id = ctx.rawNumberText?.("/tool_input/release");
+    if (!id || !/^[1-9][0-9]*$/.test(id)) return block("Expected a positive integer release id.");
+    if (id === "9007199254740993") return block("Needs review.");
+  },
+});
+```
+
+Give `dispatch --target portable` or `runDispatch()` JSON Lines **as text**:
+
+```jsonl
+{"event":"tool.before","session":{"id":"s","cwd":"/repo"},"correlation":{"toolCallId":"a"},"tool":{"nativeName":"publish","input":{"release":9007199254740992}}}
+{"event":"tool.before","session":{"id":"s","cwd":"/repo"},"correlation":{"toolCallId":"b"},"tool":{"nativeName":"publish","input":{"release":9007199254740993}}}
+```
+
+Only the second call is denied. Use wire names in the pointer even when
+the fixture omits `raw`: `/tool_input`, `/tool_result` and `/tool_profile`
+correspond to `tool.input`, `output` and `tool.profile`. If you supply
+`raw`, its text is authoritative. Escape `~` as `~0` and `/` as `~1` in
+a key. Quoted digits are strings, so the reader returns `undefined` for them.
+
+`dispatchEvents()` receives objects with no original text. There, as on
+native targets, `ctx.rawNumberText` is absent. Avoid generating these
+fixtures with `JSON.stringify` on an already rounded number.
+
 ## Events
 
 For native targets, an event is a JSON object in the shape your hooks
