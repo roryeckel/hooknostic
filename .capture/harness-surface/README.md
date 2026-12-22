@@ -242,6 +242,19 @@ Later refreshes:
   `NormalizedBuildSystemPromptOptions`, so it did not show the
   `before_agent_start` `systemPromptOptions.model` key that the drift lane
   found (`fixtures/pi/1.3/README.md`).
+- `claude` 2.1.354 (2026-12-21, #482): the snapshot is byte-identical to
+  run 50933090359's `surface-claude` artifact. Its declarations add the same
+  three optional fields as 2.1.353 in run 50808390569. The decoder reads
+  `UserPromptSubmit.prompt` for `prompt.before` and would leave `attachments`
+  in `raw`. Neither run's prompt capture included it. The tool map reads
+  neither `ArtifactInput.origin` nor `ReportFindingsInput.findings[].branch`;
+  tool input passes through verbatim.
+- `opencode-v2` 2.6.6 (2026-12-21, #483): the declarations add
+  `session.asset.added`, `session.asset.removed` and `session.asset.updated`
+  to the subscription and `session.experimental.step` to the session hooks.
+  The decoder maps none of the asset events, and the shim does not register
+  the step hook. The snapshot is byte-identical to the `surface-opencode-v2`
+  artifact from both 50808390569 and 50949110964.
 
 ## Which builds are checked, and how they are reported
 

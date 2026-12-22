@@ -5,8 +5,8 @@
       "files": [
         "dist/promise/*.d.ts"
       ],
-      "note": "with @opencode/client@2.5.1 for event types",
-      "package": "@opencode/plugin@2.5.1",
+      "note": "with @opencode/client@2.6.6 for event types",
+      "package": "@opencode/plugin@2.6.6",
       "provenance": "type-derived"
     }
   ],
@@ -200,6 +200,9 @@
       "reference.updated",
       "session.agent.selected",
       "session.archived",
+      "session.asset.added",
+      "session.asset.removed",
+      "session.asset.updated",
       "session.compaction.delta",
       "session.compaction.ended",
       "session.compaction.failed",
@@ -866,6 +869,38 @@
           },
           "model": {
             "type": "Ref"
+          },
+          "sessionID": {
+            "readonly": true,
+            "type": "string"
+          }
+        }
+      },
+      "session.experimental.step": {
+        "fields": {
+          "first": {
+            "readonly": true,
+            "type": "boolean"
+          },
+          "messages": {
+            "readonly": true,
+            "type": {
+              "array": {
+                "fields": {
+                  "description": {
+                    "optional": true,
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "optional": true,
+                    "type": "Record<string, unknown>"
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
           },
           "sessionID": {
             "readonly": true,
@@ -1611,15 +1646,15 @@
   "toolchain": {
     "declarationPackages": {
       "@ai-sdk/provider": "3.0.19",
-      "@opencode/ai": "2.5.1",
-      "@opencode/client": "2.5.1",
-      "@opencode/plugin": "2.5.1",
-      "@opencode/protocol": "2.5.1",
-      "@opencode/schema": "2.5.1",
+      "@opencode/ai": "2.6.6",
+      "@opencode/client": "2.6.6",
+      "@opencode/plugin": "2.6.6",
+      "@opencode/protocol": "2.6.6",
+      "@opencode/schema": "2.6.6",
       "@standard-schema/spec": "1.1.0",
       "effect": "4.1.0"
     },
     "typescript": "6.0.3"
   },
-  "version": "2.5.1"
+  "version": "2.6.6"
 }
