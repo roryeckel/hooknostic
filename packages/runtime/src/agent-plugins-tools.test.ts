@@ -56,6 +56,29 @@ describe("Agent Plugins tool profiles", () => {
     expect(() => copyJsonValue(args, options)).toThrow("not a JSON value");
   });
 
+  it("retains deeply nested MCP arguments and results in the frozen projection", () => {
+    const depth = 8000;
+    const leaf = { value: -0 };
+    let graph: unknown = leaf;
+    for (let i = 0; i < depth; i++) graph = [graph];
+    const input = { name: "publish", arguments: { graph } };
+    const result = { content: [], structuredContent: { graph } };
+    const event = decode({ ...after, tool_profile: { name: "mcp", input, result } });
+    const profile = event.tool.profile;
+    if (profile?.name !== "mcp") throw new Error("lost MCP profile");
+    const data = profile.result?.structuredContent as typeof result.structuredContent;
+    for (let value of [profile.input.arguments.graph, data.graph]) {
+      for (let i = 0; i < depth; i++) {
+        if (!Array.isArray(value) || !Object.isFrozen(value)) throw new Error(`lost frozen array at depth ${i}`);
+        value = value[0];
+      }
+      expect(value).toEqual(leaf);
+      expect(Object.isFrozen(value)).toBe(true);
+    }
+    expect(Object.isFrozen(leaf)).toBe(false);
+    expect(Object.isFrozen(graph)).toBe(false);
+  });
+
   it("keeps the complete operations of one call, stripping only additive fields from the read-only projection", () => {
     const profile = {
       ...modify,

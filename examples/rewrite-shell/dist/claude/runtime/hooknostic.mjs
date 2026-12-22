@@ -552,7 +552,7 @@ function inspect(current, path, stop, checks, wire) {
   }
   return { array: false, prototype, children };
 }
-function walk(value, copy, state, checks, wire = false) {
+function walk(value, copy, state, checks) {
   const stop = (path) => {
     state.stoppedAt = path;
     throw STOP;
@@ -575,7 +575,7 @@ function walk(value, copy, state, checks, wire = false) {
     if (ancestors.has(current))
       return stop(path);
     try {
-      const inspected = inspect(current, path, stop, checks, wire);
+      const inspected = inspect(current, path, stop, checks, false);
       ancestors.add(current);
       const childPath = (key) => inspected.array ? `${path}[${key}]` : `${path}.${key}`;
       let result;

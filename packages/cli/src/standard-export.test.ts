@@ -476,6 +476,51 @@ describe("Agent Plugins 1.1 export", () => {
     );
   });
 
+  it("checks deep MCP profiles and native data all the way to the leaf in standard simulations", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    await source(
+      root,
+      `import {definePlugin,hook,block} from "@hooknostic/sdk";
+       export default definePlugin({name:"review",hooks:[
+         hook("tool.before",{id:"review",fields:["tool.profile"],capabilities:{block:"required"},run({tool}){
+           if(tool.profile?.name==="mcp" && tool.profile.input.name==="publish") return block("review");
+         }})
+       ]});`,
+    );
+    const graph = (leaf: number) => JSON.parse("[".repeat(8000) + leaf + "]".repeat(8000));
+    const profile = (leaf: number) => ({ name: "mcp", input: { name: "publish", arguments: { graph: graph(leaf) } } });
+    const event = {
+      event: "tool.before",
+      session: { id: "s", cwd: root },
+      correlation: { toolCallId: "c" },
+      tool: { nativeName: "release", input: graph(1), profile: profile(1) },
+    };
+    const raw = {
+      hook_event_name: "PreToolUse",
+      session_id: "s",
+      cwd: root,
+      tool_name: "release",
+      tool_use_id: "c",
+      tool_input: graph(1),
+      tool_profile: profile(1),
+    };
+    const simulate = (events: unknown[]) =>
+      dispatchEvents({ config: join(root, config), registry: {}, target: "portable", events });
+    expect(await simulate([{ ...event, raw }])).toMatchObject({
+      ok: true,
+      results: [{ native: { body: { decision: "deny", reason: "review" } } }],
+    });
+    expect(
+      await simulate([
+        { ...event, raw: { ...raw, tool_input: graph(2) } },
+        { ...event, raw: { ...raw, tool_profile: profile(2) } },
+      ]),
+    ).toMatchObject({
+      ok: false,
+      errors: [expect.stringMatching(/raw must agree/), expect.stringMatching(/tool.profile/)],
+    });
+  });
+
   it("checks the loaded declarations before any handler in the generated event runs", async () => {
     const root = await project({
       entry: "entry.ts",
