@@ -2993,6 +2993,70 @@ ${run.stderr}`,
     expect(existsSync(join(real, "dist/claude/dist/claude/stale.json"))).toBe(false);
   });
 
+  it("also guards a direct projector call against emitting a 1.0 manifest alongside 1.1 MCP", async () => {
+    const root = await mkdtemp(join(tmpdir(), "hooknostic-mixed-schema-"));
+    cleanupDirs.push(root);
+    const schema = "https://agent-plugins.org/schemas/1.1.0/";
+    await writeFile(
+      join(root, "plugin.json"),
+      JSON.stringify({ $schema: `${schema}plugin.schema.json`, name: "tools" }),
+    );
+    await writeFile(
+      join(root, "mcp.json"),
+      JSON.stringify({ $schema: `${schema}mcp.schema.json`, mcpServers: { tool: { type: "stdio", command: "node" } } }),
+    );
+    const loaded = await loadAgentPlugin({ root });
+    expect(loaded.issues).toEqual([]);
+    await expect(
+      defaultAdapterRegistry().copilot!.agentPluginProjector!.project(loaded.package!, {
+        target: { id: "copilot", version: copilotHarness.recommendedRange, delivery: "package", output: "./dist" },
+        hookArtifacts: [],
+        support: {},
+        onUnsupported: "warn",
+      }),
+    ).rejects.toThrow(/1\.1\.0/);
+  });
+
+  it.each(["package", "project"])(
+    "refuses unimplemented Agent Plugins 1.1 %s delivery even under warning policies",
+    async (delivery) => {
+      const dir = await mkdtemp(join(tmpdir(), "hooknostic-plugin-version-"));
+      cleanupDirs.push(dir);
+      const schema = "https://agent-plugins.org/schemas/1.1.0/";
+      await writeFile(
+        join(dir, "plugin.json"),
+        JSON.stringify({ $schema: `${schema}plugin.schema.json`, name: "guard" }),
+      );
+      await writeFile(
+        join(dir, "hooks.json"),
+        JSON.stringify({
+          $schema: `${schema}hooks.schema.json`,
+          hooks: { UserPromptSubmit: [{ command: "guard" }] },
+        }),
+      );
+      const config = join(dir, "hooknostic.config.ts");
+      await writeFile(
+        config,
+        `export default {
+      project: { root: "." },
+      components: { root: ".", onInvalid: "warn", onUnsupported: "warn" },
+      targets: { claude: { version: "${claudeHarness.recommendedRange}", delivery: "${delivery}", output: "./dist/claude" } }
+    };`,
+      );
+      const capture = captureIO();
+      expect(await runBuild({ config, json: true, registry: defaultAdapterRegistry(), io: capture.io })).toBe(2);
+      expect(JSON.parse(capture.out()).diagnostics).toContainEqual(
+        expect.objectContaining({
+          code: "HN503",
+          target: "claude",
+          severity: "error",
+          message: expect.stringContaining("1.1.0 is supported for loading only"),
+        }),
+      );
+      expect(existsSync(join(dir, "dist"))).toBe(false);
+    },
+  );
+
   it("fails on an invalid component by default and degrades it only under onInvalid: warn", async () => {
     const dir = await mkdtemp(join(tmpdir(), "hooknostic-invalid-component-"));
     cleanupDirs.push(dir);

@@ -8,9 +8,23 @@ import { minimatch } from "minimatch";
 import { parseDocument } from "yaml";
 
 import {
+  assertNativeSource,
+  type InventoryResult,
+  isExecutableToken,
+  isExtensions,
+  loadHooks,
+  pointerToken,
+  readComponent,
+} from "./component-documents.js";
+import { isJsonObject as object } from "./json.js";
+import { classifyStdioCwd } from "./placeholders.js";
+import {
   AGENT_PLUGIN_MANIFEST_SCHEMA,
+  AGENT_PLUGIN_MANIFEST_SCHEMA_1_1,
   AGENT_PLUGIN_MCP_SCHEMA,
+  AGENT_PLUGIN_MCP_SCHEMA_1_1,
   type AgentPluginFile,
+  type AgentPluginHookDeclaration,
   type AgentPluginIssue,
   type AgentPluginManifest,
   type AgentPluginMcpConfig,
@@ -22,18 +36,10 @@ import {
   type SkillPolicy,
 } from "./types.js";
 
-const MANIFEST_KEYS = new Set([
-  "$schema",
-  "name",
-  "version",
-  "description",
-  "author",
-  "homepage",
-  "repository",
-  "license",
-  "keywords",
-  "extensions",
-]);
+const METADATA = ["version", "description", "homepage", "repository", "license"] as const;
+const METADATA_1_1 = ["displayName", "privacyPolicyUrl", "termsOfServiceUrl"] as const;
+const MANIFEST_KEYS = new Set(["$schema", "name", ...METADATA, "author", "keywords", "extensions"]);
+const MANIFEST_KEYS_1_1 = new Set([...MANIFEST_KEYS, ...METADATA_1_1]);
 const AUTHOR_KEYS = new Set(["name", "email", "url"]);
 const SKILL_KEYS = new Set(["name", "description", "license", "compatibility", "metadata", "allowed-tools"]);
 const PLUGIN_NAME = /^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
@@ -42,10 +48,6 @@ const SKILL_NAME = /^(?!.*--)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 /** Whether `name` satisfies the Agent Skills name rules, including the 64-character limit. */
 export function isAgentSkillName(name: string): boolean {
   return name.length <= 64 && SKILL_NAME.test(name);
-}
-
-function object(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function issue(
@@ -58,10 +60,6 @@ function issue(
   issues.push({ severity, scope, message, ...(path === undefined ? {} : { path }) });
 }
 
-function json(file: AgentPluginFile): unknown {
-  return JSON.parse(new TextDecoder().decode(file.contents)) as unknown;
-}
-
 function validOptionalString(manifest: Record<string, unknown>, key: string): boolean {
   return manifest[key] === undefined || typeof manifest[key] === "string";
 }
@@ -71,26 +69,35 @@ function validateManifest(value: unknown, issues: AgentPluginIssue[]): AgentPlug
     issue(issues, "error", "manifest", "plugin.json must contain a JSON object.", "plugin.json");
     return undefined;
   }
+  const schema = value["$schema"];
+  if (schema !== AGENT_PLUGIN_MANIFEST_SCHEMA && schema !== AGENT_PLUGIN_MANIFEST_SCHEMA_1_1) {
+    issue(
+      issues,
+      "error",
+      "manifest",
+      `plugin.json must target ${AGENT_PLUGIN_MANIFEST_SCHEMA} or ${AGENT_PLUGIN_MANIFEST_SCHEMA_1_1}.`,
+      "plugin.json",
+    );
+    return undefined;
+  }
+  const v11 = schema === AGENT_PLUGIN_MANIFEST_SCHEMA_1_1;
+  const keys = v11 ? MANIFEST_KEYS_1_1 : MANIFEST_KEYS;
   for (const key of Object.keys(value)) {
-    if (!MANIFEST_KEYS.has(key)) {
+    if (!keys.has(key)) {
       issue(
         issues,
         "info",
         "manifest",
-        `unknown top-level field ${JSON.stringify(key)} is ignored by Agent Plugins 1.0.`,
+        `unknown top-level field ${JSON.stringify(key)} is ignored by Agent Plugins ${v11 ? "1.1" : "1.0"}.`,
         "plugin.json",
       );
     }
-  }
-  if (value["$schema"] !== AGENT_PLUGIN_MANIFEST_SCHEMA) {
-    issue(issues, "error", "manifest", `plugin.json must target ${AGENT_PLUGIN_MANIFEST_SCHEMA}.`, "plugin.json");
-    return undefined;
   }
   if (typeof value["name"] !== "string" || value["name"].length > 64 || !PLUGIN_NAME.test(value["name"])) {
     issue(issues, "error", "manifest", "plugin.json has an invalid Agent Plugins name.", "plugin.json");
     return undefined;
   }
-  for (const key of ["version", "description", "homepage", "repository", "license"]) {
+  for (const key of v11 ? [...METADATA, ...METADATA_1_1] : METADATA) {
     if (!validOptionalString(value, key)) {
       issue(issues, "error", "manifest", `plugin.json field ${key} must be a string.`, "plugin.json");
       return undefined;
@@ -117,10 +124,21 @@ function validateManifest(value: unknown, issues: AgentPluginIssue[]): AgentPlug
   }
   let extensions: Record<string, Record<string, unknown>> | undefined;
   if (value["extensions"] !== undefined) {
-    if (!object(value["extensions"])) {
+    if (isExtensions(value["extensions"])) {
+      extensions = value["extensions"];
+    } else if (v11) {
+      issue(
+        issues,
+        "error",
+        "manifest",
+        "plugin.json extensions must be an object of namespace objects.",
+        "plugin.json",
+      );
+      return undefined;
+    } else if (!object(value["extensions"])) {
       issue(issues, "warn", "manifest", "plugin.json extensions is not an object and was ignored.", "plugin.json");
     } else {
-      const valid: Record<string, Record<string, unknown>> = {};
+      const valid: [string, Record<string, unknown>][] = [];
       for (const [namespace, extension] of Object.entries(value["extensions"])) {
         if (!object(extension)) {
           issue(
@@ -131,19 +149,25 @@ function validateManifest(value: unknown, issues: AgentPluginIssue[]): AgentPlug
             "plugin.json",
           );
         } else {
-          valid[namespace] = extension;
+          valid.push([namespace, extension]);
         }
       }
-      extensions = valid;
+      extensions = Object.fromEntries(valid);
     }
   }
   const manifest: AgentPluginManifest = {
-    $schema: AGENT_PLUGIN_MANIFEST_SCHEMA,
+    $schema: schema,
     name: value["name"],
   };
-  for (const key of ["version", "description", "homepage", "repository", "license"] as const) {
+  for (const key of METADATA) {
     const field = value[key];
     if (typeof field === "string") manifest[key] = field;
+  }
+  if (manifest.$schema === AGENT_PLUGIN_MANIFEST_SCHEMA_1_1) {
+    for (const key of METADATA_1_1) {
+      const field = value[key];
+      if (typeof field === "string") manifest[key] = field;
+    }
   }
   if (object(value["author"])) manifest.author = value["author"];
   if (Array.isArray(value["keywords"])) manifest.keywords = value["keywords"] as string[];
@@ -154,11 +178,6 @@ function validateManifest(value: unknown, issues: AgentPluginIssue[]): AgentPlug
 function contained(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
-}
-
-function containedPortablePath(root: string, value: string, prefix: "./" | "${PLUGIN_ROOT}"): boolean {
-  const suffix = prefix === "./" ? value.slice(2) : value.slice(prefix.length).replace(/^\//, "");
-  return contained(root, resolve(root, suffix));
 }
 
 async function canonicalCandidate(path: string): Promise<string> {
@@ -208,34 +227,20 @@ async function validateDirectMcpPaths(
       "warn",
       "mcp",
       `MCP stdio server ${JSON.stringify(name)} is invalid and was skipped.`,
-      `mcp.json#/mcpServers/${name}`,
+      `mcp.json#/mcpServers/${pointerToken(name)}`,
     );
     delete config.mcpServers[name];
   }
 }
 
 /**
- * A `./` command must name a file the package ships, with the executable bit.
- *
- * Both halves are invisible today. Containment is checked lexically by
- * `containedPortablePath`, so a command naming no file at all validates and
- * projects happily, then fails at spawn on the consumer's machine; and
- * inventory assigns 0644 to everything except the paths
- * `components.executableFiles` names (ADR-0013), so a server that *is* its own
- * binary or script ships unable to run.
- *
- * A server whose command is a bare executable name reaches neither check,
- * because its entry travels as an argument and an argument needs no permission.
- * That asymmetry is the reason this exists: it is the one command shape where
- * the package itself must supply an executable file.
- *
- * Host permissions are deliberately not consulted. ADR-0013 makes the
- * declaration the source of truth, and a package built on Windows -- where the
- * bit has no meaning -- must still be refused rather than ship an artifact whose
- * behaviour depends on where it was built.
+ * Remove commands that would not be executable in the shipped tree, in place.
+ * Only `./` commands name packaged files. Never inspect arguments, PATH or host
+ * permissions: the declared mode is authoritative even on Windows (ADR-0013).
+ * Re-run with the final files after materializing any deferred roots.
  */
 export function validateContainedCommands(
-  config: AgentPluginMcpConfig,
+  config: AgentPluginMcpConfig | AgentPluginHookDeclaration[],
   files: readonly AgentPluginFile[],
   options: {
     deferredRoots?: readonly string[];
@@ -243,31 +248,48 @@ export function validateContainedCommands(
   } = {},
 ): AgentPluginIssue[] {
   const issues: AgentPluginIssue[] = [];
-  for (const [name, server] of Object.entries(config.mcpServers)) {
-    if (server.type !== "stdio" || !server.command.startsWith("./")) continue;
-    // Validation above already proves containment and excludes backslashes;
-    // normalize with POSIX semantics so the lookup is deterministic on every
-    // build host and spellings such as ./bin/../server name the shipped file.
-    const path = posix.normalize(server.command.slice(2));
-    const file = files.find((candidate) => candidate.path === path);
-    if (file === undefined && (options.deferredRoots ?? []).some((root) => path.startsWith(`${root}/`))) {
-      continue;
+  const byPath = new Map(files.map((file) => [file.path, file]));
+  const commandProblem = (command: string): string | undefined => {
+    if (!command.startsWith("./")) return undefined;
+    const path = posix.normalize(command.slice(2));
+    const file = byPath.get(path);
+    if (!file) {
+      if (options.deferredRoots?.some((root) => path.startsWith(`${root}/`))) return undefined;
+      return "which the package does not contain";
     }
-    const problem =
-      file === undefined
-        ? "which the package does not contain"
-        : (file.mode & 0o111) === 0
-          ? options.materializedPaths?.has(path)
-            ? "which is not executable -- return it with mode 0755 from the materializer postprocess hook"
-            : `which is not executable -- add ${JSON.stringify(path)} to components.executableFiles`
-          : undefined;
+    if ((file.mode & 0o111) !== 0) return undefined;
+    return options.materializedPaths?.has(path)
+      ? "which is not executable -- return it with mode 0755 from the materializer postprocess hook"
+      : `which is not executable -- add ${JSON.stringify(path)} to components.executableFiles`;
+  };
+  if (Array.isArray(config)) {
+    let kept = 0;
+    for (const declaration of config) {
+      const { event, index, handler } = declaration;
+      const problem = commandProblem(handler.command);
+      if (problem === undefined) config[kept++] = declaration;
+      else
+        issue(
+          issues,
+          "warn",
+          "hooks",
+          `${event} handler ${index} runs ${JSON.stringify(handler.command)}, ${problem}. It was skipped.`,
+          `hooks.json#/hooks/${event}/${index}`,
+        );
+    }
+    config.length = kept;
+    return issues;
+  }
+  for (const [name, server] of Object.entries(config.mcpServers)) {
+    if (server.type !== "stdio") continue;
+    const problem = commandProblem(server.command);
     if (problem === undefined) continue;
     issue(
       issues,
       "warn",
       "mcp",
       `MCP stdio server ${JSON.stringify(name)} runs ${JSON.stringify(server.command)}, ${problem}. It was skipped.`,
-      `mcp.json#/mcpServers/${name}`,
+      `mcp.json#/mcpServers/${pointerToken(name)}`,
     );
     delete config.mcpServers[name];
   }
@@ -329,8 +351,11 @@ function clientBoundEnvKey(key: string): boolean {
   return CLIENT_BOUND_ENV.has(asciiUpperCase(key));
 }
 
-function validRemoteUrl(value: unknown): value is string {
+function validRemoteUrl(value: unknown, v11: boolean): value is string {
   if (typeof value !== "string" || value.length === 0) return false;
+  // URL repairs a missing authority separator and loses an empty fragment
+  // or userinfo. Enforce §7.2.1 on the original spelling before parsing.
+  if (v11 && !/^https?:\/\/[^\s/?#@\\]+(?:[/?][^\s#\\]*)?$/i.test(value)) return false;
   try {
     const parsed = new URL(value);
     if (parsed.username || parsed.password || parsed.hash) return false;
@@ -341,15 +366,26 @@ function validRemoteUrl(value: unknown): value is string {
   }
 }
 
+/** The direct-source exception for a cwd outside its source directory is 1.0-only. */
+function validLegacyCwd(root: string, cwd: string, projectRoot?: string): boolean {
+  if (cwd === "${PLUGIN_DATA}" || cwd.startsWith("${PLUGIN_DATA}/")) return !cwd.split("/").includes("..");
+  let path: string;
+  if (cwd.startsWith("./")) path = resolve(root, cwd.slice(2));
+  else if (cwd === "${PLUGIN_ROOT}" || cwd.startsWith("${PLUGIN_ROOT}/"))
+    path = resolve(root, cwd.slice("${PLUGIN_ROOT}".length).replace(/^\//, ""));
+  else return false;
+  return contained(root, path) || (projectRoot !== undefined && contained(projectRoot, path));
+}
+
 function validateServer(
   root: string,
   name: string,
   value: unknown,
   issues: AgentPluginIssue[],
-  origin: "package" | "direct",
+  origin: AgentPluginMcpConfig["$schema"] | "direct",
   projectRoot?: string,
 ): AgentPluginMcpServer | undefined {
-  const path = `mcp.json#/mcpServers/${name}`;
+  const path = `mcp.json#/mcpServers/${pointerToken(name)}`;
   if (!object(value) || typeof value["type"] !== "string") {
     issue(
       issues,
@@ -360,24 +396,29 @@ function validateServer(
     );
     return undefined;
   }
+  const v11 = origin === AGENT_PLUGIN_MCP_SCHEMA_1_1;
+  const extensions = value["extensions"];
+  if (extensions !== undefined && (!v11 || !isExtensions(extensions))) {
+    issue(issues, "warn", "mcp", `MCP server ${JSON.stringify(name)} has invalid extensions and was skipped.`, path);
+    return undefined;
+  }
   if (value["type"] === "stdio") {
-    const allowed = new Set(["type", "command", "args", "env", "cwd"]);
+    const allowed = new Set(["type", "command", "args", "env", "cwd", "extensions"]);
     const command = value["command"];
     const args = value["args"];
     const env = value["env"];
     const cwd = value["cwd"];
+    // Commands are literal in packages (ADR-0019). A direct source expands
+    // references elsewhere, so refuse a likely unintended literal there.
     const commandValid =
       typeof command === "string" &&
-      command.length > 0 &&
-      // The schema admits any command, and the specification excludes it from
-      // expansion, so in a package `${NAME}` is literal text and is carried
-      // as such (a harness that expands it reports a deviation, ADR-0019). A
-      // direct source expands references everywhere else and not here, so it
-      // is refused there rather than launched as a literal the author did not mean.
-      (origin === "package" || !command.includes("${")) &&
-      (command.startsWith("./")
-        ? command.length > 2 && containedPortablePath(root, command, "./")
-        : !command.includes("/") && !command.includes("\\"));
+      (v11
+        ? isExecutableToken(command)
+        : command.length > 0 &&
+          (origin !== "direct" || !command.includes("${")) &&
+          (command.startsWith("./")
+            ? command.length > 2 && contained(root, resolve(root, command.slice(2)))
+            : !command.includes("/") && !command.includes("\\")));
     const argsValid = args === undefined || (Array.isArray(args) && args.every((item) => typeof item === "string"));
     const clientBound = object(env) ? Object.keys(env).filter(clientBoundEnvKey) : [];
     const envValid =
@@ -386,15 +427,9 @@ function validateServer(
     const cwdValid =
       cwd === undefined ||
       (typeof cwd === "string" &&
-        ((cwd.startsWith("./") && containedPortablePath(root, cwd, "./")) ||
-          ((cwd === "${PLUGIN_ROOT}" || cwd.startsWith("${PLUGIN_ROOT}/")) &&
-            containedPortablePath(root, cwd, "${PLUGIN_ROOT}")) ||
-          (projectRoot !== undefined &&
-            ((cwd.startsWith("./") && contained(projectRoot, resolve(root, cwd.slice(2)))) ||
-              ((cwd === "${PLUGIN_ROOT}" || cwd.startsWith("${PLUGIN_ROOT}/")) &&
-                contained(projectRoot, resolve(root, cwd.slice("${PLUGIN_ROOT}".length).replace(/^\//, "")))))) ||
-          cwd === "${PLUGIN_DATA}" ||
-          (cwd.startsWith("${PLUGIN_DATA}/") && !cwd.slice("${PLUGIN_DATA}/".length).split("/").includes(".."))));
+        (v11
+          ? cwd !== "." && !cwd.includes(":") && !cwd.includes("\0") && classifyStdioCwd(cwd) !== undefined
+          : validLegacyCwd(root, cwd, projectRoot)));
     if (Object.keys(value).some((key) => !allowed.has(key)) || !commandValid || !argsValid || !envValid || !cwdValid) {
       // Named, because the schema accepts every spelling but the uppercase one.
       const described = clientBound.map((key) =>
@@ -413,13 +448,14 @@ function validateServer(
       ...(Array.isArray(args) ? { args: args as string[] } : {}),
       ...(object(env) ? { env: env as Record<string, string> } : {}),
       ...(typeof cwd === "string" ? { cwd } : {}),
+      ...(extensions === undefined ? {} : { extensions }),
     };
   }
   if (value["type"] === "streamable-http" || value["type"] === "sse") {
-    const allowed = new Set(["type", "url", "headers"]);
+    const allowed = new Set(["type", "url", "headers", "extensions"]);
     if (
       Object.keys(value).some((key) => !allowed.has(key)) ||
-      !validRemoteUrl(value["url"]) ||
+      !validRemoteUrl(value["url"], v11) ||
       !validHeaders(value["headers"])
     ) {
       issue(issues, "warn", "mcp", `MCP remote server ${JSON.stringify(name)} is invalid and was skipped.`, path);
@@ -429,58 +465,32 @@ function validateServer(
       type: value["type"],
       url: value["url"],
       ...(object(value["headers"]) ? { headers: value["headers"] as Record<string, string> } : {}),
+      ...(extensions === undefined ? {} : { extensions }),
     };
   }
   issue(issues, "warn", "mcp", `MCP server ${JSON.stringify(name)} uses an unknown transport and was skipped.`, path);
   return undefined;
 }
 
-function loadMcp(
+function loadMcp<Schema extends AgentPluginMcpConfig["$schema"]>(
   root: string,
   inventory: InventoryResult,
   issues: AgentPluginIssue[],
-  origin: "package" | "direct",
-  projectRoot?: string,
-): AgentPluginMcpConfig | undefined {
-  const file = inventory.files.find((candidate) => candidate.path === "mcp.json");
-  if (file === undefined) {
-    if (inventory.directories.has("mcp.json")) {
-      issue(issues, "warn", "mcp", "mcp.json is not a regular file and MCP was disabled.", "mcp.json");
-    }
-    return undefined;
-  }
-  let value: unknown;
-  try {
-    value = json(file);
-  } catch (error) {
-    issue(
-      issues,
-      "warn",
-      "mcp",
-      `mcp.json could not be loaded and MCP was disabled: ${error instanceof Error ? error.message : String(error)}`,
-      "mcp.json",
-    );
-    return undefined;
-  }
-  if (
-    !object(value) ||
-    Object.keys(value).some((key) => key !== "$schema" && key !== "mcpServers") ||
-    value["$schema"] !== AGENT_PLUGIN_MCP_SCHEMA ||
-    !object(value["mcpServers"])
-  ) {
-    issue(issues, "warn", "mcp", "mcp.json has an invalid top-level document and MCP was disabled.", "mcp.json");
-    return undefined;
-  }
+  schema: Schema,
+  direct?: { projectRoot: string | undefined },
+): AgentPluginMcpConfig<Schema> | undefined {
+  const entries = readComponent(inventory, issues, schema);
+  if (!entries) return undefined;
   const serverEntries: [string, AgentPluginMcpServer][] = [];
-  for (const [name, server] of Object.entries(value["mcpServers"])) {
-    const valid = validateServer(root, name, server, issues, origin, projectRoot);
+  for (const [name, server] of Object.entries(entries)) {
+    const valid = validateServer(root, name, server, issues, direct ? "direct" : schema, direct?.projectRoot);
     if (valid !== undefined) serverEntries.push([name, valid]);
   }
   // Object.fromEntries defines own data properties, including `__proto__`.
   // Assignment to a normal object would invoke Object.prototype's inherited
   // setter and silently omit that schema-valid server name.
   const servers = Object.fromEntries(serverEntries) as Record<string, AgentPluginMcpServer>;
-  return { $schema: AGENT_PLUGIN_MCP_SCHEMA, mcpServers: servers };
+  return { $schema: schema, mcpServers: servers };
 }
 
 function extractFrontmatter(text: string): unknown {
@@ -612,11 +622,6 @@ export function excludedByTarget(path: string, patterns: readonly string[] = [],
       return true;
   }
   return false;
-}
-
-interface InventoryResult {
-  files: AgentPluginFile[];
-  directories: Set<string>;
 }
 
 function excludedSkill(path: string, patterns: readonly string[]): boolean {
@@ -825,7 +830,7 @@ async function validateExcludedExecutables(
   }
 }
 
-/** Load an Agent Plugins 1.0 package without consulting network schemas. */
+/** Select the package rules by exact manifest schema, without consulting the network. */
 export async function loadAgentPlugin(options: LoadAgentPluginOptions): Promise<LoadAgentPluginResult> {
   const root = resolve(options.root);
   const issues: AgentPluginIssue[] = [];
@@ -865,7 +870,7 @@ export async function loadAgentPlugin(options: LoadAgentPluginOptions): Promise<
   }
   let manifestValue: unknown;
   try {
-    manifestValue = json(manifestFile);
+    manifestValue = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(manifestFile.contents));
   } catch (error) {
     issue(
       issues,
@@ -879,31 +884,38 @@ export async function loadAgentPlugin(options: LoadAgentPluginOptions): Promise<
   const manifest = validateManifest(manifestValue, issues);
   if (manifest === undefined) return { issues };
 
-  const skills = loadSkills(inventoried, issues);
-  const mcp = loadMcp(root, inventoried, issues, "package");
-  // Only the package route: the direct route hands `loadMcp` a synthetic
-  // one-file inventory, and `validateDirectMcpPaths` already resolves its
-  // commands against the real filesystem instead.
-  if (mcp !== undefined) {
-    issues.push(
-      ...validateContainedCommands(mcp, inventoried.files, {
-        ...(options.deferredCommandRoots === undefined ? {} : { deferredRoots: options.deferredCommandRoots }),
-      }),
-    );
-  }
   const files = inventoried.files;
-  const directories = [...inventoried.directories].filter((path) => path !== "").sort();
-  const source: AgentPluginPackage = {
-    specVersion: "1.0.0",
+  const common = {
     root,
-    manifest,
-    skills,
-    ...(mcp === undefined ? {} : { mcp }),
+    skills: loadSkills(inventoried, issues),
     files,
-    directories,
+    directories: [...inventoried.directories].filter((path) => path !== "").sort(),
     contentDigest: agentPluginContentDigest(files),
   };
-  return { package: source, issues };
+  const commands = options.deferredCommandRoots === undefined ? {} : { deferredRoots: options.deferredCommandRoots };
+  const packageMcp = <Schema extends AgentPluginMcpConfig["$schema"]>(schema: Schema) => {
+    const mcp = loadMcp(root, inventoried, issues, schema);
+    if (!mcp) return {};
+    issues.push(...validateContainedCommands(mcp, files, commands));
+    return { mcp };
+  };
+  if (manifest.$schema === AGENT_PLUGIN_MANIFEST_SCHEMA) {
+    return { package: { ...common, specVersion: "1.0.0", manifest, ...packageMcp(AGENT_PLUGIN_MCP_SCHEMA) }, issues };
+  }
+  const mcp = packageMcp(AGENT_PLUGIN_MCP_SCHEMA_1_1);
+  const hooks = loadHooks(inventoried, issues);
+  if (hooks) issues.push(...validateContainedCommands(hooks, files, commands));
+  return {
+    package: {
+      ...common,
+      specVersion: "1.1.0",
+      manifest,
+      ...mcp,
+      ...(hooks === undefined ? {} : { hooks }),
+      icons: files.map((file) => file.path).filter((path) => /^assets\/icon\.(png|svg|webp)$/.test(path)),
+    },
+    issues,
+  };
 }
 
 export interface ProjectSkill {
@@ -918,6 +930,7 @@ export interface ProjectComponents {
   mcp?: { root: string; config: AgentPluginMcpConfig };
 }
 export function packageComponents(source: AgentPluginPackage): ProjectComponents {
+  assertNativeSource(source);
   return {
     origin: "package",
     skills: source.skills.map((skill) => ({
@@ -1070,7 +1083,9 @@ export async function loadProjectComponents(options: {
       const file = { path: "mcp.json", contents: direct.contents, mode: 0o644 };
       const root = resolve(direct.path, "..");
       const projectRoot = options.projectRoot === undefined ? undefined : await canonicalCandidate(options.projectRoot);
-      const config = loadMcp(root, { files: [file], directories: new Set() }, issues, "direct", projectRoot);
+      const config = loadMcp(root, { files: [file], directories: new Set() }, issues, AGENT_PLUGIN_MCP_SCHEMA, {
+        projectRoot,
+      });
       if (config) {
         await validateDirectMcpPaths(config, root, issues, options.projectRoot);
         source.mcp = { root, config };

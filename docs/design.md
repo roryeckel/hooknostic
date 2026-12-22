@@ -18,7 +18,7 @@
 | Baseline date | August 20, 2026 |
 | Primary implementation | Node.js 22.22.2+ (22.x), 24.15.0+ (24.x), or 26+ / TypeScript / ESM |
 | Initial harness targets | Claude Code, OpenAI Codex, OpenCode |
-| Companion standard | Agent Plugins 1.0 (optional integration) |
+| Companion standard | Agent Plugins 1.0 (native projection) and 1.1 (loading only) |
 
 ## 1. Executive summary
 
@@ -1376,9 +1376,12 @@ adapter-owned facts; this document is not normative truth for any cell.
 
 Hooknostic treats Agent Plugins as a peer and read-only source format
 ([ADR-0011](decisions/0011-agent-plugin-native-projection.md)). The public
-`@hooknostic/agent-plugin` package validates Agent Plugins 1.0, inventories its complete
+`@hooknostic/agent-plugin` package validates Agent Plugins 1.0 and 1.1, inventories the
 file tree safely, and defines a target-neutral projector contract. Projectors belong to
-adapters and carry versioned component support profiles.
+adapters and carry versioned component support profiles. The [loader](../packages/agent-plugin/README.md)
+selects an exact release by manifest schema. Only a 1.1 package has a portable
+`hooks.json` component. Native builds reject 1.1 input with HN503 before projection
+or materialization, even under warning policies.
 
 ```
 my-plugin/
@@ -1468,7 +1471,7 @@ hooknostic/
 | Package | Public? | Purpose |
 | --- | --- | --- |
 | `@hooknostic/sdk` | Yes | Authoring API and public types; Zod runtime schemas at `@hooknostic/sdk/schemas`. |
-| `@hooknostic/agent-plugin` | Yes | Agent Plugins 1.0 loader, schemas, and projection contracts. |
+| `@hooknostic/agent-plugin` | Yes | Agent Plugins 1.0 and 1.1 loader and schemas; 1.0 projection contracts. |
 | `hooknostic` | Yes | CLI binary. |
 | `@hooknostic/core` | Not initially | Compiler/IR/capability analysis. |
 | `@hooknostic/runtime` | Not initially | Dispatcher/runtime. |

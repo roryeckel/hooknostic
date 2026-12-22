@@ -14,6 +14,7 @@ import {
   type AgentPluginFile,
   type AgentPluginMcpServer,
   type AgentPluginPackage,
+  type AgentPluginPackageV1_0,
   type AgentPluginProjectionSummary,
   classifyStdioCwd,
   excludedByTarget,
@@ -768,7 +769,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
   // whatever the targets.
   const skew = projectSdkReleaseSkew(configDir, options.evaluate);
   if (skew !== undefined) diagnostics.push(skew);
-  const packages = new Map<string, AgentPluginPackage>();
+  const packages = new Map<string, AgentPluginPackageV1_0>();
   const sources = new Map<string, ProjectComponents>();
   const exclusions = new Map<string, AuthorExclusions>();
   const inventories = new Map<string, string[]>();
@@ -873,7 +874,7 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
     const patterns = ownEntry(config.components?.excludeFor, id);
     if (patterns !== undefined) exclusions.set(id, { patterns, matches: [] });
   }
-  let components: AgentPluginPackage | undefined;
+  let components: AgentPluginPackageV1_0 | undefined;
   let materializedTrees: MaterializedPackageTree[] = [];
   const targetTrees = (id: string) =>
     materializedTrees
@@ -941,7 +942,20 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
           onInvalid: config.components.onInvalid ?? "error",
         }),
       );
-      if (!loaded.package || hasFatal(diagnostics)) return fail();
+      if (!loaded.package) return fail();
+      // Even without hooks, a 1.0 projector could pair its generated manifest
+      // with a 1.1 mcp.json. Never silently downgrade the package.
+      if (loaded.package.specVersion !== "1.0.0") {
+        diagnostics.push({
+          code: "HN503",
+          severity: "error",
+          target: id,
+          location: { file: "plugin.json" },
+          message: `Agent Plugins ${loaded.package.specVersion} is supported for loading only. Native package and project delivery require a 1.0.0 source.`,
+        });
+        return fail();
+      }
+      if (hasFatal(diagnostics)) return fail();
       components = loaded.package;
       packages.set(id, components);
       sources.set(id, packageComponents(components));

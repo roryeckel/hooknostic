@@ -19,11 +19,13 @@ each target can deliver and reports every compatibility shortfall.
 
 ## Standards in, native integrations out
 
-[Agent Plugins 1.0](https://agent-plugins.org/specification) defines portable packages:
+[Agent Plugins 1.0](https://github.com/agentplugins/agent-plugins-spec/blob/v1.1.0/spec/1.0.0.md) defines portable packages:
 a manifest, Agent Skills, MCP servers, and namespaced client extensions. Hooknostic
 validates that format and projects it into native harness artifacts. The source package
-stays unchanged. Portable TypeScript hooks can accompany it, or be used on their own;
-hooks are outside the standard's v1 portable component set.
+stays unchanged. Portable TypeScript hooks can accompany it, or be used on their own.
+
+The [loader](packages/agent-plugin/README.md) also reads Agent Plugins 1.1
+packages, including `hooks.json`. Native builds still require 1.0 input.
 
 ```text
 Agent Plugins 1.0 package ─┐                 ┌─ Claude Code plugin → marketplace
@@ -223,7 +225,7 @@ Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` / pnpm 12 + TypeScript monorepo. Use 
 | Package | Purpose |
 | --- | --- |
 | `@hooknostic/sdk` | Public authoring API and canonical types; Zod runtime schemas at `@hooknostic/sdk/schemas` |
-| `@hooknostic/agent-plugin` | Public Agent Plugins 1.0 loader, schemas, and projection contracts |
+| `@hooknostic/agent-plugin` | Public Agent Plugins 1.0 and 1.1 loader and schemas; 1.0 projection contracts |
 | `@hooknostic/core` | Compiler: config loading, plugin model, capability analysis, diagnostics |
 | `@hooknostic/runtime` | Dispatcher: decode events → run your handlers → apply effects |
 | `hooknostic` | CLI: compile, reconcile projects, inspect support, and test hooks |
