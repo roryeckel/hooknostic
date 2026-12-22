@@ -333,3 +333,15 @@ The drives used a native scratch install on 2026-12-09, isolated state and the
 loopback model; model replies and tool arguments were scripted. The Windows
 files are redacted as above. Procedure and limits: `.capture/opencode-v2`,
 "2.5.0".
+
+## 2.6.6 harness-watch drift
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| tool-after-watch-linux-266 | captured | 2.6.6, Linux, harness-watch run 50933090359, artifact `drift-verdict-opencode-v2`, `captured-opencode-v2/events.jsonl` (SHA-256 `9818a0228ea9160e1665ac73a00961cff2550fef67e891da38e9bc1b1cd32b08`): the first shell `execute.after` snapshot whose shape differs from every committed fixture. Against tool-after-watch-linux it adds `result.output.truncated` (boolean), and the empty command's `result.content` text is `(no output, exit code 0)` instead of `(no output)`. Nothing else differs. Promoted with `promote-audits.mjs watch-variants` |
+
+The run's other compared variants matched committed shapes, so only the shell
+`execute.after` variant was promoted. The container paths contain no capturing
+account. As elsewhere in this directory, the canonical `harness.version` is the
+adapter's reference build. Procedure and limits: `.capture/opencode-v2`,
+"2.6.6 harness-watch drift".
