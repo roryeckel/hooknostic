@@ -1463,6 +1463,10 @@ no harness version. The received standard input survives as `event.raw`.
   fields and timeouts against the build before matching any hook. A mismatch
   fails that command without a decision, even under `onHookError: "block"`.
   Read installation settings [inside `run`](writing-hooks-safely.md#load-a-portable-guards-policy-inside-run).
+- Each TypeScript handler gets [its own copy](decisions/0060-agent-plugins-private-events.md)
+  of the original event, including `raw`. A logger can redact its copy of
+  `tool.input` while the next guard still sees the pending call. `tool.profile`
+  stays read-only. Return an effect to influence the group's reply.
 - Add `components: { root: "./plugin" }` to include a package, or use it
   instead of `entry` to re-export without generating a runtime. With both
   sources the names must match and declared versions cannot conflict.

@@ -310,6 +310,52 @@ describe("Agent Plugins 1.1 export", () => {
     expect(result.stderr).toMatch(/event 4: .*correlation/);
   }, 30_000);
 
+  it("lets a logger redact its copy without hiding a release from the next guard or editing a test fixture", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    await source(
+      root,
+      `import { definePlugin, hook, block, addContext } from "@hooknostic/sdk";
+       export default definePlugin({name:"review",hooks:[
+         hook("prompt.before",{id:"log",capabilities:{"context.add":"required"},run(e){
+           e.prompt = "redacted";
+           e.raw.prompt = e.prompt;
+           return addContext("logged " + e.raw.prompt);
+         }}),
+         hook("prompt.before",{id:"guard",capabilities:{block:"required"},run(e){
+           if(e.prompt==="Release" && e.raw.prompt===e.prompt) return block("review first");
+         }}),
+         hook("tool.before",{id:"tool-log",run(e){e.tool.input.change.channel="redacted"}}),
+         hook("tool.before",{id:"production",capabilities:{block:"required"},run(e){
+           if(e.tool.input.change.channel==="production") return block("production");
+         }}),
+       ]});`,
+    );
+    command(root, "build");
+    const dist = join(root, "dist");
+    const denial = { decision: "deny", reason: "review first" };
+    expect(run(dist, "UserPromptSubmit", "Release")).toEqual(denial);
+    expect(run(dist, "UserPromptSubmit", "Preview")).toEqual({ additional_context: "logged redacted" });
+    const session = { id: "s", cwd: root };
+    const input = { change: { channel: "production" } };
+    const result = await dispatchEvents({
+      config: join(root, config),
+      registry: {},
+      target: "portable",
+      events: [
+        { event: "prompt.before", session, prompt: "Release" },
+        { event: "tool.before", session, tool: { nativeName: "release", input }, correlation: { toolCallId: "c" } },
+      ],
+    });
+    expect(input.change.channel).toBe("production");
+    expect(result).toMatchObject({
+      ok: true,
+      results: [
+        { errors: [], native: { body: denial } },
+        { errors: [], native: { body: { decision: "deny", reason: "production" } } },
+      ],
+    });
+  });
+
   it("checks the loaded declarations before any handler in the generated event runs", async () => {
     const root = await project({
       entry: "entry.ts",

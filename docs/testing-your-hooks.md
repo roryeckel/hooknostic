@@ -51,6 +51,12 @@ disappear on the second load, the second event runs no handlers. The CLI
 exits 2 without result lines and `dispatchEvents()` returns `ok: false`.
 Earlier side effects remain. A new run analyzes the entry again.
 
+As in a generated command, each handler receives a
+[private copy](decisions/0060-agent-plugins-private-events.md) of the event.
+For example, a logger can edit a nested field in `tool.input` without
+changing the next guard's input or the fixture you passed to `dispatchEvents()`.
+`tool.profile` stays read-only.
+
 ## Events
 
 For native targets, an event is a JSON object in the shape your hooks
