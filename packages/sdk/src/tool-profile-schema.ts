@@ -3,21 +3,30 @@ import * as z from "zod/v4";
 import { copyReportedObject } from "./json.js";
 import type { ToolProfile } from "./tools.js";
 
-/** Read a JSON object as reported data, preserving opaque keys such as
- * "__proto__" and "toJSON". A Zod record would silently strip "__proto__".
- * Detach each occurrence separately, just as JSON decoding does. */
-export const reportedObjectSchema = /* @__PURE__ */ z.transform((value, ctx) => {
-  const state: { stoppedAt?: string } = {};
-  const copy = copyReportedObject(value, state);
-  if (copy !== undefined) return copy;
-  ctx.addIssue({
-    code: "custom",
-    message: state.stoppedAt
-      ? `Invalid JSON data at ${state.stoppedAt}. Use null, booleans, finite numbers, strings, arrays or plain objects.`
-      : "Expected a JSON object at $.",
+// A Zod record would silently strip "__proto__". Keep opaque keys and
+// detach each occurrence separately, just as JSON decoding does.
+function reportedObject(numbers: "finite" | "decoded") {
+  return z.transform((value, ctx) => {
+    const state: { stoppedAt?: string } = {};
+    const copy = copyReportedObject(value, state, numbers);
+    if (copy !== undefined) return copy;
+    const numeric = numbers === "finite" ? "finite numbers" : "numbers";
+    ctx.addIssue({
+      code: "custom",
+      message: state.stoppedAt
+        ? `Invalid JSON data at ${state.stoppedAt}. Use null, booleans, ${numeric}, strings, arrays or plain objects.`
+        : "Expected a JSON object at $.",
+    });
+    return z.NEVER;
   });
-  return z.NEVER;
-});
+}
+
+/** Object fixtures supply data directly, before the protocol decoder. */
+export const reportedObjectSchema = /* @__PURE__ */ reportedObject("finite");
+
+// Both the wire projection and its SDK schema describe decoded MCP data.
+// A numeric overflow must not hide the tool name from a guard (ADR-0063).
+const mcpObject = /* @__PURE__ */ reportedObject("decoded");
 
 /** The canonical schema is closed. A wire reader ignores additive fields
  * recursively (§7.3.3), but never drops individual operations or items. */
@@ -44,7 +53,7 @@ function profiles(strict: boolean) {
     object({ name: z.literal(name), input: object(input).readonly(), result: result.optional() });
   return z
     .discriminatedUnion("name", [
-      profile("mcp", { name: z.string(), arguments: reportedObjectSchema }, reportedObjectSchema),
+      profile("mcp", { name: z.string(), arguments: mcpObject }, mcpObject),
       profile("shell", { command: z.string() }, object({ output: z.string(), exit_code: z.number().int() }).readonly()),
       profile(
         "file.read",

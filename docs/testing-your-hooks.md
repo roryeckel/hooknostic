@@ -110,6 +110,13 @@ a key. Quoted digits are strings, so the reader returns `undefined` for them.
 native targets, `ctx.rawNumberText` is absent. Avoid generating these
 fixtures with `JSON.stringify` on an already rounded number.
 
+To test an MCP argument such as `"limit": 1e309`, pass JSON Lines as text.
+The hook can still identify the MCP tool by `tool.profile.input.name`
+after checking `tool.profile?.name === "mcp"`. The argument is `Infinity`
+in JavaScript, and `ctx.rawNumberText?.("/tool_profile/input/arguments/limit")`
+returns `"1e309"`. A JavaScript object with `limit: Infinity` is rejected
+by `dispatchEvents()`.
+
 ## Events
 
 For native targets, an event is a JSON object in the shape your hooks

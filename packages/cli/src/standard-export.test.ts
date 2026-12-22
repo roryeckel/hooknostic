@@ -476,6 +476,91 @@ describe("Agent Plugins 1.1 export", () => {
     );
   });
 
+  it("keeps publish guards and exact MCP number text in commands and JSON Lines on overflow", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    await source(
+      root,
+      `import {definePlugin,hook,block,addContext} from "@hooknostic/sdk";
+       export default definePlugin({name:"review",hooks:[
+         hook("tool.before",{id:"review",fields:["tool.profile"],capabilities:{block:"required"},run({tool},ctx){
+           const p=tool.profile;
+           if(p?.name==="mcp" && p.input.name==="publish")
+             return block("review " + ctx.rawNumberText("/tool_profile/input/arguments/limits/0"));
+         }}),
+         hook("tool.after",{id:"receipt",fields:["tool.profile"],capabilities:{"context.add":"required"},run({tool},ctx){
+           const p=tool.profile;
+           if(p?.name==="mcp") return addContext(p.result.structuredContent.total + " " +
+             ctx.rawNumberText("/tool_profile/result/structuredContent/total"));
+         }})
+       ]});`,
+    );
+    command(root, "build");
+    const options = { config: join(root, config), target: "portable", registry: {} };
+    const fixtures: string[] = [];
+    const replies: unknown[] = [];
+    for (const after of [false, true]) {
+      const wire = after ? "PostToolUse" : "PreToolUse";
+      const profile = {
+        name: "mcp",
+        input: { name: "publish", arguments: after ? {} : { limits: ["NUMBER"] } },
+        ...(after && { result: { content: [], structuredContent: { total: "NUMBER" } } }),
+      };
+      const raw = {
+        hook_event_name: wire,
+        session_id: "s",
+        cwd: root,
+        tool_use_id: "c",
+        tool_name: "release",
+        tool_input: {},
+        tool_profile: profile,
+        ...(after && { tool_result: {} }),
+      };
+      const text = (value: object) => JSON.stringify(value).replaceAll('"NUMBER"', after ? "-2.00E+400" : "1e309");
+      const result = spawnSync(process.execPath, ["runtime/hooknostic.mjs", wire], {
+        cwd: join(root, "dist"),
+        input: text(raw),
+        encoding: "utf8",
+        timeout: 15_000,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const reply = after
+        ? { additional_context: "-Infinity -2.00E+400" }
+        : { decision: "deny", reason: "review 1e309" };
+      expect(result.stdout && JSON.parse(result.stdout)).toEqual(reply);
+      for (const shape of ["raw", "canonical", "both"]) {
+        fixtures.push(
+          text({
+            event: after ? "tool.after" : "tool.before",
+            session: { id: "s", cwd: root },
+            correlation: { toolCallId: "c" },
+            tool: { nativeName: "release", input: {}, ...(shape !== "raw" && { profile }) },
+            ...(after && { output: {} }),
+            ...(shape !== "canonical" && { raw }),
+          }),
+        );
+        replies.push(reply);
+      }
+    }
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const code = await runDispatch({
+      ...options,
+      input: fixtures.join("\n"),
+      io: { stdout: (line) => lines.push(line), stderr: (error) => errors.push(error) },
+    });
+    expect(code, errors.join("\n")).toBe(0);
+    expect(lines.map((line) => JSON.parse(line).native.body)).toEqual(replies);
+    // The same values as JavaScript objects have no source tokens (ADR-0062).
+    const objects = await dispatchEvents({ ...options, events: fixtures.map((line) => JSON.parse(line)) });
+    expect(objects).toMatchObject({
+      ok: false,
+      errors: [
+        ...Array(3).fill(expect.stringContaining(".arguments.limits[0]")),
+        ...Array(3).fill(expect.stringContaining(".result.structuredContent.total")),
+      ],
+    });
+  }, 30_000);
+
   it("checks deep MCP profiles and native data all the way to the leaf in standard simulations", async () => {
     const root = await project({ entry: "entry.ts", targets: { portable } });
     await source(

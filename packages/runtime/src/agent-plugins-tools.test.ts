@@ -56,6 +56,31 @@ describe("Agent Plugins tool profiles", () => {
     expect(() => copyJsonValue(args, options)).toThrow("not a JSON value");
   });
 
+  it("keeps an MCP projection when a JSON number overflows in arguments or results", () => {
+    const profile = JSON.parse(`{
+      "name":"mcp","input":{"name":"publish","arguments":{"limits":[1e309]}},
+      "result":{"content":[],"structuredContent":{"total":-2.00E+400}}
+    }`);
+    const pending = decode({ ...before, tool_profile: profile });
+    const completed = decode({
+      ...after,
+      tool_profile: { ...profile, input: { name: "publish", arguments: {} } },
+    });
+    for (const { tool } of [pending, completed]) {
+      expect(tool.kind).toBe("mcp");
+      expect(toolInvocationSchema.parse(tool)).toEqual(tool);
+    }
+    const input = pending.tool.profile;
+    const output = completed.tool.profile;
+    if (input?.name !== "mcp" || output?.name !== "mcp") throw new Error("missing MCP profile");
+    expect(input.input.arguments.limits).toEqual([Infinity]);
+    expect(Object.isFrozen(input.input.arguments.limits)).toBe(true);
+    expect(output.result?.structuredContent).toEqual({ total: -Infinity });
+    expect(Object.isFrozen(output.result?.structuredContent)).toBe(true);
+    expect(() => copyJsonValue(input.input.arguments, { freeze: true })).toThrow("not a JSON value");
+    expect(toolProfileSchema.safeParse({ ...profile, result: { total: NaN } }).success).toBe(false);
+  });
+
   it("retains deeply nested MCP arguments and results in the frozen projection", () => {
     const depth = 8000;
     const leaf = { value: -0 };
