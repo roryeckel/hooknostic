@@ -779,3 +779,25 @@ not the depth-seven or hidden skills.
 - containment in place of the overlap check;
 - the session's directory ignored;
 - hidden directories read.
+
+## Folder-trust heading (Windows, 2026-12-21)
+
+The scheduled harness watch failed on Claude Code 2.1.353: both PTY playback
+scenarios stalled at the first-run folder-trust dialog and then submitted
+their prompt to it, selecting `No, exit`. The dialog heading changed from
+`Quick safety check` to `Trust this folder?`, while the options stayed
+`No, exit` and `Yes, I trust this folder` and `No, exit` remained preselected.
+The walk looked for the old heading, so it never selected the accept entry.
+
+[claude-windows-trust-353.json](claude-windows-trust-353.json) records Claude
+Code 2.1.353 in a fresh isolated ConPTY session with seeded onboarding and no
+prompt submitted: the startup frame and the cumulative frame after one
+arrow-up key, 600 ms apart. The account path segment is redacted to `user`.
+This is a captured terminal frame, not a hook-payload fixture.
+
+The PTY playback walk and the capture probes' copies of it now recognize the
+folder-trust dialog by its accept label, `Yes, I trust this folder`, which
+both headings share, and select it explicitly. The new regression failed
+against the old heading marker (`[]` writes instead of arrow-up and Enter) and
+passed after the change. Both real PTY scenarios passed on Claude Code 2.1.353
+against the loopback model; no paid smoke was run.

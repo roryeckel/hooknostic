@@ -193,7 +193,7 @@ for (const [name, variant] of Object.entries(variants)) {
           dialogs.push("terminal-setup");
           child.write("\r");
           await sleep(600);
-        } else if (!dialogs.includes("trust") && s.includes("Quicksafetycheck")) {
+        } else if (!dialogs.includes("trust") && s.includes("Yes,Itrustthisfolder")) {
           dialogs.push("trust");
           await select("Yes,Itrustthisfolder");
         } else if (
