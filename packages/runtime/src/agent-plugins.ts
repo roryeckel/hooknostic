@@ -3,6 +3,7 @@ import { buffer } from "node:stream/consumers";
 
 import type {
   EventFieldId,
+  HookContext,
   HookDefinition,
   HookEventMap,
   HookResult,
@@ -65,6 +66,32 @@ interface StandardOptions {
   policy?: RuntimePolicy;
   /** Present for a compiled group or a simulation, absent for direct codec calls. */
   declarations?: readonly StandardDeclaration[];
+  rawNumberText?: NonNullable<HookContext["rawNumberText"]>;
+}
+
+/** Read only on demand, once per already validated JSON input. A reviver
+ * would lower the nesting limit even for ignored fields. In a second parse
+ * keep keys, replace string values with null and quote the number tokens.
+ * Only numbers then have string leaves. The CLI selects the wire portion
+ * of its fixture; a command receives the wire object itself. */
+export function standardNumberReader(text: string, select: (document: Record<string, unknown>) => unknown = (v) => v) {
+  let root: unknown;
+  return (pointer: string): string | undefined => {
+    if (!pointer.startsWith("/") || /~(?![01])/.test(pointer)) return;
+    if (root === undefined) {
+      const tokens = text.replace(/"[^"\\]*(?:\\.[^"\\]*)*"(\s*:)?|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (token, key) =>
+        key ? token : token.startsWith('"') ? "null" : `"${token}"`,
+      );
+      root = select(JSON.parse(tokens));
+    }
+    let value = root;
+    for (const part of pointer.slice(1).split("/")) {
+      const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
+      if (!value || typeof value !== "object" || !Object.hasOwn(value, key)) return;
+      value = (value as Record<string, unknown>)[key];
+    }
+    return typeof value === "string" ? value : undefined;
+  };
 }
 
 /** Readers ignore additive fields (§7.3.3) but must never route on them. */
@@ -155,7 +182,10 @@ export function dispatchStandardEvent(
   // the error policy always see the client's original event (ADR-0060).
   const isolated = group.map<HookDefinition>((hook) => ({
     ...hook,
-    run: (_, ctx) => hook.run(privateEvent(event), ctx),
+    run: (_, ctx) => {
+      if (options.rawNumberText) ctx.rawNumberText = options.rawNumberText;
+      return hook.run(privateEvent(event), ctx);
+    },
   }));
   return dispatch(isolated, event, {
     targetId: options.targetId,
@@ -199,9 +229,13 @@ export async function runStandardCommand(
   guard.decide(1);
   const stdout = claimProtocolStdout();
   try {
-    const event = decodeStandardEvent(expected, JSON.parse(standardText(await buffer(process.stdin))));
+    const text = standardText(await buffer(process.stdin));
+    const event = decodeStandardEvent(expected, JSON.parse(text));
     const plugin = await loadCommandPlugin(source);
-    const result = await dispatchStandardEvent(plugin.hooks, event, options);
+    const result = await dispatchStandardEvent(plugin.hooks, event, {
+      ...options,
+      rawNumberText: standardNumberReader(text),
+    });
     const reply = encodeStandardReply(result);
     if (reply !== undefined) await stdout.writeReply(JSON.stringify(reply));
     guard.decide(0);

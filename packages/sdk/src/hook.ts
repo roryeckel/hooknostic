@@ -41,6 +41,14 @@ export interface HookContext<K extends string = CapabilityId> {
   /** Aborted when the configured hook timeout elapses. */
   signal: AbortSignal;
   /**
+   * Original JSON number token at a JSON Pointer into `event.raw`, e.g.
+   * `/tool_input/release`. Returns undefined for a missing or nonnumeric
+   * value or invalid pointer. Local edits never change the original text.
+   * Available in generated Agent Plugins 1.1 commands and their JSON Lines
+   * simulations. Absent for native targets and `dispatchEvents()` objects.
+   */
+  rawNumberText?: (pointer: string) => string | undefined;
+  /**
    * Present for an Agent Plugins format export, including an entry-only
    * export, and for native targets projecting a package (`components.root`).
    * Native hooks alone and direct component sources have no package root.

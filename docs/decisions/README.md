@@ -66,6 +66,7 @@ Read these when you want to know *why* something works the way it does, not just
 | [0058 — Portable prompt origin](0058-agent-plugins-prompt-origin.md) | Why can a checked prompt hook receive a task the user never typed? |
 | [0059 — Stable portable declarations](0059-agent-plugins-stable-declarations.md) | What happens if an installed command loads different hooks from the ones the compiler checked? |
 | [0060 — Private events in standard commands](0060-agent-plugins-private-events.md) | Can redacting a log entry change what the next guard sees? |
+| [0061 — Original number text](0061-agent-plugins-number-text.md) | How can a guard distinguish two numeric ids that round to the same JavaScript number? |
 
 Each record is immutable once accepted; a change of course gets a new record that
 supersedes the old one rather than a silent edit.

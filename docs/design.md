@@ -1665,6 +1665,15 @@ client's own `tool.nativeName`, `tool.input`, `output` and `raw` survive.
 The format supplies no `tool.cwd` or native shell, file or MCP argument
 mapping. [ADR-0051](decisions/0051-agent-plugins-tool-profiles.md) explains why.
 
+**Exact numbers.** `tool.input`, `output`, `tool.profile` and `raw` use
+JavaScript numbers. For a numeric id that might lose digits, read its
+[original text](decisions/0061-agent-plugins-number-text.md) with
+`ctx.rawNumberText?.("/tool_input/release")`. The path is a JSON Pointer
+into the received `raw` object. For example, `/tool_profile/input/arguments/id`
+addresses an MCP argument. Check `tool.profile` first when relying on the
+profile's meaning. Missing values, strings and invalid pointers return
+`undefined`. See [testing numeric ids](testing-your-hooks.md#testing-numeric-ids).
+
 For `dispatch`, supply `correlation.toolCallId`, `tool.nativeName` and
 `tool.input` as well as the session. Add `output` for `tool.after`. To
 simulate a recognized call, include `tool.profile` with a result only on
