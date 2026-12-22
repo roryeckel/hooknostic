@@ -65,6 +65,11 @@ interface Inspected {
   children: [string, unknown][];
 }
 
+// A fixture key can itself contain dots, brackets or even be empty.
+function reportedField(path: string, key: string): string {
+  return /^[a-zA-Z_$][\w$]*$/.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`;
+}
+
 /**
  * Read one object by the JSON-value rules.
  *
@@ -174,13 +179,13 @@ function inspect(current: object, path: string, stop: Stop, checks: readonly Slo
   for (const key of keys) {
     if (typeof key !== "string" || (!wire && key === "toJSON")) return stop(path);
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
-    if (descriptor?.enumerable !== true) return stop(path);
+    if (descriptor?.enumerable !== true) return stop(wire ? reportedField(path, key) : path);
     descriptors.push([key, descriptor]);
   }
   const children: [string, unknown][] = [];
   for (const [key, descriptor] of descriptors) {
     const property = dataValue(descriptor);
-    if (property === undefined) return stop(`${path}.${key}`);
+    if (property === undefined) return stop(wire ? reportedField(path, key) : `${path}.${key}`);
     children.push([key, property.value]);
   }
   return { array: false, prototype, children };
@@ -261,25 +266,30 @@ function walk(
  * Opaque objects read from a protocol, never replacement payloads. An own
  * `toJSON` here is data like `__proto__`; it still cannot be a method or
  * accessor. Detach before freezing so the raw event stays untouched. Unlike
- * outgoing replacements these values have already crossed the wire. Walk
- * them iteratively: a deep argument must not cost a guard its MCP profile
+ * outgoing replacements these values model incoming data. Walk them
+ * iteratively: a deep argument must not cost a guard its MCP profile
  * just because it exceeds the JS recursion limit.
  * @internal
  */
-export function copyReportedObject(value: unknown): Readonly<Record<string, unknown>> | undefined {
+export function copyReportedObject(
+  value: unknown,
+  state: { stoppedAt?: string },
+): Readonly<Record<string, unknown>> | undefined {
+  let path = "$";
   try {
     if (value === null || typeof value !== "object" || Array.isArray(value)) return;
-    const stop = (): never => {
+    const stop: Stop = (at) => {
+      path = at;
       throw STOP;
     };
     const ancestors = new Set<object>();
-    const stack: { source: object; copy: object; children: Inspected["children"]; next: number }[] = [];
+    const stack: { source: object; copy: object; children: Inspected["children"]; next: number; path: string }[] = [];
     const enter = (source: object) => {
-      if (ancestors.has(source)) return stop();
-      const { array, prototype, children } = inspect(source, "$", stop, RUNTIME_SLOT_CHECKS, true);
+      if (ancestors.has(source)) return stop(path);
+      const { array, prototype, children } = inspect(source, path, stop, RUNTIME_SLOT_CHECKS, true);
       const copy: object = array ? [] : Object.create(prototype);
       ancestors.add(source);
-      stack.push({ source, copy, children, next: 0 });
+      stack.push({ source, copy, children, next: 0, path });
       return copy;
     };
     const result = enter(value);
@@ -293,16 +303,18 @@ export function copyReportedObject(value: unknown): Readonly<Record<string, unkn
         continue;
       }
       const [key, child] = entry;
+      path = Array.isArray(frame.copy) ? `${frame.path}[${key}]` : reportedField(frame.path, key);
       let item = child;
       if (child !== null && typeof child === "object") item = enter(child);
       else if (child !== null && typeof child !== "string" && typeof child !== "boolean" && !Number.isFinite(child))
-        return;
+        return stop(path);
       // A literal "__proto__" is data. Define indices as well as object
       // fields so an inherited setter cannot intercept a copied value.
       Object.defineProperty(frame.copy, key, { value: item, enumerable: true });
     }
     return result as Readonly<Record<string, unknown>>;
   } catch {
+    state.stoppedAt = path;
     return undefined;
   }
 }

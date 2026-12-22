@@ -57,6 +57,22 @@ For example, a logger can edit a nested field in `tool.input` without
 changing the next guard's input or the fixture you passed to `dispatchEvents()`.
 `tool.profile` stays read-only.
 
+### Object fixtures
+
+For a 1.1 format target, give `dispatchEvents()` plain JSON data. For
+example, to test a missing reviewer, pass `input: {}`. An object with
+`input: { reviewer: undefined }` still has a `reviewer` key in JavaScript,
+but a command would never receive it. `dispatchEvents()` returns `ok: false`
+and names the field (`$.tool.input.reviewer`) before running **any** event
+in that batch.
+
+Omit absent fields, use strings for dates and supply finite numbers.
+Functions, getters, cycles and arrays with holes are also invalid. A data
+key named `toJSON` or `__proto__` is fine. If `preview` and `release` use
+the same object in the fixture, editing `preview` inside a hook leaves
+`release` alone, as it would after JSON decoding. See
+[ADR-0062](decisions/0062-agent-plugins-object-fixtures.md).
+
 ### Testing numeric ids
 
 Suppose `publish` takes a release id written as a positive integer.

@@ -1681,6 +1681,11 @@ simulate a recognized call, include `tool.profile` with a result only on
 must agree with the event. Declare `fields: ["correlation.toolCallId"]`
 when reading the id in a hook.
 
+`dispatchEvents()` takes [JSON data](testing-your-hooks.md#object-fixtures)
+for standard exports. It checks the whole batch before dispatch and copies
+each occurrence of a reused object as a separate value. For instance, use
+`{}` to simulate an absent field, rather than `{ reviewer: undefined }`.
+
 **Checking tool hooks on Copilot.** Keep the TypeScript `entry` and run
 `hooknostic check --target portable` with `checkAgainst: ["editor"]`.
 The verified builds can deliver `PreToolUse` observations and denials

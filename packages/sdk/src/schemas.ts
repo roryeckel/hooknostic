@@ -25,7 +25,7 @@ import { toolProfileSchema } from "./tool-profile-schema.js";
 import type { ShellDialect, ToolInvocation, ToolKind, ToolMatch } from "./tools.js";
 import { SHELL_DIALECTS, TOOL_KINDS } from "./tools.js";
 
-export { readToolProfile, toolProfileSchema } from "./tool-profile-schema.js";
+export { readToolProfile, reportedObjectSchema, toolProfileSchema } from "./tool-profile-schema.js";
 
 /**
  * Runtime validation for canonical objects. Canonical schemas are strict for

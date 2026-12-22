@@ -521,6 +521,172 @@ describe("Agent Plugins 1.1 export", () => {
     });
   });
 
+  it("rejects non-JSON fixtures before dispatch without calling getters or serializers", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    const ran = join(root, "ran");
+    await source(
+      root,
+      `import { writeFileSync } from "node:fs";
+       import { definePlugin, hook } from "@hooknostic/sdk";
+       export default definePlugin({name:"review",hooks:[
+         hook("tool.before",{id:"count",run(){writeFileSync(${JSON.stringify(ran)},"ran")}})
+       ]});`,
+    );
+    let reads = 0;
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    const call = (input: unknown) => ({
+      event: "tool.before",
+      session: { id: "s", cwd: root },
+      correlation: { toolCallId: "c" },
+      tool: { nativeName: "publish", input },
+    });
+    const outcome = await dispatchEvents({
+      config: join(root, config),
+      registry: {},
+      target: "portable",
+      events: [
+        call({}),
+        call({ reviewer: undefined }),
+        call({ date: new Date(0) }),
+        call({ toJSON: () => reads++ }),
+        call({
+          get reviewer() {
+            return ++reads;
+          },
+        }),
+        call(cycle),
+        { ...call(null), event: "tool.after", output: [0, NaN] },
+        {
+          ...call(null),
+          raw: {
+            hook_event_name: "PreToolUse",
+            session_id: "s",
+            cwd: root,
+            tool_name: "publish",
+            tool_use_id: "c",
+            tool_input: null,
+            extra: { count: 1n },
+          },
+        },
+      ],
+    });
+    expect(reads).toBe(0);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) throw new Error("accepted invalid fixtures");
+    const paths = [
+      "tool.input.reviewer",
+      "tool.input.date",
+      "tool.input.toJSON",
+      "tool.input.reviewer",
+      "tool.input.self",
+      "output[1]",
+      "raw.extra.count",
+    ];
+    expect(outcome.errors).toHaveLength(paths.length);
+    for (const [index, path] of paths.entries()) {
+      expect(outcome.errors[index]).toContain(`event ${index + 2}:`);
+      expect(outcome.errors[index]).toContain(`$.${path}`);
+    }
+    await expect(readFile(ran)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("distinguishes literal fixture keys from paths and checks even an empty envelope key", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    await source(root);
+    const event = {
+      event: "tool.before",
+      session: { id: "s", cwd: root },
+      correlation: { toolCallId: "c" },
+      tool: { nativeName: "publish", input: {} },
+    };
+    const options = { config: join(root, config), registry: {}, target: "portable" };
+    const extra = { ...event, "": true, output: "not a completed call" };
+    const result = await dispatchEvents({
+      ...options,
+      events: [
+        extra,
+        ...[
+          { "release.id": undefined },
+          { release: { id: undefined } },
+          {
+            "": {
+              get "review[0]"() {
+                throw new Error("unexpected read");
+              },
+            },
+          },
+          Object.defineProperty({}, "reviewer", { value: "hidden" }),
+        ].map((input) => ({ ...event, tool: { ...event.tool, input } })),
+      ],
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      errors: [
+        expect.stringContaining('cannot supply ""'),
+        expect.stringContaining('$.tool.input["release.id"]'),
+        expect.stringContaining("$.tool.input.release.id"),
+        expect.stringContaining('$.tool.input[""]["review[0]"]'),
+        expect.stringContaining("$.tool.input.reviewer"),
+      ],
+    });
+  });
+
+  it("rejects missing or computed events instead of skipping or evaluating them", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    await source(root);
+    let reads = 0;
+    const events = new Array<unknown>(2);
+    Object.defineProperty(events, 1, {
+      get() {
+        reads++;
+        return { event: "session.start", session: { id: "s", cwd: root } };
+      },
+    });
+    const result = await dispatchEvents({ config: join(root, config), registry: {}, target: "portable", events });
+    expect(reads).toBe(0);
+    expect(result).toMatchObject({
+      ok: false,
+      errors: [expect.stringMatching(/^event 1: .*JSON/), expect.stringMatching(/^event 2: .*JSON/)],
+    });
+  });
+
+  it("copies each JSON occurrence separately while keeping the decoder's own raw aliases", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    await source(
+      root,
+      `import {definePlugin,hook,block} from "@hooknostic/sdk";
+       export default definePlugin({name:"review",hooks:[
+         hook("tool.before",{id:"review",capabilities:{block:"required"},run({tool,raw}){
+           tool.input.preview.channel="redacted";
+           if (raw.tool_input.preview.channel!=="redacted") return block("lost raw alias");
+           const release=tool.input.release;
+           if (release.channel==="production" && Object.is(release.toJSON,-0) && release.__proto__===1)
+             return block("review");
+         }})
+       ]});`,
+    );
+    const change = JSON.parse('{"channel":"production","toJSON":-0,"__proto__":1}');
+    const outcome = await dispatchEvents({
+      config: join(root, config),
+      registry: {},
+      target: "portable",
+      events: [
+        {
+          event: "tool.before",
+          session: { id: "s", cwd: root },
+          correlation: { toolCallId: "c" },
+          tool: { nativeName: "publish", input: { preview: change, release: change } },
+        },
+      ],
+    });
+    expect(change.channel).toBe("production");
+    expect(outcome).toMatchObject({
+      ok: true,
+      results: [{ errors: [], native: { body: { decision: "deny", reason: "review" } } }],
+    });
+  });
+
   it("checks the loaded declarations before any handler in the generated event runs", async () => {
     const root = await project({
       entry: "entry.ts",

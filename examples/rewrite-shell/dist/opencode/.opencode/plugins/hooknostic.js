@@ -449,6 +449,9 @@ function inheritsToJson(prototype, origin) {
 function dataValue(descriptor) {
   return descriptor !== void 0 && "value" in descriptor ? { value: descriptor.value } : void 0;
 }
+function reportedField(path, key) {
+  return /^[a-zA-Z_$][\w$]*$/.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`;
+}
 function inspect(current, path, stop, checks, wire) {
   const keys = Reflect.ownKeys(current);
   const prototype = Object.getPrototypeOf(current);
@@ -487,14 +490,14 @@ function inspect(current, path, stop, checks, wire) {
       return stop(path);
     const descriptor = Object.getOwnPropertyDescriptor(current, key);
     if (descriptor?.enumerable !== true)
-      return stop(path);
+      return stop(wire ? reportedField(path, key) : path);
     descriptors.push([key, descriptor]);
   }
   const children = [];
   for (const [key, descriptor] of descriptors) {
     const property = dataValue(descriptor);
     if (property === void 0)
-      return stop(`${path}.${key}`);
+      return stop(wire ? reportedField(path, key) : `${path}.${key}`);
     children.push([key, property.value]);
   }
   return { array: false, prototype, children };

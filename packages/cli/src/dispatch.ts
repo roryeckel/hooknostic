@@ -1,5 +1,4 @@
 import { dirname, resolve } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 
 import type {
   AdapterRegistry,
@@ -53,7 +52,7 @@ import type {
   ShellDialect,
 } from "@hooknostic/sdk";
 import { fieldsForEvent, isModelField, isToolScopedEvent, readEventField, SHELL_DIALECTS } from "@hooknostic/sdk";
-import { baseHookEventSchema } from "@hooknostic/sdk/schemas";
+import { baseHookEventSchema, reportedObjectSchema } from "@hooknostic/sdk/schemas";
 
 import type { CommandIO } from "./check.js";
 
@@ -74,7 +73,8 @@ export interface DispatchEventsOptions {
   config?: string;
   /** The one configured target to dispatch as. */
   target: string;
-  /** Portable events, completed as docs/testing-your-hooks.md describes. */
+  /** Portable events, completed as docs/testing-your-hooks.md describes.
+   * Agent Plugins fixtures must be JSON data. For source tokens use runDispatch(). */
   events: readonly unknown[];
   registry: AdapterRegistry;
   /** Module resolution overrides for fixture/self-hosted evaluation. */
@@ -433,25 +433,15 @@ function standardNumberSource(fixture: Record<string, unknown>) {
   return { tool_input: fixture.tool.input, tool_profile: fixture.tool.profile, tool_result: fixture.output };
 }
 
-// Tool data can be much deeper than isDeepStrictEqual's recursion limit.
-// Compare JSON by value, independent of object key order, including -0.
+// Both sides are decoded JSON trees, potentially deeper than the call stack.
+// Compare by value, independent of object key order, including -0.
 function sameStandardData(a: unknown, b: unknown): boolean {
   const pending: [unknown, unknown][] = [[a, b]];
-  const seen = new Set<object>();
   while (pending.length) {
     const [left, right] = pending.pop()!;
     if (Object.is(left, right)) continue;
     if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
-    const prototype = Object.getPrototypeOf(left);
-    if (prototype !== Object.getPrototypeOf(right) || Array.isArray(left) !== Array.isArray(right)) return false;
-    // Fall back to Node's comparison for non-JSON objects and cycles in
-    // programmatic fixtures. Neither can occur in parsed JSON.
-    if (seen.has(left) || (prototype !== Object.prototype && prototype !== Array.prototype && prototype !== null)) {
-      if (!isDeepStrictEqual(left, right)) return false;
-      continue;
-    }
-    seen.add(left);
-    if (Array.isArray(left) && Array.isArray(right) && left.length !== right.length) return false;
+    if (Array.isArray(left) !== Array.isArray(right)) return false;
     const keys = Object.keys(left);
     if (keys.length !== Object.keys(right).length) return false;
     for (const key of keys) {
@@ -460,6 +450,16 @@ function sameStandardData(a: unknown, b: unknown): boolean {
     }
   }
   return true;
+}
+
+// Read the index by descriptor too: a hole is a missing event, and an
+// accessor is not fixture data. Never run a getter to find out its value.
+function standardFixture(events: readonly unknown[], index: number) {
+  const entry = Object.getOwnPropertyDescriptor(events, index);
+  if (!entry || !("value" in entry)) throw new Error("Expected a JSON object at $.");
+  const fixture = reportedObjectSchema.safeParse(entry.value);
+  if (!fixture.success) throw new Error(fixture.error.issues[0]!.message);
+  return fixture.data;
 }
 
 /** Simulate only data the generated command can receive. Require real
@@ -475,7 +475,7 @@ function completeStandardEvent(value: unknown) {
   if (isTool) fields.push("tool");
   if (value.event === "tool.after") fields.push("output");
   const extra = Object.keys(value).find((key) => !fields.includes(key));
-  if (extra) throw new Error(`Agent Plugins cannot supply ${extra} on ${value.event}.`);
+  if (extra !== undefined) throw new Error(`Agent Plugins cannot supply ${JSON.stringify(extra)} on ${value.event}.`);
   if (!isRecord(value.session) || Object.keys(value.session).some((key) => key !== "id" && key !== "cwd"))
     throw new Error("Expected session.id and session.cwd.");
   if (value.schemaVersion !== undefined && value.schemaVersion !== 1) throw new Error("Expected schemaVersion 1.");
@@ -576,20 +576,25 @@ export async function dispatchEventsWith(
   const events: { event: HookEvent; shellDialect?: ShellDialect }[] = [];
   const standard: ReturnType<typeof decodeStandardEvent>[] = [];
   const problems: string[] = [];
-  options.events.forEach((value, index) => {
-    if (!nativeTarget) {
+  if (!nativeTarget) {
+    for (let index = 0; index < options.events.length; index++) {
       try {
+        // Text fixtures already came through JSON.parse. Only the object
+        // API needs a checked, detached snapshot before decoding (ADR-0062).
+        const value = lines ? options.events[index] : standardFixture(options.events, index);
         standard.push(completeStandardEvent(value));
       } catch (error) {
         problems.push(`event ${index + 1}: ${errorMessage(error)}`);
       }
-      return;
     }
+  } else {
     const { adapter, spec, resolved } = nativeTarget;
-    const completed = completeEvent(value, adapter, resolved.fields ?? {}, spec.version);
-    if ("event" in completed) events.push(completed);
-    else problems.push(`event ${index + 1}: ${completed.problem}`);
-  });
+    options.events.forEach((value, index) => {
+      const completed = completeEvent(value, adapter, resolved.fields ?? {}, spec.version);
+      if ("event" in completed) events.push(completed);
+      else problems.push(`event ${index + 1}: ${completed.problem}`);
+    });
+  }
   if (problems.length > 0) return { ok: false, errors: problems };
 
   const configDir = dirname(configPath);
