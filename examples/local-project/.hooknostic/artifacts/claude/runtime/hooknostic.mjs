@@ -7665,6 +7665,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { Writable } from "node:stream";
 init_dist();
 init_dist();
+init_dist();
 function errorMessage(error2) {
   try {
     if (error2 instanceof Error) {

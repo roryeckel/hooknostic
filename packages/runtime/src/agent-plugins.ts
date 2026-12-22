@@ -11,6 +11,11 @@ import type {
 } from "@hooknostic/sdk";
 import { readToolProfile } from "@hooknostic/sdk/schemas";
 
+import {
+  checkedStandardGroup,
+  type StandardDeclaration,
+  StandardDeclarationError,
+} from "./agent-plugins-declarations.js";
 import { type StandardReply, standardText } from "./agent-plugins-results.js";
 import {
   claimProtocolStdout,
@@ -20,7 +25,7 @@ import {
   writeHandlerErrors,
 } from "./command-io.js";
 import { type CapabilityLevels, contextAdditions, dispatch, terminalEffect } from "./dispatch.js";
-import { debugEnabled, formatInternalError } from "./report.js";
+import { debugEnabled, formatInternalError, isInstance } from "./report.js";
 
 export { pluginRootFrom } from "./plugin-root.js";
 
@@ -58,6 +63,8 @@ interface StandardOptions {
   targetId: string;
   pluginRoot: string;
   policy?: RuntimePolicy;
+  /** Present for a compiled group or a simulation, absent for direct codec calls. */
+  declarations?: readonly StandardDeclaration[];
 }
 
 /** Readers ignore additive fields (§7.3.3) but must never route on them. */
@@ -114,7 +121,10 @@ export function dispatchStandardEvent(
   event: StandardInput,
   options: StandardOptions,
 ) {
-  return dispatch(hooks, event, {
+  const group = options.declarations
+    ? checkedStandardGroup(hooks, event.event, standardEvents[event.event], options.targetId, options.declarations)
+    : hooks;
+  return dispatch(group, event, {
     targetId: options.targetId,
     harness: { id: event.harness.id },
     capabilities: standardCapabilities,
@@ -141,10 +151,15 @@ export function encodeStandardReply(result: HookResult): StandardReply | undefin
 }
 
 /** The registration supplies the expected wire event as a separate argument. */
-export async function runStandardCommand(source: CommandPluginSource, options: StandardOptions): Promise<void> {
+export async function runStandardCommand(
+  source: CommandPluginSource,
+  options: StandardOptions & { declarations: readonly StandardDeclaration[] },
+): Promise<void> {
   const expected = process.argv[2];
   const guard = guardCommandShim((error) =>
-    formatInternalError(error, { hook: expected ?? "agent-plugins", stack: debugEnabled() }),
+    isInstance(error, StandardDeclarationError)
+      ? `hooknostic: ${error.message}`
+      : formatInternalError(error, { hook: expected ?? "agent-plugins", stack: debugEnabled() }),
   );
   // Until a complete reply exists, even an unsettled entry import is a
   // process failure (§7.3.3), not a successful zero-byte abstention.

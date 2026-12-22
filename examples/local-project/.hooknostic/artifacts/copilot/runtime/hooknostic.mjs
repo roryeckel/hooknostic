@@ -7651,6 +7651,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { Writable } from "node:stream";
 init_dist();
 init_dist();
+init_dist();
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 function errorMessage(error2) {
   try {

@@ -1458,6 +1458,11 @@ no harness version. The received standard input survives as `event.raw`.
   required effect or declared field fails export even with a warning policy.
   An entry alone must have at least one applicable hook. Unsupported optional
   effects follow `optionalUnavailable`; check `ctx.capabilities.has` at runtime.
+- Keep the selected TypeScript hooks for each event [stable](decisions/0059-agent-plugins-stable-declarations.md).
+  The generated command checks their ids, order, matchers, capabilities,
+  fields and timeouts against the build before matching any hook. A mismatch
+  fails that command without a decision, even under `onHookError: "block"`.
+  Read installation settings [inside `run`](writing-hooks-safely.md#load-a-portable-guards-policy-inside-run).
 - Add `components: { root: "./plugin" }` to include a package, or use it
   instead of `entry` to re-export without generating a runtime. With both
   sources the names must match and declared versions cannot conflict.

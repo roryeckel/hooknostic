@@ -701,6 +701,13 @@ both the prompt and the file read went through after a module failed to load.
 Even `agent compatibility: checked` cannot promise a denial if Node never
 starts or the client ends the process before it replies.
 
+Declare `release-policy` unconditionally. For example, if you include it
+only when `PLUGIN_DATA` exists, the build may never register it. If a
+registered command loads a different list of hooks for its event, it
+reports the mismatch on stderr and exits 1 before any of them run. The
+same applies to changes in order, matchers, capabilities, fields or
+timeouts. Keep the declaration fixed and decide what to do in `run`.
+
 ## Fail closed when the hook process itself fails
 
 `runtime.onHookError: "block"` turns a handler that throws or times out into a block

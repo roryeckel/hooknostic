@@ -7673,6 +7673,7 @@ import { dirname as pathDirname, resolve as pathResolve } from "node:path";
 import { fileURLToPath as urlToPath } from "node:url";
 init_dist();
 init_dist();
+init_dist();
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 function errorMessage(error2) {
   try {

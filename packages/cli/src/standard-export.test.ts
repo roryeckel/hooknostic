@@ -310,6 +310,87 @@ describe("Agent Plugins 1.1 export", () => {
     expect(result.stderr).toMatch(/event 4: .*correlation/);
   }, 30_000);
 
+  it("checks the loaded declarations before any handler in the generated event runs", async () => {
+    const root = await project({
+      entry: "entry.ts",
+      runtime: { onHookError: "block" },
+      targets: { portable: { ...portable, checkAgainst: ["editor"] }, editor: editor(verified[0]!) },
+    });
+    await source(
+      root,
+      `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+       import { definePlugin, hook, block, addContext } from "@hooknostic/sdk";
+       const mode = existsSync("mode") ? readFileSync("mode","utf8") : "";
+       const trace = hook("prompt.before",{id:"trace",run(){writeFileSync("ran","yes")}});
+       const guard = hook("prompt.before",{id:"review",capabilities:{block:mode==="optional"?"optional":"required"},
+         timeoutMs:mode==="timeout"?20:1000,run(){return block(mode || "denied")}});
+       export default definePlugin({name:"review",hooks:[
+         ...(mode==="missing"?[trace]:mode==="reorder"?[guard,trace]:[trace,guard]),
+         hook("prompt.before",{id:"extra",targets:{include:[mode==="scope"?"portable":"editor"]},run(){}}),
+         hook("tool.before",{id:"gate",...(mode==="matcher"?{match:{nativeName:"other"}}:{}),
+           capabilities:{block:"required"},run(){return block("denied")}}),
+         hook("tool.after",{id:"audit",fields:mode==="field"?["correlation.toolCallId"]:["tool.profile"],
+           capabilities:{"context.add":"required"},run(){return addContext("seen")}}),
+       ]});`,
+    );
+    command(root, "build", "--target", "portable");
+    const moved = join(root, "moved");
+    await rename(join(root, "dist"), moved);
+    const call = { tool_name: "test", tool_use_id: "c", tool_input: {} };
+    const mode = (value: string) => writeFile(join(moved, "mode"), value);
+    for (const change of ["missing", "reorder", "optional", "timeout", "scope"]) {
+      await mode(change);
+      const failed = invoke(moved, "UserPromptSubmit", "release");
+      expect(failed.status, change).toBe(1);
+      expect(failed.stdout).toBe("");
+      expect(failed.stderr).toMatch(/hooknostic: UserPromptSubmit.*declaration.*portable.*run\(\)/);
+      await expect(readFile(join(moved, "ran"))).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    await mode("matcher");
+    const filtered = invoke(moved, "PreToolUse", call);
+    expect(filtered.status).toBe(1);
+    expect(filtered.stderr).toMatch(/PreToolUse.*gate.*match/);
+    await mode("field");
+    const dependent = invoke(moved, "PostToolUse", { ...call, tool_result: null });
+    expect(dependent.status).toBe(1);
+    expect(dependent.stderr).toMatch(/PostToolUse.*audit.*fields/);
+    expect(run(moved, "PreToolUse", call)).toEqual({ decision: "deny", reason: "denied" });
+    expect(run(moved, "UserPromptSubmit", "release")).toEqual({ decision: "deny", reason: "field" });
+    expect(await readFile(join(moved, "ran"), "utf8")).toBe("yes");
+  }, 60_000);
+
+  it("refuses a changed declaration on a fresh dispatch instance, including a newly selected hook", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    const state = join(root, "state");
+    const ran = join(root, "ran");
+    await source(
+      root,
+      `import { existsSync, writeFileSync } from "node:fs";
+       import { definePlugin, hook } from "@hooknostic/sdk";
+       const state=${JSON.stringify(state)};
+       export default definePlugin({name:"review",hooks:[
+         hook("session.start",{id:"start",run(){writeFileSync(state,"ready")}}),
+         ...(existsSync(state)?[hook("prompt.before",{id:"late",run(){writeFileSync(${JSON.stringify(ran)},"yes")}})]:[]),
+       ]});`,
+    );
+    const session = { id: "s", cwd: root };
+    const simulate = () =>
+      dispatchEvents({
+        config: join(root, config),
+        registry: {},
+        target: "portable",
+        events: [
+          { event: "session.start", session },
+          { event: "prompt.before", session, prompt: "review" },
+        ],
+      });
+    expect(await simulate()).toMatchObject({ ok: false, errors: [expect.stringMatching(/UserPromptSubmit.*late/)] });
+    await expect(readFile(ran)).rejects.toMatchObject({ code: "ENOENT" });
+    // A separate run analyzes the new declarations from the beginning.
+    expect((await simulate()).ok).toBe(true);
+    expect(await readFile(ran, "utf8")).toBe("yes");
+  });
+
   it("distinguishes a generated handler denial from a failed module load in both reports and the shipped command", async () => {
     const targets = {
       portable: { ...portable, checkAgainst: ["editor"] },

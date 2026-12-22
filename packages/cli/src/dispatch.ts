@@ -39,6 +39,7 @@ import {
   encodeStandardReply,
   errorMessage,
   isInstance,
+  standardDeclarations,
   standardEvents,
 } from "@hooknostic/runtime";
 import type {
@@ -596,6 +597,7 @@ export async function dispatchEventsWith(
     if (!nativeTarget) {
       const settings = {
         targetId: options.target,
+        declarations: standardDeclarations(ir.ir.hooks, options.target),
         pluginRoot: resolve(configDir, targetConfig.output),
         policy: effectiveRuntime(config),
       };

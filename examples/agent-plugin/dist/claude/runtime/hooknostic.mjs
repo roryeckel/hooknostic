@@ -7687,6 +7687,7 @@ import { dirname as pathDirname, resolve as pathResolve } from "node:path";
 import { fileURLToPath as urlToPath } from "node:url";
 init_dist();
 init_dist();
+init_dist();
 function errorMessage(error2) {
   try {
     if (error2 instanceof Error) {

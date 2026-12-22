@@ -44,6 +44,13 @@ test the same code against the standard alone, select a format target
 without `checkAgainst`. Use `check` or `build` to validate the full package,
 including authored commands and files supplied by materializers.
 
+Each event gets a fresh instance of the entry. With or without `checkAgainst`,
+`dispatch` compares that event's hooks with the declarations it analyzed at
+the start of this run. If the first event creates a file that makes a guard
+disappear on the second load, the second event runs no handlers. The CLI
+exits 2 without result lines and `dispatchEvents()` returns `ok: false`.
+Earlier side effects remain. A new run analyzes the entry again.
+
 ## Events
 
 For native targets, an event is a JSON object in the shape your hooks
