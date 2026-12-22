@@ -135,6 +135,58 @@ describe("Agent Plugins tool profiles", () => {
     }
   });
 
+  it("isolates native data and raw edits while keeping the reported profile read-only", async () => {
+    const input = JSON.parse('{"__proto__":{"path":"original"},"toJSON":-0}');
+    const output = [{ status: "failed" }];
+    const raw = {
+      ...after,
+      tool_input: input,
+      tool_result: output,
+      tool_profile: { name: "file.modify", input: { operations: [{ kind: "delete", path: "/original" }] }, result: {} },
+      // An unrelated additive property must not prevent dispatch at the JS recursion limit.
+      future: JSON.parse("[".repeat(8000) + "0" + "]".repeat(8000)),
+    };
+    const event = decode(raw);
+    const redact = hook("tool.after", {
+      id: "log",
+      run(e) {
+        const record = e.raw as typeof raw;
+        record.tool_input.__proto__.path = "redacted";
+        record.tool_result[0]!.status = "redacted";
+        record.tool_profile.input.operations[0]!.path = "/redacted";
+        e.correlation.toolCallId = "redacted";
+        throw new Error("log failed");
+      },
+    });
+    const report = hook("tool.after", {
+      id: "report",
+      fields: ["tool.profile", "correlation.toolCallId"],
+      capabilities: { "context.add": "required" },
+      run(e) {
+        const record = e.raw as typeof raw;
+        const profile = e.tool.profile;
+        if (profile?.name !== "file.modify" || !Object.isFrozen(profile.input.operations[0])) return;
+        if (record.tool_input !== e.tool.input || record.tool_result !== e.output) return;
+        if (!Object.hasOwn(record.tool_input, "__proto__") || !Object.is(record.tool_input.toJSON, -0)) return;
+        return addContext(
+          [
+            record.tool_input.__proto__.path,
+            record.tool_result[0]!.status,
+            record.tool_profile.input.operations[0]!.path,
+            e.correlation.toolCallId,
+          ].join(":"),
+        );
+      },
+    });
+    const result = await dispatchStandardEvent([redact, report], event, options);
+    expect(result.errors).toMatchObject([{ hookId: "log", message: "log failed" }]);
+    expect(encodeStandardReply(result)).toEqual({
+      additional_context: `original:failed:/original:${before.tool_use_id}`,
+    });
+    expect(input.__proto__.path).toBe("original");
+    expect(output[0]!.status).toBe("failed");
+  });
+
   it("does not publish a partial completed profile or turn malformed results into successes", () => {
     for (const profile of [
       shell,

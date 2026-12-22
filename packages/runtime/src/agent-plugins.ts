@@ -116,6 +116,33 @@ export function decodeStandardEvent(expected: string | undefined, raw: unknown):
   return { ...base, event: "prompt.before", prompt };
 }
 
+/** Standard commands have no rewrite channel. Give each handler a writable
+ * copy of the decoded JSON, keeping the detached, deeply frozen profile.
+ * Walk iteratively: structuredClone can overflow on a valid, deeply nested
+ * tool result or even an ignored field. The map keeps tool.input and output
+ * aliased to their raw counterparts within this handler only. */
+function privateEvent(event: StandardInput): StandardInput {
+  const profile = "tool" in event ? event.tool.profile : undefined;
+  const result = { ...event };
+  const copies = new Map<object, object>([[event, result]]);
+  // Map iteration also visits the copies added while processing a parent.
+  for (const copy of copies.values()) {
+    const fields = copy as Record<string, unknown>;
+    for (const key of Object.keys(fields)) {
+      const value = fields[key];
+      if (value === null || typeof value !== "object" || value === profile) continue;
+      let child = copies.get(value);
+      if (!child) {
+        // Spread creates own data properties even for a literal "__proto__".
+        child = Array.isArray(value) ? [...value] : { ...value };
+        copies.set(value, child);
+      }
+      fields[key] = child;
+    }
+  }
+  return result;
+}
+
 export function dispatchStandardEvent(
   hooks: readonly HookDefinition[],
   event: StandardInput,
@@ -124,7 +151,13 @@ export function dispatchStandardEvent(
   const group = options.declarations
     ? checkedStandardGroup(hooks, event.event, standardEvents[event.event], options.targetId, options.declarations)
     : hooks;
-  return dispatch(group, event, {
+  // Copy only when a handler actually runs. Matching, effect validation and
+  // the error policy always see the client's original event (ADR-0060).
+  const isolated = group.map<HookDefinition>((hook) => ({
+    ...hook,
+    run: (_, ctx) => hook.run(privateEvent(event), ctx),
+  }));
+  return dispatch(isolated, event, {
     targetId: options.targetId,
     harness: { id: event.harness.id },
     capabilities: standardCapabilities,
