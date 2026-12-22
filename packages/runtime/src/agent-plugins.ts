@@ -69,21 +69,23 @@ interface StandardOptions {
   rawNumberText?: NonNullable<HookContext["rawNumberText"]>;
 }
 
-/** Read only on demand, once per already validated JSON input. A reviver
- * would lower the nesting limit even for ignored fields. In a second parse
- * keep keys, replace string values with null and quote the number tokens.
- * Only numbers then have string leaves. The CLI selects the wire portion
- * of its fixture; a command receives the wire object itself. */
-export function standardNumberReader(text: string, select: (document: Record<string, unknown>) => unknown = (v) => v) {
+/** Parse already validated JSON with only number tokens as string leaves.
+ * A reviver would lower the nesting limit even for ignored fields. Keep
+ * keys, replace string values with null and quote the number tokens. */
+export function standardNumberTokens(text: string): Record<string, unknown> {
+  const tokens = text.replace(/"[^"\\]*(?:\\.[^"\\]*)*"(\s*:)?|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (token, key) =>
+    key ? token : token.startsWith('"') ? "null" : `"${token}"`,
+  );
+  return JSON.parse(tokens);
+}
+
+/** A command parses on first use. A fixture can reuse the wire subtree
+ * it already checked against the canonical fields. */
+export function standardNumberReader(source: () => unknown) {
   let root: unknown;
   return (pointer: string): string | undefined => {
     if (!pointer.startsWith("/") || /~(?![01])/.test(pointer)) return;
-    if (root === undefined) {
-      const tokens = text.replace(/"[^"\\]*(?:\\.[^"\\]*)*"(\s*:)?|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (token, key) =>
-        key ? token : token.startsWith('"') ? "null" : `"${token}"`,
-      );
-      root = select(JSON.parse(tokens));
-    }
+    root ??= source();
     let value = root;
     for (const part of pointer.slice(1).split("/")) {
       const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
@@ -234,7 +236,7 @@ export async function runStandardCommand(
     const plugin = await loadCommandPlugin(source);
     const result = await dispatchStandardEvent(plugin.hooks, event, {
       ...options,
-      rawNumberText: standardNumberReader(text),
+      rawNumberText: standardNumberReader(() => standardNumberTokens(text)),
     });
     const reply = encodeStandardReply(result);
     if (reply !== undefined) await stdout.writeReply(JSON.stringify(reply));

@@ -476,6 +476,79 @@ describe("Agent Plugins 1.1 export", () => {
     );
   });
 
+  it("rejects conflicting number text before running any event in a JSON Lines batch", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    const ran = join(root, "ran");
+    await source(
+      root,
+      `import {writeFileSync} from "node:fs";
+       import {definePlugin,hook,addContext} from "@hooknostic/sdk";
+       export default definePlugin({name:"review",hooks:[
+         hook("tool.after",{id:"report",capabilities:{"context.add":"required"},run(_,ctx){
+           writeFileSync(${JSON.stringify(ran)},"ran");
+           return addContext(ctx.rawNumberText("/tool_input/a~1b~0/0") + " " +
+             ctx.rawNumberText("/tool_profile/future"));
+         }})
+       ]});`,
+    );
+    const profile = {
+      name: "mcp",
+      input: { name: "publish", arguments: { limit: "LIMIT" } },
+      result: { content: [], structuredContent: { total: "TOTAL" } },
+    };
+    const event = {
+      event: "tool.after",
+      session: { id: "s", cwd: root },
+      correlation: { toolCallId: "c" },
+      tool: { nativeName: "release", input: { "a/b~": ["ID"], label: "9" }, profile },
+      output: "OUTPUT",
+      raw: {
+        hook_event_name: "PostToolUse",
+        session_id: "s",
+        cwd: root,
+        tool_name: "release",
+        tool_use_id: "c",
+        tool_input: { label: "9", "a/b~": ["ID"] },
+        tool_result: "OUTPUT",
+        tool_profile: { ...profile, future: "EXTRA" },
+      },
+    };
+    const line = JSON.stringify(event)
+      .replaceAll('"ID"', "9007199254740993")
+      .replaceAll('"OUTPUT"', "9.0")
+      .replaceAll('"LIMIT"', "1e309")
+      .replaceAll('"TOTAL"', "1e-900")
+      .replace('"EXTRA"', "3.00");
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const simulate = (input: string) =>
+      runDispatch({
+        config: join(root, config),
+        registry: {},
+        target: "portable",
+        input,
+        io: { stdout: (v) => lines.push(v), stderr: (v) => errors.push(v) },
+      });
+    const batch = [
+      line,
+      line.replace("9007199254740993", "9007199254740992"),
+      line.replace("9.0", "9"),
+      line.replace("1e309", "2e309"),
+      line.replace("1e-900", "0"),
+    ];
+    expect(await simulate(batch.join("\r\n"))).toBe(2);
+    expect(lines).toEqual([]);
+    await expect(readFile(ran)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(errors).toEqual([
+      expect.stringMatching(/event 2: .*\/tool\/input\/a~1b~0\/0.*\/raw\/tool_input\/a~1b~0\/0/),
+      expect.stringMatching(/event 3: .*\/output.*\/raw\/tool_result/),
+      expect.stringMatching(/event 4: .*\/raw\/tool_profile\/input\/arguments\/limit/),
+      expect.stringMatching(/event 5: .*\/raw\/tool_profile\/result\/structuredContent\/total/),
+    ]);
+    expect(await simulate(line)).toBe(0);
+    expect(JSON.parse(lines[0]!).native.body).toEqual({ additional_context: "9007199254740993 3.00" });
+  });
+
   it("keeps publish guards and exact MCP number text in commands and JSON Lines on overflow", async () => {
     const root = await project({ entry: "entry.ts", targets: { portable } });
     await source(
