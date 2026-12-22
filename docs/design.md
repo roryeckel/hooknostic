@@ -1623,6 +1623,12 @@ for that target. Run `check --target portable` to check it independently.
 When validation does run, `check` keeps each completed verdict. A failed
 `build` marks uncommitted siblings `skipped` even if they passed validation.
 
+Each object in a generated command's input must have [unique JSON
+keys](decisions/0065-agent-plugins-repeated-input-keys.md). A repeated
+key fails the invocation before loading the plugin, even with
+`onHookError: "block"`. JSON Lines simulations check the same rule
+before running the first event.
+
 #### Tool hooks in a standard package
 
 The client can omit `tool_profile`. A guard filtered by kind could miss a

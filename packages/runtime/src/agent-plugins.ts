@@ -69,6 +69,28 @@ interface StandardOptions {
   rawNumberText?: NonNullable<HookContext["rawNumberText"]>;
 }
 
+class RepeatedInputKeyError extends Error {}
+
+/** Run only after JSON.parse has checked the syntax. It keeps just the
+ * last value, so inspect the original text before trusting any field.
+ * Skip whole strings and count names only within their enclosing object.
+ * Arrays need no state: their elements never share an object's keys. */
+export function checkStandardInputKeys(text: string): void {
+  const objects: Set<string>[] = [];
+  for (const match of text.matchAll(/("[^"\\]*(?:\\.[^"\\]*)*")(\s*:)?|[{}]/g)) {
+    if (match[0] === "{") objects.push(new Set());
+    else if (match[0] === "}") objects.pop();
+    else if (match[2]) {
+      const key: string = JSON.parse(match[1]!);
+      const keys = objects.at(-1)!;
+      if (keys.has(key)) {
+        throw new RepeatedInputKeyError(`Repeated JSON key ${JSON.stringify(key)} at position ${match.index}.`);
+      }
+      keys.add(key);
+    }
+  }
+}
+
 /** Parse already validated JSON with only number tokens as string leaves.
  * A reviver would lower the nesting limit even for ignored fields. Keep
  * keys, replace string values with null and quote the number tokens. */
@@ -222,7 +244,7 @@ export async function runStandardCommand(
 ): Promise<void> {
   const expected = process.argv[2];
   const guard = guardCommandShim((error) =>
-    isInstance(error, StandardDeclarationError)
+    isInstance(error, StandardDeclarationError) || isInstance(error, RepeatedInputKeyError)
       ? `hooknostic: ${error.message}`
       : formatInternalError(error, { hook: expected ?? "agent-plugins", stack: debugEnabled() }),
   );
@@ -232,7 +254,9 @@ export async function runStandardCommand(
   const stdout = claimProtocolStdout();
   try {
     const text = standardText(await buffer(process.stdin));
-    const event = decodeStandardEvent(expected, JSON.parse(text));
+    const raw: unknown = JSON.parse(text);
+    checkStandardInputKeys(text);
+    const event = decodeStandardEvent(expected, raw);
     const plugin = await loadCommandPlugin(source);
     const result = await dispatchStandardEvent(plugin.hooks, event, {
       ...options,

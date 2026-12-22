@@ -64,4 +64,23 @@ describe("Agent Plugins 1.1 command shim", () => {
       expect(reply.stderr).toContain("hooknostic internal");
     }
   });
+
+  it("rejects a repeated input key before loading the entry, even under a blocking policy", () => {
+    const wire = JSON.stringify(input);
+    for (const [key, text] of [
+      ["prompt", wire.replace('"prompt":', String.raw`"pr\u006fmpt":"first","prompt":`)],
+      ["__proto__", wire.replace("{", '{"future":[{"__proto__":0,"__proto__":0}],')],
+    ] as const) {
+      const reply = invoke(Buffer.from(text));
+      expect(reply.status, reply.stderr).toBe(1);
+      expect(reply.stdout).toBe("");
+      expect(reply.stderr).toContain(`Repeated JSON key "${key}"`);
+      expect(reply.stderr).not.toContain("loading");
+      expect(reply.stderr).not.toContain("first");
+    }
+    const siblings = [{ prompt: 'a "prompt": { key }' }, { prompt: "b" }];
+    const valid = invoke(Buffer.from(JSON.stringify({ ...input, future: siblings })));
+    expect(valid.status, valid.stderr).toBe(0);
+    expect(JSON.parse(valid.stdout)).toEqual({ decision: "deny", reason: "no" });
+  });
 });

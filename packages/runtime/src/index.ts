@@ -4,6 +4,7 @@ export * from "./plugin-root.js";
 export {
   standardEvents,
   standardFields,
+  checkStandardInputKeys,
   standardNumberReader,
   standardNumberTokens,
   standardCapabilities,

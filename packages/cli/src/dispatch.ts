@@ -32,6 +32,7 @@ import {
   targetSpecFromConfig,
 } from "@hooknostic/core";
 import {
+  checkStandardInputKeys,
   decodeStandardEvent,
   dispatch,
   dispatchStandardEvent,
@@ -615,11 +616,12 @@ export async function dispatchEventsWith(
   if (!nativeTarget) {
     for (let index = 0; index < options.events.length; index++) {
       try {
-        // Text fixtures already came through JSON.parse. Only the object
-        // API needs a checked, detached snapshot before decoding (ADR-0062).
-        const value = lines ? options.events[index] : standardFixture(options.events, index);
-        const event = completeStandardEvent(value);
+        // JSON.parse accepts repeated keys. Check the original line before
+        // decoding; object fixtures instead need a detached JSON snapshot.
         const line = lines?.[index];
+        if (line !== undefined) checkStandardInputKeys(line);
+        const value = line === undefined ? standardFixture(options.events, index) : options.events[index];
+        const event = completeStandardEvent(value);
         standard.push({ event, ...(line === undefined ? {} : { rawNumberText: standardFixtureNumbers(line, value) }) });
       } catch (error) {
         problems.push(`event ${index + 1}: ${errorMessage(error)}`);

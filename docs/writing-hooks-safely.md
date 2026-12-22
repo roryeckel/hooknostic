@@ -701,6 +701,11 @@ both the prompt and the file read went through after a module failed to load.
 Even `agent compatibility: checked` cannot promise a denial if Node never
 starts or the client ends the process before it replies.
 
+The command also fails before loading the plugin if the request contains
+a [repeated JSON key](decisions/0065-agent-plugins-repeated-input-keys.md).
+For example, a tool input with two `release` fields produces a diagnostic
+on stderr, exit 1 and no decision. The guard never sees a release id.
+
 Declare `release-policy` unconditionally. For example, if you include it
 only when `PLUGIN_DATA` exists, the build may never register it. If a
 registered command loads a different list of hooks for its event, it
