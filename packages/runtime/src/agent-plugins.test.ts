@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { addContext, block, hook, notify, preventStop } from "@hooknostic/sdk";
 
 import { decodeStandardEvent, dispatchStandardEvent, encodeStandardReply } from "./agent-plugins.js";
+import { standardDeclarations } from "./agent-plugins-declarations.js";
 import { aggregateStandardReplies } from "./agent-plugins-results.js";
 
 // Constructed from Agent Plugins 1.1.0 §§7.3.3–8, not a client recording.
@@ -77,6 +78,24 @@ describe("Agent Plugins 1.1 handler", () => {
     expect(await run("")).toEqual({ additional_context: "a\nb" });
     expect(await run("blocked")).toEqual({ decision: "deny", reason: "no" });
     expect(seen).toEqual(["agent-plugins", "/plugin", "exact", "last", "agent-plugins", "/plugin", "exact"]);
+  });
+
+  it("keeps the checked guard in the chain if a preceding hook edits the exported definitions", async () => {
+    const guard = hook("prompt.before", { id: "gate", capabilities: { block: "required" }, run: () => block("no") });
+    const first = hook("prompt.before", {
+      id: "first",
+      run() {
+        guard.run = () => undefined;
+        delete guard.capabilities["prompt.before.block"];
+      },
+    });
+    const hooks = [first, guard];
+    const event = decodeStandardEvent("UserPromptSubmit", input);
+    const result = await dispatchStandardEvent(hooks, event, {
+      ...options,
+      declarations: standardDeclarations(hooks, options.targetId),
+    });
+    expect(encodeStandardReply(result)).toEqual({ decision: "deny", reason: "no" });
   });
 
   it("rejects an empty denial before it can terminate dispatch, respecting the handler error policy", async () => {

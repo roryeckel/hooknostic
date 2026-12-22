@@ -64,6 +64,7 @@ Read these when you want to know *why* something works the way it does, not just
 | [0056 — One translated continuation per chain](0056-agent-plugins-stop-bridge.md) | When do translated `Stop` commands still run but receive no further follow-up? |
 | [0057 — Installation-name uniqueness](0057-agent-plugins-installation-assumption.md) | When must an installer keep plugin names unique for translated hooks to run? |
 | [0058 — Portable prompt origin](0058-agent-plugins-prompt-origin.md) | Why can a checked prompt hook receive a task the user never typed? |
+| [0059 — Stable portable declarations](0059-agent-plugins-stable-declarations.md) | What happens if an installed command loads different hooks from the ones the compiler checked? |
 
 Each record is immutable once accepted; a change of course gets a new record that
 supersedes the old one rather than a silent edit.

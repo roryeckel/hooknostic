@@ -14,7 +14,7 @@ import {
   PLUGIN_ROOT_PLACEHOLDER,
   serializeAgentPlugin,
 } from "@hooknostic/agent-plugin";
-import { standardCapabilities, standardEvents, standardFields } from "@hooknostic/runtime";
+import { standardCapabilities, standardDeclarations, standardEvents, standardFields } from "@hooknostic/runtime";
 import type { AgentPluginsTargetConfig, CapabilityId, HooknosticConfig, SupportLevel } from "@hooknostic/sdk";
 import { capabilityForEffect, hookAppliesToTarget, observeCapability } from "@hooknostic/sdk";
 
@@ -572,7 +572,7 @@ export function standardArtifacts(
 }
 
 /** The CLI prebundles the shim beside its chunks. The workspace uses the runtime source. */
-export function standardEntry(config: HooknosticConfig, id: string, entry: string) {
+export function standardEntry(config: HooknosticConfig, id: string, entry: string, hooks: readonly HookIR[]) {
   const shipped = fileURLToPath(new URL("./shims/agent-plugins.mjs", import.meta.url));
   const shim = existsSync(shipped)
     ? shipped
@@ -582,6 +582,7 @@ export function standardEntry(config: HooknosticConfig, id: string, entry: strin
   return `import { pluginRootFrom, runStandardCommand } from ${specifier(shim)};
 await runStandardCommand(() => import(${specifier(entry)}), {
   targetId: ${JSON.stringify(id)},
+  declarations: ${JSON.stringify(standardDeclarations(hooks, id))},
   policy: ${JSON.stringify(policy)},
   pluginRoot: pluginRootFrom(import.meta.url, "..")
 });`;

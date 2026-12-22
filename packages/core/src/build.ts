@@ -1312,10 +1312,15 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
     }
   }
   const projectionResolutions = new Map<string, AgentPluginProjectionResolution>();
+  const standardEntries = new Map<string, string>();
   for (const [id, target] of Object.entries(analysis.targets)) {
     const components = packages.get(id);
     if (target.format) {
       const standard = standardPlan(ir, config, target, components);
+      // Capture the same declarations now: author-owned matchers and target
+      // selectors can change while we await materialization and bundling.
+      if (target.ok && entryPath && standard.groups.length)
+        standardEntries.set(id, standardEntry(config, id, entryPath, ir.hooks));
       const row: BuildTargetReport = {
         format: target.format,
         specVersion: target.specVersion,
@@ -1717,9 +1722,10 @@ export async function buildProject(options: BuildOptions): Promise<BuildResult> 
         if (targetConfig.format) {
           const plan = target.standard!;
           let runtime: string | undefined;
-          if (entryPath && plan.groups.length) {
+          const entry = standardEntries.get(id);
+          if (entry !== undefined) {
             phase = "bundling";
-            runtime = (await bundleFor(id, standardEntry(config, id, entryPath))).code;
+            runtime = (await bundleFor(id, entry)).code;
           }
           phase = "Agent Plugins export";
           const output = standardArtifacts(

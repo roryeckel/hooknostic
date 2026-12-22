@@ -10,6 +10,7 @@ export {
   encodeStandardReply,
   runStandardCommand,
 } from "./agent-plugins.js";
+export { standardDeclarations } from "./agent-plugins-declarations.js";
 export { aggregateStandardReplies } from "./agent-plugins-results.js";
 export {
   hostStandardSession,

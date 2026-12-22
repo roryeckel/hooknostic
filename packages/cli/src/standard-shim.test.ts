@@ -24,7 +24,8 @@ function invoke(bytes: Buffer, event = "UserPromptSubmit") {
           if (prompt) return {kind: "block", reason: "no"};
         }
       }] } };
-    }, { targetId: "portable", pluginRoot: "/plugin", policy: { onHookError: "block" } });
+    }, { targetId: "portable", pluginRoot: "/plugin", policy: { onHookError: "block" },
+         declarations: [{ id: "gate", event: "prompt.before", capabilities: {"prompt.before.block": "required"} }] });
   `,
       "--",
       "entry",
