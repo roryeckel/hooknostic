@@ -1683,8 +1683,9 @@ For `dispatch`, supply `correlation.toolCallId`, `tool.nativeName` and
 `tool.input` as well as the session. Add `output` for `tool.after`. To
 simulate a recognized call, include `tool.profile` with a result only on
 `tool.after`. Omit `tool.kind`; the decoder assigns it. A supplied `raw`
-must agree with the event. Declare `fields: ["correlation.toolCallId"]`
-when reading the id in a hook.
+must agree with the event. In JSON Lines this includes the [exact spelling
+of repeated numbers](decisions/0064-agent-plugins-fixture-number-agreement.md).
+Declare `fields: ["correlation.toolCallId"]` when reading the id in a hook.
 
 `dispatchEvents()` takes [JSON data](testing-your-hooks.md#object-fixtures)
 for standard exports. It checks the whole batch before dispatch and copies

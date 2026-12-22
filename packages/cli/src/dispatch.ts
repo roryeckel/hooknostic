@@ -41,6 +41,7 @@ import {
   standardDeclarations,
   standardEvents,
   standardNumberReader,
+  standardNumberTokens,
 } from "@hooknostic/runtime";
 import type {
   Effect,
@@ -425,12 +426,44 @@ function completeEvent(
   return { event: event as unknown as HookEvent, ...(dialect === undefined ? {} : { shellDialect: dialect }) };
 }
 
-// In the absence of an explicit raw object, only these parts of a portable
-// fixture can contribute numbers to the reconstructed wire input.
-function standardNumberSource(fixture: Record<string, unknown>) {
-  if (fixture.raw != null) return fixture.raw;
-  if (!isRecord(fixture.tool)) return {};
-  return { tool_input: fixture.tool.input, tool_profile: fixture.tool.profile, tool_result: fixture.output };
+// Decoded values already agree. Only numeric tokens are strings in this
+// view. Follow the canonical keys: raw may also have additive fields and
+// the fixture may have omitted the canonical profile altogether.
+function checkNumberText(left: unknown, right: unknown, field: string, wire: string) {
+  const pending: [unknown, unknown, string][] = [[left, right, ""]];
+  while (pending.length) {
+    const [value, raw, path] = pending.pop()!;
+    if (typeof value === "string" && value !== raw) {
+      throw new Error(
+        `Number text at ${JSON.stringify(field + path)} must exactly match ${JSON.stringify(wire + path)}. ` +
+          "Use the same spelling or omit raw.",
+      );
+    }
+    if (!value || typeof value !== "object" || !raw || typeof raw !== "object") continue;
+    for (const [key, child] of Object.entries(value)) {
+      const token = key.replaceAll("~", "~0").replaceAll("/", "~1");
+      pending.push([child, (raw as Record<string, unknown>)[key], `${path}/${token}`]);
+    }
+  }
+}
+
+function standardFixtureNumbers(line: string, value: unknown) {
+  const source = () => {
+    const { raw, tool, output } = standardNumberTokens(line);
+    if (!isRecord(tool)) return raw ?? {};
+    if (!isRecord(raw)) return { tool_input: tool.input, tool_profile: tool.profile, tool_result: output };
+    checkNumberText(tool.input, raw.tool_input, "/tool/input", "/raw/tool_input");
+    checkNumberText(output, raw.tool_result, "/output", "/raw/tool_result");
+    checkNumberText(tool.profile, raw.tool_profile, "/tool/profile", "/raw/tool_profile");
+    return raw;
+  };
+  // Check a mirrored fixture before any handler runs, even if the hook
+  // never asks for a number. Keep single-source fixtures lazy (ADR-0064).
+  if (isRecord(value) && isRecord(value.tool) && isRecord(value.raw)) {
+    const checked = source();
+    return standardNumberReader(() => checked);
+  }
+  return standardNumberReader(source);
 }
 
 // Both sides are decoded JSON trees, potentially deeper than the call stack.
@@ -574,7 +607,10 @@ export async function dispatchEventsWith(
   }
 
   const events: { event: HookEvent; shellDialect?: ShellDialect }[] = [];
-  const standard: ReturnType<typeof decodeStandardEvent>[] = [];
+  const standard: {
+    event: ReturnType<typeof decodeStandardEvent>;
+    rawNumberText?: ReturnType<typeof standardNumberReader>;
+  }[] = [];
   const problems: string[] = [];
   if (!nativeTarget) {
     for (let index = 0; index < options.events.length; index++) {
@@ -582,7 +618,9 @@ export async function dispatchEventsWith(
         // Text fixtures already came through JSON.parse. Only the object
         // API needs a checked, detached snapshot before decoding (ADR-0062).
         const value = lines ? options.events[index] : standardFixture(options.events, index);
-        standard.push(completeStandardEvent(value));
+        const event = completeStandardEvent(value);
+        const line = lines?.[index];
+        standard.push({ event, ...(line === undefined ? {} : { rawNumberText: standardFixtureNumbers(line, value) }) });
       } catch (error) {
         problems.push(`event ${index + 1}: ${errorMessage(error)}`);
       }
@@ -645,13 +683,12 @@ export async function dispatchEventsWith(
         pluginRoot: resolve(configDir, targetConfig.output),
         policy: effectiveRuntime(config),
       };
-      for (const [index, event] of standard.entries()) {
+      for (const [index, { event, rawNumberText }] of standard.entries()) {
         hooks.onEventStart?.(index, { id: "agent-plugins", execution: "command" });
         const plugin = (index === 0 ? first : await load()) as PluginSpec;
-        const line = lines?.[index];
         const result = await dispatchStandardEvent(plugin.hooks, event, {
           ...settings,
-          ...(line === undefined ? {} : { rawNumberText: standardNumberReader(line, standardNumberSource) }),
+          ...(rawNumberText ? { rawNumberText } : {}),
         });
         const body = encodeStandardReply(result);
         results.push({ ...result, target: options.target, native: { exitCode: 0, ...(body ? { body } : {}) } });

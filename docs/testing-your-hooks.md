@@ -102,9 +102,16 @@ Give `dispatch --target portable` or `runDispatch()` JSON Lines **as text**:
 
 Only the second call is denied. Use wire names in the pointer even when
 the fixture omits `raw`: `/tool_input`, `/tool_result` and `/tool_profile`
-correspond to `tool.input`, `output` and `tool.profile`. If you supply
-`raw`, its text is authoritative. Escape `~` as `~0` and `/` as `~1` in
-a key. Quoted digits are strings, so the reader returns `undefined` for them.
+correspond to `tool.input`, `output` and `tool.profile`. Escape `~` as `~0`
+and `/` as `~1` in a key. Quoted digits are strings, so the reader returns
+`undefined` for them.
+
+If you include `raw`, write each number the same way in both places.
+For example, `9` in `tool.input.release` and `9.0` in `raw.tool_input.release`
+[conflict](decisions/0064-agent-plugins-fixture-number-agreement.md) because
+a hook can tell them apart. The simulator names the event and both paths,
+exits 2 and runs no hooks in the batch. Omit `raw` if it adds nothing.
+You can still put extra wire data, including an entire profile, only in `raw`.
 
 `dispatchEvents()` receives objects with no original text. There, as on
 native targets, `ctx.rawNumberText` is absent. Avoid generating these

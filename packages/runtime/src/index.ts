@@ -5,6 +5,7 @@ export {
   standardEvents,
   standardFields,
   standardNumberReader,
+  standardNumberTokens,
   standardCapabilities,
   decodeStandardEvent,
   dispatchStandardEvent,
