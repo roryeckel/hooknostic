@@ -98,7 +98,7 @@ See [OpenCode families](opencode-families.md) for selecting v1 or v2 and keeping
 | 2.1.337 | 2026-12-09 | live-probe | `.capture/claude-auto-mode-rewrite` | A second paid session, run as the earlier one of this date but with CLAUDE_CODE_DISABLE_FEATURE_FLAGS unset, with /status reading Auto mode server Enabled before the prompt. The project-settings command hook's bare updatedInput on Bash ran (PostToolUse saw the rewritten command, stdout HKN-BASH-REWRITTEN, 'Allowed by auto mode'). Its rewrite of an MCP tool call was refused with 'a hook changed this call's input after auto mode reviewed it' (PermissionDenied reason Classifier unavailable), and the MCP server never ran. |
 | 2.1.347 | 2026-12-14 | captured | `fixtures/claude/2.1` | The drift lane's headless loopback session on Linux (harness-watch run 49413878041): PreToolUse, PostToolUse and Stop add model (the --model name) and context_window.context_window_size beside the 2.1.238 keys, which the decoder leaves in raw; SessionStart, UserPromptSubmit and SessionEnd carry neither and keep the 2.1.238 shapes. |
 | 2.1.347 | 2026-12-14 | captured | `fixtures/claude/2.1/model` | The same session's PreToolUse, PostToolUse and Stop payloads (pre-tool-bash-model, post-tool-bash-model, stop-model), decoded for 2.1.347 on: model is the --model name ("hooknostic-drift"), as model.id, and no provider (ADR-0049). |
-| 2.1.347 | 2026-12-14 | live-probe | `.capture/harness-playback` | scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified |
+| 2.1.354 | 2026-12-22 | live-probe | `.capture/harness-playback` | scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified |
 
 #### Optional event fields
 
@@ -438,7 +438,7 @@ Projection validation records:
 | 0.175.0 | 2026-12-09 | captured | `fixtures/codex/0.175` | The captured 0.175.0 PreToolUse (pre-tool-bash, pre-tool-apply-patch-intercepted) and PostToolUse (post-tool-apply-patch-intercepted) payloads carry a top-level model string ("hooknostic-playback") and no provider; decoded for this build they carry it as model.id (ADR-0049). post-tool-bash-projected's model is another session's, as its README says, and is not this evidence. |
 | 0.175.0 | 2026-12-09 | captured | `fixtures/codex/0.175/model` | The retained 0.175.0 SessionStart, UserPromptSubmit and Stop payloads (.capture/interrupt, the normal case, interactive TUI) and PreModelRequest payloads (fixtures/codex/0.171, .capture/codex-model-request) each carry a top-level model string ("hooknostic-playback") and no provider; decoded for this build they carry it as model.id (ADR-0049). |
 | 0.177.4 | 2026-12-14 | captured | `fixtures/codex/0.177` | The seven captured 0.177.4 PreToolUse and PostToolUse payloads each carry a top-level model string ("hooknostic-playback") and no provider; decoded for this range they carry it as model.id (ADR-0049). No 0.177.4 SessionStart, UserPromptSubmit, Stop or PreModelRequest payload was retained, so those events carry no model on 0.177.4. |
-| 0.174.0 | 2026-12-07 | live-probe | `.capture/harness-playback` | scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified |
+| 0.179.0 | 2026-12-21 | live-probe | `.capture/harness-playback` | scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified |
 
 #### Optional event fields
 

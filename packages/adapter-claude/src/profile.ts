@@ -168,8 +168,8 @@ export const claudeCapabilityProfiles: CapabilityProfile[] = [
         // .capture/harness-playback/README.md. Keep field order stable.
         // scheduled-playback:begin
         {
-          version: "2.1.347",
-          date: "2026-12-14",
+          version: "2.1.354",
+          date: "2026-12-22",
           method: "live-probe",
           artifact: ".capture/harness-playback",
           what: "scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified",
