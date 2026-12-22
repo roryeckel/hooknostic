@@ -57,6 +57,12 @@ For example, a logger can edit a nested field in `tool.input` without
 changing the next guard's input or the fixture you passed to `dispatchEvents()`.
 `tool.profile` stays read-only.
 
+Use each key once per object in JSON Lines. For example, `"release"` and
+`"releas\u0065"` spell the same key. A repeat reports the event and key,
+exits 2 and runs no hooks in the batch. Two objects in an array can have
+the same keys and values. Pass the original text to `runDispatch()` to
+test this check: `JSON.parse` already drops earlier values for a repeated key.
+
 ### Object fixtures
 
 For a 1.1 format target, give `dispatchEvents()` plain JSON data. For

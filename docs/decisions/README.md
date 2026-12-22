@@ -70,6 +70,7 @@ Read these when you want to know *why* something works the way it does, not just
 | [0062 — Object fixtures for standard commands](0062-agent-plugins-object-fixtures.md) | What happens when a test passes a JavaScript value that JSON would drop or change? |
 | [0063 — Numeric overflow in MCP profiles](0063-agent-plugins-mcp-overflow.md) | Does one very large number hide the tool name from a guard? |
 | [0064 — Number agreement in JSON Lines](0064-agent-plugins-fixture-number-agreement.md) | What if a fixture gives a number twice and the spellings differ? |
+| [0065 — Repeated keys in hook requests](0065-agent-plugins-repeated-input-keys.md) | Which release should a guard check when the request has two `release` keys? |
 
 Each record is immutable once accepted; a change of course gets a new record that
 supersedes the old one rather than a silent edit.

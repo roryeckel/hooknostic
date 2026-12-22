@@ -476,6 +476,47 @@ describe("Agent Plugins 1.1 export", () => {
     );
   });
 
+  it("rejects repeated JSON Lines keys before loading the entry, including inside native input", async () => {
+    const root = await project({ entry: "entry.ts", targets: { portable } });
+    const loaded = join(root, "loaded");
+    await source(
+      root,
+      `import {writeFileSync} from "node:fs";
+      writeFileSync(${JSON.stringify(loaded)},"loaded");
+      ${entry}`,
+    );
+    const fixture = {
+      event: "tool.before",
+      session: { id: "s", cwd: root },
+      correlation: { toolCallId: "c" },
+      tool: { nativeName: "publish", input: { release: 1 } },
+    };
+    const line = JSON.stringify(fixture);
+    const graph = "[".repeat(8000) + '{"":1,"":1}' + "]".repeat(8000);
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const code = await runDispatch({
+      config: join(root, config),
+      registry: {},
+      target: "portable",
+      input: [
+        line,
+        line.replace('"release":1', String.raw`"release":9007199254740993,"releas\u0065":1`),
+        line.replace('"event":', '"event":"tool.before","event":'),
+        line.replace('{"release":1}', graph),
+      ].join("\r\n"),
+      io: { stdout: (v) => lines.push(v), stderr: (v) => errors.push(v) },
+    });
+    expect(code).toBe(2);
+    expect(lines).toEqual([]);
+    expect(errors).toEqual([
+      expect.stringMatching(/event 2: .*Repeated JSON key "release"/),
+      expect.stringMatching(/event 3: .*Repeated JSON key "event"/),
+      expect.stringMatching(/event 4: .*Repeated JSON key ""/),
+    ]);
+    await expect(readFile(loaded)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("rejects conflicting number text before running any event in a JSON Lines batch", async () => {
     const root = await project({ entry: "entry.ts", targets: { portable } });
     const ran = join(root, "ran");
