@@ -494,6 +494,50 @@ describe("Agent Plugins 1.1", () => {
     expect(changed.package!.contentDigest).not.toBe(exported.package!.contentDigest);
   });
 
+  it("reads arbitrary extension names but rejects invalid namespaces on every emitted document", async () => {
+    const root = await packageRoot({ ...manifest, extensions: { client: {} } });
+    await writeFile(
+      join(root, "mcp.json"),
+      JSON.stringify({
+        $schema: mcp,
+        mcpServers: { "a/b~": { type: "stdio", command: "node", extensions: { "org.a~/b": {} } } },
+      }),
+    );
+    await writeHooks(root, { Stop: [{ command: "guard", extensions: { "org..example": {} } }] });
+    const loaded = await loadAgentPlugin({ root });
+    expect(loaded.issues).toEqual([]);
+    const output = serializeAgentPlugin({
+      source: loaded.package!,
+      append: [{ event: "Stop", handler: { command: "observe", extensions: { "": {} } } }],
+      additionalFiles: [],
+    });
+    expect(output.issues.map(({ scope, path }) => [scope, path])).toEqual([
+      ["manifest", "plugin.json#/extensions/client"],
+      ["mcp", "mcp.json#/mcpServers/a~1b~0/extensions/org.a~0~1b"],
+      ["hooks", "hooks.json#/hooks/Stop/0/extensions/org..example"],
+      ["hooks", "hooks.json#/hooks/Stop/1/extensions/"],
+    ]);
+    expect(output.issues.every((issue) => issue.severity === "error" && /reverse-domain/.test(issue.message))).toBe(
+      true,
+    );
+    expect(output.package).toBeUndefined();
+  });
+
+  it("checks only the outer extension names when upgrading a 1.0 manifest", async () => {
+    const invalid = [".x", "org.", "org.a b", "org.a\u00a0b", "org.a\0b", "org.a\u0080b", "org.a\\b"];
+    const valid = { "org.example": { "": {} }, "org.example.β-test": { extensions: { "odd/key": 1 } } };
+    const root = await packageRoot({
+      extensions: { ...valid, ...Object.fromEntries(invalid.map((key) => [key, {}])) },
+    });
+    const loaded = await loadAgentPlugin({ root });
+    expect(loaded.issues).toEqual([]);
+    const source = loaded.package!;
+    const emit = () => serializeAgentPlugin({ source, append: [], additionalFiles: [] });
+    expect(emit().issues.map((issue) => issue.path)).toEqual(invalid.map((key) => `plugin.json#/extensions/${key}`));
+    source.manifest.extensions = valid;
+    expect(emit().package?.manifest.extensions).toEqual(valid);
+  });
+
   it("preserves opaque extension numbers on the first export, including across handler selection", async () => {
     const root = await packageRoot(manifest);
     const data = String.raw`{"id":9007199254740993,"label":"\"1e400\"","limits":[1e400,1e-400,-0,0.123456789012345678]}`;

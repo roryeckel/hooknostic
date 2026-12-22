@@ -1,3 +1,4 @@
+import { pointerToken } from "./component-documents.js";
 import { stringifyDocumentJson } from "./document-json.js";
 import { checkUpgradeKeys, readPackageInventory } from "./load.js";
 import { projectSkillText } from "./skill-text.js";
@@ -6,6 +7,7 @@ import {
   AGENT_PLUGIN_HOOKS_SCHEMA_1_1,
   AGENT_PLUGIN_MANIFEST_SCHEMA_1_1,
   AGENT_PLUGIN_MCP_SCHEMA_1_1,
+  type AgentPluginExtensions,
   type AgentPluginFile,
   type AgentPluginHookDeclaration,
   type AgentPluginHookEvent,
@@ -13,9 +15,31 @@ import {
   type AgentPluginIssue,
   type AgentPluginManifestV1_1,
   type AgentPluginPackage,
+  type AgentPluginPackageV1_1,
 } from "./types.js";
 
 const DOCUMENTS = new Set(["plugin.json", "hooks.json", "mcp.json"]);
+
+// §8 requires reverse-domain names but gives no DNS grammar. Check the
+// structure on the emitted documents only; namespace contents are opaque.
+function checkExtensionNames(output: AgentPluginPackageV1_1, issues: AgentPluginIssue[]) {
+  const check = (scope: "manifest" | "mcp" | "hooks", path: string, extensions?: AgentPluginExtensions) => {
+    for (const name of Object.keys(extensions ?? {})) {
+      if (name.includes(".") && name.split(".").every(Boolean) && !/[\s\p{Cc}/\\]/u.test(name)) continue;
+      issues.push({
+        scope,
+        severity: "error",
+        path: `${path}/extensions/${pointerToken(name)}`,
+        message: `Invalid extension namespace ${JSON.stringify(name)}. Use a reverse-domain name like "org.example" with at least two nonempty parts and no whitespace, control characters or path separators.`,
+      });
+    }
+  };
+  check("manifest", "plugin.json#", output.manifest.extensions);
+  for (const [name, server] of Object.entries(output.mcp?.mcpServers ?? {}))
+    check("mcp", `mcp.json#/mcpServers/${pointerToken(name)}`, server.extensions);
+  for (const { event, index, handler } of output.hooks ?? [])
+    check("hooks", `hooks.json#/hooks/${event}/${index}`, handler.extensions);
+}
 
 export interface SerializeAgentPluginOptions {
   /** Already selected and validated component inventory, after author exclusions. */
@@ -137,6 +161,7 @@ export function serializeAgentPlugin(options: SerializeAgentPluginOptions) {
     ...(options.materializedPaths ? { materializedPaths: options.materializedPaths } : {}),
   });
   for (const issue of checked.issues) issues.push({ ...issue, severity: "error" });
+  if (checked.package?.specVersion === "1.1.0") checkExtensionNames(checked.package, issues);
   const byPath = new Map(files.map((file) => [file.path, file]));
   for (const skill of checked.package?.skills ?? []) {
     const file = byPath.get(skill.manifestPath)!;

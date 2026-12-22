@@ -967,6 +967,60 @@ describe("Agent Plugins 1.1 export", () => {
     }
   });
 
+  it("rejects selected invalid extension namespaces before providers run and honors explicit omissions", async () => {
+    const root = await project({});
+    const dir = await plugin(root, [declaration]);
+    const marker = join(root, "ran");
+    const configure = (exclude: boolean) =>
+      writeFile(
+        join(root, config),
+        `const provider={id:"fixture",plan({outputDir}){
+          return {command:process.execPath,args:["-e","require('fs').writeFileSync(process.argv[1],'ran')",${JSON.stringify(marker)}]};
+        }};
+        export default {components:{root:"plugin",onInvalid:"warn",materialize:[{provider,inputs:{},into:"tools"}],
+          ...(${exclude} ? {excludeFor:{portable:["mcp.json"]},excludeHookEventsFor:{portable:["Stop"]}} : {})},
+          targets:${JSON.stringify({ portable })}};`,
+      );
+    await configure(false);
+    const extensions = { client: {} };
+    await writeFile(
+      join(dir, "mcp.json"),
+      JSON.stringify({
+        $schema: `${schema}mcp.schema.json`,
+        mcpServers: { x: { type: "stdio", command: "x", extensions } },
+      }),
+    );
+    await writeFile(
+      join(dir, "hooks.json"),
+      JSON.stringify({
+        $schema: `${schema}hooks.schema.json`,
+        hooks: { Stop: [{ ...declaration, extensions }], UserPromptSubmit: [declaration] },
+      }),
+    );
+    await mkdir(join(root, "dist"));
+    const previous = join(root, "dist/previous");
+    await writeFile(previous, "keep");
+    const build = (dryRun: boolean) => buildProject({ configPath: join(root, config), registry: {}, dryRun });
+    for (const dryRun of [true, false]) {
+      const result = await build(dryRun);
+      expect(result.ok).toBe(false);
+      const errors = result.report.diagnostics.filter((d) => d.code === "HN503" && d.severity === "error");
+      expect(errors.map((d) => d.location?.file)).toEqual([
+        "mcp.json#/mcpServers/x/extensions/client",
+        "hooks.json#/hooks/Stop/0/extensions/client",
+      ]);
+      await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(previous, "utf8")).toBe("keep");
+    }
+    await configure(true);
+    const selected = await build(false);
+    expect(selected.ok, JSON.stringify(selected.report.diagnostics)).toBe(true);
+    expect(await readFile(marker, "utf8")).toBe("ran");
+    const output = await loadAgentPlugin({ root: join(root, "dist") });
+    expect(output.package).not.toHaveProperty("mcp");
+    expect(output.package).toMatchObject({ hooks: [{ event: "UserPromptSubmit", handler: declaration }] });
+  });
+
   it("stops check and build on duplicate event keys before replacing an existing guard", async () => {
     const root = await project({
       components: { root: "plugin", onInvalid: "warn", onUnsupported: "warn" },
