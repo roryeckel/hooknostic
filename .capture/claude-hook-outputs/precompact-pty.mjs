@@ -97,7 +97,7 @@ async function walk(term, screen, timeoutMs = 60_000) {
     else if (current.includes("Selectloginmethod:")) throw new Error("reached login onboarding");
     else if (!handled.has("security") && current.includes("PressEnte") && once("security")) term.write("\r");
     else if (!handled.has("terminal-setup") && current.includes("terminalsetup?") && once("terminal-setup")) term.write("\r");
-    else if (!handled.has("trust") && current.includes("Quicksafetycheck") && once("trust")) await select(term, screen, "Yes,Itrustthisfolder");
+    else if (!handled.has("trust") && current.includes("Yes,Itrustthisfolder") && once("trust")) await select(term, screen, "Yes,Itrustthisfolder");
     else if (mainPromptVisible(screen())) return;
     await sleep(400);
   }

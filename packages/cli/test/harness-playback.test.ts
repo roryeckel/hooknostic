@@ -3978,10 +3978,14 @@ async function walkFirstRunDialogs(pty: IPty, plainScreen: () => string, timeout
       // becomes available to the PTY drive.
       pty.write("\r");
       await new Promise((r) => setTimeout(r, DIALOG_SETTLE_MS));
-    } else if (!handled.has("trust") && current.includes("Quicksafetycheck")) {
+    } else if (!handled.has("trust") && current.includes("Yes,Itrustthisfolder")) {
       handled.add("trust");
-      // The preselected trust entry moved between versions (2.1.238 fresh
-      // defaults to "Yes"; the walk must not assume it).
+      // Both folder-trust headings show the same accept label: older builds
+      // head the dialog "Quick safety check" and 2.1.353 says "Trust this
+      // folder?". Matching the accept label recognizes either heading. The
+      // preselected trust entry moved between versions (2.1.238 fresh defaults
+      // to "Yes"; 2.1.295 and 2.1.353 default to "No, exit"), so select it
+      // explicitly.
       await confirmDialogSelection(pty, screen, "Yes,Itrustthisfolder");
     } else if (
       !handled.has("classifier-billing") &&
@@ -4010,6 +4014,35 @@ describe("Claude PTY first-run walk", () => {
     const capture = JSON.parse(
       await readFile(
         new URL("../../../.capture/harness-playback/claude-windows-trust-295.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { frames: { raw: string }[] };
+    const screen = createClaudePtyScreen();
+    await screen.write(capture.frames[0]!.raw);
+    const writes: string[] = [];
+    const pty = {
+      write(input: string) {
+        writes.push(input);
+        if (input === "\u001b[A" && writes.length === 1) {
+          void screen.write(capture.frames[1]!.raw.slice(capture.frames[0]!.raw.length));
+        } else if (input === "\r") {
+          void screen.write("\u001b[2J\u001b[H> ? for shortcuts");
+        }
+      },
+      kill() {},
+    } as unknown as IPty;
+    try {
+      await walkFirstRunDialogs(pty, screen.read, 5_000);
+      expect(writes).toEqual(["\u001b[A", "\r"]);
+    } finally {
+      screen.dispose();
+    }
+  });
+
+  it("selects folder trust when the dialog heading says Trust this folder", async () => {
+    const capture = JSON.parse(
+      await readFile(
+        new URL("../../../.capture/harness-playback/claude-windows-trust-353.json", import.meta.url),
         "utf8",
       ),
     ) as { frames: { raw: string }[] };

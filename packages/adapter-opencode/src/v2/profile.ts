@@ -885,6 +885,13 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           what: "Linux isolated harness-watch dry run 48231874915: the lane passed and drift was reported in the context callback only. Against the 2.4.1 context-watch-linux snapshot its tools lack generate_image and generate_video, which no decoder reads; which build dropped them is not established. The shell tool still states its shell (Commands run on Linux using bash.), which the shim reads as the posix dialect. Raw forms are preserved; no capability changes.",
         },
         {
+          version: "2.6.6",
+          date: "2026-12-22",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/tool-after-watch-linux-266.input.json",
+          what: 'Linux isolated harness-watch run 50933090359 (artifact drift-verdict-opencode-v2): playback passed and drift was reported in the shell execute.after shape only. Against the 2.4.1 tool-after-watch-linux snapshot, result.output adds truncated (boolean), and the empty command\'s result.content text is "(no output, exit code 0)" instead of "(no output)". No decoder or shim reads the added field; tool.after passes result.content through as before. Raw forms are preserved; no capability change.',
+        },
+        {
           id: "opencode-v2-approval-evaluate-2.4.6",
           version: "2.4.6",
           date: "2026-12-08",
