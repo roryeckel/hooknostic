@@ -1,1 +1,1 @@
-litellm[proxy]==1.113.6
+litellm[proxy]==1.115.1
