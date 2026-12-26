@@ -14,7 +14,7 @@ catalog:
   "toml-eslint-parser": "^1.0.3"
   "jsonc-parser": "^3.3.1"
   "@eslint/js": "^10.0.1"
-  "@modelcontextprotocol/server": "^2.5.0"
+  "@modelcontextprotocol/server": "^2.6.0"
   # Renovate tracks the reviewed arborist release here without installing its
   # dependency tree; agent-plugin builds in the copy bundled in npm-12, and
   # the build refuses a pin that copy does not satisfy. The unreferenced pin
@@ -30,7 +30,7 @@ catalog:
   "esbuild": "^0.28.2"
   "eslint": "^10.17.0"
   "eslint-plugin-simple-import-sort": "^14.0.0"
-  "minimatch": "^11.0.13"
+  "minimatch": "^11.0.23"
   "node-pty": "^1.1.0"
   # The npm each supported Node ships or can run, for testing the runtime
   # package check against the arborist inside it (ADR-0050); one major each.
@@ -40,8 +40,8 @@ catalog:
   "npm-package-arg": "^14.0.0"
   "prettier": "^3.10.3"
   "typescript": "npm:@typescript/typescript6@~6.0.2"
-  "@typescript/native": "npm:typescript@~7.0.2"
-  "typescript-eslint": "^8.76.0"
+  "@typescript/native": "npm:typescript@~7.1.2"
+  "typescript-eslint": "^8.77.0"
   "validate-npm-package-name": "^8.0.0"
   "vitest": "^5.1.2"
   "yaml": "^2.9.1"
