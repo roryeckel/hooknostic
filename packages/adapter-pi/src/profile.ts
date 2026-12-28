@@ -403,8 +403,8 @@ export const piCapabilityProfiles: CapabilityProfile[] = [
         ),
         // scheduled-playback:begin
         {
-          version: "1.11.0",
-          date: "2026-12-22",
+          version: "1.12.0",
+          date: "2026-12-28",
           method: "live-probe",
           artifact: ".capture/harness-playback",
           what: "scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified",
