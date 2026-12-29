@@ -345,3 +345,15 @@ The run's other compared variants matched committed shapes, so only the shell
 account. As elsewhere in this directory, the canonical `harness.version` is the
 adapter's reference build. Procedure and limits: `.capture/opencode-v2`,
 "2.6.6 harness-watch drift".
+
+## 2.6.7 harness-watch drift
+
+| Case | Provenance | Observation |
+| --- | --- | --- |
+| context-watch-linux-267 | captured | 2.6.7, Linux, harness-watch run 52316105847, artifact `drift-verdict-opencode-v2`, member `captured-opencode-v2-1798468742-3043-13367/events.jsonl` (SHA-256 `3d90cbde203d9b97688965a28f32163092c85c40b1815811cb6e899f26b203d2`): the first `context` snapshot whose shape differs from every committed fixture. Against context-watch-linux-246, `tools.read.input.properties.limit` replaces `minimum: 0` with `exclusiveMinimum: 0`. No other comparator-visible shape differences; the raw capture also carries changed tool descriptions and system instructions (including a `core/temp-dir` entry), which the shape comparator does not compare. Promoted with `promote-audits.mjs watch-variants` |
+
+The run's other compared variants matched committed shapes, so only the context
+variant was promoted. The container paths contain no capturing account. As
+elsewhere in this directory, the canonical `harness.version` is the adapter's
+reference build. Procedure and limits: `.capture/opencode-v2`, "2.6.7
+harness-watch drift".

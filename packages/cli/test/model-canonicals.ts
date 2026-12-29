@@ -133,7 +133,7 @@ export const MODEL_CANONICALS: Readonly<Record<string, readonly ModelCanonicalSe
     {
       dir: at("opencode/2.0/model-2.2"),
       range: OPENCODE_V2_MODEL_RANGES[1],
-      stems: ["context-watch-linux", "context-watch-linux-246"],
+      stems: ["context-watch-linux", "context-watch-linux-246", "context-watch-linux-267"],
     },
   ],
   pi: [
