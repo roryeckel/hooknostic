@@ -760,4 +760,28 @@ describe("OpenCode v2 drift", () => {
     expect(compare(fixtures)).toBe("clean");
     expect(compare([previous])).toBe("drift");
   });
+
+  it("needs the 2.6.7 context tool-schema variant to compare that session clean", () => {
+    // context-watch-linux-267: harness-watch run 52316105847 captured the
+    // context callback 2.6.7 reports; the 2.4.6 fixture has limit minimum: 0
+    // where the capture has exclusiveMinimum: 0. Built from the older fixture
+    // plus only the two observed fields, so the verdict depends on the
+    // reference set, not on reading the new variant back.
+    const fixtures = readFixtureInputs(FIXTURE_DIRS["opencode-v2"]);
+    const dir = join(ROOT, FIXTURE_DIRS["opencode-v2"]);
+    const previous = JSON.parse(readFileSync(join(dir, "context-watch-linux-246.input.json"), "utf8"));
+    const current = JSON.parse(JSON.stringify(previous));
+    const limit = current.event.tools.read.input.properties.limit;
+    delete limit.minimum;
+    limit.exclusiveMinimum = 0;
+    const compare = (fixtureSet) =>
+      compareCaptures({ harness: "opencode-v2", fixtures: fixtureSet, captured: [current] });
+    expect(compare(fixtures).verdict).toBe("clean");
+    const promoted = JSON.parse(readFileSync(join(dir, "context-watch-linux-267.input.json"), "utf8"));
+    expect(promoted.event.tools.read.input.properties.limit).toEqual(limit);
+    const old = compare([previous]);
+    expect(old.verdict).toBe("drift");
+    expect(old.report).toContain("$.event.tools.read.input.properties.limit.exclusiveMinimum: NEW in capture");
+    expect(old.report).toContain("$.event.tools.read.input.properties.limit.minimum: missing in capture");
+  });
 });

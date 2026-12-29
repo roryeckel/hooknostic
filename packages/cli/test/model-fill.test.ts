@@ -239,7 +239,7 @@ const FILLS: readonly Fill[] = [
     unrated: [V2_MIDDLE, V2_LATE],
   },
   // OpenCode 2.x >=2.2.0 <3: context only.
-  ...["context-watch-linux", "context-watch-linux-246"].map((stem) => ({
+  ...["context-watch-linux", "context-watch-linux-246", "context-watch-linux-267"].map((stem) => ({
     adapter: "opencode",
     dir: "opencode/2.0/model-2.2",
     inputDir: "opencode/2.0",

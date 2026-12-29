@@ -162,9 +162,9 @@ const opencodeV2EarlyModelFields: CapabilityProfile["fields"] = {
 };
 
 /**
- * `>=2.2.0 <3`: the context callback only, retained on 2.4.1 and 2.4.6. The
- * title, generate and compaction callbacks stay unfilled until a payload of
- * each is retained in this range, so context.compact.before carries none.
+ * `>=2.2.0 <3`: the context callback only, retained on 2.4.1, 2.4.6 and 2.6.7.
+ * The title, generate and compaction callbacks stay unfilled until a payload
+ * of each is retained in this range, so context.compact.before carries none.
  */
 const opencodeV2LateModelFields: CapabilityProfile["fields"] = v2ModelPair(
   "model.request.before",
@@ -890,6 +890,13 @@ export const opencodeV2CapabilityProfiles: CapabilityProfile[] = [
           method: "captured",
           artifact: "fixtures/opencode/2.0/tool-after-watch-linux-266.input.json",
           what: 'Linux isolated harness-watch run 50933090359 (artifact drift-verdict-opencode-v2): playback passed and drift was reported in the shell execute.after shape only. Against the 2.4.1 tool-after-watch-linux snapshot, result.output adds truncated (boolean), and the empty command\'s result.content text is "(no output, exit code 0)" instead of "(no output)". No decoder or shim reads the added field; tool.after passes result.content through as before. Raw forms are preserved; no capability change.',
+        },
+        {
+          version: "2.6.7",
+          date: "2026-12-28",
+          method: "captured",
+          artifact: "fixtures/opencode/2.0/context-watch-linux-267.input.json",
+          what: "Linux isolated harness-watch run 52316105847 (artifact drift-verdict-opencode-v2): playback passed and drift was reported in the context callback only. Against context-watch-linux-246, the read tool's limit schema replaces minimum: 0 with exclusiveMinimum: 0. No decoder or shim reads the advertised tool schemas, and the shell tool still states its shell (Commands run on Linux using bash.), which the shim reads as the posix dialect. Raw forms are preserved; no capability change.",
         },
         {
           id: "opencode-v2-approval-evaluate-2.4.6",
