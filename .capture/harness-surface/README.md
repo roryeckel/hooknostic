@@ -262,6 +262,12 @@ Later refreshes:
   the first three events without that field; neither captured `SubagentStop`.
   The decoder would preserve `workspace_roots` in `raw`. It reads `cwd`
   for `session.cwd` and, where supported, `tool.cwd` (ADR-0045).
+- `opencode-v2` 2.6.7 (2026-12-28, #508): the snapshot is byte-identical to
+  run 52316105847's `surface-opencode-v2` artifact. The declarations remove
+  `env_secret.updated` from the subscribable event union. It never carried a
+  `sessionID` and the shim drops session-less events before decoding; the
+  decoder maps neither it nor any field it carries. The R6b adapter test keeps
+  it closed if the event appears again. No adapter claim relies on it.
 
 ## Which builds are checked, and how they are reported
 
