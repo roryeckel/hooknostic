@@ -260,7 +260,7 @@ const PATCH_MOVE = "*** Move to: ";
  *
  * Origin: the header handling of openai/codex `codex-rs/apply-patch/src/
  * parser.rs` and `streaming_parser.rs`, translated from Rust and reduced to
- * the paths, as reviewed at rust-v0.179.0 (commit def35dcf1e9d26e96d542cbe87d9db15d088cb6b).
+ * the paths, as reviewed at rust-v0.180.0 (commit cc8ab2ea5654c15673ca3095fee461c88429a0c3).
  * Apache-2.0, Copyright 2025 OpenAI; Codex's NOTICE is reproduced in this
  * package's NOTICE. Translated because Codex publishes no package this could
  * use (ADR-0050). Renovate moves the release above; the dependency-policy job

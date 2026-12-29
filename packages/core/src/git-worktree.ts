@@ -54,7 +54,7 @@ async function canonical(path: string): Promise<string | undefined> {
  *
  * Origin: openai/codex `codex-rs/git-utils/src/trust.rs`,
  * `resolve_root_git_project_for_trust`, with the `find_up.rs` it walks up
- * with, translated from Rust, as reviewed at rust-v0.179.0 (commit def35dcf1e9d26e96d542cbe87d9db15d088cb6b).
+ * with, translated from Rust, as reviewed at rust-v0.180.0 (commit cc8ab2ea5654c15673ca3095fee461c88429a0c3).
  * From 0.179.0 Codex routes its native lookup through a private
  * `resolve_root` it shares with a new URI variant; the native steps, which
  * Codex's config loader calls, are the same as at 0.156.1. Apache-2.0,
