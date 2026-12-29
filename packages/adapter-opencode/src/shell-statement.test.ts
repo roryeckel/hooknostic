@@ -80,6 +80,12 @@ describe("the shell OpenCode states", () => {
       "context-watch-linux-246.input.json",
     );
     expect(statedShellV2(watched.event.tools.shell.description)).toBe("bash");
+    const watched267 = loadFixture<{ event: { tools: { shell: { description: string } } } }>(
+      "opencode",
+      "2.0",
+      "context-watch-linux-267.input.json",
+    );
+    expect(statedShellV2(watched267.event.tools.shell.description)).toBe("bash");
     expect(
       statedShellV1("Executes a given cmd.exe command.\n\nBe aware: OS: win32, Shell: cmd\n\nAll commands run"),
     ).toBe("cmd");

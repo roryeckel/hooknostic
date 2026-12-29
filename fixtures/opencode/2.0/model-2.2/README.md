@@ -14,6 +14,7 @@ holds each to that decode (`modelCanonicals`).
 | --- | --- |
 | context-watch-linux | **captured** 2.4.1 on Linux, harness-watch run 45213265898 (the parent README gives the artifact): `event.model` is `{id: "hooknostic-playback", providerID: "playback"}`. |
 | context-watch-linux-246 | **captured** 2.4.6 on Linux, harness-watch dry run 48231874915: the same `event.model`. |
+| context-watch-linux-267 | **captured** 2.6.7 on Linux, harness-watch run 52316105847: the same `event.model`. |
 
 No `title`, `generate` or `compaction` callback, and no
 `session.compaction.ended` event, was retained on a build of this range, so a
