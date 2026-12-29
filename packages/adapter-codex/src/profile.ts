@@ -922,8 +922,8 @@ export const codexCapabilityProfiles: CapabilityProfile[] = placeRollingRecord([
         // .capture/harness-playback/README.md. Keep field order stable.
         // scheduled-playback:begin
         {
-          version: "0.179.0",
-          date: "2026-12-21",
+          version: "0.180.0",
+          date: "2026-12-28",
           method: "live-probe",
           artifact: ".capture/harness-playback",
           what: "scheduled model-free playback vs a newer build: artifact discovery, rewrite/block markers, and lifecycle events verified",

@@ -1539,6 +1539,26 @@ the saved session compares clean (exit 0; drift, exit 4, without the fixture).
 The other compared variants matched committed shapes and were not promoted.
 No normalized view, effect or capability cell changed.
 
+## 2.6.7 harness-watch drift
+
+The harness-watch run 52316105847 (Linux, free playback transport) passed the
+2.6.7 lane and reported drift in the `context` callback only. Against the
+2.4.6 `context-watch-linux-246` snapshot, the advertised `read` tool's `limit`
+schema replaces `minimum: 0` with `exclusiveMinimum: 0` (numeric); the other
+context lines in the report compare against older fixtures and were already
+true of the 2.4.6 snapshot. The raw capture also carries unrelated non-shape
+changes in tool descriptions and system instructions (including a
+`core/temp-dir` entry), which the shape comparator does not compare. No decoder
+or shim reads the advertised tool schemas, and the shell tool still states
+`Commands run on Linux using bash.`, which `statedShellV2` reads as `bash` and
+`dialectOfStatedShell` maps to `posix`. `promote-audits.mjs watch-variants
+<events.jsonl> watch-linux-267` promoted the first unmatched `context` snapshot
+from `captured-opencode-v2-1798468742-3043-13367/events.jsonl` (SHA-256
+`3d90cbde203d9b97688965a28f32163092c85c40b1815811cb6e899f26b203d2`), and the
+saved session compares clean (exit 0; drift, exit 4, without the fixture). The
+other compared variants matched committed shapes and were not promoted. No
+normalized view, effect or capability cell changed.
+
 ## Runner changes after these observations (2026-12)
 
 This branch changed the drive after the observations above were recorded,
