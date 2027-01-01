@@ -32,6 +32,9 @@ examples/local-project/.mcp.json
 **/package-lock.json
 pnpm-lock.yaml
 
+# Verbatim published schemas (see the adjacent provenance record).
+packages/agent-plugin/schemas/1.1.0/*.schema.json
+
 # Deliberately outside Prettier's scope:
 # - markdown: hand-broken prose; scripts/check-version-literals.mjs is
 #   line-oriented over tracked *.md and must not be perturbed by re-wrapping

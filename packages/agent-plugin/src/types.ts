@@ -1,5 +1,10 @@
 export const AGENT_PLUGIN_MANIFEST_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json" as const;
 export const AGENT_PLUGIN_MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json" as const;
+export const AGENT_PLUGIN_MANIFEST_SCHEMA_1_1 = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json" as const;
+export const AGENT_PLUGIN_MCP_SCHEMA_1_1 = "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json" as const;
+export const AGENT_PLUGIN_HOOKS_SCHEMA_1_1 = "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json" as const;
+
+export type AgentPluginExtensions = Record<string, Record<string, unknown>>;
 
 export interface AgentPluginAuthor {
   name?: string;
@@ -7,8 +12,7 @@ export interface AgentPluginAuthor {
   url?: string;
 }
 
-export interface AgentPluginManifest {
-  $schema: typeof AGENT_PLUGIN_MANIFEST_SCHEMA;
+interface ManifestFields {
   name: string;
   version?: string;
   description?: string;
@@ -17,8 +21,21 @@ export interface AgentPluginManifest {
   repository?: string;
   license?: string;
   keywords?: string[];
-  extensions?: Record<string, Record<string, unknown>>;
+  extensions?: AgentPluginExtensions;
 }
+
+export interface AgentPluginManifestV1_0 extends ManifestFields {
+  $schema: typeof AGENT_PLUGIN_MANIFEST_SCHEMA;
+}
+
+export interface AgentPluginManifestV1_1 extends ManifestFields {
+  $schema: typeof AGENT_PLUGIN_MANIFEST_SCHEMA_1_1;
+  displayName?: string;
+  privacyPolicyUrl?: string;
+  termsOfServiceUrl?: string;
+}
+
+export type AgentPluginManifest = AgentPluginManifestV1_0 | AgentPluginManifestV1_1;
 
 export interface AgentPluginStdioServer {
   type: "stdio";
@@ -26,19 +43,46 @@ export interface AgentPluginStdioServer {
   args?: string[];
   env?: Record<string, string>;
   cwd?: string;
+  /** Only permitted in Agent Plugins 1.1. */
+  extensions?: AgentPluginExtensions;
 }
 
 export interface AgentPluginRemoteServer {
   type: "streamable-http" | "sse";
   url: string;
   headers?: Record<string, string>;
+  /** Only permitted in Agent Plugins 1.1. */
+  extensions?: AgentPluginExtensions;
 }
 
 export type AgentPluginMcpServer = AgentPluginStdioServer | AgentPluginRemoteServer;
 
-export interface AgentPluginMcpConfig {
-  $schema: typeof AGENT_PLUGIN_MCP_SCHEMA;
+type McpSchema = typeof AGENT_PLUGIN_MCP_SCHEMA | typeof AGENT_PLUGIN_MCP_SCHEMA_1_1;
+export interface AgentPluginMcpConfig<Schema extends McpSchema = McpSchema> {
+  $schema: Schema;
   mcpServers: Record<string, AgentPluginMcpServer>;
+}
+
+export const AGENT_PLUGIN_HOOK_EVENTS = [
+  "SessionStart",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PostToolUse",
+  "Stop",
+] as const;
+export type AgentPluginHookEvent = (typeof AGENT_PLUGIN_HOOK_EVENTS)[number];
+
+export interface AgentPluginHookHandler {
+  command: string;
+  args?: string[];
+  extensions?: AgentPluginExtensions;
+}
+
+/** One occurrence, not a unique command. Keep indices stable when skipping invalid siblings. */
+export interface AgentPluginHookDeclaration {
+  event: AgentPluginHookEvent;
+  index: number;
+  handler: AgentPluginHookHandler;
 }
 
 export interface SkillPolicy {
@@ -62,7 +106,7 @@ export interface AgentPluginFile {
 }
 
 export type AgentPluginIssueSeverity = "error" | "warn" | "info";
-export type AgentPluginIssueScope = "manifest" | "skill" | "mcp" | "file" | "projection";
+export type AgentPluginIssueScope = "manifest" | "skill" | "mcp" | "hooks" | "file" | "projection";
 
 export interface AgentPluginIssue {
   severity: AgentPluginIssueSeverity;
@@ -72,18 +116,33 @@ export interface AgentPluginIssue {
   component?: AgentPluginComponentId;
 }
 
-export interface AgentPluginPackage {
-  specVersion: "1.0.0";
+interface PackageInventory {
   root: string;
-  manifest: AgentPluginManifest;
   skills: AgentPluginSkill[];
-  mcp?: AgentPluginMcpConfig;
   files: AgentPluginFile[];
   /** Included package-relative directories, excluding the root itself. */
   directories?: readonly string[];
   /** Digest of inventoried files, including their paths, bytes, and modes. */
   contentDigest: string;
 }
+
+export interface AgentPluginPackageV1_0 extends PackageInventory {
+  specVersion: "1.0.0";
+  manifest: AgentPluginManifestV1_0;
+  mcp?: AgentPluginMcpConfig<typeof AGENT_PLUGIN_MCP_SCHEMA>;
+}
+
+export interface AgentPluginPackageV1_1 extends PackageInventory {
+  specVersion: "1.1.0";
+  manifest: AgentPluginManifestV1_1;
+  mcp?: AgentPluginMcpConfig<typeof AGENT_PLUGIN_MCP_SCHEMA_1_1>;
+  /** Absent for a missing or disabled document; [] for a loaded one with no surviving declarations. */
+  hooks?: AgentPluginHookDeclaration[];
+  /** Recognized candidate paths only. No image data is decoded or rendered. */
+  icons: string[];
+}
+
+export type AgentPluginPackage = AgentPluginPackageV1_0 | AgentPluginPackageV1_1;
 
 export interface LoadAgentPluginOptions {
   root: string;
@@ -94,7 +153,7 @@ export interface LoadAgentPluginOptions {
   executableFiles?: string[];
   /**
    * Canonical package-relative roots whose files will be supplied after package
-   * inventory. Missing contained MCP commands beneath one of these roots are
+   * inventory. Missing contained MCP or hook commands beneath one of these roots are
    * retained for a later final-tree validation.
    */
   deferredCommandRoots?: readonly string[];
@@ -103,7 +162,7 @@ export interface LoadAgentPluginOptions {
    * (`.git`, `node_modules`, `.env`, `.env.*`, `.npmrc` at any depth; see
    * `AGENT_PLUGIN_DEFAULT_EXCLUDED_NAMES`). Patterns match case-insensitively
    * on every platform, since the package is installed on case-insensitive
-   * filesystems whatever built it. Excluding `mcp.json`, a skill
+   * filesystems whatever built it. Excluding `mcp.json`, `hooks.json`, a skill
    * directory, or its `SKILL.md` removes that component. `plugin.json` is
    * mandatory and cannot be excluded.
    */

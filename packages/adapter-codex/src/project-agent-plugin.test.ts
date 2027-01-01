@@ -8,6 +8,7 @@ import {
   AGENT_PLUGIN_MANIFEST_SCHEMA,
   AGENT_PLUGIN_MCP_SCHEMA,
   type AgentPluginFile,
+  type AgentPluginManifestV1_0,
   type AgentPluginMcpServer,
   type AgentPluginPackage,
   type AgentPluginProjectionPlan,
@@ -31,7 +32,7 @@ const file = (path: string): AgentPluginFile => ({
 
 function source(
   servers: Record<string, AgentPluginMcpServer> = {},
-  manifest: Partial<AgentPluginPackage["manifest"]> = {},
+  manifest: Partial<AgentPluginManifestV1_0> = {},
 ): AgentPluginPackage {
   return {
     specVersion: "1.0.0",

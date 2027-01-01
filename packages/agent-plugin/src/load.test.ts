@@ -9,6 +9,8 @@ import {
   AGENT_PLUGIN_MCP_SCHEMA,
   loadAgentPlugin,
   loadProjectComponents,
+  packageComponents,
+  validateContainedCommands,
 } from "./index.js";
 
 const roots: string[] = [];
@@ -249,6 +251,222 @@ async function packageRoot(manifest: Record<string, unknown> = {}): Promise<stri
   );
   return root;
 }
+
+describe("Agent Plugins 1.1", () => {
+  const schema = "https://agent-plugins.org/schemas/1.1.0/";
+  const manifest = { $schema: `${schema}plugin.schema.json` };
+  const mcp = `${schema}mcp.schema.json`;
+  const hooks = `${schema}hooks.schema.json`;
+  const writeHooks = (root: string, events: unknown) =>
+    writeFile(join(root, "hooks.json"), JSON.stringify({ $schema: hooks, hooks: events }));
+
+  it("selects a release by canonical manifest id and keeps 1.0 root hooks opaque", async () => {
+    const root = await packageRoot({ version: "1.1.0", displayName: "New", extensions: { bad: false } });
+    await writeHooks(root, { Stop: [{ command: "node" }] });
+    await writeFile(join(root, "mcp.json"), JSON.stringify({ $schema: mcp, mcpServers: {} }));
+    const loaded = await loadAgentPlugin({ root });
+    expect(loaded.package?.specVersion).toBe("1.0.0");
+    expect(loaded.package?.manifest).not.toHaveProperty("displayName");
+    expect(loaded.package?.files.map((file) => file.path)).toContain("hooks.json");
+    expect(loaded.package).not.toHaveProperty("hooks");
+    expect(loaded.package?.mcp).toBeUndefined();
+    expect(loaded.issues).toContainEqual(
+      expect.objectContaining({ scope: "mcp", message: expect.stringContaining(AGENT_PLUGIN_MCP_SCHEMA) }),
+    );
+    const future = await loadAgentPlugin({ root: await packageRoot({ $schema: `${schema}plugin.schema.json#` }) });
+    expect(future.package).toBeUndefined();
+    expect(future.issues[0]?.message).toContain(manifest.$schema);
+  });
+
+  it("keeps typed metadata, opaque namespaces and only recognized root icon candidates", async () => {
+    const metadata = {
+      ...manifest,
+      version: "winter",
+      displayName: "Portable",
+      termsOfServiceUrl: "not a URL",
+      privacyPolicyUrl: "policy",
+      extensions: { "org.example.editor": { future: [true, null] } },
+    };
+    const root = await packageRoot({ ...metadata, typo: 1 });
+    await mkdir(join(root, "assets/nested"), { recursive: true });
+    for (const name of ["icon.png", "icon.svg", "icon.webp", "icon.JPG", "nested/icon.png", "icon.txt"])
+      await writeFile(join(root, "assets", name), new Uint8Array([0, 0xff]));
+    const result = await loadAgentPlugin({ root });
+    expect(result.package).toMatchObject({
+      specVersion: "1.1.0",
+      icons: ["assets/icon.png", "assets/icon.svg", "assets/icon.webp"],
+    });
+    expect(result.package?.manifest).toEqual({ ...metadata, name: "portable-tools" });
+    expect(result.package?.files).toHaveLength(7);
+    expect(result.issues).toEqual([
+      expect.objectContaining({ scope: "manifest", severity: "info", message: expect.stringContaining("typo") }),
+    ]);
+  });
+
+  it.each(["displayName", "termsOfServiceUrl", "privacyPolicyUrl", "extensions"])(
+    "rejects a malformed %s before discovering hooks",
+    async (key) => {
+      const root = await packageRoot({ ...manifest, [key]: { "org.example": [] } });
+      await writeFile(join(root, "hooks.json"), "{");
+      const loaded = await loadAgentPlugin({ root });
+      expect(loaded.package).toBeUndefined();
+      expect(loaded.issues).toEqual([
+        expect.objectContaining({ severity: "error", scope: "manifest", message: expect.stringContaining(key) }),
+      ]);
+    },
+  );
+
+  it("validates each server independently and admits per-server extensions only in 1.1", async () => {
+    const extensions = { "org.example": { future: [1] } };
+    const valid = {
+      local: { type: "stdio", command: "node", cwd: "${PLUGIN_DATA}/cache/../work", extensions },
+      remote: { type: "streamable-http", url: "https://example.org", extensions },
+      legacy: { type: "sse", url: "http://localhost", extensions },
+    };
+    const root = await packageRoot(manifest);
+    const mcpServers = {
+      ...valid,
+      "bad/~": { ...valid.local, extensions: { "org.example": 3 } },
+      wrong: { ...valid.remote, command: "node" },
+      escape: { ...valid.local, cwd: "./..\\outside" },
+      fragment: { ...valid.remote, url: "https://example.org/#" },
+      relative: { ...valid.remote, url: "https:example.org" },
+    };
+    await writeFile(join(root, "mcp.json"), JSON.stringify({ $schema: mcp, mcpServers }));
+    const loaded = await loadAgentPlugin({ root });
+    expect(loaded.package?.mcp).toEqual({ $schema: mcp, mcpServers: valid });
+    expect(loaded.issues.map((issue) => issue.path)).toEqual([
+      "mcp.json#/mcpServers/bad~1~0",
+      "mcp.json#/mcpServers/wrong",
+      "mcp.json#/mcpServers/escape",
+      "mcp.json#/mcpServers/fragment",
+      "mcp.json#/mcpServers/relative",
+    ]);
+    const old = await packageRoot();
+    await writeFile(join(old, "mcp.json"), JSON.stringify({ $schema: AGENT_PLUGIN_MCP_SCHEMA, mcpServers: valid }));
+    expect((await loadAgentPlugin({ root: old })).package?.mcp?.mcpServers).toEqual({});
+  });
+
+  it("isolates disabled components from valid siblings, including an empty hooks object", async () => {
+    const root = await packageRoot(manifest);
+    await writeFile(join(root, "mcp.json"), JSON.stringify({ $schema: AGENT_PLUGIN_MCP_SCHEMA, mcpServers: {} }));
+    await writeHooks(root, {});
+    const empty = await loadAgentPlugin({ root });
+    expect(empty.package).toMatchObject({ hooks: [] });
+    expect(empty.package?.mcp).toBeUndefined();
+    expect(empty.issues).toEqual([expect.objectContaining({ scope: "mcp", message: expect.stringContaining(mcp) })]);
+    await writeFile(join(root, "mcp.json"), JSON.stringify({ $schema: mcp, mcpServers: {} }));
+    for (const invalid of [
+      "{",
+      JSON.stringify({ $schema: mcp, hooks: {} }),
+      JSON.stringify({ $schema: hooks, hooks: [] }),
+      JSON.stringify({ $schema: hooks, hooks: {}, extra: true }),
+      undefined,
+    ]) {
+      const path = join(root, "hooks.json");
+      if (invalid === undefined) {
+        await rm(path);
+        await mkdir(path);
+      } else await writeFile(path, invalid);
+      const result = await loadAgentPlugin({ root });
+      expect(result.package?.mcp).toEqual({ $schema: mcp, mcpServers: {} });
+      expect(result.package).not.toHaveProperty("hooks");
+      expect(result.issues).toEqual([
+        expect.objectContaining({ severity: "warn", scope: "hooks", path: "hooks.json" }),
+      ]);
+    }
+  });
+
+  it("preserves occurrences and source indices across independent event and handler failures", async () => {
+    const root = await packageRoot(manifest);
+    const handler = {
+      command: "node",
+      args: ["${PLUGIN_ROOT}/run.mjs", "../opaque"],
+      extensions: { "org.example": { a: null } },
+    };
+    await writeHooks(root, {
+      "other~/": [handler],
+      SessionStart: [],
+      Stop: {},
+      PreToolUse: [handler, { ...handler, extensions: { "org.example": null } }, handler],
+      PostToolUse: [{ ...handler, args: [1] }, { ...handler, env: {} }, null, handler],
+      UserPromptSubmit: [handler],
+    });
+    const result = await loadAgentPlugin({ root });
+    expect(result.package).toMatchObject({
+      hooks: [
+        { event: "PreToolUse", index: 0, handler },
+        { event: "PreToolUse", index: 2, handler },
+        { event: "PostToolUse", index: 3, handler },
+        { event: "UserPromptSubmit", index: 0, handler },
+      ],
+    });
+    expect(result.issues.map((issue) => issue.path)).toEqual(
+      ["other~0~1", "SessionStart", "Stop", "PreToolUse/1", "PostToolUse/0", "PostToolUse/1", "PostToolUse/2"].map(
+        (path) => `hooks.json#/hooks/${path}`,
+      ),
+    );
+    expect(() => packageComponents(result.package!)).toThrow(/1\.1\.0/);
+  });
+
+  it("checks packaged commands against included paths and declared modes, never arguments or PATH", async () => {
+    const root = await packageRoot(manifest);
+    await mkdir(join(root, "bin"));
+    await writeFile(join(root, "bin/my tool"), "opaque");
+    const commands = [
+      "",
+      "node script",
+      "../tool",
+      "/tool",
+      "C:tool",
+      "./../tool",
+      "./bin\\my tool",
+      "./missing",
+      "./bin/my tool",
+      "external",
+    ];
+    await writeHooks(root, { SessionStart: commands.map((command) => ({ command })), Stop: [{ command: "node" }] });
+    const load = (excludeFor: string[]) => loadAgentPlugin({ root, executableFiles: ["bin/my tool"], excludeFor });
+    const included = await load([]);
+    expect(included.package).toMatchObject({
+      hooks: [
+        { event: "SessionStart", index: 8 },
+        { event: "SessionStart", index: 9 },
+        { event: "Stop", index: 0 },
+      ],
+    });
+    expect(included.issues.map((issue) => issue.path)).toEqual(
+      commands.slice(0, 8).map((_, i) => `hooks.json#/hooks/SessionStart/${i}`),
+    );
+    const undeclared = await loadAgentPlugin({ root });
+    expect(undeclared.issues.at(-1)?.message).toContain("executableFiles");
+    const excluded = await load(["bin/**"]);
+    expect(excluded.issues.at(-1)?.path).toBe("hooks.json#/hooks/SessionStart/8");
+    expect(excluded.package).toMatchObject({ hooks: [{ index: 9 }, { event: "Stop" }] });
+    const omitted = await load(["hooks.json"]);
+    expect(omitted.issues).toEqual([]);
+    expect(omitted.package).not.toHaveProperty("hooks");
+  });
+
+  it("defers only missing files beneath a materializer root and rechecks final executable modes", async () => {
+    const root = await packageRoot(manifest);
+    await writeHooks(root, { Stop: ["./tools2/a", "./tools/a", "./tools/b"].map((command) => ({ command })) });
+    const loaded = await loadAgentPlugin({ root, deferredCommandRoots: ["tools"] });
+    expect(loaded.issues.map((issue) => issue.path)).toEqual(["hooks.json#/hooks/Stop/0"]);
+    if (loaded.package?.specVersion !== "1.1.0" || !loaded.package.hooks) throw new Error("missing hooks");
+    const files = [
+      { path: "tools/a", mode: 0o644, contents: new Uint8Array() },
+      { path: "tools/b", mode: 0o755, contents: new Uint8Array() },
+    ];
+    const issues = validateContainedCommands(loaded.package.hooks, files, {
+      materializedPaths: new Set(files.map((file) => file.path)),
+    });
+    expect(issues).toEqual([
+      expect.objectContaining({ path: "hooks.json#/hooks/Stop/1", message: expect.stringContaining("materializer") }),
+    ]);
+    expect(loaded.package.hooks).toEqual([{ event: "Stop", index: 2, handler: { command: "./tools/b" } }]);
+  });
+});
 
 describe("loadAgentPlugin", () => {
   it("makes a malformed root manifest fatal but reports unknown fields non-fatally", async () => {

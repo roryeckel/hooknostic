@@ -11,6 +11,7 @@ import {
   type AgentPluginFile,
   type AgentPluginMcpServer,
   type AgentPluginPackage,
+  type AgentPluginPackageV1_0,
   type AgentPluginProjectionPlan,
 } from "@hooknostic/agent-plugin";
 import type { McpLauncherDocument, TargetSpec } from "@hooknostic/core";
@@ -31,7 +32,7 @@ function source(
   servers: Record<string, AgentPluginMcpServer> = {},
   files: string[] = [],
   directories?: string[],
-): AgentPluginPackage {
+): AgentPluginPackageV1_0 {
   return {
     specVersion: "1.0.0",
     root: "/portable",

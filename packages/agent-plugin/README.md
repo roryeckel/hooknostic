@@ -1,7 +1,8 @@
 # @hooknostic/agent-plugin
 
-Load and validate Agent Plugins 1.0 packages, inventory their files, and consume
-native projection contracts. Requires Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`.
+Load and validate Agent Plugins 1.0 and 1.1 packages offline, inventory their
+files, and consume native projection contracts for 1.0. Requires Node.js
+`^22.22.2 || ^24.15.0 || >=26.0.0`.
 
 ```sh
 npm install @hooknostic/agent-plugin
@@ -13,6 +14,11 @@ import { loadAgentPlugin } from "@hooknostic/agent-plugin";
 const result = await loadAgentPlugin({ root: "./my-plugin" });
 if (!result.package) throw new Error(JSON.stringify(result.issues));
 console.log(result.package.manifest.name, result.package.contentDigest);
+if (result.package.specVersion === "1.1.0") {
+  for (const { event, index, handler } of result.package.hooks ?? []) {
+    console.log(`hooks.json#/hooks/${event}/${index}`, handler.command);
+  }
+}
 ```
 
 The root must contain a valid `plugin.json`. Inspect `issues` even when loading
@@ -20,9 +26,23 @@ succeeds: invalid optional components can be omitted. To retain an executable,
 pass `executableFiles: ["bin/tool"]` with the exact included file path; files
 default to 0644 and declared executables use 0755 on every build platform.
 
-The loader does not install the package into a harness. Use the `hooknostic`
-CLI for native projection. See the [packaging tutorial](https://github.com/roryeckel/hooknostic/blob/master/docs/tutorials/04-packaging-with-agent-plugins.md)
+`plugin.json` selects the rules by its exact `$schema`, independently of
+the plugin's own version. The original schema constants still name 1.0.0.
+The 1.1.0 schemas are available under `@hooknostic/agent-plugin/schemas/1.1.0/`
+as `plugin.schema.json`, `mcp.schema.json` and `hooks.schema.json`.
+
+For 1.1, `icons` lists root `assets/icon.png`, `.svg` and `.webp` candidates
+without rendering them. `hooks` contains one entry per valid declaration,
+including duplicates, in source order. A missing, excluded or invalid outer
+document leaves `hooks` absent. An empty configuration yields `[]`.
+Individual errors identify the original JSON pointer and preserve valid
+siblings. `./` commands must name included, declared executables. Bare
+commands and arguments are kept literally. Loading never executes a handler.
+
+The `hooknostic` CLI and its native projectors currently require **1.0.0**
+input. A 1.0 package's root `hooks.json` is an ordinary file, not a portable
+registration. A 1.1 package is for inspection only; native builds reject it
+with HN503 rather than dropping hooks or mixing schema versions.
+See the [packaging tutorial](https://github.com/roryeckel/hooknostic/blob/master/docs/tutorials/04-packaging-with-agent-plugins.md)
 and [project documentation](https://github.com/roryeckel/hooknostic#readme).
 Licensed under Apache-2.0.
-
-Hooknostic keeps the Agent Plugins 1.0 source unchanged and reports native translation shortfalls. Claude, Codex, and GitHub Copilot CLI marketplace packaging is handled by the CLI adapters; OpenCode package/project delivery is also available. Portable hook authoring is an optional companion to the standard.

@@ -77,6 +77,11 @@ describe("public package outputs", () => {
     expect(await readFile(resolve(root, "schemas/1.0.0/plugin.schema.json"), "utf8")).toContain(
       "agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     );
+    const fromPackage = createRequire(join(root, "package.json"));
+    for (const name of ["plugin", "mcp", "hooks"]) {
+      const path = `schemas/1.1.0/${name}.schema.json`;
+      expect(fromPackage(`@hooknostic/agent-plugin/${path}`).$id).toBe(`https://agent-plugins.org/${path}`);
+    }
     const api = await import(pathToFileURL(resolve(root, "dist/index.js")).href);
     expect(api.loadAgentPlugin).toBeTypeOf("function");
     // arborist's dep-valid is built in with its licence, not installed (ADR-0050).
