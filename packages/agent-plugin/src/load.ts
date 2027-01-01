@@ -4,7 +4,8 @@ import { validateHeaderName, validateHeaderValue } from "node:http";
 import { isIP } from "node:net";
 import { basename, dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
 
-import { minimatch } from "minimatch";
+// Keep the matcher's dependencies visible to the CLI's licence collector (ADR-0050).
+import { minimatch } from "minimatch/raw";
 import { parseDocument } from "yaml";
 
 import {

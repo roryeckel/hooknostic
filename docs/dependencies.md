@@ -235,6 +235,25 @@ them would falsify the evidence. Renovate excludes captures, fixtures, docs,
 all `dist` directories, and generated `examples/*/com.*` trees. Its enabled
 managers do not edit adapter TypeScript metadata or release-version fields.
 
+### Minimatch security floor and CLI notices: 2027-01-01
+
+[Security PR #515](https://github.com/roryeckel/hooknostic/pull/515) (`0f446172`)
+resolved 11.0.25 and [lockfile maintenance #516](https://github.com/roryeckel/hooknostic/pull/516)
+(`8971dd4e`) resolved 11.0.31. Both passed `pnpm audit` at review time, but
+upstream [GHSA-58cg-cf7x-xrp8](https://github.com/isaacs/minimatch/security/advisories/GHSA-58cg-cf7x-xrp8)
+lists both as affected and 11.0.33 as patched. The catalog now requires
+`^11.0.33` so `pnpm pack` carries the patched minimum into
+`@hooknostic/agent-plugin`, whose consumers resolve their own dependencies.
+The dependency test checks both that minimum and every minimatch resolution
+in the workspace lockfile.
+
+Both proposed versions prebundle the matcher's dependencies in their default
+entry. On each PR the built CLI lost the notices for
+`@isaacs/nonrecursive-glob-match`, `brace-expansion` and `balanced-match`.
+The plugin loader and core now import the public `minimatch/raw` entry so
+esbuild sees the installed dependencies and the [notice collector](decisions/0050-third-party-code.md)
+can attribute their code. The CLI package test checks the resulting notices.
+
 ## Reviewed update policy
 
 Use the free [Mend-hosted Renovate GitHub app](https://docs.renovatebot.com/mend-hosted/).
