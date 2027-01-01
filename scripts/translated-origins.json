@@ -11,7 +11,7 @@
       "reviewed": {
         "codex-rs/apply-patch/src/parser.rs": "6fc26b02dee96b4a2c910a9fa01241229193a26f94b1e3495ca7e0ca88ec1ffb",
         "codex-rs/apply-patch/src/streaming_parser.rs": "5f4b8e60fd24ada7c1b6a696155de3da2b946f7b5436da90e377c9de04b1e578",
-        "codex-rs/git-utils/src/trust.rs": "62a1a258814e3f215e5632eaea1f8b83b8f0bc2529a921aea05760bb194d9d31",
+        "codex-rs/git-utils/src/trust.rs": "590c4dfadb5d410049ea0d2f89c56a9f9e10364936749a2965aecfaf870a3693",
         "codex-rs/file-system/src/find_up.rs": "5e24e7a4d593b47fafbada89a84fc7917c8e3b26a9acd30b93341b2e70a7ff19"
       }
     },
