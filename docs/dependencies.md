@@ -1439,3 +1439,22 @@ added or replaced, including devDependencies and build-only packages (and
 `npm audit` for the standalone example runtime lockfile), and say to prefer
 another source or a reviewed scoped override over forcing an incompatible
 major.
+
+### Codex translated origins, 0.179.0 to 0.180.0: 2027-01-01
+
+The origin check on [#507](https://github.com/roryeckel/hooknostic/pull/507)
+flagged only [`trust.rs`](https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/git-utils/src/trust.rs).
+Both patch parsers and `find_up.rs` are byte-identical. The Codex
+[config loader](https://github.com/openai/codex/pull/68969) now calls
+`discover_git_checkout` once for both the checkout and its optional trust
+root. It shares `find_checkout` and `validate_checkout` with the previous
+entry point, `resolve_root_git_project_for_trust`.
+
+If a candidate's `.git` metadata lookup fails after the ancestor search,
+`find_checkout` now continues at the parent. `linkedWorktree` already
+continues on a failed `stat` and skips `.git` directories without `HEAD`.
+A readable `.git` file ends the search even if its pointer is broken:
+validation then yields no trust root. The validation rules are unchanged.
+The new test puts both cases inside a real linked worktree and checks that
+a broken pointer prevents a warning about the outer worktree. No change to
+the translation's behaviour was needed.

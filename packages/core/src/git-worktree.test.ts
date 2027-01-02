@@ -89,6 +89,21 @@ describe("linkedWorktree", () => {
     expect(await linkedWorktree(impostor)).toBeUndefined();
   });
 
+  it("stops at a broken .git pointer inside a linked worktree", async () => {
+    const { scratch, main } = await repository();
+    const linked = join(scratch, "linked");
+    git(main, ["worktree", "add", "--detach", "--quiet", linked, "HEAD"]);
+    const inner = join(linked, "inner");
+    const cwd = join(inner, "sub");
+    await mkdir(join(cwd, ".git"), { recursive: true });
+
+    // The directory without HEAD is skipped. A pointer still bounds the
+    // checkout even when its target cannot supply a trust root.
+    expect(await linkedWorktree(cwd)).toEqual({ checkout: linked, rootCheckout: main });
+    await writeFile(join(inner, ".git"), "gitdir: missing\n");
+    expect(await linkedWorktree(cwd)).toBeUndefined();
+  });
+
   it("follows directory symlinks where Codex's metadata lookup does", async () => {
     const { scratch, main } = await repository();
     const linked = join(scratch, "linked");
