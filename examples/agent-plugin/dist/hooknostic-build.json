@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
-  "hooknosticVersion": "0.16.0",
+  "hooknosticVersion": "0.16.1",
   "targets": {
     "claude": {
       "status": "success",
-      "adapter": "claude@0.16.0",
+      "adapter": "claude@0.16.1",
       "requestedVersion": ">=2.1.139 <3",
       "output": "./dist/claude",
       "capabilities": {
@@ -15,7 +15,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:ea553dffe83ed03060660cbd7f4193fe29f8eb269842db0ecdc5a5fec9f13287",
+        "contentDigest": "sha256:4f3e80c8e72d95bf3b7db4f5f84cb050f067de5faecb6d8aaae9201882a226f2",
         "copiedFileCount": 3,
         "components": {
           "agent-plugin.manifest": {
@@ -52,7 +52,7 @@
     },
     "codex": {
       "status": "success",
-      "adapter": "codex@0.16.0",
+      "adapter": "codex@0.16.1",
       "requestedVersion": ">=0.153 <1",
       "output": "./dist/codex",
       "capabilities": {
@@ -63,7 +63,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:a5f20a230454d79894613584273e6d86b7cdd298e5bda7e264ef4b73e55572e3",
+        "contentDigest": "sha256:961d68562393a726c4c1b64e9603edc09766be8b8a234cf09f62117a548196d2",
         "copiedFileCount": 3,
         "directories": [
           ".agents",
@@ -107,7 +107,7 @@
     },
     "copilot": {
       "status": "success",
-      "adapter": "copilot@0.16.0",
+      "adapter": "copilot@0.16.1",
       "requestedVersion": ">=1.0.101 <2",
       "output": "./dist/copilot",
       "capabilities": {
@@ -118,7 +118,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:1b21dcb73e81ad7ec7ee626cfdc9b05453850e7f760202987440108e50205a92",
+        "contentDigest": "sha256:cf75666020700136b0602b6ad658a7820a46d3798044d577ca318b8542c620f5",
         "copiedFileCount": 4,
         "directories": [
           ".agents",
@@ -160,7 +160,7 @@
     },
     "opencode": {
       "status": "success",
-      "adapter": "opencode@0.16.0",
+      "adapter": "opencode@0.16.1",
       "requestedVersion": ">=2.0.17 <3",
       "output": "./dist/opencode",
       "capabilities": {
@@ -171,7 +171,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:1099f0b900064cc36b673b1ce8b23dc11d7c24ddf422c434259a7c15a183eb75",
+        "contentDigest": "sha256:479a63b707dbcc8b8a460e2c87aa465943329cd89355f0fc270228c9172cea65",
         "copiedFileCount": 6,
         "directories": [
           "package/.agents",
@@ -215,7 +215,7 @@
     },
     "legacy": {
       "status": "success",
-      "adapter": "opencode@0.16.0",
+      "adapter": "opencode@0.16.1",
       "requestedVersion": ">=1.18 <2",
       "output": "./dist/opencode-v1",
       "capabilities": {
@@ -226,7 +226,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:f3ab412870b981ec5e9cb5b1dc031abbf3ba4e42873da4b177506abf0eebd346",
+        "contentDigest": "sha256:8f1c5e59e7c9dada37402de1f6d15ab91f209a37b9f2023c43cfc9681d22a140",
         "copiedFileCount": 5,
         "directories": [
           "package/.agents",
@@ -271,7 +271,7 @@
     },
     "pi": {
       "status": "success",
-      "adapter": "pi@0.16.0",
+      "adapter": "pi@0.16.1",
       "requestedVersion": ">=1 <2",
       "output": "./dist/pi",
       "capabilities": {
@@ -282,7 +282,7 @@
       },
       "projection": {
         "status": "success",
-        "contentDigest": "sha256:078c1ff3c2ee9587c706848a6cdb5786169e946f714143e180009d670d2d3ff3",
+        "contentDigest": "sha256:61d3e30eb8adef293e6cf4cccfb322d74f7cecf74b1bb40f8fdd5d8ca9f94de2",
         "copiedFileCount": 6,
         "directories": [
           "package/.agents",
