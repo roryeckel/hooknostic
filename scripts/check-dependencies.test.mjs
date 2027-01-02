@@ -423,18 +423,18 @@ it("rejects a catalog override that does not resolve to a catalog entry for its 
   });
 });
 
-it("resolves no minimatch affected by GHSA-g3hv-75wg-m249", () => {
-  // GHSA-g3hv-75wg-m249 is fixed in 11.0.1; the product's catalog range keeps that floor.
+it("keeps the published minimatch range and every resolution at the GHSA-58cg-cf7x-xrp8 fix or later", () => {
+  const floor = "11.0.33";
   const catalogEntry = inventory().find((dep) => dep.depName === "minimatch" && dep.depType === "pnpm.catalog.default");
-  expect(semver.gte(semver.minVersion(catalogEntry.currentValue), "11.0.1")).toBe(true);
+  expect(semver.gte(semver.minVersion(catalogEntry.currentValue), floor), catalogEntry.currentValue).toBe(true);
   // pnpm writes its own environment lockfile as a leading YAML document.
   const documents = parseAllDocuments(readFileSync(new URL("../pnpm-lock.yaml", import.meta.url), "utf8"));
   const versions = documents
     .flatMap((document) => Object.keys(document.toJS().packages ?? {}))
-    .map((key) => /^minimatch@(\d[^(]*)$/.exec(key)?.[1])
+    .map((key) => /^minimatch@([^(\s]+)(?:\(.*\))?$/.exec(key)?.[1])
     .filter(Boolean);
   expect(versions.length).toBeGreaterThan(0);
-  for (const version of versions) expect(semver.gte(version, "11.0.1"), `minimatch@${version}`).toBe(true);
+  for (const version of versions) expect(semver.gte(version, floor), `minimatch@${version}`).toBe(true);
 });
 
 it("resolves no tar affected by the 2026-12-19 advisories", () => {

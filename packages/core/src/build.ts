@@ -4,7 +4,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 
-import { minimatch } from "minimatch";
+// Use the same unbundled entry as the plugin loader so the CLI carries one matcher.
+import { minimatch } from "minimatch/raw";
 
 import {
   type AgentPluginComponentId,

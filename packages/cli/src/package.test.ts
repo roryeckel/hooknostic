@@ -230,6 +230,13 @@ describe("public package outputs", () => {
     expect(result.stderr).toBe("");
   });
 
+  it("credits the dependencies bundled with minimatch in the CLI", async () => {
+    const notices = await readFile(join(REPO, "packages/cli/dist/THIRD_PARTY_NOTICES.txt"), "utf8");
+    for (const name of ["minimatch", "@isaacs/nonrecursive-glob-match", "brace-expansion", "balanced-match"]) {
+      expect(notices, name).toContain(`\n${name}@`);
+    }
+  });
+
   it("ships no chunk of the SDK's inlined quoting, which the CLI never calls", async () => {
     // Code splitting makes a chunk of every import() target, even in code it
     // drops; the bundle script removes those no output imports.
